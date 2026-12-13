@@ -25,9 +25,9 @@ J.A.R.V.I.S/os/
 │  ├─ gfx/                   顯示：GOP framebuffer → 各顯示卡驅動
 │  └─ net/                   網路堆疊
 ├─ ai/                       AI 子系統
-│  ├─ monitor-a/             群組 1：監控 + 訓練
-│  ├─ monitor-b/             群組 2：可與群組 1 互換角色
-│  └─ balancer/              第三模型：平衡兩組、熱抽換故障 AI 模組
+│  ├─ yang/                陽：AI 群組 1，監控 + 訓練
+│  ├─ yin/                 陰：AI 群組 2，可與陽互換角色
+│  └─ taiji/               太極：第三模型，平衡陰陽兩組、熱抽換故障 AI 模組
 ├─ scripts/                  build.ps1 / build.sh / run-qemu.ps1
 └─ docs/                     設計文件（architecture.md）
 ```

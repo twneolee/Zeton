@@ -6,7 +6,7 @@ namespace wuji::supervisor {
 
 namespace {
 
-// 目前負責監控的 AI 模組（由 balancer 的狀態決定）
+// 目前負責監控的 AI 模組（由 taiji 的狀態決定）
 struct Pending {
     int from;
     const char* event;
@@ -16,11 +16,11 @@ Pending g_queue[kQueue];
 int g_head = 0, g_tail = 0;
 
 const char* active_monitor() {
-    if (scxml::Chart* b = module::chart("balancer")) {
-        if (b->is("b_monitors")) return "monitor-b";
-        if (b->is("a_monitors")) return "monitor-a";
+    if (scxml::Chart* b = module::chart("taiji")) {
+        if (b->is("yin_monitors")) return "yin";
+        if (b->is("yang_monitors")) return "yang";
     }
-    return module::chart("monitor-a") ? "monitor-a" : nullptr;
+    return module::chart("yang") ? "yang" : nullptr;
 }
 
 void log_head(const char* what, const char* mod) {

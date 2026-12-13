@@ -31,6 +31,6 @@
 - 主機命令信箱（trace 裝置 +0x08..+0x14）：Reload、Event；kernel 的 idle 迴圈輪詢（還沒有中斷）
 - `<send target="#_supervisor">` → `supervisor::on_event` 排入佇列，等所有狀態圖穩定後在 `run_pending` 處理
   （送出者當下還在執行，不能立刻重新載入它）
-- supervisor：故障 → `report_fault` → 依 balancer 狀態選值班的 monitor（a_monitors → monitor-a，b_monitors → monitor-b）
+- supervisor：故障 → `report_fault` → 依 taiji 狀態選值班的 monitor（yang_monitors → yang，yin_monitors → yin）
   → `module.fault`；次數 ≤ 3 → `fix.ready`、`restore()`、`module.reloaded`；超過 → `fix.unknown`
 - 之後把「診斷與修復」換成真正的 AI 模型，事件介面不變

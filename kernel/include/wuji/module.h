@@ -3,7 +3,7 @@
 // 每個模組 = 一份 SCXML 狀態圖（由 libs/scxml 直譯器執行）+ IPC 端點（之後加上可執行映像）。
 // 修改 .scxml 後重新載入即可改變行為，不需重新編譯 kernel。
 // 狀態圖之間的 <send target="#模組名"> 由這裡轉送；進入 state 時呼叫 WUJI_STATE_ACTION 綁定的函式。
-// AI supervisor（ai/monitor-a、monitor-b、balancer）透過同樣機制監看模組，發現故障時卸載、修正並重新載入。
+// AI supervisor（ai/yang、yin、taiji）透過同樣機制監看模組，發現故障時卸載、修正並重新載入。
 #pragma once
 #include <wuji/boot_info.h>
 #include <wuji/ipc.h>

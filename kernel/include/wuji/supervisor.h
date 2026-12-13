@@ -2,7 +2,7 @@
 //
 // 接收模組送給 "#_supervisor" 的事件（例如 gfx 的 supervisor.fault），然後：
 //   1. 記錄故障（module::report_fault）
-//   2. 交給目前負責監控的 AI 模組：balancer 在 a_monitors → monitor-a，在 b_monitors → monitor-b
+//   2. 交給目前負責監控的 AI 模組：taiji 在 yang_monitors → yang，在 yin_monitors → yin
 //      送 module.fault（監控模組進入 diagnosing）
 //   3. 診斷：同一模組故障次數 ≤ kMaxRepairs → 修復＝重新載入最後一份正常的狀態圖，
 //      依序送 fix.ready、module.reloaded；超過次數 → 送 fix.unknown（監控模組進入 training：缺少能力時自我訓練）

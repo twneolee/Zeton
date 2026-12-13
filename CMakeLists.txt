@@ -53,9 +53,9 @@ set(WUJI_SCXML_MODULES
   ${CMAKE_SOURCE_DIR}/kernel/kernel.scxml
   ${CMAKE_SOURCE_DIR}/services/gfx/gfx.scxml
   ${CMAKE_SOURCE_DIR}/services/net/net.scxml
-  ${CMAKE_SOURCE_DIR}/ai/monitor-a/monitor-a.scxml
-  ${CMAKE_SOURCE_DIR}/ai/monitor-b/monitor-b.scxml
-  ${CMAKE_SOURCE_DIR}/ai/balancer/balancer.scxml)
+  ${CMAKE_SOURCE_DIR}/ai/yang/yang.scxml
+  ${CMAKE_SOURCE_DIR}/ai/yin/yin.scxml
+  ${CMAKE_SOURCE_DIR}/ai/taiji/taiji.scxml)
 
 if(WUJI_ARCH STREQUAL "x86_64")
 # ---- ESP 目錄（QEMU: -drive format=raw,file=fat:rw:build/x86_64/esp）----

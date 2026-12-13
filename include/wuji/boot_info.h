@@ -6,7 +6,7 @@
 
 namespace wuji {
 
-constexpr uint64_t kBootInfoMagic = 0x4E4F56414F53424Full; // "NOVAOSBO"
+constexpr uint64_t kBootInfoMagic = 0x57554A49424F4F54ull; // "WUJIBOOT"
 constexpr uint32_t kBootInfoVersion = 1;
 
 enum class PixelFormat : uint32_t {

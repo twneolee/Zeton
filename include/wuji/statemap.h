@@ -7,7 +7,7 @@
 
 namespace wuji {
 
-constexpr uint32_t kStatemapMagic = 0x4D54534E; // "NSTM"
+constexpr uint32_t kStatemapMagic = 0x4D545357; // "WSTM"（位元組順序：W S T M）
 constexpr uint32_t kStatemapVersion = 1;
 
 enum class StatemapKind : uint32_t {

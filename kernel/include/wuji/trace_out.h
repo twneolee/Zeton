@@ -1,10 +1,10 @@
 // NovaOS — 輸出 SCXML trace 紀錄到 trace 裝置（沒有裝置時全部是空操作）
 #pragma once
-#include <nova/boot_info.h>
-#include <nova/scxml/chart.h>
-#include <nova/trace.h>
+#include <wuji/boot_info.h>
+#include <wuji/scxml/chart.h>
+#include <wuji/trace.h>
 
-namespace nova::trace {
+namespace wuji::trace {
 
 void init(const BootInfo& bi);
 bool enabled();
@@ -21,4 +21,4 @@ struct HostCommand {
 bool poll_command(HostCommand& out); // 有命令時讀出並回傳 true
 void ack(Ack code);
 
-} // namespace nova::trace
+} // namespace wuji::trace

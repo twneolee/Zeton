@@ -1,8 +1,8 @@
-#include <nova/kheap.h>
-#include <nova/trace.h>
-#include <nova/trace_out.h>
+#include <wuji/kheap.h>
+#include <wuji/trace.h>
+#include <wuji/trace_out.h>
 
-namespace nova::trace {
+namespace wuji::trace {
 
 namespace {
 volatile uint8_t* g_base = nullptr;
@@ -79,4 +79,4 @@ void ack(Ack code) {
     if (g_base) *reinterpret_cast<volatile uint32_t*>(g_base + kAckReg) = uint32_t(code);
 }
 
-} // namespace nova::trace
+} // namespace wuji::trace

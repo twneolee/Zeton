@@ -1,5 +1,5 @@
 // NovaOS — riscv64 架構實作：16550 UART（記憶體映射，QEMU virt 與 NovaOS 模擬器同為 0x1000_0000）
-#include <nova/arch.h>
+#include <wuji/arch.h>
 
 namespace {
 
@@ -7,7 +7,7 @@ volatile uint8_t* const UART = reinterpret_cast<volatile uint8_t*>(0x10000000);
 
 } // namespace
 
-namespace nova::arch {
+namespace wuji::arch {
 
 void early_console_init() {
     UART[1] = 0x00; // 關中斷
@@ -30,4 +30,4 @@ void cpu_relax() { asm volatile("nop"); }
     for (;;) asm volatile("wfi");
 }
 
-} // namespace nova::arch
+} // namespace wuji::arch

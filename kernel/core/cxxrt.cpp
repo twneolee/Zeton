@@ -1,8 +1,8 @@
 // NovaOS — freestanding C++ 執行期最小支援
 #include <stddef.h>
 #include <stdint.h>
-#include <nova/arch.h>
-#include <nova/klog.h>
+#include <wuji/arch.h>
+#include <wuji/klog.h>
 
 extern "C" {
 
@@ -36,8 +36,8 @@ int memcmp(const void* x, const void* y, size_t n) {
 }
 
 void __cxa_pure_virtual() {
-    nova::klog::line("panic", "pure virtual call");
-    nova::arch::halt_forever();
+    wuji::klog::line("panic", "pure virtual call");
+    wuji::arch::halt_forever();
 }
 
 int __cxa_atexit(void (*)(void*), void*, void*) { return 0; } // kernel 不會結束

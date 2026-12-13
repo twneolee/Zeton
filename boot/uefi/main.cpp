@@ -11,9 +11,9 @@
 
 #include "efi.h"
 #include "elf64.h"
-#include <nova/boot_info.h>
+#include <wuji/boot_info.h>
 
-using namespace nova;
+using namespace wuji;
 
 namespace {
 

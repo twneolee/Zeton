@@ -1,8 +1,8 @@
-#include <nova/klog.h>
-#include <nova/module.h>
-#include <nova/supervisor.h>
+#include <wuji/klog.h>
+#include <wuji/module.h>
+#include <wuji/supervisor.h>
 
-namespace nova::supervisor {
+namespace wuji::supervisor {
 
 namespace {
 
@@ -92,4 +92,4 @@ bool process() {
     return true;
 }
 
-} // namespace nova::supervisor
+} // namespace wuji::supervisor

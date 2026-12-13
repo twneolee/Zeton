@@ -1,7 +1,7 @@
-#include <nova/arch.h>
-#include <nova/klog.h>
+#include <wuji/arch.h>
+#include <wuji/klog.h>
 
-namespace nova::klog {
+namespace wuji::klog {
 
 void puts(const char* s) {
     while (*s) arch::early_console_putc(*s++);
@@ -31,4 +31,4 @@ void line(const char* tag, const char* msg) {
     puts("\n");
 }
 
-} // namespace nova::klog
+} // namespace wuji::klog

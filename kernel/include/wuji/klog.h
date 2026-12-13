@@ -2,11 +2,11 @@
 #pragma once
 #include <stdint.h>
 
-namespace nova::klog {
+namespace wuji::klog {
 
 void puts(const char* s);
 void hex(uint64_t v);
 void dec(uint64_t v);
 void line(const char* tag, const char* msg);
 
-} // namespace nova::klog
+} // namespace wuji::klog

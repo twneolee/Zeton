@@ -1,15 +1,15 @@
 // NovaOS — 模組管理：每個 SCXML 開機模組由 libs/scxml 直譯器執行
-#include <nova/kheap.h>
-#include <nova/klog.h>
-#include <nova/module.h>
-#include <nova/state_section.h>
-#include <nova/supervisor.h>
-#include <nova/trace_out.h>
+#include <wuji/kheap.h>
+#include <wuji/klog.h>
+#include <wuji/module.h>
+#include <wuji/state_section.h>
+#include <wuji/supervisor.h>
+#include <wuji/trace_out.h>
 
-extern "C" const nova::StateAction __start_nova_actions[];
-extern "C" const nova::StateAction __stop_nova_actions[];
+extern "C" const wuji::StateAction __start_wuji_actions[];
+extern "C" const wuji::StateAction __stop_wuji_actions[];
 
-namespace nova::module {
+namespace wuji::module {
 
 namespace {
 constexpr uint32_t kMaxModules = kMaxBootModules;
@@ -46,7 +46,7 @@ void hook_trace(void*, int chart, scxml::Trace t, uint16_t a, uint16_t b, const 
 
 void hook_enter(void*, int chart, const char* state) {
     const char* mod = g_mods[chart].name;
-    for (const StateAction* act = __start_nova_actions; act != __stop_nova_actions; ++act)
+    for (const StateAction* act = __start_wuji_actions; act != __stop_wuji_actions; ++act)
         if (scxml::str_eq(act->module, mod) && scxml::str_eq(act->state, state)) act->fn();
 }
 
@@ -274,4 +274,4 @@ void poll() {
     }
 }
 
-} // namespace nova::module
+} // namespace wuji::module

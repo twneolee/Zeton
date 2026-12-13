@@ -5,15 +5,15 @@
 #pragma once
 #include <stdint.h>
 
-namespace nova {
+namespace wuji {
 
 constexpr uint32_t kStatemapMagic = 0x4D54534E; // "NSTM"
 constexpr uint32_t kStatemapVersion = 1;
 
 enum class StatemapKind : uint32_t {
-    Text = 0,   // .nova.text.<module>.<state>
-    Data = 1,   // .nova.data.<module>.<state>
-    Model = 2,  // .nova.model.<module>（state 為空字串）
+    Text = 0,   // .wuji.text.<module>.<state>
+    Data = 1,   // .wuji.data.<module>.<state>
+    Model = 2,  // .wuji.model.<module>（state 為空字串）
 };
 
 struct StatemapHeader {
@@ -35,4 +35,4 @@ struct StatemapEntry {
 static_assert(sizeof(StatemapHeader) == 16);
 static_assert(sizeof(StatemapEntry) == 104);
 
-} // namespace nova
+} // namespace wuji

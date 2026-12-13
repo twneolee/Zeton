@@ -1,8 +1,8 @@
 // NovaOS — IPC 初版：靜態端點表 + 環形佇列（單核、無排程器階段）
 // TODO: 排程器完成後改為阻塞式 send/receive，並加入權限（capability）檢查。
-#include <nova/ipc.h>
+#include <wuji/ipc.h>
 
-namespace nova::ipc {
+namespace wuji::ipc {
 
 namespace {
 constexpr uint32_t kMaxEndpoints = 64;
@@ -53,4 +53,4 @@ Status receive(EndpointId ep, Message& out) {
     return Status::Ok;
 }
 
-} // namespace nova::ipc
+} // namespace wuji::ipc

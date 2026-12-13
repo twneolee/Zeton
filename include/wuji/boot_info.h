@@ -4,7 +4,7 @@
 
 #include <stdint.h>
 
-namespace nova {
+namespace wuji {
 
 constexpr uint64_t kBootInfoMagic = 0x4E4F56414F53424Full; // "NOVAOSBO"
 constexpr uint32_t kBootInfoVersion = 1;
@@ -33,7 +33,7 @@ enum class MemoryType : uint32_t {
     BootloaderReclaim = 5, // loader 使用過、kernel 接手後可回收
     KernelImage = 6,
     BootModules = 7,     // SCXML 等開機模組資料
-    TraceDevice = 8,     // SCXML trace 裝置（MMIO，格式見 nova/trace.h；只有模擬器提供）
+    TraceDevice = 8,     // SCXML trace 裝置（MMIO，格式見 wuji/trace.h；只有模擬器提供）
 };
 
 struct MemoryRegion {
@@ -67,4 +67,4 @@ struct BootInfo {
     BootModule modules[kMaxBootModules];
 };
 
-} // namespace nova
+} // namespace wuji

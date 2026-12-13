@@ -1,6 +1,6 @@
-#include <nova/framebuffer.h>
+#include <wuji/framebuffer.h>
 
-namespace nova::fb {
+namespace wuji::fb {
 
 namespace {
 Framebuffer g{};
@@ -41,4 +41,4 @@ void draw_boot_splash() {
     fill_rect(cx - s, cy + s + 20, 2 * s, 4, 0x1E3A5F);       // 進度條底
 }
 
-} // namespace nova::fb
+} // namespace wuji::fb

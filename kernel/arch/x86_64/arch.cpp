@@ -1,5 +1,5 @@
 // NovaOS — x86_64 架構實作：COM1 序列埠早期主控台
-#include <nova/arch.h>
+#include <wuji/arch.h>
 
 namespace {
 
@@ -14,7 +14,7 @@ constexpr uint16_t COM1 = 0x3F8;
 
 } // namespace
 
-namespace nova::arch {
+namespace wuji::arch {
 
 void early_console_init() {
     outb(COM1 + 1, 0x00); // 關中斷
@@ -38,4 +38,4 @@ void cpu_relax() { asm volatile("pause"); }
     for (;;) asm volatile("cli; hlt");
 }
 
-} // namespace nova::arch
+} // namespace wuji::arch

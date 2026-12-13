@@ -8,7 +8,7 @@ SECTIONS
     __kernel_start = .;
 
     .text : ALIGN(4K) { *(.text.entry) *(.text .text.*) }
-    /* .nova.text.<模組>.<state> 不在這裡列出：連結器各自輸出成 section（orphan），保留每個 state 的範圍 */
+    /* .wuji.text.<模組>.<state> 不在這裡列出：連結器各自輸出成 section（orphan），保留每個 state 的範圍 */
 
     .rodata : ALIGN(4K) { *(.rodata .rodata.* .srodata .srodata.*) . = ALIGN(4K); }
     .init_array : ALIGN(8) {

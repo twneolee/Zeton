@@ -7,7 +7,7 @@
 #pragma once
 #include <stdint.h>
 
-namespace nova::ipc {
+namespace wuji::ipc {
 
 using EndpointId = uint32_t;
 constexpr EndpointId kInvalidEndpoint = 0;
@@ -28,4 +28,4 @@ EndpointId create_endpoint(const char* owner_name);
 Status send(const Message& m);
 Status receive(EndpointId ep, Message& out);
 
-} // namespace nova::ipc
+} // namespace wuji::ipc

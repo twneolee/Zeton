@@ -1,6 +1,6 @@
-#include <nova/scxml/chart.h>
+#include <wuji/scxml/chart.h>
 
-namespace nova::scxml {
+namespace wuji::scxml {
 
 namespace {
 inline Mask bit(int i) { return Mask(1) << i; }
@@ -473,4 +473,4 @@ bool Chart::is(const char* state_id) const {
     return false;
 }
 
-} // namespace nova::scxml
+} // namespace wuji::scxml

@@ -3,7 +3,7 @@
 #include <stddef.h>
 #include <stdint.h>
 
-namespace nova::scxml {
+namespace wuji::scxml {
 
 struct Arena {
     uint8_t* base = nullptr;
@@ -31,4 +31,4 @@ struct Arena {
     }
 };
 
-} // namespace nova::scxml
+} // namespace wuji::scxml

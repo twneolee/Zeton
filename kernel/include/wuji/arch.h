@@ -2,11 +2,11 @@
 #pragma once
 #include <stdint.h>
 
-namespace nova::arch {
+namespace wuji::arch {
 
 void early_console_init();          // x86_64: COM1 16550；aarch64: PL011；riscv64: SBI console
 void early_console_putc(char c);
 [[noreturn]] void halt_forever();
 void cpu_relax();
 
-} // namespace nova::arch
+} // namespace wuji::arch

@@ -1,9 +1,9 @@
 // NovaOS — state 位址查詢
 // 之後的例外處理會呼叫 find(PC) / find(存取位址)，把故障歸到「模組.state」再回報給 AI supervisor。
-#include <nova/klog.h>
-#include <nova/statemap_lookup.h>
+#include <wuji/klog.h>
+#include <wuji/statemap_lookup.h>
 
-namespace nova::statemap {
+namespace wuji::statemap {
 
 namespace {
 const StatemapEntry* g_entries = nullptr;
@@ -65,4 +65,4 @@ void describe(uint64_t addr) {
     klog::puts("\n");
 }
 
-} // namespace nova::statemap
+} // namespace wuji::statemap

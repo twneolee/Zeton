@@ -24,7 +24,7 @@
 #pragma once
 #include <stdint.h>
 
-namespace nova::trace {
+namespace wuji::trace {
 
 enum class Type : uint8_t { Register = 1, Event = 2, Transition = 3, Enter = 4, Exit = 5, Error = 6, Exec = 7 };
 
@@ -38,4 +38,4 @@ constexpr uint32_t kAckReg = 0x14;
 enum class Command : uint32_t { None = 0, Reload = 1, Event = 2 };
 enum class Ack : uint32_t { Ok = 0, BadRequest = 1, NoModule = 2, LoadFailed = 3 };
 
-} // namespace nova::trace
+} // namespace wuji::trace

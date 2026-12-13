@@ -1,6 +1,6 @@
-#include <nova/scxml/xml.h>
+#include <wuji/scxml/xml.h>
 
-namespace nova::scxml {
+namespace wuji::scxml {
 
 bool str_eq(const char* a, const char* b) {
     if (!a || !b) return a == b;
@@ -186,4 +186,4 @@ const char* xml_local(const char* tag) {
     return l;
 }
 
-} // namespace nova::scxml
+} // namespace wuji::scxml

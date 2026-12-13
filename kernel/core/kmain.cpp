@@ -2,21 +2,21 @@
 //
 // kernel 自己的開機流程由狀態圖 kernel/kernel.scxml 驅動：
 //   console → framebuffer → ipc → modules → statemap → idle
-// 進入每個 state 時，libs/scxml 直譯器呼叫 NOVA_STATE_ACTION 綁定的函式；kmain 只負責送 "done"。
+// 進入每個 state 時，libs/scxml 直譯器呼叫 WUJI_STATE_ACTION 綁定的函式；kmain 只負責送 "done"。
 // 改 kernel.scxml 就能改開機順序，不用重新編譯。
-// 每個 state 的程式放在自己的 section（.nova.text.kernel.<state>），
-// 資料放在 .nova.data.kernel.<state> / .nova.model.kernel，tools/statemap 會產生對照表。
-#include <nova/arch.h>
-#include <nova/boot_info.h>
-#include <nova/framebuffer.h>
-#include <nova/ipc.h>
-#include <nova/klog.h>
-#include <nova/module.h>
-#include <nova/state_section.h>
-#include <nova/statemap_lookup.h>
-#include <nova/trace_out.h>
+// 每個 state 的程式放在自己的 section（.wuji.text.kernel.<state>），
+// 資料放在 .wuji.data.kernel.<state> / .wuji.model.kernel，tools/statemap 會產生對照表。
+#include <wuji/arch.h>
+#include <wuji/boot_info.h>
+#include <wuji/framebuffer.h>
+#include <wuji/ipc.h>
+#include <wuji/klog.h>
+#include <wuji/module.h>
+#include <wuji/state_section.h>
+#include <wuji/statemap_lookup.h>
+#include <wuji/trace_out.h>
 
-using namespace nova;
+using namespace wuji;
 
 extern "C" void (*__init_array_start[])();
 extern "C" void (*__init_array_end[])();
@@ -25,18 +25,18 @@ extern "C" char __kernel_start[], __kernel_end[];
 namespace {
 
 // ---- datamodel：跨 state 保存 ----
-NOVA_MODEL(kernel) BootInfo* g_boot = nullptr;
-NOVA_MODEL(kernel) uint64_t g_usable_bytes = 0;
+WUJI_MODEL(kernel) BootInfo* g_boot = nullptr;
+WUJI_MODEL(kernel) uint64_t g_usable_bytes = 0;
 
 // ---- state 私有資料 ----
-NOVA_STATE_DATA(kernel, modules) uint32_t g_registered = 0;
+WUJI_STATE_DATA(kernel, modules) uint32_t g_registered = 0;
 
 void run_global_constructors() {
     for (auto* f = __init_array_start; f != __init_array_end; ++f) (*f)();
 }
 
 // ---- states ----
-NOVA_STATE_TEXT(kernel, console) void st_console() {
+WUJI_STATE_TEXT(kernel, console) void st_console() {
     arch::early_console_init();
     klog::puts("\n==============================\n");
     klog::puts(" NovaOS kernel  (J.A.R.V.I.S)\n");
@@ -48,7 +48,7 @@ NOVA_STATE_TEXT(kernel, console) void st_console() {
     klog::puts("\n");
 }
 
-NOVA_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
+WUJI_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
     fb::init(g_boot->framebuffer);
     fb::draw_boot_splash();
     klog::line("gfx", fb::available() ? "boot framebuffer ready" : "no framebuffer");
@@ -64,12 +64,12 @@ NOVA_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
     klog::puts("\n");
 }
 
-NOVA_STATE_TEXT(kernel, ipc) void st_ipc() {
+WUJI_STATE_TEXT(kernel, ipc) void st_ipc() {
     ipc::init();
     klog::line("ipc", "endpoint table ready");
 }
 
-NOVA_STATE_TEXT(kernel, modules) void st_modules() {
+WUJI_STATE_TEXT(kernel, modules) void st_modules() {
     module::start_all();  // 啟動其他模組的狀態圖（kernel 自己的已在執行）
     g_registered = module::count();
     klog::puts("[module] ");
@@ -78,7 +78,7 @@ NOVA_STATE_TEXT(kernel, modules) void st_modules() {
     klog::puts(trace::enabled() ? " (trace on)\n" : "\n");
 }
 
-NOVA_STATE_TEXT(kernel, statemap) void st_statemap() {
+WUJI_STATE_TEXT(kernel, statemap) void st_statemap() {
     if (!statemap::init(*g_boot)) {
         klog::line("statemap", "kernel.statemap not loaded (fault attribution disabled)");
         return;
@@ -94,11 +94,11 @@ NOVA_STATE_TEXT(kernel, statemap) void st_statemap() {
 }
 
 // 狀態 → 動作綁定（kernel.scxml 的 state id）
-NOVA_STATE_ACTION(kernel, console, st_console)
-NOVA_STATE_ACTION(kernel, framebuffer, st_framebuffer)
-NOVA_STATE_ACTION(kernel, ipc, st_ipc)
-NOVA_STATE_ACTION(kernel, modules, st_modules)
-NOVA_STATE_ACTION(kernel, statemap, st_statemap)
+WUJI_STATE_ACTION(kernel, console, st_console)
+WUJI_STATE_ACTION(kernel, framebuffer, st_framebuffer)
+WUJI_STATE_ACTION(kernel, ipc, st_ipc)
+WUJI_STATE_ACTION(kernel, modules, st_modules)
+WUJI_STATE_ACTION(kernel, statemap, st_statemap)
 
 } // namespace
 

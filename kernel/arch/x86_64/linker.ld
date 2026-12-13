@@ -9,11 +9,11 @@ SECTIONS
     __kernel_start = .;
 
     .text : ALIGN(4K) { *(.text.entry) *(.text .text.*) }
-    /* .nova.text.<模組>.<state> 不在這裡列出：連結器會把每個名稱各自輸出成 section
+    /* .wuji.text.<模組>.<state> 不在這裡列出：連結器會把每個名稱各自輸出成 section
        （orphan），緊接在 .text 後面，讓 tools/statemap 讀得到每個 state 的範圍。 */
 
     .rodata : ALIGN(4K) { *(.rodata .rodata.*) . = ALIGN(4K); }
-    /* .rodata 結尾對齊到頁：之後的 .nova.model.* / .nova.data.*（可寫）才不會和唯讀資料共用一頁 */
+    /* .rodata 結尾對齊到頁：之後的 .wuji.model.* / .wuji.data.*（可寫）才不會和唯讀資料共用一頁 */
     .init_array : ALIGN(8) {
         __init_array_start = .;
         KEEP(*(SORT(.init_array.*))) KEEP(*(.init_array))

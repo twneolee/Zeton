@@ -1,4 +1,4 @@
-// NovaOS — 執行期 state 位址查詢（讀取開機模組 kernel.statemap）
+// Wuji — 執行期 state 位址查詢（讀取開機模組 kernel.statemap）
 #pragma once
 #include <wuji/boot_info.h>
 #include <wuji/statemap.h>

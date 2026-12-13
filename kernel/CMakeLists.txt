@@ -1,4 +1,4 @@
-# NovaOS kernel → kernel.elf（ELF64，freestanding）
+# Wuji kernel → kernel.elf（ELF64，freestanding）
 set(WUJI_KERNEL_TARGET ${WUJI_ARCH}-unknown-elf)
 
 set(KERNEL_CORE_SOURCES
@@ -28,7 +28,7 @@ if(WUJI_ARCH STREQUAL "x86_64")
   set(WUJI_ARCH_FLAGS -mno-red-zone -mcmodel=small -mno-sse -mno-sse2 -mno-mmx -mno-80387)
   set(WUJI_ARCH_ASM_FLAGS "")
 elseif(WUJI_ARCH STREQUAL "riscv64")
-  # rv64im：不用 A / C 擴充，NovaOS 模擬器的 RV64 核心可直接執行；medany：可放在 0x8020_0000
+  # rv64im：不用 A / C 擴充，Wuji 模擬器的 RV64 核心可直接執行；medany：可放在 0x8020_0000
   set(WUJI_ARCH_FLAGS -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax)
   set(WUJI_ARCH_ASM_FLAGS -march=rv64im -mabi=lp64 -mno-relax)
 endif()

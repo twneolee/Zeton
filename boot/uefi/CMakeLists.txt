@@ -1,4 +1,4 @@
-# NovaOS UEFI Loader → BOOTX64.EFI（PE32+，EFI application）
+# Wuji UEFI Loader → BOOTX64.EFI（PE32+，EFI application）
 set(WUJI_LOADER_TARGET x86_64-unknown-windows)
 
 add_library(wuji_loader_obj OBJECT main.cpp)

@@ -1,4 +1,4 @@
-﻿# 在 QEMU 中開機 NovaOS（x86_64 + OVMF）
+﻿# 在 QEMU 中開機 Wuji（x86_64 + OVMF）
 # 需求：QEMU for Windows（含 OVMF / edk2 韌體）
 #   winget install SoftwareFreedomConservancy.QEMU
 param(

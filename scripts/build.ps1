@@ -1,4 +1,4 @@
-﻿# NovaOS 建置（Windows / PowerShell）
+﻿# Wuji 建置（Windows / PowerShell）
 # 需求：LLVM（clang、clang++、lld-link、ld.lld 在 PATH）、CMake、Ninja
 #   winget install LLVM.LLVM Kitware.CMake Ninja-build.Ninja
 param(
@@ -20,4 +20,4 @@ cmake --build $build
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 if ($Arch -eq "x86_64") { Write-Host "`n完成：$build\esp（scripts\run-qemu.ps1 開機）" -ForegroundColor Green }
-else { Write-Host "`n完成：$build\image（模擬器：cd ..\emulator; npm start →「載入 NovaOS」）" -ForegroundColor Green }
+else { Write-Host "`n完成：$build\image（模擬器：cd ..\emulator; npm start →「載入 Wuji」）" -ForegroundColor Green }

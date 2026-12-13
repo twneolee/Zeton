@@ -1,4 +1,4 @@
-// NovaOS UEFI Loader — ELF64 最小定義
+// Wuji UEFI Loader — ELF64 最小定義
 #pragma once
 #include <stdint.h>
 

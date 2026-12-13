@@ -1,4 +1,4 @@
-// NovaOS — 模組管理（kernel 負責啟動所有模組）
+// Wuji — 模組管理（kernel 負責啟動所有模組）
 //
 // 每個模組 = 一份 SCXML 狀態圖（由 libs/scxml 直譯器執行）+ IPC 端點（之後加上可執行映像）。
 // 修改 .scxml 後重新載入即可改變行為，不需重新編譯 kernel。

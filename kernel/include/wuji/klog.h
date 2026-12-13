@@ -1,4 +1,4 @@
-// NovaOS — 核心日誌（早期主控台輸出）
+// Wuji — 核心日誌（早期主控台輸出）
 #pragma once
 #include <stdint.h>
 

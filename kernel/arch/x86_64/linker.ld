@@ -1,4 +1,4 @@
-/* NovaOS kernel — x86_64 linker script
+/* Wuji kernel — x86_64 linker script
  * 目前以實體位址 2 MiB 載入（UEFI identity map）。
  * 之後切換到 higher-half 時，把 VMA 改為 0xFFFFFFFF80200000 並用 AT() 指定 LMA。 */
 ENTRY(_start)

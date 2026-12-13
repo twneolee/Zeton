@@ -1,4 +1,4 @@
-// NovaOS — riscv64 架構實作：16550 UART（記憶體映射，QEMU virt 與 NovaOS 模擬器同為 0x1000_0000）
+// Wuji — riscv64 架構實作：16550 UART（記憶體映射，QEMU virt 與 Wuji 模擬器同為 0x1000_0000）
 #include <wuji/arch.h>
 
 namespace {

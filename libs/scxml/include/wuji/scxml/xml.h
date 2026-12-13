@@ -1,4 +1,4 @@
-// NovaOS libs/scxml — 極簡 XML 解析（freestanding）
+// Wuji libs/scxml — 極簡 XML 解析（freestanding）
 // 支援：元素、屬性、文字、註解、CDATA、<?...?>、<!DOCTYPE>、實體（具名 5 個 + 數字，數字只取 ASCII）
 #pragma once
 #include <wuji/scxml/arena.h>

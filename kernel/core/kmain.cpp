@@ -1,4 +1,4 @@
-// NovaOS kernel — C++ 進入點
+// Wuji kernel — C++ 進入點
 //
 // kernel 自己的開機流程由狀態圖 kernel/kernel.scxml 驅動：
 //   console → framebuffer → ipc → modules → statemap → idle
@@ -39,7 +39,7 @@ void run_global_constructors() {
 WUJI_STATE_TEXT(kernel, console) void st_console() {
     arch::early_console_init();
     klog::puts("\n==============================\n");
-    klog::puts(" NovaOS kernel  (J.A.R.V.I.S)\n");
+    klog::puts(" Wuji kernel  (J.A.R.V.I.S)\n");
     klog::puts("==============================\n");
     klog::puts("[kern] image ");
     klog::hex(reinterpret_cast<uint64_t>(__kernel_start));

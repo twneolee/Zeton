@@ -1,4 +1,4 @@
-// NovaOS — IPC（微核心：模組之間唯一的溝通方式）
+// Wuji — IPC（微核心：模組之間唯一的溝通方式）
 //
 // 設計方向：
 //   - 每個模組（service / AI module）擁有一個或多個 Endpoint

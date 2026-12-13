@@ -1,4 +1,4 @@
-// NovaOS libs/scxml — freestanding SCXML 直譯器（kernel 用）
+// Wuji libs/scxml — freestanding SCXML 直譯器（kernel 用）
 //
 // 演算法與 emulator/web/js/scxml/interpreter.js 相同（W3C SCXML 1.0 附錄 D）。
 // 不用例外、RTTI、標準函式庫；所有記憶體來自呼叫者提供的 Arena。

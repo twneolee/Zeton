@@ -1,4 +1,4 @@
-// NovaOS — freestanding C++ 執行期最小支援
+// Wuji — freestanding C++ 執行期最小支援
 #include <stddef.h>
 #include <stdint.h>
 #include <wuji/arch.h>

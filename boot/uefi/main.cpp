@@ -1,4 +1,4 @@
-// NovaOS UEFI Loader
+// Wuji UEFI Loader
 //
 // 流程：
 //   1. 顯示開機橫幅

@@ -1,4 +1,4 @@
-// NovaOS — state 位址查詢
+// Wuji — state 位址查詢
 // 之後的例外處理會呼叫 find(PC) / find(存取位址)，把故障歸到「模組.state」再回報給 AI supervisor。
 #include <wuji/klog.h>
 #include <wuji/statemap_lookup.h>

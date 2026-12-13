@@ -1,4 +1,4 @@
-// NovaOS — 架構抽象層（每個平台在 kernel/arch/<arch>/ 實作）
+// Wuji — 架構抽象層（每個平台在 kernel/arch/<arch>/ 實作）
 #pragma once
 #include <stdint.h>
 

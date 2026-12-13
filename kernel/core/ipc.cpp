@@ -1,4 +1,4 @@
-// NovaOS — IPC 初版：靜態端點表 + 環形佇列（單核、無排程器階段）
+// Wuji — IPC 初版：靜態端點表 + 環形佇列（單核、無排程器階段）
 // TODO: 排程器完成後改為阻塞式 send/receive，並加入權限（capability）檢查。
 #include <wuji/ipc.h>
 

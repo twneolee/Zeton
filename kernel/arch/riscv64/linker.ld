@@ -1,4 +1,4 @@
-/* NovaOS kernel — riscv64 linker script
+/* Wuji kernel — riscv64 linker script
  * 載入位址 0x8020_0000：RAM 起點 0x8000_0000 前 2 MiB 留給韌體（OpenSBI），與 QEMU virt 慣例相同。 */
 ENTRY(_start)
 

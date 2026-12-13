@@ -1,4 +1,4 @@
-// NovaOS — kernel.statemap 檔案格式（tools/statemap 產生，kernel 讀取）
+// Wuji — kernel.statemap 檔案格式（tools/statemap 產生，kernel 讀取）
 // 小端序，全部 8-byte 對齊：
 //   StatemapHeader
 //   StatemapEntry[count]

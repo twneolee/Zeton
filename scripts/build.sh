@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# NovaOS 建置（Linux / macOS / WSL）
+# Wuji 建置（Linux / macOS / WSL）
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ARCH="${1:-x86_64}"

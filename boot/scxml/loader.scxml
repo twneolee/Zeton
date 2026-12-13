@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- NovaOS UEFI Loader 流程狀態圖（規劃中：目前 loader 以 C++ 硬寫同樣流程，之後改由此檔驅動） -->
+<!-- Wuji UEFI Loader 流程狀態圖（規劃中：目前 loader 以 C++ 硬寫同樣流程，之後改由此檔驅動） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="loader" initial="banner">
   <state id="banner">
     <transition event="done" target="graphics"/>

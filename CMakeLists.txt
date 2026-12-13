@@ -1,11 +1,11 @@
-# NovaOS — 頂層建置
+# Wuji — 頂層建置
 #
 # 需求：LLVM/clang（含 lld）、CMake ≥ 3.20、Ninja（建議）
 # 設定：cmake -S . -B build/x86_64 -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_ASM_COMPILER=clang -DWUJI_ARCH=x86_64
 # 建置：cmake --build build/x86_64
 #   x86_64  → build/x86_64/esp/：直接給 QEMU 當作 FAT 開機碟（UEFI）
 #   每個架構 → build/<arch>/image/：kernel.elf + kernel.statemap + modules/*.scxml + manifest.json，
-#             給 NovaOS 模擬器（emulator/，「載入 NovaOS」）直接開機（riscv64 與 PC x86_64 平台）
+#             給 Wuji 模擬器（emulator/，「載入 Wuji」）直接開機（riscv64 與 PC x86_64 平台）
 # （scripts/build.ps1 -Arch <arch> 會用 build/<arch>）
 #
 # 編譯交給 CMake（object library），連結用 add_custom_command 直接呼叫 lld，
@@ -18,7 +18,7 @@ set(WUJI_ARCH "x86_64" CACHE STRING "目標架構：x86_64 | aarch64 | riscv64")
 set_property(CACHE WUJI_ARCH PROPERTY STRINGS x86_64 aarch64 riscv64)
 
 if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
-  message(FATAL_ERROR "NovaOS 需要 clang/clang++（目前：${CMAKE_CXX_COMPILER_ID}）")
+  message(FATAL_ERROR "Wuji 需要 clang/clang++（目前：${CMAKE_CXX_COMPILER_ID}）")
 endif()
 
 if(NOT WUJI_ARCH MATCHES "^(x86_64|riscv64)$")
@@ -69,7 +69,7 @@ add_custom_target(esp ALL
   COMMENT "組裝 ESP：${WUJI_ESP_DIR}")
 endif()
 
-# ---- 開機映像目錄（NovaOS 模擬器；x86_64 也有，模擬器的 PC x86_64 平台直接載入）----
+# ---- 開機映像目錄（Wuji 模擬器；x86_64 也有，模擬器的 PC x86_64 平台直接載入）----
 set(WUJI_IMAGE_DIR "${CMAKE_BINARY_DIR}/image")
 set(_names "")
 set(_sources "")

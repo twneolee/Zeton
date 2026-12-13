@@ -1,4 +1,4 @@
-// NovaOS — x86_64 架構實作：COM1 序列埠早期主控台
+// Wuji — x86_64 架構實作：COM1 序列埠早期主控台
 #include <wuji/arch.h>
 
 namespace {

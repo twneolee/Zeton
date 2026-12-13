@@ -1,4 +1,4 @@
-// NovaOS — 輸出 SCXML trace 紀錄到 trace 裝置（沒有裝置時全部是空操作）
+// Wuji — 輸出 SCXML trace 紀錄到 trace 裝置（沒有裝置時全部是空操作）
 #pragma once
 #include <wuji/boot_info.h>
 #include <wuji/scxml/chart.h>

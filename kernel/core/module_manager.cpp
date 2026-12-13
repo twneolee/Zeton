@@ -1,4 +1,4 @@
-// NovaOS — 模組管理：每個 SCXML 開機模組由 libs/scxml 直譯器執行
+// Wuji — 模組管理：每個 SCXML 開機模組由 libs/scxml 直譯器執行
 #include <wuji/kheap.h>
 #include <wuji/klog.h>
 #include <wuji/module.h>

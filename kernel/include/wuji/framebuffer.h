@@ -1,4 +1,4 @@
-// NovaOS — 開機期 framebuffer（正式顯示驅動之後由 services/gfx 微服務接手）
+// Wuji — 開機期 framebuffer（正式顯示驅動之後由 services/gfx 微服務接手）
 #pragma once
 #include <wuji/boot_info.h>
 

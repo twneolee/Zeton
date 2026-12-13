@@ -1,4 +1,4 @@
-// NovaOS — 開機資訊（Bootloader → Kernel 的交接結構）
+// Wuji — 開機資訊（Bootloader → Kernel 的交接結構）
 // 由 boot/uefi 與 kernel 共用。修改時兩邊必須一起重新編譯。
 #pragma once
 

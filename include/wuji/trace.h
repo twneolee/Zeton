@@ -1,4 +1,4 @@
-// NovaOS — SCXML trace 裝置協定（kernel 寫、模擬器讀）
+// Wuji — SCXML trace 裝置協定（kernel 寫、模擬器讀）
 //
 // 裝置位置由 BootInfo 的記憶體地圖提供（MemoryType::TraceDevice），沒有就不輸出。
 // 暫存器（kernel → 主機：trace 紀錄）：

@@ -1,4 +1,4 @@
-// NovaOS libs/scxml — 線性配置器（freestanding，不釋放；整份狀態圖的生命週期相同）
+// Wuji libs/scxml — 線性配置器（freestanding，不釋放；整份狀態圖的生命週期相同）
 #pragma once
 #include <stddef.h>
 #include <stdint.h>

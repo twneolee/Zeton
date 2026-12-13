@@ -1,4 +1,4 @@
-// NovaOS — AI supervisor（第一版：規則式）
+// Wuji — AI supervisor（第一版：規則式）
 //
 // 接收模組送給 "#_supervisor" 的事件（例如 gfx 的 supervisor.fault），然後：
 //   1. 記錄故障（module::report_fault）

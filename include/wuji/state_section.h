@@ -1,4 +1,4 @@
-// NovaOS — 每個 SCXML state 對映自己的程式 / 資料 section
+// Wuji — 每個 SCXML state 對映自己的程式 / 資料 section
 //
 // 命名慣例（ELF section 名稱）：
 //   .wuji.text.<module>.<state>    該 state 的動作程式（onentry / onexit / transition 呼叫的函式）

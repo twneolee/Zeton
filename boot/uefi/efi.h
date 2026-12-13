@@ -1,4 +1,4 @@
-// NovaOS UEFI Loader — 精簡 UEFI 定義（依 UEFI Spec 2.10）
+// Wuji UEFI Loader — 精簡 UEFI 定義（依 UEFI Spec 2.10）
 // 只宣告 loader 用到的部分；未使用的函式指標以 void* 佔位，保持結構偏移正確。
 #pragma once
 

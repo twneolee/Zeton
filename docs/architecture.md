@@ -1,11 +1,11 @@
-# NovaOS 架構摘要
+# Wuji 架構摘要
 
-完整設計摘要見 claude.ai 專案文件「NovaOS-設計摘要」。
+完整設計摘要見 claude.ai 專案文件「Wuji-設計摘要」。
 
 ## 開機交接
-- loader 與 kernel 只透過 `include/nova/boot_info.h` 的 `BootInfo` 交接
+- loader 與 kernel 只透過 `include/wuji/boot_info.h` 的 `BootInfo` 交接
 - x86_64：kernel 以實體位址 0x200000 載入（UEFI identity map），SysV ABI，`rdi = BootInfo*`
-- 開機模組：ESP 上 `\NovaOS\modules\*.scxml`，loader 全數載入記憶體並列在 `BootInfo::modules`
+- 開機模組：ESP 上 `\Wuji\modules\*.scxml`，loader 全數載入記憶體並列在 `BootInfo::modules`
 
 ## 模組模型
 - 每個模組 = SCXML 狀態圖 + IPC 端點（之後加上可執行映像）
@@ -13,16 +13,16 @@
 - 故障流程：模組回報 → AI supervisor 診斷 → 產生修正 → `module::reload()`
 
 ## state ↔ ELF section
-- 程式：`.nova.text.<模組>.<state>`；state 私有資料：`.nova.data.<模組>.<state>`；模組 datamodel：`.nova.model.<模組>`
+- 程式：`.wuji.text.<模組>.<state>`；state 私有資料：`.wuji.data.<模組>.<state>`；模組 datamodel：`.wuji.model.<模組>`
 - linker script 不列出這些名稱 → 連結器各自輸出成 section（orphan），保留每個 state 的位址範圍
 - `.rodata` 結尾頁對齊，可寫的 model / data 才不會和唯讀資料共用一頁
-- `nova-statemap` 產生 `kernel.statemap`（格式：`include/nova/statemap.h`），loader 載入為開機檔
+- `wuji-statemap` 產生 `kernel.statemap`（格式：`include/wuji/statemap.h`），loader 載入為開機檔
 - 尚未做：每個 state 頁對齊與頁保護、state 層級熱替換（需 PIC 或固定插槽）
 
 ## SCXML 執行與 trace
-- 每個 `*.scxml` 開機模組由 `libs/scxml` 的 `Chart` 執行；`kernel.scxml` 驅動開機（進入 state 時呼叫 `NOVA_STATE_ACTION` 綁定的函式，kmain 只送 `done`）
+- 每個 `*.scxml` 開機模組由 `libs/scxml` 的 `Chart` 執行；`kernel.scxml` 驅動開機（進入 state 時呼叫 `WUJI_STATE_ACTION` 綁定的函式，kmain 只送 `done`）
 - 跨模組 `<send target="#模組名">` 由 module manager 放進對方的外部佇列，`run_pending()` 處理到穩定
-- trace 裝置位址經 BootInfo 記憶體地圖（`MemoryType::TraceDevice`）告知 kernel，協定見 `include/nova/trace.h`；
+- trace 裝置位址經 BootInfo 記憶體地圖（`MemoryType::TraceDevice`）告知 kernel，協定見 `include/wuji/trace.h`；
   Register 紀錄給出 SCXML 原文在 RAM 的位址，模擬器自己解析出同樣編號的狀態樹
 
 ## 熱重載與 AI supervisor

@@ -1,20 +1,32 @@
-# NovaOS — J.A.R.V.I.S
+# Wuji（無極）— J.A.R.V.I.S
 
 以 AI 為核心的微核心作業系統。C++ 撰寫、自製 UEFI loader、目標 x86_64 / ARM64 / RISC-V；
 每個模組由 SCXML 狀態圖驅動，可熱重載；多 AI 模型監控、自我修復。
+
+## 名稱
+
+取自「無極生太極，太極生兩儀」：
+
+| 名稱 | 是什麼 | 程式裡 |
+|---|---|---|
+| 無極（Wuji） | 整個作業系統：很小的微核心，其他一切從它長出來 | 命名空間 `wuji`、`include/wuji/`、section `.wuji.*`、巨集 `WUJI_*` |
+| 太極（Taiji） | AI 第三模型：平衡兩組、決定誰監控誰訓練、熱抽換故障 AI | `ai/taiji/taiji.scxml` |
+| 陽（Yang）／陰（Yin） | AI 群組 1／群組 2：監控與訓練，可互換角色 | `ai/yang/`、`ai/yin/` |
+
+舊名稱 NovaOS 在 2026-12 改掉（與其他專案撞名）。
 
 ## 目錄結構
 
 ```
 J.A.R.V.I.S/os/
 ├─ CMakeLists.txt            頂層建置（clang + lld，產生 build/<arch>/esp 或 image）
-├─ include/nova/             loader / kernel / 工具共用：boot_info.h、state_section.h、statemap.h
+├─ include/wuji/             loader / kernel / 工具共用：boot_info.h、state_section.h、statemap.h
 ├─ boot/
 │  ├─ uefi/                  UEFI loader → BOOTX64.EFI
 │  └─ scxml/                 loader 流程狀態圖（規劃改由 SCXML 驅動）
 ├─ kernel/
 │  ├─ kernel.scxml           kernel 自己的開機狀態圖（每個 state 對映自己的 section）
-│  ├─ include/nova/          kernel 介面：arch / klog / framebuffer / ipc / module / statemap_lookup
+│  ├─ include/wuji/          kernel 介面：arch / klog / framebuffer / ipc / module / statemap_lookup
 │  ├─ core/                  kmain、IPC、模組管理、開機 framebuffer、C++ 執行期
 │  └─ arch/
 │     ├─ x86_64/             entry.S、序列埠、linker.ld（已實作）
@@ -42,27 +54,27 @@ cd os
 .\scripts\build.ps1 -Arch x86_64      # → build\x86_64\esp
 .\scripts\run-qemu.ps1
 
-# riscv64：NovaOS 模擬器
+# riscv64：Wuji 模擬器
 .\scripts\build.ps1 -Arch riscv64     # → build\riscv64\image（kernel.elf、kernel.statemap、modules\、manifest.json）
-cd ..\emulator; npm start             # → http://localhost:8080/ 按「載入 NovaOS」
+cd ..\emulator; npm start             # → http://localhost:8080/ 按「載入 Wuji」
 ```
 
-x86_64 開機流程：UEFI → `EFI\BOOT\BOOTX64.EFI` → 載入 `NovaOS\kernel.elf`、`NovaOS\modules\*.scxml`、`NovaOS\kernel.statemap`
+x86_64 開機流程：UEFI → `EFI\BOOT\BOOTX64.EFI` → 載入 `Wuji\kernel.elf`、`Wuji\modules\*.scxml`、`Wuji\kernel.statemap`
 → ExitBootServices → `kmain(BootInfo*)`。kernel 日誌從 COM1 輸出（QEMU `-serial stdio`）。
 
-riscv64 開機流程：模擬器的 NovaOS 開機協定（`emulator/web/js/core/boot-novaos.js`）在主機端做同樣的事，
+riscv64 開機流程：模擬器的 Wuji 開機協定（`emulator/web/js/core/boot-wuji.js`）在主機端做同樣的事，
 `a0 = BootInfo*`，日誌走 MMIO UART `0x10000000`。
 
 ## 每個 state 對映自己的 section
 
 ```cpp
-#include <nova/state_section.h>
-NOVA_STATE_TEXT(net, dhcp) void dhcp_onentry() { ... }   // → .nova.text.net.dhcp
-NOVA_STATE_DATA(net, dhcp) static uint32_t xid;          // → .nova.data.net.dhcp（state 私有暫存）
-NOVA_MODEL(net)            static Ipv4 address;          // → .nova.model.net（跨 state 保存）
+#include <wuji/state_section.h>
+WUJI_STATE_TEXT(net, dhcp) void dhcp_onentry() { ... }   // → .wuji.text.net.dhcp
+WUJI_STATE_DATA(net, dhcp) static uint32_t xid;          // → .wuji.data.net.dhcp（state 私有暫存）
+WUJI_MODEL(net)            static Ipv4 address;          // → .wuji.model.net（跨 state 保存）
 ```
 
-建置時 `../tools/statemap`（nova-statemap）讀 `kernel.elf` 的 section 表產生 `kernel.statemap`，
+建置時 `../tools/statemap`（wuji-statemap）讀 `kernel.elf` 的 section 表產生 `kernel.statemap`，
 loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外的 PC / 存取位址對回「模組.state」。
 可讀版本在 `build/kernel.statemap.txt`。
 
@@ -70,7 +82,7 @@ loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外�
 
 - [x] UEFI loader：GOP、ACPI RSDP、ELF64 載入、SCXML 模組載入、記憶體地圖、交接
 - [x] kernel：序列埠日誌、開機畫面、IPC 端點表、模組登記
-- [x] state ↔ section 對映：巨集、nova-statemap 工具、kernel 位址查詢
+- [x] state ↔ section 對映：巨集、wuji-statemap 工具、kernel 位址查詢
 - [ ] 實體頁框配置器 / 分頁 / higher-half
 - [ ] GDT/IDT/中斷、計時器、排程器
 - [x] libs/scxml 直譯器：kernel.scxml 驅動開機，6 個模組狀態圖實際執行（含跨模組 `<send>`）
@@ -79,6 +91,6 @@ loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外�
 - [x] AI supervisor（規則式第一版）：接收 `#_supervisor` 故障 → 交給值班的監控模組 → 重新載入最後一份正常版本；
       同一模組故障超過 3 次改送 `fix.unknown`（監控模組進入 training）
 - [ ] AI supervisor
-- [x] riscv64：在 NovaOS 模擬器開機（kernel 日誌、開機畫面、SCXML 模組、statemap）
+- [x] riscv64：在 Wuji 模擬器開機（kernel 日誌、開機畫面、SCXML 模組、statemap）
 - [ ] aarch64
-- [x] 網頁模擬器（上層 `J.A.R.V.I.S/emulator/`）：RV64、SCXML 除錯器、NovaOS 開機、PC → state
+- [x] 網頁模擬器（上層 `J.A.R.V.I.S/emulator/`）：RV64、SCXML 除錯器、Wuji 開機、PC → state

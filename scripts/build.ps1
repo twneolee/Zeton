@@ -13,7 +13,7 @@ if ($Clean -and (Test-Path $build)) { Remove-Item -Recurse -Force $build }
 
 cmake -S $root -B $build -G Ninja `
     -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_ASM_COMPILER=clang `
-    -DNOVA_ARCH=$Arch
+    -DWUJI_ARCH=$Arch
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
 cmake --build $build

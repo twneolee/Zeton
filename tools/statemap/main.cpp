@@ -1,6 +1,6 @@
-// nova-statemap — 從 kernel.elf 的 section 表產生 kernel.statemap
+// wuji-statemap — 從 kernel.elf 的 section 表產生 kernel.statemap
 //
-//   nova-statemap <kernel.elf> -o <kernel.statemap> [--txt <表格.txt>]
+//   wuji-statemap <kernel.elf> -o <kernel.statemap> [--txt <表格.txt>]
 //
 // 讀取所有 .wuji.text.<mod>.<state>、.wuji.data.<mod>.<state>、.wuji.model.<mod> section，
 // 輸出 state ↔ 位址範圍對照表（格式見 os/include/wuji/statemap.h），並印出可讀表格。
@@ -41,7 +41,7 @@ constexpr uint64_t SHF_WRITE = 1, SHF_ALLOC = 2, SHF_EXECINSTR = 4;
 constexpr uint32_t SHT_NOBITS = 8;
 
 [[noreturn]] void die(const std::string& msg) {
-    std::cerr << "nova-statemap: " << msg << "\n";
+    std::cerr << "wuji-statemap: " << msg << "\n";
     std::exit(1);
 }
 
@@ -75,12 +75,12 @@ int main(int argc, char** argv) {
         if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "--txt" && i + 1 < argc) txt = argv[++i];
         else if (a == "-h" || a == "--help") {
-            std::cout << "用法：nova-statemap <kernel.elf> -o <kernel.statemap> [--txt <table.txt>]\n";
+            std::cout << "用法：wuji-statemap <kernel.elf> -o <kernel.statemap> [--txt <table.txt>]\n";
             return 0;
         } else if (in.empty()) in = a;
         else die("多餘的參數：" + a);
     }
-    if (in.empty() || out.empty()) die("用法：nova-statemap <kernel.elf> -o <kernel.statemap> [--txt <table.txt>]");
+    if (in.empty() || out.empty()) die("用法：wuji-statemap <kernel.elf> -o <kernel.statemap> [--txt <table.txt>]");
 
     std::ifstream f(in, std::ios::binary);
     if (!f) die("無法開啟 " + in);

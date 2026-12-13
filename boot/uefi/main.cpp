@@ -3,8 +3,8 @@
 // 流程：
 //   1. 顯示開機橫幅
 //   2. 取得 GOP framebuffer、ACPI RSDP
-//   3. 從 ESP 載入 \NovaOS\kernel.elf（ELF64，依 p_paddr 放置）
-//   4. 載入 \NovaOS\modules\*.scxml 作為開機模組（每個模組的狀態圖），以及 \NovaOS\kernel.statemap（state ↔ 位址）
+//   3. 從 ESP 載入 \Wuji\kernel.elf（ELF64，依 p_paddr 放置）
+//   4. 載入 \Wuji\modules\*.scxml 作為開機模組（每個模組的狀態圖），以及 \Wuji\kernel.statemap（state ↔ 位址）
 //   5. 取得記憶體地圖 → ExitBootServices → 跳入 kernel（SysV ABI，rdi = BootInfo*）
 //
 // 之後計畫：loader 本身的流程也改由 boot/scxml/loader.scxml 驅動。
@@ -45,7 +45,7 @@ void printDec(uint64_t v) {
 }
 
 [[noreturn]] void halt(const CHAR16* why, EFI_STATUS st) {
-    print(u"\r\n[NovaOS] BOOT FAILED: ");
+    print(u"\r\n[Wuji] BOOT FAILED: ");
     print(why);
     print(u" status=");
     printHex(st);
@@ -119,7 +119,7 @@ bool readFile(EFI_FILE_PROTOCOL* dir, const CHAR16* path, uint64_t& outBase, uin
 // ---------- Kernel ELF ----------
 uint64_t loadKernel(EFI_FILE_PROTOCOL* root) {
     uint64_t base = 0, size = 0;
-    if (!readFile(root, u"\\NovaOS\\kernel.elf", base, size)) halt(u"missing \\NovaOS\\kernel.elf", EFI_NOT_FOUND);
+    if (!readFile(root, u"\\Wuji\\kernel.elf", base, size)) halt(u"missing \\Wuji\\kernel.elf", EFI_NOT_FOUND);
 
     auto* eh = reinterpret_cast<const Elf64_Ehdr*>(base);
     if (size < sizeof(Elf64_Ehdr) || eh->e_ident[0] != 0x7F || eh->e_ident[1] != 'E' || eh->e_ident[2] != 'L' ||
@@ -164,8 +164,8 @@ uint64_t loadKernel(EFI_FILE_PROTOCOL* root) {
 // EFI_FILE_INFO 佈局：Size(0) FileSize(8) PhysicalSize(16) 3×EFI_TIME(24..71) Attribute(72) FileName(80)
 void loadScxmlModules(EFI_FILE_PROTOCOL* root, BootInfo* bi) {
     EFI_FILE_PROTOCOL* dir = nullptr;
-    if (EFI_ERROR(root->Open(root, &dir, u"\\NovaOS\\modules", EFI_FILE_MODE_READ, 0))) {
-        print(u"  (no \\NovaOS\\modules directory)\r\n");
+    if (EFI_ERROR(root->Open(root, &dir, u"\\Wuji\\modules", EFI_FILE_MODE_READ, 0))) {
+        print(u"  (no \\Wuji\\modules directory)\r\n");
         return;
     }
 
@@ -240,7 +240,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     gBS->SetWatchdogTimer(0, 0, 0, nullptr);
 
     gST->ConOut->ClearScreen(gST->ConOut);
-    print(u"NovaOS UEFI Loader v0.1  (J.A.R.V.I.S)\r\n");
+    print(u"Wuji UEFI Loader v0.1  (J.A.R.V.I.S)\r\n");
     print(u"======================================\r\n");
 
     BootInfo* bi = nullptr;
@@ -288,7 +288,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
 
     print(u"[..] loading SCXML modules\r\n");
     loadScxmlModules(root, bi);
-    loadOptional(root, u"\\NovaOS\\kernel.statemap", "kernel.statemap", bi);
+    loadOptional(root, u"\\Wuji\\kernel.statemap", "kernel.statemap", bi);
     root->Close(root);
 
     print(u"[..] ExitBootServices, jumping to kernel\r\n");

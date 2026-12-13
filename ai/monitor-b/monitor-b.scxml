@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- AI 群組 2：預設擔任訓練角色，可與 monitor-a 互換 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="monitor-b" initial="standby">
+  <state id="standby">
+    <transition event="balancer.role.train" target="training"/>
+    <transition event="balancer.role.monitor" target="monitoring"/>
+  </state>
+  <state id="monitoring">
+    <transition event="module.fault" target="diagnosing"/>
+    <transition event="balancer.role.train" target="training"/>
+  </state>
+  <state id="diagnosing">
+    <transition event="fix.ready" target="monitoring"/>
+    <transition event="fix.unknown" target="training"/>
+  </state>
+  <state id="training">
+    <transition event="training.done" target="standby"/>
+    <transition event="balancer.role.monitor" target="monitoring"/>
+  </state>
+</scxml>

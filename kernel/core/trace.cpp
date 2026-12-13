@@ -1,0 +1,82 @@
+#include <nova/kheap.h>
+#include <nova/trace.h>
+#include <nova/trace_out.h>
+
+namespace nova::trace {
+
+namespace {
+volatile uint8_t* g_base = nullptr;
+
+void put(uint8_t b) { g_base[kDataReg] = b; }
+void put16(uint16_t v) { put(uint8_t(v)); put(uint8_t(v >> 8)); }
+void put32(uint32_t v) { put16(uint16_t(v)); put16(uint16_t(v >> 16)); }
+void put64(uint64_t v) { put32(uint32_t(v)); put32(uint32_t(v >> 32)); }
+void puts(const char* s) { while (s && *s) put(uint8_t(*s++)); }
+void commit() { *reinterpret_cast<volatile uint32_t*>(g_base + kCommitReg) = 1; }
+} // namespace
+
+void init(const BootInfo& bi) {
+    g_base = nullptr;
+    for (uint32_t i = 0; i < bi.memory_region_count; ++i)
+        if (bi.memory[i].type == MemoryType::TraceDevice) g_base = reinterpret_cast<volatile uint8_t*>(bi.memory[i].base);
+}
+
+bool enabled() { return g_base != nullptr; }
+
+void chart_register(int chart, const void* text, uint32_t size, const char* name) {
+    if (!g_base) return;
+    put(uint8_t(Type::Register));
+    put(uint8_t(chart));
+    put64(reinterpret_cast<uint64_t>(text));
+    put32(size);
+    puts(name);
+    commit();
+}
+
+void chart_event(int chart, scxml::Trace type, uint16_t a, uint16_t b, const char* text) {
+    if (!g_base) return;
+    put(uint8_t(type)); // scxml::Trace 與 trace::Type 的值相同（2..7）
+    put(uint8_t(chart));
+    switch (type) {
+    case scxml::Trace::Event: put(uint8_t(a)); puts(text); break;
+    case scxml::Trace::Transition: put16(a); put16(b); puts(text); break;
+    case scxml::Trace::Enter:
+    case scxml::Trace::Exit: put16(a); break;
+    case scxml::Trace::Error: puts(text); break;
+    case scxml::Trace::Exec: put16(a); break;
+    }
+    commit();
+}
+
+bool poll_command(HostCommand& out) {
+    if (!g_base) return false;
+    auto reg = [](uint32_t off) { return *reinterpret_cast<volatile uint32_t*>(g_base + off); };
+    auto cmd = Command(reg(kCmdReg));
+    if (cmd == Command::None) return false;
+    uint32_t len = reg(kLenReg);
+    constexpr uint32_t kMax = 256 * 1024;
+    char* buf = len <= kMax ? static_cast<char*>(kheap::arena().alloc(len + 1, 1)) : nullptr;
+    if (!buf) {
+        ack(Ack::BadRequest);
+        return false;
+    }
+    for (uint32_t i = 0; i < len; ++i) buf[i] = char(g_base[kPayloadReg]);
+    buf[len] = 0;
+    uint32_t sep = 0;
+    while (sep < len && buf[sep]) ++sep;
+    if (sep == 0 || sep >= len) {
+        ack(Ack::BadRequest);
+        return false;
+    }
+    out.cmd = cmd;
+    out.module = buf;
+    out.body = buf + sep + 1;
+    out.body_len = len - sep - 1;
+    return true;
+}
+
+void ack(Ack code) {
+    if (g_base) *reinterpret_cast<volatile uint32_t*>(g_base + kAckReg) = uint32_t(code);
+}
+
+} // namespace nova::trace

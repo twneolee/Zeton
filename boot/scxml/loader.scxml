@@ -1,0 +1,27 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- NovaOS UEFI Loader 流程狀態圖（規劃中：目前 loader 以 C++ 硬寫同樣流程，之後改由此檔驅動） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="loader" initial="banner">
+  <state id="banner">
+    <transition event="done" target="graphics"/>
+  </state>
+  <state id="graphics">
+    <transition event="done" target="acpi"/>
+    <transition event="error.gop" target="acpi"/> <!-- 沒有 GOP 也可繼續（序列埠開機） -->
+  </state>
+  <state id="acpi">
+    <transition event="done" target="load_kernel"/>
+  </state>
+  <state id="load_kernel">
+    <transition event="done" target="load_modules"/>
+    <transition event="error.*" target="failed"/>
+  </state>
+  <state id="load_modules">
+    <transition event="done" target="exit_boot_services"/>
+  </state>
+  <state id="exit_boot_services">
+    <transition event="done" target="handoff"/>
+    <transition event="error.mapkey" target="exit_boot_services"/> <!-- map key 失效 → 重試 -->
+  </state>
+  <final id="handoff"/>
+  <final id="failed"/>
+</scxml>

@@ -1,0 +1,235 @@
+// NovaOS UEFI Loader — 精簡 UEFI 定義（依 UEFI Spec 2.10）
+// 只宣告 loader 用到的部分；未使用的函式指標以 void* 佔位，保持結構偏移正確。
+#pragma once
+
+#include <stddef.h>
+#include <stdint.h>
+
+#if defined(__x86_64__)
+#define EFIAPI __attribute__((ms_abi))
+#else
+#define EFIAPI
+#endif
+
+using EFI_STATUS = uint64_t;
+using EFI_HANDLE = void*;
+using EFI_EVENT = void*;
+using UINTN = uint64_t;
+using CHAR16 = char16_t;
+using EFI_PHYSICAL_ADDRESS = uint64_t;
+
+constexpr EFI_STATUS EFI_SUCCESS = 0;
+constexpr EFI_STATUS EFI_ERROR_BIT = 0x8000000000000000ull;
+constexpr EFI_STATUS EFI_LOAD_ERROR = EFI_ERROR_BIT | 1;
+constexpr EFI_STATUS EFI_INVALID_PARAMETER = EFI_ERROR_BIT | 2;
+constexpr EFI_STATUS EFI_UNSUPPORTED = EFI_ERROR_BIT | 3;
+constexpr EFI_STATUS EFI_BUFFER_TOO_SMALL = EFI_ERROR_BIT | 5;
+constexpr EFI_STATUS EFI_NOT_FOUND = EFI_ERROR_BIT | 14;
+inline bool EFI_ERROR(EFI_STATUS s) { return (s & EFI_ERROR_BIT) != 0; }
+
+struct EFI_GUID {
+    uint32_t d1;
+    uint16_t d2;
+    uint16_t d3;
+    uint8_t d4[8];
+};
+
+struct EFI_TABLE_HEADER {
+    uint64_t Signature;
+    uint32_t Revision;
+    uint32_t HeaderSize;
+    uint32_t CRC32;
+    uint32_t Reserved;
+};
+
+// ---- Memory ----
+enum EFI_ALLOCATE_TYPE : uint32_t { AllocateAnyPages, AllocateMaxAddress, AllocateAddress };
+
+enum EFI_MEMORY_TYPE : uint32_t {
+    EfiReservedMemoryType,
+    EfiLoaderCode,
+    EfiLoaderData,
+    EfiBootServicesCode,
+    EfiBootServicesData,
+    EfiRuntimeServicesCode,
+    EfiRuntimeServicesData,
+    EfiConventionalMemory,
+    EfiUnusableMemory,
+    EfiACPIReclaimMemory,
+    EfiACPIMemoryNVS,
+    EfiMemoryMappedIO,
+    EfiMemoryMappedIOPortSpace,
+    EfiPalCode,
+    EfiPersistentMemory,
+};
+
+struct EFI_MEMORY_DESCRIPTOR {
+    uint32_t Type;
+    uint32_t _pad;
+    EFI_PHYSICAL_ADDRESS PhysicalStart;
+    uint64_t VirtualStart;
+    uint64_t NumberOfPages;
+    uint64_t Attribute;
+};
+
+// ---- Console ----
+struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
+    EFI_STATUS(EFIAPI* Reset)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL*, bool);
+    EFI_STATUS(EFIAPI* OutputString)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL*, const CHAR16*);
+    void* TestString;
+    void* QueryMode;
+    void* SetMode;
+    EFI_STATUS(EFIAPI* SetAttribute)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL*, UINTN);
+    EFI_STATUS(EFIAPI* ClearScreen)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL*);
+    void* SetCursorPosition;
+    void* EnableCursor;
+    void* Mode;
+};
+
+// ---- Boot Services ----
+struct EFI_BOOT_SERVICES {
+    EFI_TABLE_HEADER Hdr;
+    void* RaiseTPL;
+    void* RestoreTPL;
+    EFI_STATUS(EFIAPI* AllocatePages)(EFI_ALLOCATE_TYPE, EFI_MEMORY_TYPE, UINTN, EFI_PHYSICAL_ADDRESS*);
+    EFI_STATUS(EFIAPI* FreePages)(EFI_PHYSICAL_ADDRESS, UINTN);
+    EFI_STATUS(EFIAPI* GetMemoryMap)(UINTN*, EFI_MEMORY_DESCRIPTOR*, UINTN*, UINTN*, uint32_t*);
+    EFI_STATUS(EFIAPI* AllocatePool)(EFI_MEMORY_TYPE, UINTN, void**);
+    EFI_STATUS(EFIAPI* FreePool)(void*);
+    void* CreateEvent;
+    void* SetTimer;
+    void* WaitForEvent;
+    void* SignalEvent;
+    void* CloseEvent;
+    void* CheckEvent;
+    void* InstallProtocolInterface;
+    void* ReinstallProtocolInterface;
+    void* UninstallProtocolInterface;
+    EFI_STATUS(EFIAPI* HandleProtocol)(EFI_HANDLE, const EFI_GUID*, void**);
+    void* Reserved;
+    void* RegisterProtocolNotify;
+    void* LocateHandle;
+    void* LocateDevicePath;
+    void* InstallConfigurationTable;
+    void* LoadImage;
+    void* StartImage;
+    void* Exit;
+    void* UnloadImage;
+    EFI_STATUS(EFIAPI* ExitBootServices)(EFI_HANDLE, UINTN);
+    void* GetNextMonotonicCount;
+    EFI_STATUS(EFIAPI* Stall)(UINTN);
+    EFI_STATUS(EFIAPI* SetWatchdogTimer)(UINTN, uint64_t, UINTN, CHAR16*);
+    void* ConnectController;
+    void* DisconnectController;
+    void* OpenProtocol;
+    void* CloseProtocol;
+    void* OpenProtocolInformation;
+    void* ProtocolsPerHandle;
+    void* LocateHandleBuffer;
+    EFI_STATUS(EFIAPI* LocateProtocol)(const EFI_GUID*, void*, void**);
+    void* InstallMultipleProtocolInterfaces;
+    void* UninstallMultipleProtocolInterfaces;
+    void* CalculateCrc32;
+    void* CopyMem;
+    void* SetMem;
+    void* CreateEventEx;
+};
+
+struct EFI_CONFIGURATION_TABLE {
+    EFI_GUID VendorGuid;
+    void* VendorTable;
+};
+
+struct EFI_SYSTEM_TABLE {
+    EFI_TABLE_HEADER Hdr;
+    CHAR16* FirmwareVendor;
+    uint32_t FirmwareRevision;
+    EFI_HANDLE ConsoleInHandle;
+    void* ConIn;
+    EFI_HANDLE ConsoleOutHandle;
+    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL* ConOut;
+    EFI_HANDLE StandardErrorHandle;
+    EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL* StdErr;
+    void* RuntimeServices;
+    EFI_BOOT_SERVICES* BootServices;
+    UINTN NumberOfTableEntries;
+    EFI_CONFIGURATION_TABLE* ConfigurationTable;
+};
+
+// ---- Loaded Image ----
+struct EFI_LOADED_IMAGE_PROTOCOL {
+    uint32_t Revision;
+    EFI_HANDLE ParentHandle;
+    EFI_SYSTEM_TABLE* SystemTable;
+    EFI_HANDLE DeviceHandle;
+    void* FilePath;
+    void* Reserved;
+    uint32_t LoadOptionsSize;
+    void* LoadOptions;
+    void* ImageBase;
+    uint64_t ImageSize;
+    EFI_MEMORY_TYPE ImageCodeType;
+    EFI_MEMORY_TYPE ImageDataType;
+    void* Unload;
+};
+
+// ---- File System ----
+constexpr uint64_t EFI_FILE_MODE_READ = 0x1;
+
+struct EFI_FILE_PROTOCOL {
+    uint64_t Revision;
+    EFI_STATUS(EFIAPI* Open)(EFI_FILE_PROTOCOL*, EFI_FILE_PROTOCOL**, const CHAR16*, uint64_t, uint64_t);
+    EFI_STATUS(EFIAPI* Close)(EFI_FILE_PROTOCOL*);
+    void* Delete;
+    EFI_STATUS(EFIAPI* Read)(EFI_FILE_PROTOCOL*, UINTN*, void*);
+    void* Write;
+    EFI_STATUS(EFIAPI* GetPosition)(EFI_FILE_PROTOCOL*, uint64_t*);
+    EFI_STATUS(EFIAPI* SetPosition)(EFI_FILE_PROTOCOL*, uint64_t);
+    void* GetInfo;
+    void* SetInfo;
+    void* Flush;
+};
+
+struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {
+    uint64_t Revision;
+    EFI_STATUS(EFIAPI* OpenVolume)(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL*, EFI_FILE_PROTOCOL**);
+};
+
+// ---- Graphics Output ----
+enum EFI_GRAPHICS_PIXEL_FORMAT : uint32_t {
+    PixelRedGreenBlueReserved8BitPerColor,
+    PixelBlueGreenRedReserved8BitPerColor,
+    PixelBitMask,
+    PixelBltOnly,
+};
+
+struct EFI_GRAPHICS_OUTPUT_MODE_INFORMATION {
+    uint32_t Version;
+    uint32_t HorizontalResolution;
+    uint32_t VerticalResolution;
+    EFI_GRAPHICS_PIXEL_FORMAT PixelFormat;
+    uint32_t PixelInformation[4];
+    uint32_t PixelsPerScanLine;
+};
+
+struct EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE {
+    uint32_t MaxMode;
+    uint32_t Mode;
+    EFI_GRAPHICS_OUTPUT_MODE_INFORMATION* Info;
+    UINTN SizeOfInfo;
+    EFI_PHYSICAL_ADDRESS FrameBufferBase;
+    UINTN FrameBufferSize;
+};
+
+struct EFI_GRAPHICS_OUTPUT_PROTOCOL {
+    void* QueryMode;
+    void* SetMode;
+    void* Blt;
+    EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE* Mode;
+};
+
+// ---- GUIDs ----
+inline constexpr EFI_GUID kLoadedImageGuid = {0x5B1B31A1, 0x9562, 0x11d2, {0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B}};
+inline constexpr EFI_GUID kSimpleFsGuid = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
+inline constexpr EFI_GUID kGopGuid = {0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}};
+inline constexpr EFI_GUID kAcpi20TableGuid = {0x8868e871, 0xe4f1, 0x11d3, {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81}};

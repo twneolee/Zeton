@@ -25,5 +25,6 @@ BIOS INT 19h → boot0（MBR，7C00h）→ 找 GPT 的 ESP → boot1f32（ESP �
 - 根目錄放 `boot`（OpenCore 發行包的 `bootx64`），`\EFI\BOOT\BOOTX64.EFI` 另外複製成 `\EFI\OC\OpenCore.efi`
   （DUET 的 BDS 先找它），所以開起來的是 Wuji 的 UEFI loader，不需要 OpenCore 本身
 - 只需要 `boot0`、`boot1f32`、`bootx64` 三個檔；`os/scripts/mkdisk-duet.{sh,ps1}` 會自動下載 OpenCore 發行包
+- `--duet os/boot/duet --duet-boot <檔案>`：改用 Wuji 自己的 boot0、boot1f32（見 `os/boot/duet/README.md`），第三段自己指定
 
 FAT32 至少要 65525 簇，所以映像最小約 40 MiB（預設 64 MiB）。

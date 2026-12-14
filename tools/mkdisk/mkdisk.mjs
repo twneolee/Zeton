@@ -2,12 +2,13 @@
 // wuji-mkdisk — 把一個目錄做成可開機的磁碟映像：GPT ＋ 一個 FAT32 的 EFI 系統分割區（ESP）
 //
 //   node tools/mkdisk/mkdisk.mjs --esp <目錄> -o <輸出.img> [--size <MiB>] [--label WUJI]
-//                                [--duet <LegacyBoot 目錄>]
+//                                [--duet <目錄> [--duet-boot <檔案>]]
 //
 // --duet：裝上 OpenDuet（OpenCorePkg 的 Utilities/LegacyBoot），讓只有 BIOS 的機器也能開 UEFI 程式：
 //   BIOS → MBR 的 boot0 → ESP 開機磁區的 boot1f32 → 根目錄的 boot（DUET：自己建出 UEFI 環境）→ BDS
 //   → \EFI\BOOT\BOOTX64.EFI。同時把 BOOTX64.EFI 複製成 \EFI\OC\OpenCore.efi（DUET 的 BDS 先找這個）。
-//   需要目錄裡有 boot0、boot1f32、bootx64（OpenCore 發行包的 Utilities/LegacyBoot）。
+//   目錄可以是 OpenCore 發行包的 Utilities/LegacyBoot（boot0、boot1f32、bootx64），
+//   或 Wuji 自己的 os/boot/duet（boot0.bin、boot1f32.bin；第三段 boot 檔用 --duet-boot 指定）。
 //
 // 零相依（Node ≥ 18），輸出可重現：GUID、序號、時間戳都是固定值。長檔名（LFN）、小寫 8.3 名稱都支援。
 import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
@@ -320,23 +321,27 @@ function main(argv) {
     else if (a === '--size') opt.size = Number(next());
     else if (a === '--label') opt.label = next();
     else if (a === '--duet') opt.duet = next();
-    else throw new Error(`不認得的參數 ${a}\n用法：mkdisk.mjs --esp <目錄> -o <輸出.img> [--size MiB] [--label WUJI] [--duet <LegacyBoot 目錄>]`);
+    else if (a === '--duet-boot') opt.duetBoot = next();
+    else throw new Error(`不認得的參數 ${a}\n用法：mkdisk.mjs --esp <目錄> -o <輸出.img> [--size MiB] [--label WUJI] [--duet <目錄> [--duet-boot <檔案>]]`);
   }
-  if (!opt.esp || !opt.out) throw new Error('用法：mkdisk.mjs --esp <目錄> -o <輸出.img> [--size MiB] [--label WUJI] [--duet <LegacyBoot 目錄>]');
+  if (!opt.esp || !opt.out) throw new Error('用法：mkdisk.mjs --esp <目錄> -o <輸出.img> [--size MiB] [--label WUJI] [--duet <目錄> [--duet-boot <檔案>]]');
   const tree = readTree(opt.esp);
   let duet = null;
   if (opt.duet) {
-    const rd = (n) => {
-      const p = join(opt.duet, n);
-      if (!existsSync(p)) throw new Error(`--duet 目錄裡沒有 ${n}（OpenCore 發行包的 Utilities/LegacyBoot）`);
-      return new Uint8Array(readFileSync(p));
+    // OpenDuet（boot0、boot1f32、bootx64）或 Wuji DUET（os/boot/duet 的 boot0.bin、boot1f32.bin）
+    const rd = (...names) => {
+      for (const n of names) {
+        const p = join(opt.duet, n);
+        if (existsSync(p)) return new Uint8Array(readFileSync(p));
+      }
+      throw new Error(`--duet 目錄裡沒有 ${names.join(' 或 ')}（OpenCore 的 Utilities/LegacyBoot，或 os/boot/duet）`);
     };
-    duet = { boot0: rd('boot0'), boot1f32: rd('boot1f32') };
-    addDuetFiles(tree, rd('bootx64'));
+    duet = { boot0: rd('boot0', 'boot0.bin'), boot1f32: rd('boot1f32', 'boot1f32.bin') };
+    addDuetFiles(tree, opt.duetBoot ? new Uint8Array(readFileSync(opt.duetBoot)) : rd('bootx64', 'boot.bin'));
   }
   const { disk, info } = buildDisk(tree, { sizeMiB: opt.size, label: opt.label, duet });
   writeFileSync(opt.out, disk);
-  console.log(`${opt.out}：${opt.size} MiB，GPT＋FAT32 ESP（LBA ${info.partStart}，${info.clusters} 簇，用了 ${info.usedClusters}）${duet ? '，已裝 OpenDuet' : ''}`);
+  console.log(`${opt.out}：${opt.size} MiB，GPT＋FAT32 ESP（LBA ${info.partStart}，${info.clusters} 簇，用了 ${info.usedClusters}）${duet ? '，已裝 DUET 開機碼（boot0、boot1f32、boot）' : ''}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

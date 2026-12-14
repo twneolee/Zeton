@@ -40,7 +40,7 @@ J.A.R.V.I.S/os/
 │  ├─ yang/                陽：AI 群組 1，監控 + 訓練
 │  ├─ yin/                 陰：AI 群組 2，可與陽互換角色
 │  └─ taiji/               太極：第三模型，平衡陰陽兩組、熱抽換故障 AI 模組
-├─ scripts/                  build.ps1 / build.sh / run-qemu.ps1 / run-qemu.sh
+├─ scripts/                  build、run-qemu、mkdisk-duet（BIOS 機器用的 OpenDuet 硬碟映像）
 └─ docs/                     設計文件（architecture.md）
 ```
 
@@ -53,6 +53,7 @@ cd os
 # UEFI → QEMU（三個架構都有 build\<arch>\esp：EFI\BOOT\BOOT*.EFI + Wuji\）
 .\scripts\build.ps1 -Arch x86_64      # → build\x86_64\esp
 .\scripts\run-qemu.ps1                # -Arch aarch64 / riscv64（Mac：scripts/run-qemu.sh <arch>）
+.\scripts\mkdisk-duet.ps1             # 只有 BIOS 的機器：build\x86_64\wuji-duet.img（OpenDuet 先建出 UEFI）
 
 # riscv64：Wuji 模擬器
 .\scripts\build.ps1 -Arch riscv64     # → build\riscv64\image（kernel.elf、kernel.statemap、modules\、manifest.json）

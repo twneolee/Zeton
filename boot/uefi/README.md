@@ -79,5 +79,10 @@ tools/gen_font.py
    ```sh
    cd emulator && node --test tests/wuji-uefi.test.mjs      # WUJI_UEFI_PNG=<目錄> 另存開機畫面
    ```
-3. **QEMU**：`scripts/run-qemu.ps1 -Arch x86_64|aarch64|riscv64`（Mac／Linux：`scripts/run-qemu.sh <arch>`）。
+3. **只有 BIOS 的機器（含模擬器的 PC 平台）**：`scripts/mkdisk-duet.sh`（Windows：`mkdisk-duet.ps1`）
+   下載 OpenCore 發行包，用其中的 OpenDuet（`Utilities/LegacyBoot` 的 boot0、boot1f32、bootx64）
+   加上 `build/x86_64/esp` 做成 `build/x86_64/wuji-duet.img`（`tools/mkdisk`）：
+   BIOS → boot0 → boot1f32 → DUET（在 BIOS 上建出 UEFI 環境）→ BDS → `\EFI\OC\OpenCore.efi`（就是 BOOTX64.EFI）。
+   映像的結構有測試（`node --test tools/mkdisk`），但 OpenDuet 實際開機還沒試過。
+4. **QEMU**：`scripts/run-qemu.ps1 -Arch x86_64|aarch64|riscv64`（Mac／Linux：`scripts/run-qemu.sh <arch>`）。
    aarch64、riscv64 的 QEMU 設定還沒在真的 QEMU 上跑過。

@@ -44,3 +44,17 @@ cd emulator && node --test tests/wuji-duet.test.mjs
 內容被改壞會報 BAD、只有 MBR 沒有 GPT、沒有 BOOT 檔、GPT 裡沒有 ESP、開機磁區沒有 55AA。
 
 限制：只支援 512 bytes 磁區、需要 INT 13h 延伸讀取、GPT 分割區位置只看低 32 位元（2 TiB 以內）。
+
+## 觀察開機階段（SCXML 狀態圖＋探針）
+
+`wuji-duet.scxml`、`openduet.scxml` 是「預期的開機階段」狀態圖，模擬器的 `emulator/web/js/debug/stage-observer.js`
+照圖在 PC 平台上下探針（`<wuji:probe pc=… | serial=… | screen=… event=…/>`，只在所屬狀態作用中時有效），
+探針一觸發就送事件給狀態圖，所以看得出機器實際開到哪一段、卡在哪一段：
+
+```
+node emulator/tools/observe-boot.mjs build/wuji-duet.img os/boot/duet/wuji-duet.scxml
+node emulator/tools/observe-boot.mjs build/wuji-duet.img os/boot/duet/openduet.scxml 60   # 真的 OpenDuet 映像
+```
+
+測試：`emulator/tests/wuji-duet-observe.test.mjs`（正常、boot0／boot1 錯誤碼、第三段壞掉、探針位址寫錯、openduet 圖的前三段）。
+`openduet.scxml` 的位址照 OpenCore 原始碼與 README，還沒用真的 OpenDuet 映像驗證；不對時改圖就好。

@@ -6,7 +6,8 @@
 //
 // --duet：裝上 OpenDuet（OpenCorePkg 的 Utilities/LegacyBoot），讓只有 BIOS 的機器也能開 UEFI 程式：
 //   BIOS → MBR 的 boot0 → ESP 開機磁區的 boot1f32 → 根目錄的 boot（DUET：自己建出 UEFI 環境）→ BDS
-//   → \EFI\BOOT\BOOTX64.EFI。同時把 BOOTX64.EFI 複製成 \EFI\OC\OpenCore.efi（DUET 的 BDS 先找這個）。
+//   → \EFI\OC\OpenCore.efi（DUET 的 BDS 先找這個）：放 Wuji 開機管理程式 \EFI\Wuji\bootmgr.efi（選單：Wuji／Windows／Linux），
+//   ESP 上沒有開機管理程式時放 BOOTX64.EFI（直接開 Wuji loader）。
 //   目錄可以是 OpenCore 發行包的 Utilities/LegacyBoot（boot0、boot1f32、bootx64），
 //   或 Wuji 自己的 os/boot/duet（boot0.bin、boot1f32.bin；第三段 boot 檔用 --duet-boot 指定）。
 //
@@ -298,7 +299,8 @@ export function installDuet(disk, partStart, { boot0, boot1f32 }) {
   }
 }
 
-// DUET 版的目錄樹：根目錄加 boot（bootx64），EFI\OC\OpenCore.efi = BOOTX64.EFI
+// DUET 版的目錄樹：根目錄加 boot（bootx64），EFI\OC\OpenCore.efi = Wuji 開機管理程式（EFI\Wuji\bootmgr.efi；
+// 沒有的話用 BOOTX64.EFI，直接開 Wuji loader）。回傳的 tree.ocFrom 記下用了哪一個
 export function addDuetFiles(tree, bootx64) {
   const find = (node, name) => node.children?.find((c) => c.name.toLowerCase() === name.toLowerCase());
   const efi = find(tree, 'EFI'), boot = efi && find(efi, 'BOOT'), x64 = boot && find(boot, 'BOOTX64.EFI');
@@ -307,7 +309,11 @@ export function addDuetFiles(tree, bootx64) {
   tree.children.push({ name: 'boot', data: bootx64 });
   let oc = find(efi, 'OC');
   if (!oc) efi.children.push((oc = { name: 'OC', dir: true, children: [] }));
-  if (!find(oc, 'OpenCore.efi')) oc.children.push({ name: 'OpenCore.efi', data: x64.data });
+  const wuji = find(efi, 'Wuji'), bm = wuji && find(wuji, 'bootmgr.efi');
+  if (!find(oc, 'OpenCore.efi')) {
+    oc.children.push({ name: 'OpenCore.efi', data: (bm ?? x64).data });
+    tree.ocFrom = bm ? 'EFI/Wuji/bootmgr.efi' : 'EFI/BOOT/BOOTX64.EFI';
+  } else tree.ocFrom = 'EFI/OC/OpenCore.efi';
   return tree;
 }
 
@@ -341,7 +347,7 @@ function main(argv) {
   }
   const { disk, info } = buildDisk(tree, { sizeMiB: opt.size, label: opt.label, duet });
   writeFileSync(opt.out, disk);
-  console.log(`${opt.out}：${opt.size} MiB，GPT＋FAT32 ESP（LBA ${info.partStart}，${info.clusters} 簇，用了 ${info.usedClusters}）${duet ? '，已裝 DUET 開機碼（boot0、boot1f32、boot）' : ''}`);
+  console.log(`${opt.out}：${opt.size} MiB，GPT＋FAT32 ESP（LBA ${info.partStart}，${info.clusters} 簇，用了 ${info.usedClusters}）${duet ? `，已裝 DUET 開機碼（boot0、boot1f32、boot），EFI/OC/OpenCore.efi ← ${tree.ocFrom}` : ''}`);
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {

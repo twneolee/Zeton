@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Wuji DUET 開機階段（觀察用）：模擬器的 StageObserver（emulator/web/js/debug/stage-observer.js）照這張圖
+     用探針看 BIOS → boot0 → boot1f32 → 第三段走到哪裡。wuji:probe 只在所屬狀態作用中時有效。
+     失敗時 failed 的事件資料是畫面上的錯誤碼（boot0: X／boot1: X）。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:wuji="urn:wuji:probe" version="1.0" name="wuji-duet" initial="bios">
+  <datamodel><data id="error" expr="null"/></datamodel>
+  <state id="bios">
+    <!-- BIOS 把磁碟第 0 磁區（MBR＝boot0）讀到 0000:7C00 後跳過去 -->
+    <wuji:probe pc="0x7C00" event="pc.mbr"/>
+    <transition event="pc.mbr" target="boot0"/>
+  </state>
+  <state id="boot0" initial="boot0.copy">
+    <wuji:probe screen="boot0: (.)" event="error.boot0"/>
+    <transition event="error.boot0" target="failed"><assign location="error" expr="'boot0: ' + _event.data[1]"/></transition>
+    <state id="boot0.copy">
+      <!-- 把自己搬到 0000:0600，跳到搬過去的 relocated（boot0.asm 第 32 行，0x061D） -->
+      <wuji:probe pc="0x061D" event="pc.relocated"/>
+      <transition event="pc.relocated" target="boot0.scan"/>
+    </state>
+    <state id="boot0.scan">
+      <!-- 讀 GPT 找 ESP（或 MBR 的作用中分割區），把它的第 0 磁區（boot1f32）讀到 7C00 再跳過去 -->
+      <wuji:probe pc="0x7C00" event="pc.vbr"/>
+      <transition event="pc.vbr" target="boot1f32"/>
+    </state>
+  </state>
+  <state id="boot1f32">
+    <!-- FAT32 根目錄找 BOOT，照簇鏈讀到 2000:0000，DL＝磁碟代號 -->
+    <wuji:probe screen="boot1: (.)" event="error.boot1"/>
+    <wuji:probe pc="0x20000" event="pc.stage3"/>
+    <transition event="error.boot1" target="failed"><assign location="error" expr="'boot1: ' + _event.data[1]"/></transition>
+    <transition event="pc.stage3" target="stage3"/>
+  </state>
+  <state id="stage3">
+    <!-- 第三段：現在是測試程式 stage-test.bin；之後是 Wuji DUET 的 16 位元前段＋64 位元韌體核心 -->
+    <wuji:probe serial="bytes OK" event="serial.ok"/>
+    <wuji:probe serial="BAD" event="serial.bad"/>
+    <transition event="serial.ok" target="done"/>
+    <transition event="serial.bad" target="failed"><assign location="error" expr="'stage: BAD'"/></transition>
+  </state>
+  <final id="done"/>
+  <final id="failed"/>
+</scxml>

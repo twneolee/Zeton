@@ -22,8 +22,9 @@ BIOS INT 19h → boot0（MBR，7C00h）→ 找 GPT 的 ESP → boot1f32（ESP �
 
 - boot0 寫進 MBR 前 440 bytes（磁碟簽章、保護性分割表保留）
 - boot1f32 寫進 ESP 的開機磁區與備份（第 6 磁區），BPB（第 3–89 byte）保留我們的
-- 根目錄放 `boot`（OpenCore 發行包的 `bootx64`），`\EFI\BOOT\BOOTX64.EFI` 另外複製成 `\EFI\OC\OpenCore.efi`
-  （DUET 的 BDS 先找它），所以開起來的是 Wuji 的 UEFI loader，不需要 OpenCore 本身
+- 根目錄放 `boot`（OpenCore 發行包的 `bootx64`）；`\EFI\OC\OpenCore.efi`（DUET 的 BDS 先找它）放 Wuji 開機管理程式
+  `\EFI\Wuji\bootmgr.efi`（選單：Wuji／Windows／Linux），ESP 上沒有它時放 `\EFI\BOOT\BOOTX64.EFI`（直接開 Wuji loader）。
+  不需要 OpenCore 本身
 - 只需要 `boot0`、`boot1f32`、`bootx64` 三個檔；`os/scripts/mkdisk-duet.{sh,ps1}` 會自動下載 OpenCore 發行包
 - `--duet os/boot/duet --duet-boot <檔案>`：改用 Wuji 自己的 boot0、boot1f32（見 `os/boot/duet/README.md`），第三段自己指定
 

@@ -75,6 +75,16 @@ test('--duet：boot0 進 MBR（保留分割表）、boot1f32 進 ESP 開機磁�
   assert.deepEqual(oc.node.data, all.find((x) => x.path === 'EFI/BOOT/BOOTX64.EFI').node.data);
 });
 
+test('--duet：ESP 上有 EFI/Wuji/bootmgr.efi → OpenCore.efi 放開機管理程式（DUET 開起來先出選單）', () => {
+  const t = sampleTree(), bm = bytes(5000, 3);
+  t.children.find((c) => c.name === 'EFI').children.push(dir('Wuji', [{ name: 'bootmgr.efi', data: bm }]));
+  const tree = addDuetFiles(t, bytes(100, 1));
+  assert.equal(tree.ocFrom, 'EFI/Wuji/bootmgr.efi');
+  const all = walk(readDisk(buildDisk(tree, { sizeMiB: 64 }).disk).fs.root);
+  assert.deepEqual(all.find((x) => x.path === 'EFI/OC/OpenCore.efi').node.data, bm);
+  assert.equal(addDuetFiles(sampleTree(), bytes(100, 1)).ocFrom, 'EFI/BOOT/BOOTX64.EFI');
+});
+
 test('--duet：沒有 BOOTX64.EFI → 錯誤', () => {
   assert.throws(() => addDuetFiles(dir('', [dir('Wuji', [])]), bytes(10, 1)), /BOOTX64/);
 });

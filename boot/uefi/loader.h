@@ -85,6 +85,8 @@ void node(int index, Node state, const char* name);   // 更新節點；Active �
 void status(const char* text, uint32_t rgb = 0x8FA8C2); // 目前動作的說明
 void log_line(const char* text);       // 最下面的捲動日誌
 void fail(const char* message);
+// 開機管理程式的選單：畫在流程列下方的區域（取代 state 名稱與狀態列），sel 反白；hint 在最下面一行
+void menu(const char* const* items, int count, int sel, const char* hint);
 } // namespace splash
 
 // ---- 小工具 ----

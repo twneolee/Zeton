@@ -67,4 +67,60 @@ sed -e 's|<transition event="error.\*" target="failed"/>||' "$OS/boot/scxml/load
 rm "$t/Wuji/kernel.elf"
 run "override-no-error-transition" 0 --esp "$t" --expect-fail "no transition for the last event"
 
+# ---------------- 開機管理程式（bootmgr.cpp）----------------
+cmake -DIN="$OS/boot/scxml/bootmgr.scxml" -DOUT="$OUT/bootmgr_scxml.inc" -DVAR=kEmbeddedBootmgrScxml -P "$HERE/embed.cmake"
+for id in 0 1 2; do
+  a=${ARCHS[$id]}
+  clang++ -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -DWUJI_LOADER_TEST=$id -DWUJI_TEST_BOOTMGR \
+    -I "$OS/include" -I "$OS/libs/scxml/include" -I "$OS/boot/uefi" -I "$OUT" \
+    "$HERE/mock_uefi.cpp" "$OS/boot/uefi/bootmgr.cpp" "$OS/boot/uefi/console.cpp" "$OS/boot/uefi/splash.cpp" \
+    "$OS/libs/scxml/src/xml.cpp" "$OS/libs/scxml/src/chart.cpp" -o "$OUT/bootmgr-$a"
+done
+bm() { # 名稱 架構編號 參數…
+  local name=$1 id=$2; shift 2
+  if "$OUT/bootmgr-${ARCHS[$id]}" --scenario "$name" "$@" > "$OUT/$name.log" 2>&1; then
+    pass=$((pass + 1)); sed 's/^/    /' "$OUT/$name.log"
+  else
+    echo "失敗：$name"; cat "$OUT/$name.log"; exit 1
+  fi
+}
+echo "== bootmgr"
+bm "bootmgr-aarch64" 1 --esp "$OS/build/aarch64/esp" --expect-start 'disk0:\EFI\BOOT\BOOTAA64.EFI'
+bm "bootmgr-riscv64" 2 --esp "$OS/build/riscv64/esp" --expect-start 'disk0:\EFI\BOOT\BOOTRISCV64.EFI'
+
+# 一顆碟上有 Wuji、Windows、兩個 Linux（debian 只有 grub、ubuntu 有 shim）；自己在 \EFI\OC\OpenCore.efi
+m="$OUT/esp-multi"; rm -rf "$m"; cp -r "$OS/build/x86_64/esp" "$m"
+mkdir -p "$m/EFI/Microsoft/Boot" "$m/EFI/ubuntu" "$m/EFI/debian" "$m/EFI/OC"
+for f in Microsoft/Boot/bootmgfw.efi ubuntu/shimx64.efi ubuntu/grubx64.efi debian/grubx64.efi OC/OpenCore.efi; do echo x > "$m/EFI/$f"; done
+SELF=(--self '\EFI\OC\OpenCore.efi')
+bm "bootmgr-default" 0 --esp "$m" "${SELF[@]}" --png "$OUT/bootmgr-menu.png" --expect-start 'disk0:\EFI\BOOT\BOOTX64.EFI' \
+  --expect-log "4 boot option(s)" --expect-log "Linux debian" --expect-log '\EFI\ubuntu\shimx64.efi' --reject-log 'OpenCore.efi'
+grep -q "選單等了 3.00 秒" "$OUT/bootmgr-default.log" || { echo "倒數不是 3 秒"; exit 1; }
+bm "bootmgr-keys-down" 0 --esp "$m" "${SELF[@]}" --keys down,enter --expect-start 'disk0:\EFI\Microsoft\Boot\bootmgfw.efi'
+bm "bootmgr-keys-digit" 0 --esp "$m" "${SELF[@]}" --keys 4 --expect-start 'disk0:\EFI\ubuntu\shimx64.efi'
+bm "bootmgr-keys-updown" 0 --esp "$m" "${SELF[@]}" --keys down,down,down,down,down,up,enter --expect-start 'disk0:\EFI\debian\grubx64.efi'
+bm "bootmgr-fallback" 0 --esp "$m" "${SELF[@]}" --fail-start 'disk0:\EFI\BOOT\BOOTX64.EFI' \
+  --expect-start 'disk0:\EFI\Microsoft\Boot\bootmgfw.efi' --expect-log "BOOTX64.EFI returned" --expect-log "boot: Windows"
+bm "bootmgr-text-mode" 0 --esp "$m" "${SELF[@]}" --gop none --expect-start 'disk0:\EFI\BOOT\BOOTX64.EFI' --expect-log "> 1. Wuji"
+# 全部失敗、什麼都沒有
+F=(); for p in '\EFI\BOOT\BOOTX64.EFI' '\EFI\Microsoft\Boot\bootmgfw.efi' '\EFI\debian\grubx64.efi' '\EFI\ubuntu\shimx64.efi'; do F+=(--fail-start "disk0:$p"); done
+run_fail() { local name=$1; shift; bm "$name" 0 "$@"; }
+if "$OUT/bootmgr-x86_64" --scenario all-fail --esp "$m" "${SELF[@]}" "${F[@]}" --png "$OUT/bootmgr-all-fail.png" --expect-fail "every boot option failed" > "$OUT/bootmgr-all-fail.log" 2>&1; then
+  pass=$((pass + 1)); sed 's/^/    /' "$OUT/bootmgr-all-fail.log"; else echo "失敗：bootmgr-all-fail"; cat "$OUT/bootmgr-all-fail.log"; exit 1; fi
+e="$OUT/esp-empty"; rm -rf "$e"; mkdir -p "$e/EFI/BOOT"
+if "$OUT/bootmgr-x86_64" --scenario nothing --esp "$e" --expect-fail "no bootable operating system found" > "$OUT/bootmgr-nothing.log" 2>&1; then
+  pass=$((pass + 1)); sed 's/^/    /' "$OUT/bootmgr-nothing.log"; else echo "失敗：bootmgr-nothing"; cat "$OUT/bootmgr-nothing.log"; exit 1; fi
+# 第二顆磁碟：Windows 在 disk 1；開機的那顆（Wuji）要排第一
+w="$OUT/esp-win"; rm -rf "$w"; mkdir -p "$w/EFI/Microsoft/Boot"; echo x > "$w/EFI/Microsoft/Boot/bootmgfw.efi"
+bm "bootmgr-second-disk" 0 --esp "$OS/build/x86_64/esp" --esp2 "$w" --keys 2 --expect-start 'disk1:\EFI\Microsoft\Boot\bootmgfw.efi' --expect-log "1. Wuji" --expect-log "Windows (disk 1)"
+# 自己就是 \EFI\BOOT\BOOTX64.EFI（沒有 Wuji kernel）：不能把自己列進去
+g="$OUT/esp-generic"; rm -rf "$g"; mkdir -p "$g/EFI/BOOT" "$g/EFI/Microsoft/Boot"; echo x > "$g/EFI/BOOT/BOOTX64.EFI"; echo x > "$g/EFI/Microsoft/Boot/bootmgfw.efi"
+bm "bootmgr-not-self" 0 --esp "$g" --self '\EFI\BOOT\BOOTX64.EFI' --expect-start 'disk0:\EFI\Microsoft\Boot\bootmgfw.efi' --expect-log "1 boot option(s)"
+# ESP 上的 bootmgr.scxml：多一個 state 用 <log>
+o="$OUT/esp-bm-override"; rm -rf "$o"; cp -r "$m" "$o"
+sed -e 's|<transition event="done" target="menu"/>|<transition event="done" target="hello"/>|' \
+    -e 's|<state id="menu">|<state id="hello"><onentry><log label="hello" expr="bootmgr from ESP"/></onentry><transition event="done" target="menu"/></state>\n  <state id="menu">|' \
+    "$OS/boot/scxml/bootmgr.scxml" > "$o/EFI/Wuji/bootmgr.scxml"
+bm "bootmgr-override" 0 --esp "$o" "${SELF[@]}" --expect-start 'disk0:\EFI\BOOT\BOOTX64.EFI' --expect-log "[bootmgr.scxml] hello: bootmgr from ESP"
+
 echo "全部通過：$pass 個情境（PNG 在 $OUT）"

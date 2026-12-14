@@ -58,12 +58,13 @@ set(WUJI_SCXML_MODULES
 
 # ---- ESP 目錄（QEMU: -drive format=raw,file=fat:rw:build/<arch>/esp；scripts/run-qemu.*）----
 add_custom_target(esp ALL
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${WUJI_ESP_DIR}/EFI/BOOT ${WUJI_ESP_DIR}/Wuji/modules
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${WUJI_ESP_DIR}/EFI/BOOT ${WUJI_ESP_DIR}/EFI/Wuji ${WUJI_ESP_DIR}/Wuji/modules
   COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_LOADER_EFI} ${WUJI_ESP_DIR}/EFI/BOOT/${WUJI_LOADER_EFI_NAME}
+  COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_BOOTMGR_EFI} ${WUJI_ESP_DIR}/EFI/Wuji/bootmgr.efi
   COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_KERNEL_ELF} ${WUJI_ESP_DIR}/Wuji/kernel.elf
   COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_KERNEL_STATEMAP} ${WUJI_ESP_DIR}/Wuji/kernel.statemap
   COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_SCXML_MODULES} ${WUJI_ESP_DIR}/Wuji/modules/
-  DEPENDS wuji_loader wuji_kernel ${WUJI_SCXML_MODULES}
+  DEPENDS wuji_loader wuji_bootmgr wuji_kernel ${WUJI_SCXML_MODULES}
   COMMENT "組裝 ESP：${WUJI_ESP_DIR}")
 
 # ---- 開機映像目錄（Wuji 模擬器；x86_64 也有，模擬器的 PC x86_64 平台直接載入）----

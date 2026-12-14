@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Wuji 開機管理程式的流程（boot/uefi/bootmgr.cpp 建置時內嵌）
+     ESP 上放一份 \EFI\Wuji\bootmgr.scxml 會優先使用：改流程不用重新編譯。
+     每個 atomic state 對應一個動作（bootmgr.cpp 的 kActions），動作做完送出事件：
+       done          成功
+       error.gop     沒有可用的 GOP（繼續用文字主控台）
+       error.none    找不到可開的系統，或每一項都試過、都失敗了
+       error.load    LoadImage 失敗（那一項標成失敗）
+       error.start   開起來的程式又回來了（失敗或自己結束；那一項標成失敗）
+     沒有對應動作的 state 直接送 done（可以自己加 state，用 <log> 印訊息）。名稱以 fail 開頭的 final 是失敗終點。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="bootmgr" initial="banner">
+  <state id="banner">
+    <transition event="done" target="graphics"/>
+  </state>
+  <state id="graphics">
+    <transition event="done" target="scan"/>
+    <transition event="error.gop" target="scan"/>
+  </state>
+  <state id="scan">
+    <transition event="done" target="menu"/>
+    <transition event="error.*" target="failed"/>
+  </state>
+  <state id="menu">
+    <transition event="done" target="start"/>
+    <transition event="error.*" target="failed"/>
+  </state>
+  <state id="start">
+    <transition event="error.*" target="menu"/> <!-- 開不起來或回來了：回選單，換別的 -->
+  </state>
+  <final id="failed"/>
+</scxml>

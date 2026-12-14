@@ -25,6 +25,7 @@ constexpr EFI_STATUS EFI_INVALID_PARAMETER = EFI_ERROR_BIT | 2;
 constexpr EFI_STATUS EFI_UNSUPPORTED = EFI_ERROR_BIT | 3;
 constexpr EFI_STATUS EFI_BUFFER_TOO_SMALL = EFI_ERROR_BIT | 5;
 constexpr EFI_STATUS EFI_OUT_OF_RESOURCES = EFI_ERROR_BIT | 9;
+constexpr EFI_STATUS EFI_NOT_READY = EFI_ERROR_BIT | 6;
 constexpr EFI_STATUS EFI_NOT_FOUND = EFI_ERROR_BIT | 14;
 inline bool EFI_ERROR(EFI_STATUS s) { return (s & EFI_ERROR_BIT) != 0; }
 
@@ -87,6 +88,26 @@ struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
     void* Mode;
 };
 
+// ---- Device Path（只用到開頭與檔案路徑節點）----
+struct EFI_DEVICE_PATH_PROTOCOL {
+    uint8_t Type;       // 4 = Media、0x7F = End
+    uint8_t SubType;    // Media 4 = 檔案路徑；End 0xFF = 整條結束
+    uint8_t Length[2];
+};
+
+// ---- Console input ----
+struct EFI_INPUT_KEY {
+    uint16_t ScanCode;  // 1 上、2 下、0x17 Esc
+    CHAR16 UnicodeChar; // Enter = 0x0D
+};
+struct EFI_SIMPLE_TEXT_INPUT_PROTOCOL {
+    EFI_STATUS(EFIAPI* Reset)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL*, bool);
+    EFI_STATUS(EFIAPI* ReadKeyStroke)(EFI_SIMPLE_TEXT_INPUT_PROTOCOL*, EFI_INPUT_KEY*);
+    void* WaitForKey;
+};
+
+enum EFI_LOCATE_SEARCH_TYPE : uint32_t { AllHandles, ByRegisterNotify, ByProtocol };
+
 // ---- Boot Services ----
 struct EFI_BOOT_SERVICES {
     EFI_TABLE_HEADER Hdr;
@@ -112,10 +133,10 @@ struct EFI_BOOT_SERVICES {
     void* LocateHandle;
     void* LocateDevicePath;
     void* InstallConfigurationTable;
-    void* LoadImage;
-    void* StartImage;
+    EFI_STATUS(EFIAPI* LoadImage)(bool, EFI_HANDLE, EFI_DEVICE_PATH_PROTOCOL*, void*, UINTN, EFI_HANDLE*);
+    EFI_STATUS(EFIAPI* StartImage)(EFI_HANDLE, UINTN*, CHAR16**);
     void* Exit;
-    void* UnloadImage;
+    EFI_STATUS(EFIAPI* UnloadImage)(EFI_HANDLE);
     EFI_STATUS(EFIAPI* ExitBootServices)(EFI_HANDLE, UINTN);
     void* GetNextMonotonicCount;
     EFI_STATUS(EFIAPI* Stall)(UINTN);
@@ -126,7 +147,7 @@ struct EFI_BOOT_SERVICES {
     void* CloseProtocol;
     void* OpenProtocolInformation;
     void* ProtocolsPerHandle;
-    void* LocateHandleBuffer;
+    EFI_STATUS(EFIAPI* LocateHandleBuffer)(EFI_LOCATE_SEARCH_TYPE, const EFI_GUID*, void*, UINTN*, EFI_HANDLE**);
     EFI_STATUS(EFIAPI* LocateProtocol)(const EFI_GUID*, void*, void**);
     void* InstallMultipleProtocolInterfaces;
     void* UninstallMultipleProtocolInterfaces;
@@ -146,7 +167,7 @@ struct EFI_SYSTEM_TABLE {
     CHAR16* FirmwareVendor;
     uint32_t FirmwareRevision;
     EFI_HANDLE ConsoleInHandle;
-    void* ConIn;
+    EFI_SIMPLE_TEXT_INPUT_PROTOCOL* ConIn;
     EFI_HANDLE ConsoleOutHandle;
     EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL* ConOut;
     EFI_HANDLE StandardErrorHandle;
@@ -242,6 +263,7 @@ struct EFI_SERIAL_IO_PROTOCOL {
 };
 
 // ---- GUIDs ----
+inline constexpr EFI_GUID kDevicePathGuid = {0x09576e91, 0x6d3f, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 inline constexpr EFI_GUID kLoadedImageGuid = {0x5B1B31A1, 0x9562, 0x11d2, {0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B}};
 inline constexpr EFI_GUID kSimpleFsGuid = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 inline constexpr EFI_GUID kGopGuid = {0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}};

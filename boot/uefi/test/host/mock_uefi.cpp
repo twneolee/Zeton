@@ -27,7 +27,8 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st);
 namespace {
 
 // ---- 設定與紀錄 ----
-std::string g_esp;
+std::string g_esp, g_esp2;          // 第二顆磁碟（開機管理程式測試用，可省略）
+std::string g_roots[2];
 uint32_t g_gop_w = 1280, g_gop_h = 800;
 bool g_bgr = true;
 int g_ebs_fail = 0;
@@ -37,7 +38,10 @@ std::string g_conout, g_serial_out;
 bool g_exited = false;
 uint64_t g_map_key = 1;
 std::jmp_buf g_jmp;
-enum class End { None, Handoff, Halt } g_end = End::None;
+enum class End { None, Handoff, Halt, Started } g_end = End::None;
+std::string g_started;               // 開機管理程式最後 StartImage 的「disk<n>:<路徑>」
+std::vector<std::string> g_fail_start, g_keys;
+uint64_t g_fake_us = 0;
 uint64_t g_entry = 0;
 wuji::BootInfo* g_bi = nullptr;
 std::vector<loader::Range> g_ranges;
@@ -165,10 +169,15 @@ EFI_STATUS EFIAPI ExitBootServices(EFI_HANDLE, UINTN key) {
     return EFI_SUCCESS;
 }
 
-EFI_STATUS EFIAPI Stall(UINTN) {
-    // loader 只在失敗後的停機迴圈呼叫 Stall
-    g_end = End::Halt;
-    std::longjmp(g_jmp, 1);
+EFI_STATUS EFIAPI Stall(UINTN us) {
+    // 1 秒以上的 Stall 只出現在失敗後的停機迴圈；短的是開機管理程式選單的輪詢
+    if (us >= 1000000) {
+        g_end = End::Halt;
+        std::longjmp(g_jmp, 1);
+    }
+    g_fake_us += us;
+    if (g_fake_us > 600ull * 1000000) die("選單等了 10 分鐘");
+    return EFI_SUCCESS;
 }
 EFI_STATUS EFIAPI SetWatchdogTimer(UINTN, uint64_t, UINTN, CHAR16*) { return EFI_SUCCESS; }
 
@@ -199,6 +208,7 @@ std::vector<uint32_t> g_fb;
 struct File {
     EFI_FILE_PROTOCOL proto;
     std::string path; // 主機路徑
+    std::string root; // 所在磁碟的根目錄
     bool dir;
     std::vector<uint8_t> data;
     uint64_t pos;
@@ -206,18 +216,18 @@ struct File {
 };
 
 File* self(EFI_FILE_PROTOCOL* p) { return reinterpret_cast<File*>(p); }
-EFI_FILE_PROTOCOL* make_file(const std::string& path);
+EFI_FILE_PROTOCOL* make_file(const std::string& path, const std::string& root);
 
 EFI_STATUS EFIAPI FOpen(EFI_FILE_PROTOCOL* p, EFI_FILE_PROTOCOL** out, const CHAR16* name, uint64_t mode, uint64_t) {
     need_bs("File.Open");
     if (mode != EFI_FILE_MODE_READ) die("loader 用寫入模式開檔");
-    std::string n = ascii(name), base = n.size() && n[0] == '\\' ? g_esp : self(p)->path;
+    std::string n = ascii(name), base = n.size() && n[0] == '\\' ? self(p)->root : self(p)->path;
     for (char& c : n)
         if (c == '\\') c = '/';
     std::string full = base + "/" + n;
     struct stat sb;
     if (stat(full.c_str(), &sb) != 0) return EFI_NOT_FOUND;
-    *out = make_file(full);
+    *out = make_file(full, self(p)->root);
     return EFI_SUCCESS;
 }
 EFI_STATUS EFIAPI FClose(EFI_FILE_PROTOCOL* p) { need_bs("File.Close"); delete self(p); return EFI_SUCCESS; }
@@ -260,8 +270,9 @@ EFI_STATUS EFIAPI FSetPos(EFI_FILE_PROTOCOL* p, uint64_t pos) {
     return EFI_SUCCESS;
 }
 
-EFI_FILE_PROTOCOL* make_file(const std::string& path) {
+EFI_FILE_PROTOCOL* make_file(const std::string& path, const std::string& root) {
     auto* f = new File{};
+    f->root = root;
     f->proto.Revision = 0x10000;
     f->proto.Open = FOpen;
     f->proto.Close = FClose;
@@ -285,23 +296,110 @@ EFI_FILE_PROTOCOL* make_file(const std::string& path) {
     return &f->proto;
 }
 
-EFI_STATUS EFIAPI OpenVolume(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL*, EFI_FILE_PROTOCOL** root) {
+EFI_SIMPLE_FILE_SYSTEM_PROTOCOL g_fs[2]{};
+EFI_STATUS EFIAPI OpenVolume(EFI_SIMPLE_FILE_SYSTEM_PROTOCOL* fs, EFI_FILE_PROTOCOL** root) {
     need_bs("OpenVolume");
-    *root = make_file(g_esp);
+    const std::string& r = g_roots[fs - g_fs];
+    *root = make_file(r, r);
     return EFI_SUCCESS;
 }
-EFI_SIMPLE_FILE_SYSTEM_PROTOCOL g_fs{};
 EFI_LOADED_IMAGE_PROTOCOL g_li{};
-int g_image_handle, g_device_handle;
+int g_image_handle, g_dev[2];
+int& g_device_handle = g_dev[0];
+// 每顆磁碟的裝置路徑：一個 Vendor 節點（最後一個 byte 是磁碟編號）＋結束
+uint8_t g_dev_dp[2][24];
+std::vector<uint8_t> g_self_dp;      // 開機管理程式自己的 FilePath（檔案路徑節點＋結束）
+
+int dev_index(EFI_HANDLE h) {
+    for (int i = 0; i < 2; ++i)
+        if (h == &g_dev[i] && !g_roots[i].empty()) return i;
+    return -1;
+}
+
+// ---- 開機管理程式：ConIn、LocateHandleBuffer、LoadImage、StartImage ----
+size_t g_key_next = 0;
+EFI_STATUS EFIAPI ConInReset(EFI_SIMPLE_TEXT_INPUT_PROTOCOL*, bool) { return EFI_SUCCESS; }
+EFI_STATUS EFIAPI ReadKeyStroke(EFI_SIMPLE_TEXT_INPUT_PROTOCOL*, EFI_INPUT_KEY* k) {
+    need_bs("ReadKeyStroke");
+    if (g_key_next >= g_keys.size()) return EFI_NOT_READY;
+    const std::string& s = g_keys[g_key_next++];
+    k->ScanCode = 0;
+    k->UnicodeChar = 0;
+    if (s == "up") k->ScanCode = 1;
+    else if (s == "down") k->ScanCode = 2;
+    else if (s == "enter") k->UnicodeChar = 0x0D;
+    else k->UnicodeChar = CHAR16(s[0]);
+    return EFI_SUCCESS;
+}
+EFI_SIMPLE_TEXT_INPUT_PROTOCOL g_conin{};
+
+struct Img { int dev; std::string path; };
+std::vector<Img*> g_images;
+
+EFI_STATUS EFIAPI LocateHandleBuffer(EFI_LOCATE_SEARCH_TYPE t, const EFI_GUID* g, void*, UINTN* n, EFI_HANDLE** buf);
+EFI_STATUS EFIAPI LoadImage(bool, EFI_HANDLE parent, EFI_DEVICE_PATH_PROTOCOL* dp, void* src, UINTN, EFI_HANDLE* out) {
+    need_bs("LoadImage");
+    if (parent != &g_image_handle) die("LoadImage 的 parent 不是開機管理程式自己");
+    if (src) die("開機管理程式應該照裝置路徑載入（SourceBuffer 要是 NULL）");
+    auto* p = reinterpret_cast<uint8_t*>(dp);
+    int dev = -1;
+    std::string path;
+    for (int guard = 0; guard < 16; ++guard) {
+        uint16_t len = uint16_t(p[2] | (p[3] << 8));
+        if (p[0] == 0x7F && p[1] == 0xFF) break;
+        if (p[0] == 1 && p[1] == 4 && len == 20) dev = p[19];
+        if (p[0] == 4 && p[1] == 4) path = ascii(reinterpret_cast<const CHAR16*>(p + 4));
+        p += len;
+    }
+    if (dev < 0 || path.empty()) die("LoadImage 的裝置路徑不完整");
+    std::string host = path;
+    for (char& c : host)
+        if (c == '\\') c = '/';
+    struct stat sb;
+    if (stat((g_roots[dev] + host).c_str(), &sb) != 0) return EFI_NOT_FOUND;
+    g_images.push_back(new Img{dev, path});
+    *out = g_images.back();
+    return EFI_SUCCESS;
+}
+EFI_STATUS EFIAPI StartImage(EFI_HANDLE h, UINTN*, CHAR16**) {
+    need_bs("StartImage");
+    auto* img = static_cast<Img*>(h);
+    std::string who = "disk" + std::to_string(img->dev) + ":" + img->path;
+    for (auto& f : g_fail_start)
+        if (f == who) {
+            std::printf("  StartImage %s → 失敗（模擬）\n", who.c_str());
+            return EFI_LOAD_ERROR;
+        }
+    g_started = who;
+    g_end = End::Started;
+    std::longjmp(g_jmp, 1);
+}
 
 bool guid_is(const EFI_GUID* a, const EFI_GUID& b) { return std::memcmp(a, &b, sizeof b) == 0; }
 
 EFI_STATUS EFIAPI HandleProtocol(EFI_HANDLE h, const EFI_GUID* g, void** out) {
     need_bs("HandleProtocol");
     if (h == &g_image_handle && guid_is(g, kLoadedImageGuid)) { *out = &g_li; return EFI_SUCCESS; }
-    if (h == &g_device_handle && guid_is(g, kSimpleFsGuid)) { *out = &g_fs; return EFI_SUCCESS; }
+    int d = dev_index(h);
+    if (d >= 0 && guid_is(g, kSimpleFsGuid)) { *out = &g_fs[d]; return EFI_SUCCESS; }
+    if (d >= 0 && guid_is(g, kDevicePathGuid)) { *out = g_dev_dp[d]; return EFI_SUCCESS; }
     return EFI_UNSUPPORTED;
 }
+EFI_STATUS EFIAPI LocateHandleBuffer(EFI_LOCATE_SEARCH_TYPE t, const EFI_GUID* g, void*, UINTN* n, EFI_HANDLE** buf) {
+    need_bs("LocateHandleBuffer");
+    if (t != ByProtocol || !guid_is(g, kSimpleFsGuid)) return EFI_NOT_FOUND;
+    void* mem = nullptr;
+    AllocatePool(EfiBootServicesData, 2 * sizeof(EFI_HANDLE), &mem);
+    auto* hs = static_cast<EFI_HANDLE*>(mem);
+    UINTN k = 0;
+    // 故意把第二顆磁碟排在前面：開機管理程式要自己把開機的那顆排第一
+    for (int i = 1; i >= 0; --i)
+        if (!g_roots[i].empty()) hs[k++] = &g_dev[i];
+    *n = k;
+    *buf = hs;
+    return EFI_SUCCESS;
+}
+
 EFI_STATUS EFIAPI LocateProtocol(const EFI_GUID* g, void*, void** out) {
     need_bs("LocateProtocol");
     if (guid_is(g, kGopGuid) && g_gop_w) { *out = &g_gop; return EFI_SUCCESS; }
@@ -455,12 +553,32 @@ extern "C" [[noreturn]] void wuji_loader_handoff(uint64_t entry, wuji::BootInfo*
 }
 
 int main(int argc, char** argv) {
-    std::string scenario = "boot", png, expect_fail;
+    std::string scenario = "boot", png, expect_fail, expect_start;
     std::vector<std::string> expect_log, reject_log;
     for (int i = 1; i < argc; ++i) {
         std::string a = argv[i];
         auto next = [&] { if (i + 1 >= argc) die("%s 少了參數", a.c_str()); return std::string(argv[++i]); };
         if (a == "--esp") g_esp = next();
+        else if (a == "--esp2") g_esp2 = next();
+        else if (a == "--keys") {
+            std::string v = next();
+            for (size_t i = 0; i <= v.size();) {
+                size_t j = v.find(',', i);
+                if (j == std::string::npos) j = v.size();
+                g_keys.push_back(v.substr(i, j - i));
+                i = j + 1;
+            }
+        } else if (a == "--fail-start") g_fail_start.push_back(next());
+        else if (a == "--self") {
+            std::string v = next();
+            std::vector<uint16_t> w(v.begin(), v.end());
+            w.push_back(0);
+            size_t len = 4 + w.size() * 2;
+            g_self_dp.assign(len + 4, 0);
+            g_self_dp[0] = 4; g_self_dp[1] = 4; g_self_dp[2] = uint8_t(len); g_self_dp[3] = uint8_t(len >> 8);
+            std::memcpy(g_self_dp.data() + 4, w.data(), w.size() * 2);
+            g_self_dp[len] = 0x7F; g_self_dp[len + 1] = 0xFF; g_self_dp[len + 2] = 4;
+        } else if (a == "--expect-start") expect_start = next();
         else if (a == "--scenario") scenario = next();
         else if (a == "--png") png = next();
         else if (a == "--gop") {
@@ -491,8 +609,22 @@ int main(int argc, char** argv) {
     g_bs.Stall = Stall;
     g_bs.SetWatchdogTimer = SetWatchdogTimer;
     g_bs.LocateProtocol = LocateProtocol;
-    g_fs.OpenVolume = OpenVolume;
+    g_roots[0] = g_esp;
+    g_roots[1] = g_esp2;
+    for (int i = 0; i < 2; ++i) {
+        g_fs[i].OpenVolume = OpenVolume;
+        uint8_t* d = g_dev_dp[i];
+        d[0] = 1; d[1] = 4; d[2] = 20; d[19] = uint8_t(i);
+        d[20] = 0x7F; d[21] = 0xFF; d[22] = 4;
+    }
     g_li.DeviceHandle = &g_device_handle;
+    if (!g_self_dp.empty()) g_li.FilePath = g_self_dp.data();
+    g_conin.Reset = ConInReset;
+    g_conin.ReadKeyStroke = ReadKeyStroke;
+    g_st.ConIn = &g_conin;
+    g_bs.LoadImage = LoadImage;
+    g_bs.StartImage = StartImage;
+    g_bs.LocateHandleBuffer = LocateHandleBuffer;
     std::memcpy(g_fake_rsdp, "RSD PTR ", 8);
     g_cfg[0] = {kAcpi20TableGuid, g_fake_rsdp};
     g_cfg[1] = {kDtbTableGuid, g_fake_dtb};
@@ -521,19 +653,28 @@ int main(int argc, char** argv) {
     if (!png.empty() && g_gop_w) save_png(png);
     std::string all = g_conout + g_serial_out;
 
-    std::printf("[%s] %s，ExitBootServices 呼叫 %d 次\n", scenario.c_str(), g_end == End::Handoff ? "交接給 kernel" : "停機", g_ebs_calls);
+    std::printf("[%s] %s，ExitBootServices 呼叫 %d 次\n", scenario.c_str(),
+                g_end == End::Handoff ? "交接給 kernel" : g_end == End::Started ? ("StartImage " + g_started).c_str() : "停機", g_ebs_calls);
     for (auto& s : expect_log)
         if (all.find(s) == std::string::npos) die("日誌裡沒有「%s」", s.c_str());
     for (auto& s : reject_log)
         if (all.find(s) != std::string::npos) die("日誌裡不該有「%s」", s.c_str());
 
     if (!expect_fail.empty()) {
-        if (g_end != End::Halt) die("應該失敗（%s），卻交接了", expect_fail.c_str());
+        if (g_end != End::Halt) die("應該失敗（%s），卻沒有停機", expect_fail.c_str());
         if (all.find(expect_fail) == std::string::npos) die("失敗原因不是 %s", expect_fail.c_str());
         if (all.find("BOOT FAILED") == std::string::npos) die("沒有印出 BOOT FAILED");
         std::printf("  如預期失敗：%s\n", expect_fail.c_str());
         return 0;
     }
+#if defined(WUJI_TEST_BOOTMGR)
+    if (g_end != End::Started) die("開機管理程式沒有開任何東西");
+    if (!expect_start.empty() && g_started != expect_start) die("開的是 %s，應該是 %s", g_started.c_str(), expect_start.c_str());
+    if (all.find("BOOT FAILED") != std::string::npos) die("不該失敗");
+    if (g_gop_w) for (uint32_t p : g_fb) if (p == 0x00FF00FF) die("framebuffer 有沒畫到的像素");
+    std::printf("  選單等了 %.2f 秒\n", double(g_fake_us) / 1e6);
+    return 0;
+#else
     if (g_end != End::Handoff) die("沒有交接給 kernel");
     if (g_bi->magic != wuji::kBootInfoMagic || g_bi->version != wuji::kBootInfoVersion) die("BootInfo magic/version 錯");
     if (g_bi->arch != loader::kArchId) die("BootInfo.arch = %u", g_bi->arch);
@@ -555,4 +696,5 @@ int main(int argc, char** argv) {
     check_modules();
     std::printf("  記憶體地圖 %u 區（合併後）\n", g_bi->memory_region_count);
     return 0;
+#endif
 }

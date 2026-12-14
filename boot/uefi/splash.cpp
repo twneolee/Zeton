@@ -340,4 +340,35 @@ void fail(const char* message) {
     status(message, 0xFFB0B0);
 }
 
+void menu(const char* const* items, int count, int sel, const char* hint) {
+    if (!g_on) return;
+    // 第一次畫選單：日誌區縮成 2 行（小螢幕 1 行），騰出空間；選單從流程列的位置開始（開機管理程式沒有流程列）
+    uint32_t lh = font::kCellH * S, keep = H < 600 ? 1 : 2;
+    if (g_log_rows > keep) {
+        clear_band(g_log_y, g_log_rows * lh);
+        g_log_y += (g_log_rows - keep) * lh;
+        g_log_rows = keep;
+        redraw_log();
+    }
+    uint32_t row = (font::kCellH + 10) * S;
+    uint32_t top = g_pipe_y > 16 * S ? g_pipe_y - 16 * S : g_pipe_y, bottom = g_log_y > 8 * S ? g_log_y - 8 * S : g_log_y;
+    clear_band(top, bottom > top ? bottom - top : row);
+    uint32_t w = 460 * S;
+    if (w > W - 40) w = W - 40;
+    uint32_t x0 = (W - w) / 2;
+    int fit = int((bottom - top) / row) - 1;
+    if (fit < 1) fit = 1;
+    int first = sel >= fit ? sel - fit + 1 : 0;
+    for (int i = first; i < count && i < first + fit; ++i) {
+        uint32_t y = top + uint32_t(i - first) * row;
+        bool on = i == sel;
+        if (on) fill_rect(int(x0), int(y), int(w), int(row - 2 * S), kDone);
+        char num[4] = {char('1' + (i < 9 ? i : 8)), '.', ' ', 0};
+        text(int(x0 + 12 * S), int(y + 5 * S), num, on ? kDark : kDim, S);
+        text(int(x0 + 12 * S + text_w(num, S)), int(y + 5 * S), items[i], on ? kDark : kText, S, 0, w - 40 * S);
+    }
+    int shown = count - first < fit ? count - first : fit;
+    text_centered(top + uint32_t(shown) * row + 4 * S, hint, kDim, S);
+}
+
 } // namespace loader::splash

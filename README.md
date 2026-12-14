@@ -24,7 +24,7 @@ J.A.R.V.I.S/os/
 ├─ boot/
 │  ├─ uefi/                  UEFI loader → BOOTX64.EFI／BOOTAA64.EFI／BOOTRISCV64.EFI（說明：boot/uefi/README.md）
 │  ├─ duet/                  Wuji DUET：BIOS 機器上建出 UEFI 再開 loader（boot0、boot1f32 完成；第三段進行中）
-│  └─ scxml/                 loader.scxml：loader 的開機流程（內嵌；ESP 上的 \Wuji\loader.scxml 優先）
+│  └─ scxml/                 loader.scxml、bootmgr.scxml：loader 與開機管理程式（\EFI\Wuji\bootmgr.efi）的流程（內嵌；ESP 上的優先）
 ├─ kernel/
 │  ├─ kernel.scxml           kernel 自己的開機狀態圖（每個 state 對映自己的 section）
 │  ├─ include/wuji/          kernel 介面：arch / klog / framebuffer / ipc / module / statemap_lookup

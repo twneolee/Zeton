@@ -40,6 +40,24 @@ GOP 可用（32 位元 RGBX／BGRX）時畫圖形畫面，之後日誌改寫序�
 - 失敗時節點變紅、顯示原因；最下面是捲動日誌、右下角版本與架構
 - 字型點陣在 `font.h`（`tools/gen_font.py` 產生：DejaVu Sans Mono、Noto Serif CJK TC Bold 的「無極」）
 
+## 開機管理程式（`bootmgr.cpp` → `\EFI\Wuji\bootmgr.efi`）
+
+選單式的 UEFI 開機管理程式，流程由 `boot/scxml/bootmgr.scxml` 驅動（ESP 上的 `\EFI\Wuji\bootmgr.scxml` 優先）：
+
+```
+banner → graphics → scan → menu → start
+                     │       │      └─ error.load／error.start：那一項標 [failed]，回 menu
+                     └───────┴─ error.none：找不到能開的、或全部失敗 → failed（停機）
+```
+
+- scan：所有有檔案系統的分割區（開機的那顆排第一）——Wuji（`\EFI\BOOT\BOOT<ARCH>.EFI`＋`\Wuji\kernel.elf`）、
+  Windows（`\EFI\Microsoft\Boot\bootmgfw.efi`）、Linux（`\EFI\<名稱>\shim<arch>.efi`／`grub<arch>.efi`）、其他 `BOOT<ARCH>.EFI`；
+  不列自己（`LoadedImage.FilePath`），最多 12 項
+- menu：畫在開機畫面上（文字模式印在主控台）；方向鍵、1–9、Enter。沒人按鍵就倒數 3 秒開第一個沒失敗的
+  （失敗回來後也一樣，無人值守時會一個一個試）
+- start：裝置路徑＋檔案路徑節點 → `LoadImage` → `StartImage`；子程式回來就算失敗
+- DUET（BIOS 機器）：`tools/mkdisk --duet` 把它放到 `\EFI\OC\OpenCore.efi`，DUET 的 BDS 開起來先出這個選單
+
 ## 記憶體與 BootInfo
 
 - kernel：依 `p_paddr` 一次配置（`AllocateAddress`）。位址被韌體佔用時失敗訊息會寫出範圍
@@ -51,7 +69,8 @@ GOP 可用（32 位元 RGBX／BGRX）時畫圖形畫面，之後日誌改寫序�
 ## 檔案
 
 ```
-main.cpp        efi_main、各 state 的動作、狀態圖驅動
+main.cpp        loader：efi_main、各 state 的動作、狀態圖驅動
+bootmgr.cpp     開機管理程式（bootmgr.efi）
 console.cpp     日誌（序列埠／ConOut／開機畫面）
 splash.cpp      圖形開機畫面          font.h  點陣字（產生的）
 arch_x86_64.cpp arch_aarch64.S arch_riscv64.S   各架構交接 wuji_loader_handoff
@@ -68,6 +87,8 @@ tools/gen_font.py
    28 個情境：正常開機（三種解析度、RGB／BGR）、文字模式、map key 失效重試／放棄、沒有 kernel、別的架構的 kernel、
    ESP 上的 loader.scxml（多加 state、壞掉的檔案、改成沒有 GOP 就失敗、少了錯誤轉移）。
    檢查 kernel 每個 segment 的內容與 .bss、模組內容、記憶體地圖種類、交接範圍，開機畫面存成 PNG。
+   開機管理程式另外 13 個情境（共 41 個）：預設倒數、方向鍵、數字鍵、StartImage 失敗改開下一個、文字模式、全部失敗、
+   什麼都沒有、第二顆磁碟、不列自己、ESP 上的 bootmgr.scxml、三架構；選單存成 `bootmgr-menu.png`。
    ```sh
    bash os/scripts/build.sh x86_64 && bash os/scripts/build.sh aarch64 && bash os/scripts/build.sh riscv64
    bash os/boot/uefi/test/host/run.sh            # PNG 在 /tmp/wuji-loader-test
@@ -78,6 +99,7 @@ tools/gen_font.py
    BootInfo 開到 idle。
    ```sh
    cd emulator && node --test tests/wuji-uefi.test.mjs      # WUJI_UEFI_PNG=<目錄> 另存開機畫面
+   cd emulator && node --test tests/wuji-bootmgr.test.mjs   # bootmgr.efi → StartImage loader → kernel（迷你 UEFI 有 LoadImage／StartImage）
    ```
 3. **只有 BIOS 的機器（含模擬器的 PC 平台）**：`scripts/mkdisk-duet.sh`（Windows：`mkdisk-duet.ps1`）
    下載 OpenCore 發行包，用其中的 OpenDuet（`Utilities/LegacyBoot` 的 boot0、boot1f32、bootx64）

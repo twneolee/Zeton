@@ -1,0 +1,70 @@
+#!/usr/bin/env bash
+# Wuji UEFI Loader 主機端測試：假的 UEFI 韌體跑 loader 的真實程式（三個架構的設定），檢查交接結果，存下開機畫面 PNG
+#
+#   先建置三個架構（要用到各自的 ESP：kernel.elf、模組）：os/scripts/build.sh x86_64 / aarch64 / riscv64
+#   bash os/boot/uefi/test/host/run.sh [輸出目錄，預設 /tmp/wuji-loader-test]
+# 需要主機的 clang++（Linux 或 macOS；kernel 放在固定位址，用 mmap MAP_FIXED_NOREPLACE → Linux）
+set -euo pipefail
+HERE="$(cd "$(dirname "$0")" && pwd)"
+OS="$(cd "$HERE/../../../.." && pwd)"
+OUT="${1:-/tmp/wuji-loader-test}"
+mkdir -p "$OUT"
+cmake -DIN="$OS/boot/scxml/loader.scxml" -DOUT="$OUT/loader_scxml.inc" -P "$HERE/embed.cmake"
+
+ARCHS=(x86_64 aarch64 riscv64)
+pass=0
+run() { # 名稱 架構編號 參數…
+  local name=$1 id=$2; shift 2
+  if "$OUT/mock-${ARCHS[$id]}" --scenario "$name" "$@" > "$OUT/$name.log" 2>&1; then
+    pass=$((pass + 1)); sed 's/^/    /' "$OUT/$name.log"
+  else
+    echo "失敗：$name"; cat "$OUT/$name.log"; exit 1
+  fi
+}
+
+for id in 0 1 2; do
+  a=${ARCHS[$id]}
+  esp="$OS/build/$a/esp"
+  [ -f "$esp/Wuji/kernel.elf" ] || { echo "找不到 $esp（先 os/scripts/build.sh $a）"; exit 1; }
+  clang++ -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-parameter -DWUJI_LOADER_TEST=$id \
+    -I "$OS/include" -I "$OS/libs/scxml/include" -I "$OS/boot/uefi" -I "$OUT" \
+    "$HERE/mock_uefi.cpp" "$OS/boot/uefi/main.cpp" "$OS/boot/uefi/console.cpp" "$OS/boot/uefi/splash.cpp" \
+    "$OS/libs/scxml/src/xml.cpp" "$OS/libs/scxml/src/chart.cpp" -o "$OUT/mock-$a"
+  echo "== $a"
+
+  run "$a-boot-1280x800" $id --esp "$esp" --gop 1280x800 --png "$OUT/$a-boot-1280x800.png" --expect-log "kernel.elf:"
+  run "$a-boot-640x480-rgb" $id --esp "$esp" --gop 640x480 --rgb --png "$OUT/$a-boot-640x480.png"
+  run "$a-boot-1920x1080" $id --esp "$esp" --gop 1920x1080 --png "$OUT/$a-boot-1920x1080.png"
+  run "$a-text-mode" $id --esp "$esp" --gop none --expect-log "GOP: not available" --expect-log "module: kernel.scxml"
+  run "$a-ebs-retry" $id --esp "$esp" --ebs-fail 2 --expect-log "ExitBootServices"
+  grep -q "ExitBootServices 呼叫 3 次" "$OUT/$a-ebs-retry.log" || { echo "map key 重試次數不對"; exit 1; }
+  run "$a-ebs-giveup" $id --esp "$esp" --ebs-fail 9 --expect-fail "ExitBootServices keeps failing"
+
+  # 沒有 kernel.elf
+  t="$OUT/esp-$a-nokernel"; rm -rf "$t"; cp -r "$esp" "$t"; rm "$t/Wuji/kernel.elf"
+  run "$a-no-kernel" $id --esp "$t" --png "$OUT/$a-no-kernel.png" --expect-fail "missing \\Wuji\\kernel.elf"
+  # 別的架構的 kernel
+  other=${ARCHS[$(( (id + 1) % 3 ))]}
+  t="$OUT/esp-$a-wrongarch"; rm -rf "$t"; cp -r "$esp" "$t"; cp "$OS/build/$other/esp/Wuji/kernel.elf" "$t/Wuji/kernel.elf"
+  run "$a-wrong-arch" $id --esp "$t" --expect-fail "kernel.elf is for another CPU"
+done
+
+# ESP 上的 loader.scxml：多一個 state（沒有內建動作，直接 done）並用 <log>；壞掉的檔案退回內嵌版本；改流程讓沒有 GOP 變成失敗
+esp="$OS/build/x86_64/esp"
+t="$OUT/esp-override"; rm -rf "$t"; cp -r "$esp" "$t"
+sed -e 's|<transition event="done" target="load_kernel"/>|<transition event="done" target="hello"/>|' \
+    -e 's|<state id="load_kernel">|<state id="hello"><onentry><log label="hello" expr="from ESP"/></onentry><transition event="done" target="load_kernel"/></state>\n  <state id="load_kernel">|' \
+    "$OS/boot/scxml/loader.scxml" > "$t/Wuji/loader.scxml"
+run "override-extra-state" 0 --esp "$t" --png "$OUT/override-extra-state.png" \
+  --expect-log "flow: \\Wuji\\loader.scxml from ESP" --expect-log "[loader.scxml] hello: from ESP" --expect-log "hello: no built-in action"
+t="$OUT/esp-broken"; rm -rf "$t"; cp -r "$esp" "$t"; echo "<scxml><state" > "$t/Wuji/loader.scxml"
+run "override-broken" 0 --esp "$t" --expect-log "rejected" --expect-log "kernel.elf:"
+t="$OUT/esp-strict"; rm -rf "$t"; cp -r "$esp" "$t"
+sed -e 's|<transition event="error.gop" target="acpi"/>|<transition event="error.gop" target="failed"/>|' "$OS/boot/scxml/loader.scxml" > "$t/Wuji/loader.scxml"
+run "override-gop-required" 0 --esp "$t" --gop none --expect-fail "'error.gop' in state 'graphics'"
+t="$OUT/esp-stuck"; rm -rf "$t"; cp -r "$esp" "$t"
+sed -e 's|<transition event="error.\*" target="failed"/>||' "$OS/boot/scxml/loader.scxml" > "$t/Wuji/loader.scxml"
+rm "$t/Wuji/kernel.elf"
+run "override-no-error-transition" 0 --esp "$t" --expect-fail "no transition for the last event"
+
+echo "全部通過：$pass 個情境（PNG 在 $OUT）"

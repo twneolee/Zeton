@@ -1,59 +1,61 @@
-// Wuji UEFI Loader
+// Wuji UEFI Loader（BOOTX64.EFI／BOOTAA64.EFI／BOOTRISCV64.EFI）
 //
-// 流程：
-//   1. 顯示開機橫幅
-//   2. 取得 GOP framebuffer、ACPI RSDP
-//   3. 從 ESP 載入 \Wuji\kernel.elf（ELF64，依 p_paddr 放置）
-//   4. 載入 \Wuji\modules\*.scxml 作為開機模組（每個模組的狀態圖），以及 \Wuji\kernel.statemap（state ↔ 位址）
-//   5. 取得記憶體地圖 → ExitBootServices → 跳入 kernel（SysV ABI，rdi = BootInfo*）
+// 開機流程由 SCXML 狀態圖驅動（boot/scxml/loader.scxml，建置時內嵌；ESP 上有 \Wuji\loader.scxml 時改用那一份，
+// 改流程不用重新編譯）。每個 state 對應一個動作，動作做完送出一個事件，狀態圖決定下一步：
 //
-// 之後計畫：loader 本身的流程也改由 boot/scxml/loader.scxml 驅動。
-
-#include "efi.h"
+//   banner → graphics → acpi → load_kernel → load_modules → exit_boot_services → handoff（final）
+//                                       └── error.* ───────────────┴──────────────→ failed（final）
+//
+//   banner              印出版本、韌體
+//   graphics            GOP → BootInfo.framebuffer，畫開機畫面（沒有 GOP：error.gop，繼續文字模式）
+//   acpi                ACPI RSDP（2.0，沒有就 1.0）；順便記下 DTB 位址
+//   load_kernel         \Wuji\kernel.elf（ELF64，依 p_paddr 放好）
+//   load_modules        \Wuji\modules\*.scxml、\Wuji\kernel.statemap
+//   exit_boot_services  記憶體地圖 → ExitBootServices（map key 失效：error.mapkey，狀態圖決定重試）
+//   handoff             跳進 kernel（各架構的 wuji_loader_handoff）
+//
+// 沒有對應動作的 state（自己在 loader.scxml 加的）直接送 done，可以用 <log> 印訊息。
 #include "elf64.h"
-#include <wuji/boot_info.h>
+#include "loader.h"
+#include <wuji/scxml/chart.h>
 
-using namespace wuji;
+#include "loader_scxml.inc" // kEmbeddedLoaderScxml（CMake 由 boot/scxml/loader.scxml 產生）
+
+namespace loader {
 
 namespace {
 
-EFI_SYSTEM_TABLE* gST = nullptr;
-EFI_BOOT_SERVICES* gBS = nullptr;
-EFI_HANDLE gImage = nullptr;
+// OS loader 自訂的記憶體種類（UEFI 保留 0x80000000 以上給 OS loader）：在記憶體地圖上分得出 kernel 還要用的資料
+constexpr uint32_t kEfiWujiBootData = 0x80000057; // 'W'：BootInfo、開機模組 → MemoryType::BootModules
 
-// ---------- 小工具 ----------
-void print(const CHAR16* s) { gST->ConOut->OutputString(gST->ConOut, s); }
+struct Ctx {
+    EFI_SYSTEM_TABLE* st = nullptr;
+    EFI_BOOT_SERVICES* bs = nullptr;
+    EFI_HANDLE image = nullptr;
+    EFI_FILE_PROTOCOL* root = nullptr;
+    BootInfo* bi = nullptr;
+    uint64_t entry = 0;
+    uint64_t dtb = 0;
+    Range ranges[2 + kMaxBootModules];
+    uint32_t nranges = 0;
+    int ebs_attempts = 0;
+    bool exited = false;
+    Line why; // 失敗原因
+};
 
-void printHex(uint64_t v) {
-    CHAR16 buf[19];
-    buf[0] = u'0';
-    buf[1] = u'x';
-    for (int i = 0; i < 16; ++i) {
-        uint8_t n = (v >> ((15 - i) * 4)) & 0xF;
-        buf[2 + i] = n < 10 ? CHAR16(u'0' + n) : CHAR16(u'A' + n - 10);
-    }
-    buf[18] = 0;
-    print(buf);
+Ctx C;
+
+void add_range(uint64_t base, uint64_t size) {
+    if (C.nranges < sizeof(C.ranges) / sizeof(C.ranges[0])) C.ranges[C.nranges++] = {base, size};
 }
 
-void printDec(uint64_t v) {
-    CHAR16 buf[21];
-    int i = 20;
-    buf[i] = 0;
-    do { buf[--i] = CHAR16(u'0' + v % 10); v /= 10; } while (v && i > 0);
-    print(&buf[i]);
+const char* fail(const char* event, const char* msg, EFI_STATUS st = 0) {
+    C.why.s(msg);
+    if (st) C.why.s(" (status ").hex(st).c(')');
+    return event;
 }
 
-[[noreturn]] void halt(const CHAR16* why, EFI_STATUS st) {
-    print(u"\r\n[Wuji] BOOT FAILED: ");
-    print(why);
-    print(u" status=");
-    printHex(st);
-    print(u"\r\n");
-    for (;;) gBS->Stall(1000000);
-}
-
-bool guidEq(const EFI_GUID& a, const EFI_GUID& b) {
+bool guid_eq(const EFI_GUID& a, const EFI_GUID& b) {
     const uint8_t* x = reinterpret_cast<const uint8_t*>(&a);
     const uint8_t* y = reinterpret_cast<const uint8_t*>(&b);
     for (int i = 0; i < 16; ++i)
@@ -61,7 +63,7 @@ bool guidEq(const EFI_GUID& a, const EFI_GUID& b) {
     return true;
 }
 
-bool endsWithScxml(const CHAR16* name) {
+bool ends_with_scxml(const CHAR16* name) {
     const CHAR16* ext = u".scxml";
     size_t n = 0, e = 6;
     while (name[n]) ++n;
@@ -75,147 +77,203 @@ bool endsWithScxml(const CHAR16* name) {
 }
 
 // ---------- 檔案 ----------
-EFI_FILE_PROTOCOL* openRoot() {
+EFI_FILE_PROTOCOL* open_root() {
     EFI_LOADED_IMAGE_PROTOCOL* li = nullptr;
-    EFI_STATUS st = gBS->HandleProtocol(gImage, &kLoadedImageGuid, reinterpret_cast<void**>(&li));
-    if (EFI_ERROR(st)) halt(u"LoadedImage", st);
-
+    if (EFI_ERROR(C.bs->HandleProtocol(C.image, &kLoadedImageGuid, reinterpret_cast<void**>(&li))) || !li) return nullptr;
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL* fs = nullptr;
-    st = gBS->HandleProtocol(li->DeviceHandle, &kSimpleFsGuid, reinterpret_cast<void**>(&fs));
-    if (EFI_ERROR(st)) halt(u"SimpleFileSystem", st);
-
+    if (EFI_ERROR(C.bs->HandleProtocol(li->DeviceHandle, &kSimpleFsGuid, reinterpret_cast<void**>(&fs))) || !fs) return nullptr;
     EFI_FILE_PROTOCOL* root = nullptr;
-    st = fs->OpenVolume(fs, &root);
-    if (EFI_ERROR(st)) halt(u"OpenVolume", st);
+    if (EFI_ERROR(fs->OpenVolume(fs, &root))) return nullptr;
     return root;
 }
 
-// 讀整個檔案到 LoaderData pages。回傳 false 表示找不到。
-bool readFile(EFI_FILE_PROTOCOL* dir, const CHAR16* path, uint64_t& outBase, uint64_t& outSize) {
+// 讀整個檔案到新配置的頁。回傳 EFI_NOT_FOUND 表示沒有這個檔案。
+EFI_STATUS read_file(EFI_FILE_PROTOCOL* dir, const CHAR16* path, uint32_t mem_type, uint64_t& base, uint64_t& size) {
+    if (!dir) return EFI_NOT_FOUND;
     EFI_FILE_PROTOCOL* f = nullptr;
-    if (EFI_ERROR(dir->Open(dir, &f, path, EFI_FILE_MODE_READ, 0))) return false;
-
-    uint64_t size = 0;
+    if (EFI_ERROR(dir->Open(dir, &f, path, EFI_FILE_MODE_READ, 0))) return EFI_NOT_FOUND;
+    size = 0;
     f->SetPosition(f, ~0ull); // 移到檔尾取得大小
     f->GetPosition(f, &size);
     f->SetPosition(f, 0);
-
     EFI_PHYSICAL_ADDRESS addr = 0;
-    UINTN pages = (size + 0xFFF) / 0x1000;
-    if (pages == 0) pages = 1;
-    EFI_STATUS st = gBS->AllocatePages(AllocateAnyPages, EfiLoaderData, pages, &addr);
-    if (EFI_ERROR(st)) halt(u"AllocatePages(file)", st);
-
+    UINTN pages = size ? (size + 0xFFF) / 0x1000 : 1;
+    EFI_STATUS st = C.bs->AllocatePages(AllocateAnyPages, EFI_MEMORY_TYPE(mem_type), pages, &addr);
+    if (EFI_ERROR(st)) {
+        f->Close(f);
+        return st;
+    }
     UINTN n = size;
     st = f->Read(f, &n, reinterpret_cast<void*>(addr));
     f->Close(f);
-    if (EFI_ERROR(st) || n != size) halt(u"Read", st);
-
-    outBase = addr;
-    outSize = size;
-    return true;
+    if (EFI_ERROR(st) || n != size) {
+        C.bs->FreePages(addr, pages);
+        return EFI_ERROR(st) ? st : EFI_LOAD_ERROR;
+    }
+    base = addr;
+    return EFI_SUCCESS;
 }
 
-// ---------- Kernel ELF ----------
-uint64_t loadKernel(EFI_FILE_PROTOCOL* root) {
+// ---------- 動作：每個 state 一個，回傳要送給狀態圖的事件 ----------
+const char* act_banner() {
+    log().s("Wuji UEFI Loader ").s(kVersion).s(" (").s(kArchName).s(")  J.A.R.V.I.S").end();
+    log().s("firmware: ").w(C.st->FirmwareVendor).s(" rev ").hex(C.st->FirmwareRevision).end();
+    return "done";
+}
+
+const char* act_graphics() {
+    EFI_GRAPHICS_OUTPUT_PROTOCOL* gop = nullptr;
+    if (EFI_ERROR(C.bs->LocateProtocol(&kGopGuid, nullptr, reinterpret_cast<void**>(&gop))) || !gop || !gop->Mode ||
+        !gop->Mode->Info) {
+        log().s("GOP: not available, text console only").end();
+        return "error.gop";
+    }
+    auto* info = gop->Mode->Info;
+    Framebuffer& fb = C.bi->framebuffer;
+    fb.base = gop->Mode->FrameBufferBase;
+    fb.size = gop->Mode->FrameBufferSize;
+    fb.width = info->HorizontalResolution;
+    fb.height = info->VerticalResolution;
+    fb.pixels_per_line = info->PixelsPerScanLine;
+    fb.format = info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor   ? PixelFormat::RGBX8
+                : info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor ? PixelFormat::BGRX8
+                                                                             : PixelFormat::Other;
+    log().s("GOP: ").dec(fb.width).c('x').dec(fb.height).s(" @ ").hex(fb.base).s(fb.format == PixelFormat::Other ? " (unsupported pixel format)" : "").end();
+    if (fb.format == PixelFormat::Other || fb.base == 0) return "error.gop";
+    return "done";
+}
+
+const char* act_acpi() {
+    uint64_t rsdp1 = 0;
+    for (UINTN i = 0; i < C.st->NumberOfTableEntries; ++i) {
+        const auto& t = C.st->ConfigurationTable[i];
+        if (guid_eq(t.VendorGuid, kAcpi20TableGuid)) C.bi->acpi_rsdp = reinterpret_cast<uint64_t>(t.VendorTable);
+        else if (guid_eq(t.VendorGuid, kAcpi10TableGuid)) rsdp1 = reinterpret_cast<uint64_t>(t.VendorTable);
+        else if (guid_eq(t.VendorGuid, kDtbTableGuid)) C.dtb = reinterpret_cast<uint64_t>(t.VendorTable);
+    }
+    if (!C.bi->acpi_rsdp) C.bi->acpi_rsdp = rsdp1;
+    Line l = log();
+    l.s("ACPI RSDP: ");
+    if (C.bi->acpi_rsdp) l.hex(C.bi->acpi_rsdp).s(C.bi->acpi_rsdp == rsdp1 ? " (1.0)" : " (2.0)");
+    else l.s("none");
+    if (C.dtb) l.s("   DTB: ").hex(C.dtb);
+    l.end();
+    return "done";
+}
+
+
+const char* act_load_kernel() {
     uint64_t base = 0, size = 0;
-    if (!readFile(root, u"\\Wuji\\kernel.elf", base, size)) halt(u"missing \\Wuji\\kernel.elf", EFI_NOT_FOUND);
+    EFI_STATUS st = read_file(C.root, u"\\Wuji\\kernel.elf", EfiLoaderData, base, size);
+    if (st == EFI_NOT_FOUND) return fail("error.kernel.missing", "missing \\Wuji\\kernel.elf");
+    if (EFI_ERROR(st)) return fail("error.kernel.read", "cannot read kernel.elf", st);
 
     auto* eh = reinterpret_cast<const Elf64_Ehdr*>(base);
+    auto bad = [&](const char* ev, const char* msg) {
+        C.bs->FreePages(base, (size + 0xFFF) / 0x1000);
+        return fail(ev, msg);
+    };
     if (size < sizeof(Elf64_Ehdr) || eh->e_ident[0] != 0x7F || eh->e_ident[1] != 'E' || eh->e_ident[2] != 'L' ||
-        eh->e_ident[3] != 'F' || eh->e_ident[4] != 2 /*ELFCLASS64*/)
-        halt(u"kernel.elf is not ELF64", EFI_LOAD_ERROR);
-#if defined(__x86_64__)
-    if (eh->e_machine != EM_X86_64) halt(u"kernel arch mismatch", EFI_UNSUPPORTED);
-#endif
+        eh->e_ident[3] != 'F' || eh->e_ident[4] != 2 /*ELFCLASS64*/ || eh->e_ident[5] != 1 /*LSB*/)
+        return bad("error.kernel.format", "kernel.elf is not a little-endian ELF64 file");
+    if (eh->e_machine != kElfMachine) {
+        C.why.s("kernel.elf is for another CPU (e_machine ").dec(eh->e_machine).s(", loader is ").s(kArchName).c(')');
+        C.bs->FreePages(base, (size + 0xFFF) / 0x1000);
+        return "error.kernel.arch";
+    }
+    if (uint64_t(eh->e_phoff) + uint64_t(eh->e_phnum) * eh->e_phentsize > size)
+        return bad("error.kernel.format", "kernel.elf program headers out of range");
 
     auto phdr = [&](uint16_t i) {
         return reinterpret_cast<const Elf64_Phdr*>(base + eh->e_phoff + uint64_t(i) * eh->e_phentsize);
     };
-
     // 一次配置涵蓋所有 PT_LOAD 的連續實體頁（各 segment 可能共用頁，逐段配置會重複配置而失敗）
     uint64_t lo = ~0ull, hi = 0;
     for (uint16_t i = 0; i < eh->e_phnum; ++i) {
         auto* ph = phdr(i);
         if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
+        if (ph->p_offset + ph->p_filesz > size || ph->p_filesz > ph->p_memsz)
+            return bad("error.kernel.format", "kernel.elf segment out of range");
         if (ph->p_paddr < lo) lo = ph->p_paddr;
         if (ph->p_paddr + ph->p_memsz > hi) hi = ph->p_paddr + ph->p_memsz;
     }
-    if (lo >= hi) halt(u"kernel.elf has no PT_LOAD", EFI_LOAD_ERROR);
+    if (lo >= hi) return bad("error.kernel.format", "kernel.elf has no PT_LOAD segment");
     EFI_PHYSICAL_ADDRESS region = lo & ~0xFFFull;
-    UINTN regionPages = (hi - region + 0xFFF) / 0x1000;
-    EFI_STATUS st = gBS->AllocatePages(AllocateAddress, EfiLoaderCode, regionPages, &region);
-    if (EFI_ERROR(st)) halt(u"AllocatePages(kernel image)", st);
-
+    UINTN pages = (hi - region + 0xFFF) / 0x1000;
+    st = C.bs->AllocatePages(AllocateAddress, EfiLoaderCode, pages, &region);
+    if (EFI_ERROR(st)) {
+        C.why.s("kernel address ").hex(lo & ~0xFFFull).s("-").hex(hi).s(" is not free RAM (status ").hex(st).c(')');
+        C.bs->FreePages(base, (size + 0xFFF) / 0x1000);
+        return "error.kernel.alloc";
+    }
     for (uint16_t i = 0; i < eh->e_phnum; ++i) {
         auto* ph = phdr(i);
         if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
-
         auto* dst = reinterpret_cast<uint8_t*>(ph->p_paddr);
         auto* src = reinterpret_cast<const uint8_t*>(base + ph->p_offset);
         for (uint64_t b = 0; b < ph->p_filesz; ++b) dst[b] = src[b];
         for (uint64_t b = ph->p_filesz; b < ph->p_memsz; ++b) dst[b] = 0; // .bss
     }
-    gBS->FreePages(base, (size + 0xFFF) / 0x1000);
-    return eh->e_entry;
+    C.entry = eh->e_entry;
+    C.bs->FreePages(base, (size + 0xFFF) / 0x1000);
+    add_range(region, pages * 0x1000);
+    log().s("kernel.elf: ").bytes(size).s(" -> ").hex(lo).s("-").hex(hi).s(", entry ").hex(C.entry).end();
+    if (C.entry < lo || C.entry >= hi) return fail("error.kernel.format", "kernel entry point outside the loaded image");
+    return "done";
 }
 
-// ---------- SCXML 開機模組 ----------
-// EFI_FILE_INFO 佈局：Size(0) FileSize(8) PhysicalSize(16) 3×EFI_TIME(24..71) Attribute(72) FileName(80)
-void loadScxmlModules(EFI_FILE_PROTOCOL* root, BootInfo* bi) {
-    EFI_FILE_PROTOCOL* dir = nullptr;
-    if (EFI_ERROR(root->Open(root, &dir, u"\\Wuji\\modules", EFI_FILE_MODE_READ, 0))) {
-        print(u"  (no \\Wuji\\modules directory)\r\n");
-        return;
-    }
-
-    alignas(8) uint8_t buf[512];
-    for (;;) {
-        UINTN n = sizeof(buf);
-        if (EFI_ERROR(dir->Read(dir, &n, buf)) || n == 0) break;
-        uint64_t attr = *reinterpret_cast<uint64_t*>(buf + 72);
-        auto* name = reinterpret_cast<const CHAR16*>(buf + 80);
-        if ((attr & 0x10) /*DIRECTORY*/ || !endsWithScxml(name)) continue;
-        if (bi->boot_module_count >= kMaxBootModules) break;
-
-        uint64_t base = 0, size = 0;
-        if (!readFile(dir, name, base, size)) continue;
-
-        BootModule& m = bi->modules[bi->boot_module_count++];
-        m.base = base;
-        m.size = size;
-        size_t k = 0;
-        for (; name[k] && k < sizeof(m.name) - 1; ++k) m.name[k] = char(name[k] < 0x80 ? name[k] : '?');
-        m.name[k] = 0;
-
-        print(u"  module: ");
-        print(name);
-        print(u" (");
-        printDec(size);
-        print(u" bytes)\r\n");
-    }
-    dir->Close(dir);
-}
-
-// 選用的開機檔（例如 kernel.statemap）：存在就載入並加入開機模組清單
-void loadOptional(EFI_FILE_PROTOCOL* root, const CHAR16* path, const char* name, BootInfo* bi) {
-    if (bi->boot_module_count >= kMaxBootModules) return;
-    uint64_t base = 0, size = 0;
-    if (!readFile(root, path, base, size)) return;
-    BootModule& m = bi->modules[bi->boot_module_count++];
+BootModule* add_module(const char* name, uint64_t base, uint64_t size) {
+    if (C.bi->boot_module_count >= kMaxBootModules) return nullptr;
+    BootModule& m = C.bi->modules[C.bi->boot_module_count++];
     m.base = base;
     m.size = size;
     size_t k = 0;
     for (; name[k] && k < sizeof(m.name) - 1; ++k) m.name[k] = name[k];
     m.name[k] = 0;
-    print(u"  file: ");
-    print(path);
-    print(u" (");
-    printDec(size);
-    print(u" bytes)\r\n");
+    add_range(base, size);
+    return &m;
 }
 
-MemoryType mapType(uint32_t t) {
+const char* act_load_modules() {
+    EFI_FILE_PROTOCOL* dir = nullptr;
+    if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, u"\\Wuji\\modules", EFI_FILE_MODE_READ, 0))) {
+        log().s("modules: no \\Wuji\\modules directory").end();
+    } else {
+        // EFI_FILE_INFO：Size(0) FileSize(8) PhysicalSize(16) 3×EFI_TIME(24..71) Attribute(72) FileName(80)
+        alignas(8) uint8_t buf[512];
+        for (;;) {
+            UINTN n = sizeof(buf);
+            if (EFI_ERROR(dir->Read(dir, &n, buf)) || n == 0) break;
+            uint64_t attr = *reinterpret_cast<uint64_t*>(buf + 72);
+            auto* wname = reinterpret_cast<const CHAR16*>(buf + 80);
+            if ((attr & 0x10) /*DIRECTORY*/ || !ends_with_scxml(wname)) continue;
+            if (C.bi->boot_module_count >= kMaxBootModules) {
+                log().s("modules: more than ").dec(kMaxBootModules).s(" files, skipping ").w(wname).end();
+                continue;
+            }
+            uint64_t base = 0, size = 0;
+            EFI_STATUS st = read_file(dir, wname, kEfiWujiBootData, base, size);
+            if (EFI_ERROR(st)) {
+                log().s("module ").w(wname).s(": read failed ").hex(st).end();
+                continue;
+            }
+            Line name;
+            name.w(wname);
+            add_module(name.text(), base, size);
+            log().s("module: ").w(wname).s(" (").bytes(size).c(')').end();
+        }
+        dir->Close(dir);
+    }
+    uint64_t base = 0, size = 0;
+    if (!EFI_ERROR(read_file(C.root, u"\\Wuji\\kernel.statemap", kEfiWujiBootData, base, size))) {
+        add_module("kernel.statemap", base, size);
+        log().s("file: kernel.statemap (").bytes(size).c(')').end();
+    }
+    log().dec(C.bi->boot_module_count).s(" boot module(s) loaded").end();
+    return "done";
+}
+
+MemoryType map_type(uint32_t t) {
     switch (t) {
     case EfiConventionalMemory:
     case EfiBootServicesCode:
@@ -226,114 +284,256 @@ MemoryType mapType(uint32_t t) {
     case EfiACPIMemoryNVS: return MemoryType::AcpiNvs;
     case EfiMemoryMappedIO:
     case EfiMemoryMappedIOPortSpace: return MemoryType::Mmio;
+    case kEfiWujiBootData: return MemoryType::BootModules;
     default: return MemoryType::Reserved;
     }
+}
+
+const char* act_exit_boot_services() {
+    if (++C.ebs_attempts > 4) return fail("error.exit", "ExitBootServices keeps failing");
+    if (C.ebs_attempts == 1) {
+        log().s("ExitBootServices, jumping to kernel").end();
+        splash::status("leaving firmware");
+    }
+    UINTN map_size = 0, map_key = 0, desc_size = 0;
+    uint32_t desc_ver = 0;
+    C.bs->GetMemoryMap(&map_size, nullptr, &map_key, &desc_size, &desc_ver);
+    map_size += 8 * desc_size; // AllocatePool 本身會讓地圖變大
+    EFI_MEMORY_DESCRIPTOR* map = nullptr;
+    EFI_STATUS st = C.bs->AllocatePool(EfiLoaderData, map_size, reinterpret_cast<void**>(&map));
+    if (EFI_ERROR(st)) return fail("error.exit", "AllocatePool(memory map)", st);
+    st = C.bs->GetMemoryMap(&map_size, map, &map_key, &desc_size, &desc_ver);
+    if (EFI_ERROR(st)) {
+        C.bs->FreePool(map);
+        return "error.mapkey";
+    }
+    // 先轉換好（ExitBootServices 之前不能再配置記憶體，之後不能再呼叫任何 boot service）；相鄰同種類合併
+    uint32_t count = 0;
+    for (UINTN off = 0; off < map_size; off += desc_size) {
+        auto* d = reinterpret_cast<EFI_MEMORY_DESCRIPTOR*>(reinterpret_cast<uint8_t*>(map) + off);
+        MemoryType t = map_type(d->Type);
+        if (count && C.bi->memory[count - 1].type == t &&
+            C.bi->memory[count - 1].base + C.bi->memory[count - 1].pages * 0x1000 == d->PhysicalStart) {
+            C.bi->memory[count - 1].pages += d->NumberOfPages;
+            continue;
+        }
+        if (count == kMaxMemoryRegions) break;
+        C.bi->memory[count++] = {d->PhysicalStart, d->NumberOfPages, t, 0};
+    }
+    C.bi->memory_region_count = count;
+
+    st = C.bs->ExitBootServices(C.image, map_key);
+    if (EFI_ERROR(st)) return "error.mapkey"; // map key 失效：地圖在中間變了，狀態圖決定要不要重試
+    C.exited = true;
+    log_boot_services_exited();
+    return "done";
+}
+
+struct Action {
+    const char* state;
+    const char* (*run)();
+};
+const Action kActions[] = {
+    {"banner", act_banner},
+    {"graphics", act_graphics},
+    {"acpi", act_acpi},
+    {"load_kernel", act_load_kernel},
+    {"load_modules", act_load_modules},
+    {"exit_boot_services", act_exit_boot_services},
+};
+
+// ---------- 狀態圖 ----------
+constexpr int kMaxNodes = 24;
+struct Flow {
+    scxml::Chart* chart = nullptr;
+    int node_state[kMaxNodes]; // 流程列：節點對應的 state 編號
+    splash::Node node_st[kMaxNodes];
+    int nodes = 0;
+    int active_node = -1;
+    const char* entered = nullptr; // 這一步進入的 atomic state
+    int entered_index = -1;
+};
+Flow F;
+
+int node_of(int state) {
+    for (int i = 0; i < F.nodes; ++i)
+        if (F.node_state[i] == state) return i;
+    return -1;
+}
+
+void set_node(int i, splash::Node st) {
+    if (i < 0) return;
+    F.node_st[i] = st;
+    splash::node(i, st, F.chart->state_id(F.node_state[i]));
+}
+
+void hook_enter(void*, int, const char* id) {
+    for (int i = 1; i < F.chart->state_count(); ++i)
+        if (F.chart->is_atomic(i) && str_eq(F.chart->state_id(i), id)) {
+            F.entered = F.chart->state_id(i);
+            F.entered_index = i;
+        }
+}
+
+void hook_log(void*, int, const char* label, const char* expr) {
+    Line l = log();
+    l.s("[loader.scxml] ");
+    if (label) l.s(label).s(expr ? ": " : "");
+    if (expr) l.s(expr);
+    l.end();
+}
+
+void repaint_nodes() {
+    for (int i = 0; i < F.nodes; ++i) set_node(i, F.node_st[i]);
+}
+
+const char* g_last_state = "";
+const char* g_last_event = "";
+
+[[noreturn]] void halt_failed() {
+    if (!C.why.text()[0]) C.why.s("'").s(g_last_event).s("' in state '").s(g_last_state).s("'");
+    Line l = log();
+    l.s("BOOT FAILED: ").s(C.why.text()[0] ? C.why.text() : "unknown error");
+    l.end();
+    splash::fail(C.why.text()[0] ? C.why.text() : "unknown error");
+    set_node(F.active_node, splash::Node::Failed);
+    if (!C.exited) {
+        log().s("system halted").end();
+        for (;;) C.bs->Stall(1000000);
+    }
+    for (;;) {
+    }
+}
+
+[[noreturn]] void halt_early(const char* why, EFI_STATUS st) {
+    log().s("BOOT FAILED: ").s(why).s(" (status ").hex(st).c(')').end();
+    for (;;) C.bs->Stall(1000000);
+}
+
+bool load_chart(const char* text, size_t len, scxml::Arena& arena, const char** err) {
+    static const scxml::Hooks hooks = {nullptr, nullptr, hook_enter, nullptr, hook_log};
+    size_t mark = arena.used;
+    F.chart = scxml::Chart::create(arena);
+    if (F.chart && F.chart->load(text, len, arena, 0, hooks, err)) return true;
+    if (!F.chart) *err = "out of memory";
+    arena.used = mark;
+    return false;
 }
 
 } // namespace
 
 // ---------- 進入點 ----------
 extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
-    gImage = image;
-    gST = st;
-    gBS = st->BootServices;
-    gBS->SetWatchdogTimer(0, 0, 0, nullptr);
+    C.image = image;
+    C.st = st;
+    C.bs = st->BootServices;
+    C.bs->SetWatchdogTimer(0, 0, 0, nullptr);
+    log_init(st);
+    st->ConOut->ClearScreen(st->ConOut);
 
-    gST->ConOut->ClearScreen(gST->ConOut);
-    print(u"Wuji UEFI Loader v0.1  (J.A.R.V.I.S)\r\n");
-    print(u"======================================\r\n");
+    // BootInfo 放在自訂的記憶體種類：kernel 會一直用它，記憶體地圖上要標成 BootModules
+    EFI_PHYSICAL_ADDRESS bi_addr = 0;
+    UINTN bi_pages = (sizeof(BootInfo) + 0xFFF) / 0x1000;
+    EFI_STATUS s = C.bs->AllocatePages(AllocateAnyPages, EFI_MEMORY_TYPE(kEfiWujiBootData), bi_pages, &bi_addr);
+    if (EFI_ERROR(s)) halt_early("AllocatePages(BootInfo)", s);
+    C.bi = reinterpret_cast<BootInfo*>(bi_addr);
+    for (size_t i = 0; i < sizeof(BootInfo); ++i) reinterpret_cast<uint8_t*>(C.bi)[i] = 0;
+    C.bi->magic = kBootInfoMagic;
+    C.bi->version = kBootInfoVersion;
+    C.bi->arch = kArchId;
+    add_range(bi_addr, bi_pages * 0x1000);
 
-    BootInfo* bi = nullptr;
-    EFI_STATUS s = gBS->AllocatePool(EfiLoaderData, sizeof(BootInfo), reinterpret_cast<void**>(&bi));
-    if (EFI_ERROR(s)) halt(u"AllocatePool(BootInfo)", s);
-    for (size_t i = 0; i < sizeof(BootInfo); ++i) reinterpret_cast<uint8_t*>(bi)[i] = 0;
-    bi->magic = kBootInfoMagic;
-    bi->version = kBootInfoVersion;
-    bi->arch = 0;
+    // 狀態圖：先找 ESP 上的 \Wuji\loader.scxml，沒有（或讀不懂）就用內嵌的
+    constexpr UINTN kArenaSize = 128 * 1024;
+    void* arena_mem = nullptr;
+    s = C.bs->AllocatePool(EfiLoaderData, kArenaSize, &arena_mem);
+    if (EFI_ERROR(s)) halt_early("AllocatePool(SCXML arena)", s);
+    scxml::Arena arena{static_cast<uint8_t*>(arena_mem), kArenaSize, 0};
 
-    // GOP
-    EFI_GRAPHICS_OUTPUT_PROTOCOL* gop = nullptr;
-    if (!EFI_ERROR(gBS->LocateProtocol(&kGopGuid, nullptr, reinterpret_cast<void**>(&gop))) && gop) {
-        auto* info = gop->Mode->Info;
-        bi->framebuffer.base = gop->Mode->FrameBufferBase;
-        bi->framebuffer.size = gop->Mode->FrameBufferSize;
-        bi->framebuffer.width = info->HorizontalResolution;
-        bi->framebuffer.height = info->VerticalResolution;
-        bi->framebuffer.pixels_per_line = info->PixelsPerScanLine;
-        bi->framebuffer.format = info->PixelFormat == PixelRedGreenBlueReserved8BitPerColor   ? PixelFormat::RGBX8
-                                 : info->PixelFormat == PixelBlueGreenRedReserved8BitPerColor ? PixelFormat::BGRX8
-                                                                                              : PixelFormat::Other;
-        print(u"[ok] GOP ");
-        printDec(info->HorizontalResolution);
-        print(u"x");
-        printDec(info->VerticalResolution);
-        print(u"\r\n");
-    } else {
-        print(u"[--] GOP not available\r\n");
+    C.root = open_root();
+    const char* err = nullptr;
+    bool loaded = false;
+    uint64_t ov_base = 0, ov_size = 0;
+    if (!EFI_ERROR(read_file(C.root, u"\\Wuji\\loader.scxml", EfiLoaderData, ov_base, ov_size))) {
+        loaded = load_chart(reinterpret_cast<const char*>(ov_base), ov_size, arena, &err);
+        if (loaded) log().s("flow: \\Wuji\\loader.scxml from ESP").end();
+        else log().s("flow: \\Wuji\\loader.scxml rejected (").s(err ? err : "?").s("), using built-in").end();
+    }
+    if (!loaded && !load_chart(reinterpret_cast<const char*>(kEmbeddedLoaderScxml), sizeof(kEmbeddedLoaderScxml) - 1, arena, &err))
+        halt_early(err ? err : "built-in loader.scxml", EFI_LOAD_ERROR);
+
+    // 流程列：每個 atomic state 一個節點（failed 之類的失敗終點不列）
+    for (int i = 1; i < F.chart->state_count() && F.nodes < kMaxNodes; ++i) {
+        const char* id = F.chart->state_id(i);
+        if (!F.chart->is_atomic(i) || (id[0] == 'f' && id[1] == 'a' && id[2] == 'i' && id[3] == 'l')) continue;
+        F.node_state[F.nodes] = i;
+        F.node_st[F.nodes++] = splash::Node::Pending;
     }
 
-    // ACPI RSDP
-    for (UINTN i = 0; i < gST->NumberOfTableEntries; ++i)
-        if (guidEq(gST->ConfigurationTable[i].VendorGuid, kAcpi20TableGuid))
-            bi->acpi_rsdp = reinterpret_cast<uint64_t>(gST->ConfigurationTable[i].VendorTable);
-    print(u"[ok] ACPI RSDP ");
-    printHex(bi->acpi_rsdp);
-    print(u"\r\n");
+    Line footer;
+    footer.s("Wuji UEFI Loader ").s(kVersion).s(" - ").s(kArchName);
 
-    EFI_FILE_PROTOCOL* root = openRoot();
-    uint64_t entry = loadKernel(root);
-    print(u"[ok] kernel entry ");
-    printHex(entry);
-    print(u"\r\n");
-
-    print(u"[..] loading SCXML modules\r\n");
-    loadScxmlModules(root, bi);
-    loadOptional(root, u"\\Wuji\\kernel.statemap", "kernel.statemap", bi);
-    root->Close(root);
-
-    print(u"[..] ExitBootServices, jumping to kernel\r\n");
-
-    // 記憶體地圖 → ExitBootServices（map key 失效時重試）
-    UINTN mapSize = 0, mapKey = 0, descSize = 0;
-    uint32_t descVer = 0;
-    EFI_MEMORY_DESCRIPTOR* map = nullptr;
-    for (int attempt = 0; attempt < 4; ++attempt) {
-        mapSize = 0;
-        gBS->GetMemoryMap(&mapSize, nullptr, &mapKey, &descSize, &descVer);
-        mapSize += 8 * descSize; // AllocatePool 本身會讓地圖變大
-        if (map) gBS->FreePool(map);
-        s = gBS->AllocatePool(EfiLoaderData, mapSize, reinterpret_cast<void**>(&map));
-        if (EFI_ERROR(s)) halt(u"AllocatePool(memmap)", s);
-        s = gBS->GetMemoryMap(&mapSize, map, &mapKey, &descSize, &descVer);
-        if (EFI_ERROR(s)) continue;
-
-        // 先轉換（不能再呼叫任何 boot service）
-        uint32_t count = 0;
-        for (UINTN off = 0; off < mapSize && count < kMaxMemoryRegions; off += descSize) {
-            auto* d = reinterpret_cast<EFI_MEMORY_DESCRIPTOR*>(reinterpret_cast<uint8_t*>(map) + off);
-            bi->memory[count++] = {d->PhysicalStart, d->NumberOfPages, mapType(d->Type), 0};
+    F.chart->start();
+    for (int step = 0; step < 64; ++step) {
+        const char* state = F.entered;
+        int index = F.entered_index;
+        F.entered = nullptr;
+        if (!state) {
+            C.why.s("loader.scxml has no transition for the last event");
+            halt_failed();
         }
-        bi->memory_region_count = count;
+        if (state[0] == 'f' && state[1] == 'a' && state[2] == 'i' && state[3] == 'l') halt_failed(); // failed、failure…
+        int n = node_of(index);
+        if (n != F.active_node) {
+            if (F.active_node >= 0 && F.node_st[F.active_node] == splash::Node::Active) set_node(F.active_node, splash::Node::Done);
+            F.active_node = n;
+        }
+        set_node(n, splash::Node::Active);
+        if (!F.chart->running()) { // 到了其他 final（handoff）：交給 kernel
+            if (!C.exited) {
+                C.why.s("loader.scxml finished in '").s(state).s("' before exit_boot_services");
+                halt_failed();
+            }
+            if (!C.entry) {
+                C.why.s("loader.scxml finished without loading a kernel");
+                halt_failed();
+            }
+            splash::status("starting kernel");
+            wuji_loader_handoff(C.entry, C.bi, C.ranges, C.nranges);
+        }
 
-        s = gBS->ExitBootServices(gImage, mapKey);
-        if (!EFI_ERROR(s)) break;
+        const char* event = "done";
+        bool found = false;
+        for (const Action& a : kActions)
+            if (str_eq(a.state, state)) {
+                event = a.run();
+                found = true;
+                break;
+            }
+        if (!found) log().s("[loader.scxml] ").s(state).s(": no built-in action, done").end();
+
+        // graphics 成功之後換成圖形畫面
+        if (found && str_eq(state, "graphics") && str_eq(event, "done") && !splash::active()) {
+            if (splash::init(C.bi->framebuffer)) {
+                log_use_conout(false);
+                if (st->ConOut->EnableCursor) st->ConOut->EnableCursor(st->ConOut, false);
+                splash::draw(F.nodes, footer.text());
+                repaint_nodes();
+                log().s("Wuji UEFI Loader ").s(kVersion).s(" (").s(kArchName).s(") - graphics ").dec(C.bi->framebuffer.width).c('x').dec(C.bi->framebuffer.height).end();
+            } else {
+                event = "error.gop";
+            }
+        }
+        if (event[0] == 'e' && !str_eq(event, "error.mapkey") && !str_eq(event, "error.gop") && C.why.text()[0]) {
+            log().s(state).s(": ").s(event).s(" - ").s(C.why.text()).end();
+        }
+        splash::status(log_last()); // 流程列下方：這個動作最後一行日誌
+        g_last_state = state;
+        g_last_event = event;
+        F.chart->send(event);
     }
-    if (EFI_ERROR(s)) halt(u"ExitBootServices", s);
-
-    // 從這裡開始 firmware 服務已不可用
-    typedef __attribute__((sysv_abi, noreturn)) void (*KernelEntry)(BootInfo*);
-    reinterpret_cast<KernelEntry>(entry)(bi);
+    C.why.s("loader.scxml did not finish within 64 steps");
+    halt_failed();
 }
 
-// freestanding：編譯器可能自動產生 memset/memcpy 呼叫
-extern "C" void* memset(void* d, int c, size_t n) {
-    auto* p = static_cast<uint8_t*>(d);
-    while (n--) *p++ = uint8_t(c);
-    return d;
-}
-extern "C" void* memcpy(void* d, const void* s, size_t n) {
-    auto* a = static_cast<uint8_t*>(d);
-    auto* b = static_cast<const uint8_t*>(s);
-    while (n--) *a++ = *b++;
-    return d;
-}
+} // namespace loader

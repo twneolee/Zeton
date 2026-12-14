@@ -1,0 +1,83 @@
+# Wuji UEFI Loader（無極開機程式）
+
+UEFI 應用程式：從 ESP 載入 Wuji kernel 與開機模組，畫開機畫面，ExitBootServices 後交給 kernel。
+三個架構同一份程式：
+
+| 架構 | 檔名 | 怎麼產生 | 交給 kernel 時 |
+|---|---|---|---|
+| x86_64 | `EFI\BOOT\BOOTX64.EFI` | clang `x86_64-unknown-windows` + lld-link | 長模式、identity map、`cli`，SysV ABI：`rdi = BootInfo*` |
+| aarch64 | `EFI\BOOT\BOOTAA64.EFI` | clang `aarch64-unknown-windows` + lld-link | D-cache 寫回、**關 MMU 與 cache**、中斷遮罩，`x0 = BootInfo*`（EL1 或 EL2；EL2 時 kernel 自己降到 EL1） |
+| riscv64 | `EFI\BOOT\BOOTRISCV64.EFI` | clang `riscv64-unknown-elf -fpie` + ld.lld → `tools/elf2efi` | S-mode、`satp = 0`、SIE 關閉、`fence.i`，`a0 = BootInfo*`、`a1 = 0` |
+
+lld-link 不支援 RISC-V 的 PE/COFF，所以 riscv64 先連結成 PIE ELF（`efi-riscv64.ld`），
+再由 `J.A.R.V.I.S/tools/elf2efi`（wuji-elf2efi）把 `R_RISCV_RELATIVE` 轉成 PE 的 DIR64 重定位。
+
+## 開機流程由 SCXML 驅動
+
+流程是 `boot/scxml/loader.scxml`（建置時內嵌進 EFI 檔）：
+
+```
+banner → graphics → acpi → load_kernel → load_modules → exit_boot_services → handoff
+           │ error.gop（繼續文字模式）      │ error.*             │ error.mapkey → 重試
+                                           └──────── error.* ──────┴──→ failed
+```
+
+- 每個 atomic state 對應 `main.cpp` 的一個動作（`kActions`），動作做完送出事件（`done`、`error.gop`、
+  `error.kernel.missing|format|arch|alloc|read`、`error.mapkey`、`error.exit`），狀態圖決定下一步。
+- **ESP 上有 `\Wuji\loader.scxml` 時用它**（讀不懂就退回內嵌版本並記在日誌）：改開機流程不用重新編譯 loader。
+  - 自己加的 state 沒有內建動作時直接送 `done`，可以用 `<log label expr>` 印訊息。
+  - 名稱以 `fail` 開頭的 final 是失敗終點（畫面顯示 BOOT FAILED、停機）；其他 final 表示交給 kernel。
+  - 例：把 `graphics` 的 `error.gop` 改指向 `failed`，就變成「沒有顯示卡不開機」。
+- SCXML 直譯器就是 kernel 用的 `os/libs/scxml`（與模擬器 JS 版逐行一致）。
+
+## 開機畫面（`splash.cpp`）
+
+GOP 可用（32 位元 RGBX／BGRX）時畫圖形畫面，之後日誌改寫序列埠（`EFI_SERIAL_IO_PROTOCOL`），
+免得 ConOut 的文字蓋在畫面上；沒有 GOP 就維持文字主控台。
+
+- 無極（外圈的空圓）生太極（陰陽圖），4×4 超取樣反鋸齒，全部整數運算（riscv64 版沒有浮點）
+- 「無極」標題、流程列：`loader.scxml` 的每個 state 一個節點，目前的 state 名稱與最後一行日誌顯示在下方
+- 失敗時節點變紅、顯示原因；最下面是捲動日誌、右下角版本與架構
+- 字型點陣在 `font.h`（`tools/gen_font.py` 產生：DejaVu Sans Mono、Noto Serif CJK TC Bold 的「無極」）
+
+## 記憶體與 BootInfo
+
+- kernel：依 `p_paddr` 一次配置（`AllocateAddress`）。位址被韌體佔用時失敗訊息會寫出範圍
+  （kernel 還是固定位址連結：x86_64 `0x200000`、aarch64 `0x4020_0000`、riscv64 `0x8020_0000`）
+- BootInfo 與開機模組用 OS loader 自訂的記憶體種類 `0x80000057`，記憶體地圖上轉成 `MemoryType::BootModules`
+  （kernel 會一直用到，不能當成可回收）；相鄰同種類的區塊合併
+- `BootInfo` 格式不變（version 1），模擬器的 Wuji 開機協定照舊相容
+
+## 檔案
+
+```
+main.cpp        efi_main、各 state 的動作、狀態圖驅動
+console.cpp     日誌（序列埠／ConOut／開機畫面）
+splash.cpp      圖形開機畫面          font.h  點陣字（產生的）
+arch_x86_64.cpp arch_aarch64.S arch_riscv64.S   各架構交接 wuji_loader_handoff
+rt.cpp          memset／memcpy／memmove（freestanding）
+efi.h elf64.h loader.h          定義
+efi-riscv64.ld  riscv64 連結腳本（給 elf2efi）
+test/host/      主機端測試（假的 UEFI 韌體）
+tools/gen_font.py
+```
+
+## 測試
+
+1. **主機端**（`test/host/run.sh`）：用主機 clang 把 loader 的程式和一個假的 UEFI 韌體編在一起，三個架構的設定、
+   28 個情境：正常開機（三種解析度、RGB／BGR）、文字模式、map key 失效重試／放棄、沒有 kernel、別的架構的 kernel、
+   ESP 上的 loader.scxml（多加 state、壞掉的檔案、改成沒有 GOP 就失敗、少了錯誤轉移）。
+   檢查 kernel 每個 segment 的內容與 .bss、模組內容、記憶體地圖種類、交接範圍，開機畫面存成 PNG。
+   ```sh
+   bash os/scripts/build.sh x86_64 && bash os/scripts/build.sh aarch64 && bash os/scripts/build.sh riscv64
+   bash os/boot/uefi/test/host/run.sh            # PNG 在 /tmp/wuji-loader-test
+   ```
+2. **模擬器的真 CPU**（`emulator/tests/wuji-uefi.test.mjs` + `uefi-sim.mjs` 迷你 UEFI）：
+   BOOTAA64.EFI、BOOTRISCV64.EFI 的機器碼直接在 ARM64／RISC-V 核心上跑（PE 載入與重定位、開機畫面畫進真的
+   framebuffer、ExitBootServices、交接程式；aarch64 先開 MMU 再看 loader 有沒有關掉），之後 kernel 用 loader 準備的
+   BootInfo 開到 idle。
+   ```sh
+   cd emulator && node --test tests/wuji-uefi.test.mjs      # WUJI_UEFI_PNG=<目錄> 另存開機畫面
+   ```
+3. **QEMU**：`scripts/run-qemu.ps1 -Arch x86_64|aarch64|riscv64`（Mac／Linux：`scripts/run-qemu.sh <arch>`）。
+   aarch64、riscv64 的 QEMU 設定還沒在真的 QEMU 上跑過。

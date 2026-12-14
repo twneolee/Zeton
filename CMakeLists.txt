@@ -3,7 +3,7 @@
 # 需求：LLVM/clang（含 lld）、CMake ≥ 3.20、Ninja（建議）
 # 設定：cmake -S . -B build/x86_64 -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_ASM_COMPILER=clang -DWUJI_ARCH=x86_64
 # 建置：cmake --build build/x86_64
-#   x86_64  → build/x86_64/esp/：直接給 QEMU 當作 FAT 開機碟（UEFI）
+#   每個架構 → build/<arch>/esp/：EFI/BOOT/BOOT{X64,AA64,RISCV64}.EFI + Wuji/，直接給 QEMU 當作 FAT 開機碟（UEFI）
 #   每個架構 → build/<arch>/image/：kernel.elf + kernel.statemap + modules/*.scxml + manifest.json，
 #             給 Wuji 模擬器（emulator/，「載入 Wuji」）直接開機（riscv64、ARM64 virt 與 PC x86_64 平台）
 # （scripts/build.ps1 -Arch <arch> 會用 build/<arch>）
@@ -43,10 +43,9 @@ set(WUJI_ESP_DIR "${CMAKE_BINARY_DIR}/esp")
 set(WUJI_TOOLS_DIR ${CMAKE_SOURCE_DIR}/../tools CACHE PATH "J.A.R.V.I.S/tools 目錄")
 set(WUJI_OS_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/include)
 add_subdirectory(${WUJI_TOOLS_DIR}/statemap ${CMAKE_BINARY_DIR}/tools/statemap)
+add_subdirectory(${WUJI_TOOLS_DIR}/elf2efi ${CMAKE_BINARY_DIR}/tools/elf2efi)  # riscv64 loader：ELF → PE32+
 
-if(WUJI_ARCH STREQUAL "x86_64")
-  add_subdirectory(boot/uefi)  # riscv64 / aarch64 目前由模擬器（或 QEMU -kernel）直接載入 kernel，還沒有 UEFI loader
-endif()
+add_subdirectory(boot/uefi)   # BOOTX64.EFI / BOOTAA64.EFI / BOOTRISCV64.EFI
 add_subdirectory(kernel)
 
 set(WUJI_SCXML_MODULES
@@ -57,17 +56,15 @@ set(WUJI_SCXML_MODULES
   ${CMAKE_SOURCE_DIR}/ai/yin/yin.scxml
   ${CMAKE_SOURCE_DIR}/ai/taiji/taiji.scxml)
 
-if(WUJI_ARCH STREQUAL "x86_64")
-# ---- ESP 目錄（QEMU: -drive format=raw,file=fat:rw:build/x86_64/esp）----
+# ---- ESP 目錄（QEMU: -drive format=raw,file=fat:rw:build/<arch>/esp；scripts/run-qemu.*）----
 add_custom_target(esp ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory ${WUJI_ESP_DIR}/EFI/BOOT ${WUJI_ESP_DIR}/Wuji/modules
-  COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_LOADER_EFI} ${WUJI_ESP_DIR}/EFI/BOOT/BOOTX64.EFI
+  COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_LOADER_EFI} ${WUJI_ESP_DIR}/EFI/BOOT/${WUJI_LOADER_EFI_NAME}
   COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_KERNEL_ELF} ${WUJI_ESP_DIR}/Wuji/kernel.elf
   COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_KERNEL_STATEMAP} ${WUJI_ESP_DIR}/Wuji/kernel.statemap
   COMMAND ${CMAKE_COMMAND} -E copy ${WUJI_SCXML_MODULES} ${WUJI_ESP_DIR}/Wuji/modules/
   DEPENDS wuji_loader wuji_kernel ${WUJI_SCXML_MODULES}
   COMMENT "組裝 ESP：${WUJI_ESP_DIR}")
-endif()
 
 # ---- 開機映像目錄（Wuji 模擬器；x86_64 也有，模擬器的 PC x86_64 平台直接載入）----
 set(WUJI_IMAGE_DIR "${CMAKE_BINARY_DIR}/image")

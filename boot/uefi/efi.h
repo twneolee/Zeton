@@ -24,6 +24,7 @@ constexpr EFI_STATUS EFI_LOAD_ERROR = EFI_ERROR_BIT | 1;
 constexpr EFI_STATUS EFI_INVALID_PARAMETER = EFI_ERROR_BIT | 2;
 constexpr EFI_STATUS EFI_UNSUPPORTED = EFI_ERROR_BIT | 3;
 constexpr EFI_STATUS EFI_BUFFER_TOO_SMALL = EFI_ERROR_BIT | 5;
+constexpr EFI_STATUS EFI_OUT_OF_RESOURCES = EFI_ERROR_BIT | 9;
 constexpr EFI_STATUS EFI_NOT_FOUND = EFI_ERROR_BIT | 14;
 inline bool EFI_ERROR(EFI_STATUS s) { return (s & EFI_ERROR_BIT) != 0; }
 
@@ -81,8 +82,8 @@ struct EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL {
     void* SetMode;
     EFI_STATUS(EFIAPI* SetAttribute)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL*, UINTN);
     EFI_STATUS(EFIAPI* ClearScreen)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL*);
-    void* SetCursorPosition;
-    void* EnableCursor;
+    EFI_STATUS(EFIAPI* SetCursorPosition)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL*, UINTN, UINTN);
+    EFI_STATUS(EFIAPI* EnableCursor)(EFI_SIMPLE_TEXT_OUTPUT_PROTOCOL*, bool);
     void* Mode;
 };
 
@@ -228,8 +229,23 @@ struct EFI_GRAPHICS_OUTPUT_PROTOCOL {
     EFI_GRAPHICS_OUTPUT_PROTOCOL_MODE* Mode;
 };
 
+// ---- Serial I/O（圖形畫面時，日誌改直接寫序列埠，免得 ConOut 的文字蓋掉開機畫面）----
+struct EFI_SERIAL_IO_PROTOCOL {
+    uint32_t Revision;
+    void* Reset;
+    void* SetAttributes;
+    void* SetControl;
+    void* GetControl;
+    EFI_STATUS(EFIAPI* Write)(EFI_SERIAL_IO_PROTOCOL*, UINTN*, const void*);
+    void* Read;
+    void* Mode;
+};
+
 // ---- GUIDs ----
 inline constexpr EFI_GUID kLoadedImageGuid = {0x5B1B31A1, 0x9562, 0x11d2, {0x8E, 0x3F, 0x00, 0xA0, 0xC9, 0x69, 0x72, 0x3B}};
 inline constexpr EFI_GUID kSimpleFsGuid = {0x964e5b22, 0x6459, 0x11d2, {0x8e, 0x39, 0x00, 0xa0, 0xc9, 0x69, 0x72, 0x3b}};
 inline constexpr EFI_GUID kGopGuid = {0x9042a9de, 0x23dc, 0x4a38, {0x96, 0xfb, 0x7a, 0xde, 0xd0, 0x80, 0x51, 0x6a}};
+inline constexpr EFI_GUID kSerialIoGuid = {0xBB25CF6F, 0xF1D4, 0x11D2, {0x9A, 0x0C, 0x00, 0x90, 0x27, 0x3F, 0xC1, 0xFD}};
+inline constexpr EFI_GUID kAcpi10TableGuid = {0xeb9d2d30, 0x2d88, 0x11d3, {0x9a, 0x16, 0x00, 0x90, 0x27, 0x3f, 0xc1, 0x4d}};
+inline constexpr EFI_GUID kDtbTableGuid = {0xb1b621d5, 0xf19c, 0x41a5, {0x83, 0x0b, 0xd9, 0x15, 0x2c, 0x69, 0xaa, 0xe0}};
 inline constexpr EFI_GUID kAcpi20TableGuid = {0x8868e871, 0xe4f1, 0x11d3, {0xbc, 0x22, 0x00, 0x80, 0xc7, 0x3c, 0x88, 0x81}};

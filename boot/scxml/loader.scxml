@@ -1,5 +1,14 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Wuji UEFI Loader 流程狀態圖（規劃中：目前 loader 以 C++ 硬寫同樣流程，之後改由此檔驅動） -->
+<!-- Wuji UEFI Loader 開機流程（boot/uefi 建置時內嵌進 BOOT*.EFI）
+     ESP 上放一份 \Wuji\loader.scxml 會優先使用：改流程不用重新編譯 loader。
+     每個 atomic state 對應 loader 的一個動作（boot/uefi/main.cpp 的 kActions），動作做完送出事件：
+       done              成功
+       error.gop         沒有可用的 GOP（繼續用文字主控台）
+       error.kernel.*    kernel.elf 找不到 / 格式錯 / 架構不對 / 位址不能用
+       error.mapkey      ExitBootServices 時記憶體地圖變了（可以重試）
+       error.exit        ExitBootServices 一直失敗
+     沒有對應動作的 state 直接送 done（可以自己加 state，用 <log> 印訊息）。
+     名稱以 fail 開頭的 final 是失敗終點；其他 final 表示交給 kernel。 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="loader" initial="banner">
   <state id="banner">
     <transition event="done" target="graphics"/>
@@ -17,10 +26,12 @@
   </state>
   <state id="load_modules">
     <transition event="done" target="exit_boot_services"/>
+    <transition event="error.*" target="failed"/>
   </state>
   <state id="exit_boot_services">
     <transition event="done" target="handoff"/>
-    <transition event="error.mapkey" target="exit_boot_services"/> <!-- map key 失效 → 重試 -->
+    <transition event="error.mapkey" target="exit_boot_services"/> <!-- map key 失效 → 重試（loader 最多試 4 次） -->
+    <transition event="error.*" target="failed"/>
   </state>
   <final id="handoff"/>
   <final id="failed"/>

@@ -5,6 +5,9 @@
 ## 開機交接
 - loader 與 kernel 只透過 `include/wuji/boot_info.h` 的 `BootInfo` 交接
 - x86_64：kernel 以實體位址 0x200000 載入（UEFI identity map），SysV ABI，`rdi = BootInfo*`
+- aarch64：kernel 在 0x4020_0000；loader 寫回 D-cache、關 MMU／cache 後跳入，`x0 = BootInfo*`
+- riscv64：kernel 在 0x8020_0000（S-mode，下面是 OpenSBI）；`satp = 0`，`a0 = BootInfo*`
+- loader 本身的流程是 `boot/scxml/loader.scxml`（見 `boot/uefi/README.md`）
 - 開機模組：ESP 上 `\Wuji\modules\*.scxml`，loader 全數載入記憶體並列在 `BootInfo::modules`
 
 ## 模組模型

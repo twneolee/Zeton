@@ -30,7 +30,7 @@ J.A.R.V.I.S/os/
 │  ├─ core/                  kmain、IPC、模組管理、開機 framebuffer、C++ 執行期
 │  └─ arch/
 │     ├─ x86_64/             entry.S、序列埠、linker.ld（已實作）
-│     ├─ aarch64/            規劃中
+│     ├─ aarch64/            entry.S（例外向量）、PL011、linker.ld（已實作，可在模擬器開機）
 │     └─ riscv64/            entry.S、MMIO UART、linker.ld（已實作，可在模擬器開機）
 ├─ libs/scxml/               freestanding SCXML 直譯器（kernel 用，與模擬器 JS 版逐行一致）
 ├─ services/                 微服務（每個都有自己的 .scxml）
@@ -57,6 +57,9 @@ cd os
 # riscv64：Wuji 模擬器
 .\scripts\build.ps1 -Arch riscv64     # → build\riscv64\image（kernel.elf、kernel.statemap、modules\、manifest.json）
 cd ..\emulator; npm start             # → http://localhost:8080/ 按「載入 Wuji」
+
+# aarch64：Wuji 模擬器（平台選「ARM64（virt）」）
+.\scripts\build.ps1 -Arch aarch64     # → build\aarch64\image
 ```
 
 x86_64 開機流程：UEFI → `EFI\BOOT\BOOTX64.EFI` → 載入 `Wuji\kernel.elf`、`Wuji\modules\*.scxml`、`Wuji\kernel.statemap`
@@ -92,5 +95,6 @@ loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外�
       同一模組故障超過 3 次改送 `fix.unknown`（監控模組進入 training）
 - [ ] AI supervisor
 - [x] riscv64：在 Wuji 模擬器開機（kernel 日誌、開機畫面、SCXML 模組、statemap）
-- [ ] aarch64
+- [x] aarch64：在 Wuji 模擬器（ARM64 virt）開機（PL011 主控台、例外向量、開機畫面、SCXML 模組、statemap）
+- [ ] aarch64 UEFI loader（BOOTAA64.EFI）：QEMU／實機開機用
 - [x] 網頁模擬器（上層 `J.A.R.V.I.S/emulator/`）：RV64、SCXML 除錯器、Wuji 開機、PC → state

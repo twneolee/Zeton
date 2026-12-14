@@ -5,7 +5,7 @@
 # 建置：cmake --build build/x86_64
 #   x86_64  → build/x86_64/esp/：直接給 QEMU 當作 FAT 開機碟（UEFI）
 #   每個架構 → build/<arch>/image/：kernel.elf + kernel.statemap + modules/*.scxml + manifest.json，
-#             給 Wuji 模擬器（emulator/，「載入 Wuji」）直接開機（riscv64 與 PC x86_64 平台）
+#             給 Wuji 模擬器（emulator/，「載入 Wuji」）直接開機（riscv64、ARM64 virt 與 PC x86_64 平台）
 # （scripts/build.ps1 -Arch <arch> 會用 build/<arch>）
 #
 # 編譯交給 CMake（object library），連結用 add_custom_command 直接呼叫 lld，
@@ -21,8 +21,8 @@ if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
   message(FATAL_ERROR "Wuji 需要 clang/clang++（目前：${CMAKE_CXX_COMPILER_ID}）")
 endif()
 
-if(NOT WUJI_ARCH MATCHES "^(x86_64|riscv64)$")
-  message(FATAL_ERROR "WUJI_ARCH=${WUJI_ARCH} 尚未實作，目前有 x86_64、riscv64。見 kernel/arch/${WUJI_ARCH}/README.md")
+if(NOT WUJI_ARCH MATCHES "^(x86_64|aarch64|riscv64)$")
+  message(FATAL_ERROR "WUJI_ARCH=${WUJI_ARCH} 不支援：x86_64、aarch64、riscv64")
 endif()
 
 # lld 的兩種前端：PE/COFF（UEFI）與 ELF（kernel）
@@ -45,7 +45,7 @@ set(WUJI_OS_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/include)
 add_subdirectory(${WUJI_TOOLS_DIR}/statemap ${CMAKE_BINARY_DIR}/tools/statemap)
 
 if(WUJI_ARCH STREQUAL "x86_64")
-  add_subdirectory(boot/uefi)  # riscv64 目前由模擬器 / OpenSBI 直接載入 kernel，沒有 UEFI loader
+  add_subdirectory(boot/uefi)  # riscv64 / aarch64 目前由模擬器（或 QEMU -kernel）直接載入 kernel，還沒有 UEFI loader
 endif()
 add_subdirectory(kernel)
 

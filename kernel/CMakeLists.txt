@@ -27,6 +27,10 @@ target_include_directories(wuji_kernel_obj PRIVATE
 if(WUJI_ARCH STREQUAL "x86_64")
   set(WUJI_ARCH_FLAGS -mno-red-zone -mcmodel=small -mno-sse -mno-sse2 -mno-mmx -mno-80387)
   set(WUJI_ARCH_ASM_FLAGS "")
+elseif(WUJI_ARCH STREQUAL "aarch64")
+  # 不用 FP/SIMD（kernel 不保存 FP 狀態）；MMU 關閉時記憶體是 Device 型別 → 不能非對齊存取
+  set(WUJI_ARCH_FLAGS -mcpu=cortex-a53 -mgeneral-regs-only -mstrict-align -mcmodel=small)
+  set(WUJI_ARCH_ASM_FLAGS -mcpu=cortex-a53)
 elseif(WUJI_ARCH STREQUAL "riscv64")
   # rv64im：不用 A / C 擴充，Wuji 模擬器的 RV64 核心可直接執行；medany：可放在 0x8020_0000
   set(WUJI_ARCH_FLAGS -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax)

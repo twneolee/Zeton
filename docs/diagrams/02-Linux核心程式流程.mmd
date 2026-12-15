@@ -1,0 +1,31 @@
+flowchart TD
+    subgraph S1 ["階段一：組合語言早期啟動 (arch/arm64/kernel/head.S)"]
+        A["Bootloader 跳轉進入 stext"] --> B["關閉中斷 / 檢查 EL 異常等級"]
+        B --> C["建立早期頁表 (Initial Page Tables) 與開啟 MMU"]
+        C --> D["清除 BSS 段並設定初始堆疊 (Stack)"]
+    end
+
+    subgraph S2 ["階段二：C 語言核心初始化 (init/main.c)"]
+        D --> E["進入 start_kernel()"]
+        E --> F["setup_arch()：解析 Device Tree (.dtb) 與配置實體記憶體"]
+        F --> G["trap_init() / init_IRQ()：初始化中斷向量表與中斷控制器"]
+        G --> H["sched_init() / time_init()：初始化排程器與系統計時器"]
+        H --> I["mm_init() / vfs_caches_init()：建立記憶體配置器 (Buddy/Slab) 與虛擬檔案系統"]
+    end
+
+    subgraph S3 ["階段三：多核心啟動與系統服務 (rest_init)"]
+        I --> J["rest_init()"]
+        J -->|"建立 PID 1"| K["kernel_thread(kernel_init)"]
+        J -->|"建立 PID 2"| L["kernel_thread(kthreadd) 管理所有核心執行緒"]
+        J -->|"PID 0 退化"| M["cpu_startup_entry() 進入 Idle 省電迴圈"]
+        K --> N["do_basic_setup()：載入驅動程式 (do_initcalls) 與啟動其他 CPU 核心 (SMP)"]
+        N --> O["run_init_process()：執行 /sbin/init 切換至 User Space"]
+    end
+
+    subgraph S4 ["階段四：核心常態運作 (事件驅動循環)"]
+        O -.-> P(("Kernel 進入被動響應模式"))
+        Q["硬體中斷 (IRQ / NPU 完成訊號)"] --> P
+        R["系統呼叫 (System Call / 應用程式請求)"] --> P
+        S["計時器中斷 (Tick)"] --> T["排程器 (Scheduler) 切換行程"]
+        P --> T
+    end

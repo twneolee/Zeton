@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- GNU Hurd 多伺服器微核心架構
+     由 12-架構-GNU-Hurd.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 arch 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="12-架構-GNU-Hurd" initial="system">
+  <parallel id="system">
+    <!-- User Space — 應用程式與 glibc -->
+    <parallel id="US_APP">
+      <onentry><log label="US_APP" expr="'User Space — 應用程式與 glibc'"/></onentry>
+      <state id="APP">
+        <onentry><log label="APP" expr="'一般應用程式 (如 ls, bash, 自訂程式)'"/></onentry>
+        <transition event="msg.APP.GLIBC">
+          <log label="msg" expr="'APP → GLIBC：呼叫 POSIX API'"/>
+        </transition>
+      </state>
+      <state id="GLIBC">
+        <onentry><log label="GLIBC" expr="'GNU C Library (glibc) / 將系統呼叫轉譯為 Mach IPC 訊息'"/></onentry>
+        <transition event="msg.GLIBC.APP">
+          <log label="msg" expr="'GLIBC → APP：呼叫 POSIX API'"/>
+        </transition>
+        <transition event="msg.GLIBC.US_HURD">
+          <log label="msg" expr="'GLIBC → US_HURD：Mach RPC / Port 訊息傳遞'"/>
+        </transition>
+      </state>
+    </parallel>
+    <!-- User Space — Hurd 多伺服器群與 Translators (翻譯器) -->
+    <parallel id="US_HURD">
+      <onentry><log label="US_HURD" expr="'User Space — Hurd 多伺服器群與 Translators (翻譯器)'"/></onentry>
+      <transition event="msg.US_HURD.GLIBC">
+        <log label="msg" expr="'US_HURD → GLIBC：Mach RPC / Port 訊息傳遞'"/>
+      </transition>
+      <transition event="msg.US_HURD.US_HURD">
+        <log label="msg" expr="'US_HURD → US_HURD：Port 協作與權限交接'"/>
+      </transition>
+      <transition event="msg.US_HURD.KS_MACH">
+        <log label="msg" expr="'US_HURD → KS_MACH：Mach System Calls / Traps'"/>
+      </transition>
+      <state id="FS">
+        <onentry><log label="FS" expr="'ext2fs / 檔案系統 Server'"/></onentry>
+      </state>
+      <state id="EXEC">
+        <onentry><log label="EXEC" expr="'exec Server / (負責載入並執行可執行檔)'"/></onentry>
+      </state>
+      <state id="AUTH">
+        <onentry><log label="AUTH" expr="'auth Server / (管理使用者身分與權限憑證)'"/></onentry>
+      </state>
+      <state id="PROC">
+        <onentry><log label="PROC" expr="'proc Server / (管理行程 PID、群組與訊號)'"/></onentry>
+      </state>
+      <state id="TR">
+        <onentry><log label="TR" expr="'Translators (翻譯器) / (如 ftpfs、tarfs、自訂虛擬節點)'"/></onentry>
+      </state>
+    </parallel>
+    <!-- Kernel Space — GNU Mach 微核心 -->
+    <parallel id="KS_MACH">
+      <onentry><log label="KS_MACH" expr="'Kernel Space — GNU Mach 微核心'"/></onentry>
+      <transition event="msg.KS_MACH.US_HURD">
+        <log label="msg" expr="'KS_MACH → US_HURD：Mach System Calls / Traps'"/>
+      </transition>
+      <transition event="msg.KS_MACH.HW">
+        <log label="msg" expr="'KS_MACH → HW：硬體中斷 / 磁碟與 I/O 存取'"/>
+      </transition>
+      <state id="M_IPC">
+        <onentry><log label="M_IPC" expr="'Mach IPC (Ports &amp; Messages)'"/></onentry>
+      </state>
+      <state id="M_VM">
+        <onentry><log label="M_VM" expr="'虛擬記憶體管理 (VM / Pager)'"/></onentry>
+      </state>
+      <state id="M_TH">
+        <onentry><log label="M_TH" expr="'Task &amp; Thread 排程'"/></onentry>
+      </state>
+      <state id="M_DRV">
+        <onentry><log label="M_DRV" expr="'基礎裝置驅動 (部分沿用舊驅動)'"/></onentry>
+      </state>
+    </parallel>
+    <state id="HW">
+      <onentry><log label="HW" expr="'實體硬體層'"/></onentry>
+      <transition event="msg.HW.KS_MACH">
+        <log label="msg" expr="'HW → KS_MACH：硬體中斷 / 磁碟與 I/O 存取'"/>
+      </transition>
+    </state>
+  </parallel>
+</scxml>

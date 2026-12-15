@@ -1,0 +1,25 @@
+flowchart TB
+    subgraph US_APP ["User Space — 應用程式與 glibc"]
+        APP["一般應用程式 (如 ls, bash, 自訂程式)"] <-->|"呼叫 POSIX API"| GLIBC["GNU C Library (glibc)<br/>將系統呼叫轉譯為 Mach IPC 訊息"]
+    end
+
+    subgraph US_HURD ["User Space — Hurd 多伺服器群與 Translators (翻譯器)"]
+        FS["ext2fs / 檔案系統 Server"]
+        EXEC["exec Server<br/>(負責載入並執行可執行檔)"]
+        AUTH["auth Server<br/>(管理使用者身分與權限憑證)"]
+        PROC["proc Server<br/>(管理行程 PID、群組與訊號)"]
+        TR["Translators (翻譯器)<br/>(如 ftpfs、tarfs、自訂虛擬節點)"]
+    end
+
+    GLIBC <==>|"Mach RPC / Port 訊息傳遞"| US_HURD
+    US_HURD <==>|"Port 協作與權限交接"| US_HURD
+
+    subgraph KS_MACH ["Kernel Space — GNU Mach 微核心"]
+        M_IPC["Mach IPC (Ports & Messages)"]
+        M_VM["虛擬記憶體管理 (VM / Pager)"]
+        M_TH["Task & Thread 排程"]
+        M_DRV["基礎裝置驅動 (部分沿用舊驅動)"]
+    end
+
+    US_HURD <==>|"Mach System Calls / Traps"| KS_MACH
+    KS_MACH <==>|"硬體中斷 / 磁碟與 I/O 存取"| HW["實體硬體層"]

@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 跨平台原生執行架構（Personality &amp; Translation Layer）
+     由 17-架構-跨平台相容層.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 arch 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="17-架構-跨平台相容層" initial="system">
+  <parallel id="system">
+    <!-- User Space — 外部平台相容層 (運行於 ZeroN 沙盒內) -->
+    <parallel id="US_FOREIGN">
+      <onentry><log label="US_FOREIGN" expr="'User Space — 外部平台相容層 (運行於 ZeroN 沙盒內)'"/></onentry>
+      <!-- Linux 原生相容層 -->
+      <parallel id="LINUX_BOX">
+        <onentry><log label="LINUX_BOX" expr="'Linux 原生相容層'"/></onentry>
+        <transition event="msg.LINUX_BOX.US_NATIVE">
+          <log label="msg" expr="'LINUX_BOX → US_NATIVE：Fastpath IPC &amp; Zero-Copy 共享記憶體'"/>
+        </transition>
+        <state id="L_ELF">
+          <onentry><log label="L_ELF" expr="'Linux ELF 執行檔 / (如 Python / llama.cpp / ROS2)'"/></onentry>
+          <transition event="msg.L_ELF.L_SHIM">
+            <log label="msg" expr="'L_ELF → L_SHIM'"/>
+          </transition>
+        </state>
+        <state id="L_SHIM">
+          <onentry><log label="L_SHIM" expr="'z-linux-shim (Syscall 攔截與轉譯) / 將 Linux Syscall 轉為 ZeroN IPC'"/></onentry>
+          <transition event="msg.L_SHIM.L_ELF">
+            <log label="msg" expr="'L_SHIM → L_ELF'"/>
+          </transition>
+          <transition event="msg.L_SHIM.CROSS_ISA">
+            <log label="msg" expr="'L_SHIM → CROSS_ISA：轉譯後呼叫本地 Syscall'"/>
+          </transition>
+        </state>
+      </parallel>
+      <!-- Windows 原生相容層 -->
+      <parallel id="WIN_BOX">
+        <onentry><log label="WIN_BOX" expr="'Windows 原生相容層'"/></onentry>
+        <transition event="msg.WIN_BOX.US_NATIVE">
+          <log label="msg" expr="'WIN_BOX → US_NATIVE：Fastpath IPC &amp; Zero-Copy 共享記憶體'"/>
+        </transition>
+        <state id="W_PE">
+          <onentry><log label="W_PE" expr="'Windows PE (.exe / .dll)'"/></onentry>
+          <transition event="msg.W_PE.W_WINE">
+            <log label="msg" expr="'W_PE → W_WINE'"/>
+          </transition>
+        </state>
+        <state id="W_WINE">
+          <onentry><log label="W_WINE" expr="'z-win-compat (精簡版 Wine / Win32 API 轉譯)'"/></onentry>
+          <transition event="msg.W_WINE.W_PE">
+            <log label="msg" expr="'W_WINE → W_PE'"/>
+          </transition>
+        </state>
+      </parallel>
+      <!-- 跨指令集轉譯層 (選配) -->
+      <parallel id="CROSS_ISA">
+        <onentry><log label="CROSS_ISA" expr="'跨指令集轉譯層 (選配)'"/></onentry>
+        <transition event="msg.CROSS_ISA.L_SHIM">
+          <log label="msg" expr="'CROSS_ISA → L_SHIM：轉譯後呼叫本地 Syscall'"/>
+        </transition>
+        <state id="X86_BIN">
+          <onentry><log label="X86_BIN" expr="'x86-64 執行檔 (跑在 ARM64/RISC-V 上)'"/></onentry>
+          <transition event="msg.X86_BIN.DBT">
+            <log label="msg" expr="'X86_BIN → DBT'"/>
+          </transition>
+        </state>
+        <state id="DBT">
+          <onentry><log label="DBT" expr="'動態二進位轉譯器 (如 Box64 / FEX)'"/></onentry>
+          <transition event="msg.DBT.X86_BIN">
+            <log label="msg" expr="'DBT → X86_BIN'"/>
+          </transition>
+        </state>
+      </parallel>
+    </parallel>
+    <!-- User Space — ZeroN 原生服務群 -->
+    <parallel id="US_NATIVE">
+      <onentry><log label="US_NATIVE" expr="'User Space — ZeroN 原生服務群'"/></onentry>
+      <transition event="msg.US_NATIVE.LINUX_BOX">
+        <log label="msg" expr="'US_NATIVE → LINUX_BOX：Fastpath IPC &amp; Zero-Copy 共享記憶體'"/>
+      </transition>
+      <transition event="msg.US_NATIVE.WIN_BOX">
+        <log label="msg" expr="'US_NATIVE → WIN_BOX：Fastpath IPC &amp; Zero-Copy 共享記憶體'"/>
+      </transition>
+      <transition event="msg.US_NATIVE.KS">
+        <log label="msg" expr="'US_NATIVE → KS：Capability 權能與 Fastpath IPC'"/>
+      </transition>
+      <state id="N1">
+        <onentry><log label="N1" expr="'z-npud / (NPU 推論服務)'"/></onentry>
+      </state>
+      <state id="N2">
+        <onentry><log label="N2" expr="'z-tensor-pool / (零拷貝張量池)'"/></onentry>
+      </state>
+      <state id="N3">
+        <onentry><log label="N3" expr="'z-hald / z-netd / (硬體與網路服務)'"/></onentry>
+      </state>
+    </parallel>
+    <state id="KS">
+      <onentry><log label="KS" expr="'Kernel Space — ZeroN 微核心 (完全不需修改核心程式碼！)'"/></onentry>
+      <transition event="msg.KS.US_NATIVE">
+        <log label="msg" expr="'KS → US_NATIVE：Capability 權能與 Fastpath IPC'"/>
+      </transition>
+    </state>
+  </parallel>
+</scxml>

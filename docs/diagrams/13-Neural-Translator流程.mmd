@@ -1,0 +1,6 @@
+flowchart LR
+    APP["AI Agent / 應用程式<br/>(只需標準讀寫介面)"] -->|"寫入 Prompt 或影像串流"| VNODE["/ai/vision/object_detect<br/>(虛擬智能節點 / Endpoint)"]
+    VNODE -.->|"攔截並轉譯請求"| TR["Neural Translator<br/>(User Space 翻譯器服務)"]
+    TR -->|"Zero-Copy 調度"| NPU["z-npud (NPU 推論服務)"]
+    NPU -->|"回傳結構化 JSON / 張量"| TR
+    TR -->|"讀取結果"| APP

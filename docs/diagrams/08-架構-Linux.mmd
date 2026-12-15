@@ -1,0 +1,29 @@
+flowchart TB
+    subgraph US ["User Space (EL0 / Ring 3)"]
+        direction LR
+        U1["應用程式 / AI Agent"]
+        U2["Systemd / Shell / 函式庫 (glibc)"]
+        U3["AI Runtime (ONNX / llama.cpp)"]
+    end
+
+    US <==>|"System Call 介面 (SCI) / io_uring / mmap"| KS
+
+    subgraph KS ["Kernel Space (EL1 / Ring 0) — 單一特權位址空間"]
+        direction TB
+        subgraph KS_TOP ["核心子系統"]
+            direction LR
+            K1["行程排程器<br/>(EEVDF / CFS)"]
+            K2["虛擬記憶體<br/>(Buddy / Slab)"]
+            K3["虛擬檔案系統<br/>(VFS / ext4)"]
+            K4["網路協定棧<br/>(TCP/IP / Netfilter)"]
+        end
+        subgraph KS_DRV ["裝置驅動與動態模組 (.ko)"]
+            direction LR
+            D1["儲存 / 網卡驅動"]
+            D2["GPU / NPU 驅動 (DRM / dma-buf)"]
+            D3["感測器 / 匯流排 (I2C / SPI)"]
+        end
+        KS_TOP <--> KS_DRV
+    end
+
+    KS <==>|"直接讀寫硬體暫存器 (MMIO) / DMA / 中斷處理"| HW["實體硬體層 (CPU / MMU / RAM / NPU / 周邊裝置)"]

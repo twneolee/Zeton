@@ -1,0 +1,84 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Windows（NT 混合核心）程式流程
+     由 05-Windows-NT程式流程.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 process 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="05-Windows-NT程式流程" initial="W1">
+  <!-- 階段一：韌體與引導載入 (UEFI -&gt; winload.efi) -->
+  <state id="W1" initial="A">
+    <onentry><log label="W1" expr="'階段一：韌體與引導載入 (UEFI -&gt; winload.efi)'"/></onentry>
+    <state id="A">
+      <onentry><log label="A" expr="'UEFI 啟動 Windows Boot Manager'"/></onentry>
+      <transition event="next" target="B"/>
+    </state>
+    <state id="B">
+      <onentry><log label="B" expr="'執行 winload.efi 載入 ntoskrnl.exe 與 HAL'"/></onentry>
+      <transition event="next" target="C"/>
+    </state>
+    <state id="C">
+      <onentry><log label="C" expr="'載入開機必要驅動 (BOOT_START) 與 Registry 系統區'"/></onentry>
+      <transition event="next" target="D"/>
+    </state>
+  </state>
+  <!-- 階段二：NT 核心初始化 (ntoskrnl/init/init.c) -->
+  <state id="W2" initial="D">
+    <onentry><log label="W2" expr="'階段二：NT 核心初始化 (ntoskrnl/init/init.c)'"/></onentry>
+    <state id="D">
+      <onentry><log label="D" expr="'KiSystemStartup()：初始化 CPU 控制區塊 (KPCR)、中斷表 (IDT) 與 HAL'"/></onentry>
+      <transition event="next" target="E"/>
+    </state>
+    <state id="E">
+      <onentry><log label="E" expr="'ExpInitializeExecutive() 呼叫 Phase 0 初始化'"/></onentry>
+      <transition event="next" target="F"/>
+    </state>
+    <state id="F">
+      <onentry><log label="F" expr="'建立物件管理器 (Object Manager)、記憶體管理器與核心句柄表'"/></onentry>
+      <transition event="next" target="G"/>
+    </state>
+  </state>
+  <!-- 階段三：多工與子系統啟動 (Phase 1) -->
+  <state id="W3" initial="G">
+    <onentry><log label="W3" expr="'階段三：多工與子系統啟動 (Phase 1)'"/></onentry>
+    <state id="G">
+      <onentry><log label="G" expr="'建立 System 行程 (PID 4) 與背景工作執行緒池'"/></onentry>
+      <transition event="next" target="H"/>
+    </state>
+    <state id="H">
+      <onentry><log label="H" expr="'初始化 I/O 管理器、PnP隨插即用、電源管理與安全子系統'"/></onentry>
+      <transition event="next" target="I"/>
+    </state>
+    <state id="I">
+      <onentry><log label="I" expr="'啟動 Session Manager (smss.exe)'"/></onentry>
+      <transition event="next" target="J"/>
+    </state>
+    <state id="J">
+      <onentry><log label="J" expr="'建立 Win32 子系統 (csrss.exe) 與登入管理 (winlogon.exe) / 服務控制 (services.exe)'"/></onentry>
+      <transition event="next" target="K">
+        <log label="edge" expr="'（虛線）'"/>
+      </transition>
+    </state>
+  </state>
+  <!-- 階段四：NT 核心常態運作 (Syscall / DPC / APC) -->
+  <state id="W4" initial="K">
+    <onentry><log label="W4" expr="'階段四：NT 核心常態運作 (Syscall / DPC / APC)'"/></onentry>
+    <transition event="evt.N" target="O">
+      <log label="event" expr="'硬體中斷 (DIRQL)'"/>
+    </transition>
+    <transition event="evt.L" target="M">
+      <log label="event" expr="'User Mode 呼叫 Nt* / Zw* 系統服務'"/>
+    </transition>
+    <transition event="evt.P" target="Q">
+      <log label="event" expr="'DPC 佇列 / APC (非同步程序呼叫)'"/>
+    </transition>
+    <state id="K">
+      <onentry><log label="K" expr="'NT 核心進入事件驅動模式'"/></onentry>
+    </state>
+    <state id="M">
+      <onentry><log label="M" expr="'KiSystemService / System Call 分派至 Executive'"/></onentry>
+    </state>
+    <state id="O">
+      <onentry><log label="O" expr="'ISR 執行極短處理並排入 DPC (延遲程序呼叫)'"/></onentry>
+    </state>
+    <state id="Q">
+      <onentry><log label="Q" expr="'KiDispatchInterrupt 進行執行緒排程與 Context Switch'"/></onentry>
+    </state>
+  </state>
+</scxml>

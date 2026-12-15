@@ -1,0 +1,106 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 64 位元冷開機時序瀑布圖（T1–T4）
+     由 16-開機時序瀑布圖.mmd（設計推演的 Mermaid 甘特圖）手動轉出：甘特圖的「after X」相依關係用 <parallel> 表示。
+     每個工作是一個 state，event done 表示這項工作做完；時間（ms）是推演裡的預估，寫在日誌裡。
+     T4 之後三條線同時跑：actd、hald → netd、npud → agentd／linux-shim；
+     原圖的「系統就緒」（m3）只等 AI 那條線（after t4_6）：進入 ai_ok 時印出；netd 是低優先權背景工作，不擋就緒。
+     三條線都做完才離開 T4，進入 booted。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="16-開機時序瀑布圖" initial="T1">
+  <datamodel>
+    <data id="ms" expr="0"/>
+  </datamodel>
+
+  <!-- T1：韌體與打包載入 -->
+  <state id="T1" initial="t1_1">
+    <onentry><log label="T1" expr="'韌體與打包載入'"/></onentry>
+    <state id="t1_1">
+      <onentry><log label="t1_1 0–5 ms" expr="'BootROM & SPL/OpenSBI 初始化 DDR 記憶體'"/></onentry>
+      <transition event="done" target="t1_2"/>
+    </state>
+    <state id="t1_2">
+      <onentry><log label="t1_2 5–13 ms" expr="'Bootloader 一次載入打包映像 (Kernel + 服務群)'"/></onentry>
+      <transition event="done" target="T2"/>
+    </state>
+  </state>
+
+  <!-- T2：Kernel Space（微核心） -->
+  <state id="T2" initial="t2_1">
+    <onentry><log label="T2" expr="'Kernel Space（微核心）'"/></onentry>
+    <state id="t2_1">
+      <onentry><log label="t2_1 13–15 ms" expr="'boot.S 關中斷 / 建 64-bit 頁表 / 開啟 MMU'"/></onentry>
+      <transition event="done" target="t2_2"/>
+    </state>
+    <state id="t2_2">
+      <onentry><log label="t2_2 15–18 ms" expr="'init_kernel() 初始化中斷 / Timer / Capability'"/></onentry>
+      <transition event="done" target="T3">
+        <log label="m1 18 ms" expr="'交出 BootInfo 並退居被動仲裁模式'"/>
+      </transition>
+    </state>
+  </state>
+
+  <!-- T3：User Space 系統總管 -->
+  <state id="T3">
+    <onentry><log label="t3_1 18–21 ms" expr="'z-init (Root Task) 接管記憶體並建立系統頁表'"/></onentry>
+    <transition event="done" target="T4A"/>
+  </state>
+
+  <!-- T4-A：除錯網與張量池優先就位 -->
+  <state id="T4A" initial="t4_1">
+    <onentry><log label="T4-A" expr="'除錯網與張量池優先就位'"/></onentry>
+    <state id="t4_1">
+      <onentry><log label="t4_1 21–23 ms（關鍵路徑）" expr="'z-debugd 啟動並註冊全域 Fault Endpoint'"/></onentry>
+      <transition event="done" target="t4_2">
+        <log label="m2 23 ms" expr="'除錯防護網就緒 (可捕捉後續所有服務崩潰)'"/>
+      </transition>
+    </state>
+    <state id="t4_2">
+      <onentry><log label="t4_2 23–26 ms" expr="'z-tensor-pool 初始化 CMA 與無鎖 Ring Buffer'"/></onentry>
+      <transition event="done" target="T4"/>
+    </state>
+  </state>
+
+  <!-- T4-B／T4-C：三條線同時跑（都在 t4_2 之後） -->
+  <parallel id="T4">
+    <onentry><log label="T4-B / T4-C" expr="'安全控制、感測驅動、AI 原生層同時啟動'"/></onentry>
+    <transition event="done.state.T4" target="booted"/>
+
+    <state id="safety" initial="t4_3">
+      <state id="t4_3">
+        <onentry><log label="t4_3 26–30 ms" expr="'z-actd 啟動致動器驅動 & 開啟安全心跳看門狗'"/></onentry>
+        <transition event="done.actd" target="safety_ok"/>
+      </state>
+      <final id="safety_ok"/>
+    </state>
+
+    <state id="sensing" initial="t4_4">
+      <state id="t4_4">
+        <onentry><log label="t4_4 26–32 ms" expr="'z-hald 初始化感測器 (Camera/IMU) 與 DMA'"/></onentry>
+        <transition event="done.hald" target="t4_7"/>
+      </state>
+      <state id="t4_7">
+        <onentry><log label="t4_7 32–44 ms（低優先權背景）" expr="'z-netd 啟動網路與 A/B OTA 服務'"/></onentry>
+        <transition event="done.netd" target="sensing_ok"/>
+      </state>
+      <final id="sensing_ok"/>
+    </state>
+
+    <state id="ai" initial="t4_5">
+      <state id="t4_5">
+        <onentry><log label="t4_5 26–36 ms" expr="'z-npud 映射 NPU MMIO & Flash XIP 直讀模型權重'"/></onentry>
+        <transition event="done.npud" target="t4_6"/>
+      </state>
+      <state id="t4_6">
+        <onentry><log label="t4_6 36–41 ms" expr="'z-agentd & z-linux-shim 沙盒環境就緒'"/></onentry>
+        <transition event="done.agentd" target="ai_ok"/>
+      </state>
+      <final id="ai_ok">
+        <onentry><log label="m3 41 ms" expr="'系統就緒：進入首幀零拷貝感知與 AI 推理閉環'"/></onentry>
+      </final>
+    </state>
+  </parallel>
+
+  <!-- 背景工作（netd）也做完 -->
+  <final id="booted">
+    <onentry><log label="booted 44 ms" expr="'所有服務都已啟動'"/></onentry>
+  </final>
+</scxml>

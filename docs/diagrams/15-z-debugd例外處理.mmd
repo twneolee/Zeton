@@ -1,0 +1,24 @@
+sequenceDiagram
+    autonumber
+    participant Target as 目標 User Space 服務<br/>(例如: z-npud 發生非法記憶體存取)
+    participant uCore as ZeroN 微核心 (Zero Layer)<br/>[Exception Handler & Capability]
+    participant DebugD as z-debugd (除錯與遙測服務)<br/>(User Space)
+    participant GDB as 開發者主機 (GDB / LLDB / AI 診斷工具)<br/>(透過 UART 或 z-netd 連線)
+
+    Target->>uCore: 1. 觸發 CPU 異常 (如 Page Fault / Illegal Instruction)
+    uCore->>uCore: 2. 暫停該執行緒 (進入 Suspended 狀態，保留暫存器現場)
+    uCore->>DebugD: 3. 透過專屬 Fault Endpoint 發送 Exception IPC 訊息
+
+    DebugD->>GDB: 4. 透過 GDB Remote Serial Protocol (RSP) 通報目標已暫停
+    GDB->>DebugD: 5. 請求讀取目標暫存器 (g 封包) 與指定記憶體位址 (m 封包)
+
+    Note over DebugD, uCore: z-debugd 持有目標行程的 TCB 與 VSpace Capability
+    DebugD->>uCore: 6. 呼叫 Syscall：sys_tcb_read_regs() / sys_vspace_peek()
+    uCore->>DebugD: 7. 驗證 Capability 後回傳暫存器快照與記憶體內容
+    DebugD->>GDB: 8. 還原 Call Stack、變數與當機前最後一筆 Tensor 狀態
+
+    opt 開發者選擇恢復或重啟
+        GDB->>DebugD: 9a. 修正暫存器並下達單步/繼續指令 (s / c)
+        DebugD->>uCore: 10a. sys_tcb_resume() 喚醒目標執行緒
+        Note over DebugD, Target: 9b. 若無法修復，通知 z-init 銷毀並毫秒級熱重啟該服務
+    end

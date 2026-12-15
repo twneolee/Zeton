@@ -1,0 +1,26 @@
+sequenceDiagram
+    autonumber
+    actor Sensor as 攝影機 / 感測硬體
+    participant uCore as 微核心 (Zero Layer)<br/>[IPC / IRQ / Capability 仲裁]
+    participant CamSrv as z-hald (感測驅動)<br/>(User Space)
+    box rgb(240, 248, 255) z-tensor-pool (Zero-Copy 共享記憶體池)
+        participant ShmPool as Ring Buffer & Tensor Arena
+    end
+    participant NPUSrv as z-npud (NPU 推論服務)<br/>(User Space)
+    participant Agent as z-agentd (AI Agent 沙盒)<br/>(User Space)
+    participant ActSrv as z-actd (即時安全致動)<br/>(User Space)
+
+    Sensor->>ShmPool: 1. 透過硬體 DMA 直接寫入原始影像 Frame (Zero-Copy)
+    Sensor->>uCore: 2. 觸發硬體中斷 (IRQ_CAM_DONE)
+    uCore->>CamSrv: 3. 轉發極輕量 Notification 訊號
+    CamSrv->>ShmPool: 4. 更新 Ring Buffer 寫入指標
+    CamSrv->>uCore: 5. 發起 Fastpath IPC (暫存器傳遞描述符)
+    uCore->>NPUSrv: 6. 驗證 Capability 後瞬間切換 Context 喚醒 NPU 服務
+    NPUSrv->>ShmPool: 7. 直接讀取 Frame 並啟動硬體 NPU 執行推論 (Zero-Copy)
+    NPUSrv->>ShmPool: 8. 將推論結果寫入輸出槽位
+    NPUSrv->>uCore: 9. Fastpath IPC 通知推論完成
+    uCore->>Agent: 10. 喚醒 AI Agent 決策服務
+    Agent->>ShmPool: 11. 讀取推論結果並執行策略邏輯
+    Agent->>uCore: 12. Fastpath IPC 傳送控制指令
+    uCore->>ActSrv: 13. 喚醒致動器驅動 (最高即時優先權)
+    ActSrv->>Sensor: 14. 透過 MMIO 暫存器輸出 PWM / CANbus 控制訊號

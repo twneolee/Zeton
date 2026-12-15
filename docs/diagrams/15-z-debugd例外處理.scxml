@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- z-debugd 例外捕捉與遠端除錯流程
+     由 15-z-debugd例外處理.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 seq 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="15-z-debugd例外處理" initial="step01">
+  <!-- 參與者：
+       Target：目標 User Space 服務 / (例如: z-npud 發生非法記憶體存取)
+       uCore：ZeroN 微核心 (Zero Layer) / [Exception Handler &amp; Capability]
+       DebugD：z-debugd (除錯與遙測服務) / (User Space)
+       GDB：開發者主機 (GDB / LLDB / AI 診斷工具) / (透過 UART 或 z-netd 連線)
+  -->
+  <state id="step01">
+    <onentry>
+      <log label="Target → uCore" expr="'1. 觸發 CPU 異常 (如 Page Fault / Illegal Instruction)'"/>
+    </onentry>
+    <transition event="next" target="step02"/>
+  </state>
+  <state id="step02">
+    <onentry>
+      <log label="uCore → uCore" expr="'2. 暫停該執行緒 (進入 Suspended 狀態，保留暫存器現場)'"/>
+    </onentry>
+    <transition event="next" target="step03"/>
+  </state>
+  <state id="step03">
+    <onentry>
+      <log label="uCore → DebugD" expr="'3. 透過專屬 Fault Endpoint 發送 Exception IPC 訊息'"/>
+    </onentry>
+    <transition event="next" target="step04"/>
+  </state>
+  <state id="step04">
+    <onentry>
+      <log label="DebugD → GDB" expr="'4. 透過 GDB Remote Serial Protocol (RSP) 通報目標已暫停'"/>
+    </onentry>
+    <transition event="next" target="step05"/>
+  </state>
+  <state id="step05">
+    <onentry>
+      <log label="GDB → DebugD" expr="'5. 請求讀取目標暫存器 (g 封包) 與指定記憶體位址 (m 封包)'"/>
+    </onentry>
+    <transition event="next" target="step06"/>
+  </state>
+  <state id="step06">
+    <onentry>
+      <log label="note" expr="'[DebugD, uCore] z-debugd 持有目標行程的 TCB 與 VSpace Capability'"/>
+      <log label="DebugD → uCore" expr="'6. 呼叫 Syscall：sys_tcb_read_regs() / sys_vspace_peek()'"/>
+    </onentry>
+    <transition event="next" target="step07"/>
+  </state>
+  <state id="step07">
+    <onentry>
+      <log label="uCore → DebugD" expr="'7. 驗證 Capability 後回傳暫存器快照與記憶體內容'"/>
+    </onentry>
+    <transition event="next" target="step08"/>
+  </state>
+  <state id="step08">
+    <onentry>
+      <log label="DebugD → GDB" expr="'8. 還原 Call Stack、變數與當機前最後一筆 Tensor 狀態'"/>
+    </onentry>
+    <transition event="next" target="opt09"/>
+  </state>
+  <state id="opt09" initial="opt09_choose">
+    <onentry>
+      <log label="opt" expr="'開發者選擇恢復或重啟'"/>
+    </onentry>
+    <transition event="done.state.opt09" target="end"/>
+    <state id="opt09_choose">
+      <transition event="branch.1" target="opt09_b1"><log label="branch" expr="'開發者選擇恢復或重啟'"/></transition>
+      <transition event="skip" target="opt09_end"/>
+    </state>
+    <!-- 開發者選擇恢復或重啟 -->
+    <state id="opt09_b1" initial="step10">
+        <state id="step10">
+          <onentry>
+            <log label="GDB → DebugD" expr="'9a. 修正暫存器並下達單步/繼續指令 (s / c)'"/>
+          </onentry>
+          <transition event="next" target="step11"/>
+        </state>
+        <state id="step11">
+          <onentry>
+            <log label="note" expr="'[DebugD, Target] 9b. 若無法修復，通知 z-init 銷毀並毫秒級熱重啟該服務'"/>
+            <log label="DebugD → uCore" expr="'10a. sys_tcb_resume() 喚醒目標執行緒'"/>
+          </onentry>
+          <transition event="next" target="opt09_end"/>
+        </state>
+    </state>
+    <final id="opt09_end"/>
+  </state>
+  <final id="end"/>
+</scxml>

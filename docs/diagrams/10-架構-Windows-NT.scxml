@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 核心架構圖：Windows NT 混合核心
+     由 10-架構-Windows-NT.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 arch 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="10-架構-Windows-NT" initial="system">
+  <parallel id="system">
+    <!-- User Space (Ring 3 / EL0) -->
+    <parallel id="US">
+      <onentry><log label="US" expr="'User Space (Ring 3 / EL0)'"/></onentry>
+      <transition event="msg.US.KS">
+        <log label="msg" expr="'US → KS：Native API System Calls (Nt* 服務表) / ALPC'"/>
+      </transition>
+      <state id="U1">
+        <onentry><log label="U1" expr="'Win32 / UWP / AI 應用程式'"/></onentry>
+      </state>
+      <state id="U2">
+        <onentry><log label="U2" expr="'系統服務 (services.exe / lsass.exe)'"/></onentry>
+      </state>
+      <state id="U3">
+        <onentry><log label="U3" expr="'環境子系統 (csrss.exe) / ntdll.dll'"/></onentry>
+      </state>
+    </parallel>
+    <!-- Kernel Space (Ring 0 / EL1) — Windows NT 核心 -->
+    <parallel id="KS">
+      <onentry><log label="KS" expr="'Kernel Space (Ring 0 / EL1) — Windows NT 核心'"/></onentry>
+      <transition event="msg.KS.US">
+        <log label="msg" expr="'KS → US：Native API System Calls (Nt* 服務表) / ALPC'"/>
+      </transition>
+      <transition event="msg.KS.HW">
+        <log label="msg" expr="'KS → HW：HAL 暫存器與匯流排存取'"/>
+      </transition>
+      <!-- Executive 執行體層 -->
+      <parallel id="NT_EXEC">
+        <onentry><log label="NT_EXEC" expr="'Executive 執行體層'"/></onentry>
+        <transition event="msg.NT_EXEC.NT_KERN">
+          <log label="msg" expr="'NT_EXEC → NT_KERN'"/>
+        </transition>
+        <state id="E1">
+          <onentry><log label="E1" expr="'物件管理器 &amp; 安全參照監視器'"/></onentry>
+        </state>
+        <state id="E2">
+          <onentry><log label="E2" expr="'記憶體與快取管理器'"/></onentry>
+        </state>
+        <state id="E3">
+          <onentry><log label="E3" expr="'I/O 管理器 &amp; PnP / 電源管理'"/></onentry>
+        </state>
+        <state id="E4">
+          <onentry><log label="E4" expr="'圖形子系統 (win32k.sys)'"/></onentry>
+        </state>
+      </parallel>
+      <!-- Kernel 與驅動層 -->
+      <parallel id="NT_KERN">
+        <onentry><log label="NT_KERN" expr="'Kernel 與驅動層'"/></onentry>
+        <transition event="msg.NT_KERN.NT_EXEC">
+          <log label="msg" expr="'NT_KERN → NT_EXEC'"/>
+        </transition>
+        <state id="K1">
+          <onentry><log label="K1" expr="'NT Micro-Kernel 層 / (執行緒排程 / 中斷 / DPC / APC)'"/></onentry>
+        </state>
+        <state id="K2">
+          <onentry><log label="K2" expr="'核心裝置驅動堆疊 (.sys) / (透過 IRP 封包傳遞)'"/></onentry>
+        </state>
+        <state id="K3">
+          <onentry><log label="K3" expr="'HAL (硬體抽象層 hal.dll)'"/></onentry>
+        </state>
+      </parallel>
+    </parallel>
+    <state id="HW">
+      <onentry><log label="HW" expr="'實體硬體層 (x86-64 / ARM64 CPU / GPU / NPU)'"/></onentry>
+      <transition event="msg.HW.KS">
+        <log label="msg" expr="'HW → KS：HAL 暫存器與匯流排存取'"/>
+      </transition>
+    </state>
+  </parallel>
+</scxml>

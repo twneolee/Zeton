@@ -1,0 +1,26 @@
+flowchart TD
+    subgraph M1 ["階段一：韌體與 Bootloader (iBoot / Apple Silicon SecureROM)"]
+        A["上電執行 SecureROM 驗證簽章"] --> B["載入 iBoot 並初始化記憶體與顯示"]
+        B --> C["載入 Kernel Cache (KC) 與 Device Tree"]
+    end
+
+    subgraph M2 ["階段二：XNU 核心早期啟動 (osfmk/arm64/start.s & arm_init.c)"]
+        C --> D["組合語言 start.s 關閉中斷、建立頁表、開啟 MMU"]
+        D --> E["arm_init()：初始化 CPU 狀態、中斷向量與實體記憶體"]
+        E --> F["kernel_bootstrap() (osfmk/kern/startup.c)：初始化 Mach 子系統"]
+        F --> G["建立 Mach Zone 記憶體配置器、IPC 埠 (Port) 與排程器"]
+    end
+
+    subgraph M3 ["階段三：BSD 層與 I/O Kit 啟動"]
+        G --> H["建立核心執行緒並呼叫 bsd_init() (bsd/kern/bsd_init.c)"]
+        H --> I["初始化 BSD 行程表、VFS 檔案系統、網路與 Sysctl"]
+        I --> J["IOKit 啟動 (IOKit::init)：依 Device Tree 比對並載入驅動 (KEXT / DriverKit)"]
+        J --> K["掛載 Root Filesystem 並啟動 PID 1 (/sbin/launchd)"]
+    end
+
+    subgraph M4 ["階段四：XNU 常態運作 (Mach Trap + BSD Syscall + I/O Kit)"]
+        K -.-> L(("XNU 進入事件驅動模式"))
+        M["Mach Trap / IPC 訊息"] --> N["Mach 核心處理 (Port 轉發 / 排程 / VM)"]
+        O["BSD System Call"] --> P["BSD 層處理 (檔案 / 網路 / 訊號)"]
+        Q["硬體中斷 / I/O 請求"] --> R["IOKit WorkLoop / DriverKit (部分驅動已移至 User Space)"]
+    end

@@ -1,0 +1,25 @@
+flowchart TD
+    subgraph W1 ["階段一：韌體與引導載入 (UEFI -> winload.efi)"]
+        A["UEFI 啟動 Windows Boot Manager"] --> B["執行 winload.efi 載入 ntoskrnl.exe 與 HAL"]
+        B --> C["載入開機必要驅動 (BOOT_START) 與 Registry 系統區"]
+    end
+
+    subgraph W2 ["階段二：NT 核心初始化 (ntoskrnl/init/init.c)"]
+        C --> D["KiSystemStartup()：初始化 CPU 控制區塊 (KPCR)、中斷表 (IDT) 與 HAL"]
+        D --> E["ExpInitializeExecutive() 呼叫 Phase 0 初始化"]
+        E --> F["建立物件管理器 (Object Manager)、記憶體管理器與核心句柄表"]
+    end
+
+    subgraph W3 ["階段三：多工與子系統啟動 (Phase 1)"]
+        F --> G["建立 System 行程 (PID 4) 與背景工作執行緒池"]
+        G --> H["初始化 I/O 管理器、PnP隨插即用、電源管理與安全子系統"]
+        H --> I["啟動 Session Manager (smss.exe)"]
+        I --> J["建立 Win32 子系統 (csrss.exe) 與登入管理 (winlogon.exe) / 服務控制 (services.exe)"]
+    end
+
+    subgraph W4 ["階段四：NT 核心常態運作 (Syscall / DPC / APC)"]
+        J -.-> K(("NT 核心進入事件驅動模式"))
+        L["User Mode 呼叫 Nt* / Zw* 系統服務"] --> M["KiSystemService / System Call 分派至 Executive"]
+        N["硬體中斷 (DIRQL)"] --> O["ISR 執行極短處理並排入 DPC (延遲程序呼叫)"]
+        P["DPC 佇列 / APC (非同步程序呼叫)"] --> Q["KiDispatchInterrupt 進行執行緒排程與 Context Switch"]
+    end

@@ -1,0 +1,41 @@
+flowchart TD
+    %% 階段 4.1
+    subgraph S1 ["4.1 裸機硬體狀態重置 (組合語言 / 實體位址模式)"]
+        A["Bootloader 跳轉至核心入口 (_start)<br/>暫存器攜帶 DTB 位址或 BootInfo"] --> B["關閉所有硬體中斷 (Mask IRQ/FIQ)"]
+        B --> C["檢查並切換 CPU 特權等級<br/>(如 ARM64 從 EL2 降回 EL1，或 RISC-V 進入 S-Mode)"]
+        C --> D["清除 CPU 內部快取 (I-Cache / D-Cache) 與關閉舊 MMU"]
+    end
+
+    %% 階段 4.2
+    subgraph S2 ["4.2 虛擬記憶體與 C 語言環境建構 (組合語言)"]
+        D --> E["建立早期靜態頁表 (Boot Page Tables)<br/>同時映射「實體位址(1:1)」與「高半部虛擬位址」"]
+        E --> F["開啟 MMU (記憶體管理單元)，正式進入虛擬記憶體世界"]
+        F --> G["將程式指標跳轉至高半部虛擬位址 (Higher-Half Kernel)"]
+        G --> H["將未初始化全域變數區 (.bss) 清零"]
+        H --> I["設定核心啟動堆疊指標 (Stack Pointer)"]
+    end
+
+    %% 階段 4.3
+    subgraph S3 ["4.3 平台與核心架構初始化 (C / Rust 核心程式碼)"]
+        I --> J["跳轉進入 C/Rust 主入口：init_kernel()"]
+        J --> K["解析硬體描述檔 (DTB / ACPI)：確認 RAM 範圍、CPU 核心數與中斷控制器位址"]
+        K --> L["設定異常與中斷向量表 (Vector Table / IDT)"]
+        L --> M["初始化中斷控制器 (如 ARM GIC / RISC-V PLIC) 與系統計時器 (Timer)"]
+        M --> N["喚醒其餘從屬 CPU 核心 (SMP Secondary Cores)"]
+    end
+
+    %% 階段 4.4
+    subgraph S4 ["4.4 權能系統與初始資源封裝 (微核心專屬關鍵)"]
+        N --> O["建立根權能空間 (Root CNode) 與物件類型表"]
+        O --> P["盤點剩餘所有實體記憶體頁框，標記為 Untyped Memory"]
+        P --> Q["映射硬體裝置 MMIO 區段 (如 NPU、DMA、UART 暫存器位址)"]
+        Q --> R["將上述所有資源憑證打包成 BootInfo 結構"]
+    end
+
+    %% 階段 4.5
+    subgraph S5 ["4.5 建立第一個執行緒並交出控制權"]
+        R --> S["為第一個 User Space 行程 (Root Task) 建立 TCB (執行緒控制塊) 與頁表"]
+        S --> T["設定 Root Task 的初始指令指標 (PC) 與堆疊指標 (SP)"]
+        T --> U["啟動系統排程計時器中斷 (Timer Tick)"]
+        U --> V["執行異常返回指令 (如 ARM 的 eret / RISC-V 的 sret)<br/>CPU 降級至 User Mode，正式進入第 5 步！"]
+    end

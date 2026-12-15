@@ -1,0 +1,27 @@
+flowchart TB
+    subgraph US ["User Space (EL0 / Ring 3)"]
+        direction LR
+        U1["Cocoa / SwiftUI 應用程式"]
+        U2["launchd / BSD 系統工具 / CoreML"]
+        U3["DriverKit 驅動 (DEXT)<br/>(現代外部裝置驅動)"]
+    end
+
+    US <==>|"Mach Traps / BSD Syscalls / XPC (Mach IPC)"| KS
+
+    subgraph KS ["Kernel Space (EL1 / Ring 0) — XNU 混合核心"]
+        direction TB
+        subgraph XNU_TOP ["作業系統核心層"]
+            direction LR
+            M1["Mach 核心層<br/>(IPC Port / 執行緒排程 / 虛擬記憶體 / 異常)"]
+            B1["BSD 核心層<br/>(POSIX 介面 / PID / VFS 檔案系統 / 網路)"]
+            M1 <-->|"同空間直接呼叫"| B1
+        end
+        subgraph XNU_IO ["驅動框架層"]
+            direction LR
+            I1["I/O Kit (物件導向 C++ 驅動框架 / WorkLoop)"]
+            I2["傳統核心驅動 (KEXT)"]
+        end
+        XNU_TOP <--> XNU_IO
+    end
+
+    KS <==>|"硬體抽象與中斷分派"| HW["Apple Silicon / Intel 硬體層 (CPU / Neural Engine / GPU)"]

@@ -1,0 +1,76 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ZeroN 架構第一版（7 個服務）
+     由 11-架構-ZeroN第一版.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 arch 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="11-架構-ZeroN第一版" initial="system">
+  <parallel id="system">
+    <!-- Kernel Space (EL1 / S-Mode) — ZeroN 微核心 (~1.5 萬行程式碼) -->
+    <state id="KS">
+      <onentry><log label="KS" expr="'Kernel Space (EL1 / S-Mode) — ZeroN 微核心 (~1.5 萬行程式碼)'"/></onentry>
+      <transition event="msg.KS.US_SYS">
+        <log label="msg" expr="'KS → US_SYS：Fastpath IPC &amp; Notification'"/>
+      </transition>
+      <transition event="msg.KS.US_AI">
+        <log label="msg" expr="'KS → US_AI：Fastpath IPC &amp; Notification'"/>
+      </transition>
+      <state id="uCore">
+        <onentry><log label="uCore" expr="'ZeroN Microkernel / (無常駐背景程式：僅處理 Fastpath IPC / 排程 / IRQ 轉發 / Capability 檢查)'"/></onentry>
+      </state>
+    </state>
+    <!-- User Space — 基礎系統與硬體驅動層 (特權授權服務) -->
+    <parallel id="US_SYS">
+      <onentry><log label="US_SYS" expr="'User Space — 基礎系統與硬體驅動層 (特權授權服務)'"/></onentry>
+      <transition event="msg.US_SYS.KS">
+        <log label="msg" expr="'US_SYS → KS：Fastpath IPC &amp; Notification'"/>
+      </transition>
+      <state id="P1">
+        <onentry><log label="P1" expr="'1. z-init (Root Task) / [系統總管 / 記憶體與 Capability 分配 / 看門狗重啟]'"/></onentry>
+      </state>
+      <state id="P2">
+        <onentry><log label="P2" expr="'2. z-hald (Hardware &amp; DMA Server) / [管理 GPIO / I2C / SPI / 感測器中斷與 DMA 通道]'"/></onentry>
+        <transition event="msg.P2.P4">
+          <log label="msg" expr="'P2 → P4：Zero-Copy 寫入感測幀'"/>
+        </transition>
+      </state>
+      <state id="P3">
+        <onentry><log label="P3" expr="'3. z-netd (可選：輕量通訊服務) / [lwIP 網路協定棧 / MQTT / 加密 OTA 更新]'"/></onentry>
+      </state>
+    </parallel>
+    <!-- User Space — AI 原生層 (Zero-Copy 共享記憶體互通) -->
+    <parallel id="US_AI">
+      <onentry><log label="US_AI" expr="'User Space — AI 原生層 (Zero-Copy 共享記憶體互通)'"/></onentry>
+      <transition event="msg.US_AI.KS">
+        <log label="msg" expr="'US_AI → KS：Fastpath IPC &amp; Notification'"/>
+      </transition>
+      <state id="P4">
+        <onentry><log label="P4" expr="'4. z-tensor-pool (共享記憶體與張量管理器) / [管理實體連續記憶體 CMA / Lock-free Ring Buffer]'"/></onentry>
+        <transition event="msg.P4.P2">
+          <log label="msg" expr="'P4 → P2：Zero-Copy 寫入感測幀'"/>
+        </transition>
+        <transition event="msg.P4.P5">
+          <log label="msg" expr="'P4 → P5：Zero-Copy 讀取張量'"/>
+        </transition>
+      </state>
+      <state id="P5">
+        <onentry><log label="P5" expr="'5. z-npud (NPU / AI 加速器推論服務) / [直接掌控 NPU MMIO / 模型排程 / KV Cache 管理]'"/></onentry>
+        <transition event="msg.P5.P4">
+          <log label="msg" expr="'P5 → P4：Zero-Copy 讀取張量'"/>
+        </transition>
+        <transition event="msg.P5.P6">
+          <log label="msg" expr="'P5 → P6：Fastpath 傳遞推論結果'"/>
+        </transition>
+      </state>
+      <state id="P6">
+        <onentry><log label="P6" expr="'6. z-agentd (AI Agent 決策與記憶引擎) / [執行工具呼叫 / 狀態機 / 本地小型語言或視覺模型邏輯]'"/></onentry>
+        <transition event="msg.P6.P5">
+          <log label="msg" expr="'P6 → P5：Fastpath 傳遞推論結果'"/>
+        </transition>
+        <transition event="msg.P6.P7">
+          <log label="msg" expr="'P6 → P7：高優先權控制指令'"/>
+        </transition>
+      </state>
+      <state id="P7">
+        <onentry><log label="P7" expr="'7. z-actd (高即時安全控制服務) / [獨立隔離：接收決策並輸出馬達/致動器 PWM，內建硬體級安全熔斷]'"/></onentry>
+      </state>
+    </parallel>
+  </parallel>
+</scxml>

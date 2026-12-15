@@ -1,0 +1,110 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- ZeroN 整體分層架構（最終版，8 個服務＋相容層）
+     由 19-架構-ZeroN最終版.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 arch 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="19-架構-ZeroN最終版" initial="system">
+  <parallel id="system">
+    <!-- User Space — 語意化 AI 命名空間 &amp; 跨平台生態相容層 -->
+    <parallel id="US_TOP">
+      <onentry><log label="US_TOP" expr="'User Space — 語意化 AI 命名空間 &amp; 跨平台生態相容層'"/></onentry>
+      <transition event="msg.US_TOP.US_SRV">
+        <log label="msg" expr="'US_TOP → US_SRV：語意請求轉譯 / Syscall 攔截'"/>
+      </transition>
+      <!-- Neural Translators (語意智能節點) -->
+      <parallel id="AI_NS">
+        <onentry><log label="AI_NS" expr="'Neural Translators (語意智能節點)'"/></onentry>
+        <state id="NS1">
+          <onentry><log label="NS1" expr="'/ai/vision/* / (視覺感知)'"/></onentry>
+        </state>
+        <state id="NS2">
+          <onentry><log label="NS2" expr="'/ai/llm/reasoner / (推理決策)'"/></onentry>
+        </state>
+        <state id="NS3">
+          <onentry><log label="NS3" expr="'/ai/memory/context / (向量記憶)'"/></onentry>
+        </state>
+      </parallel>
+      <!-- 跨平台原生執行沙盒 (Personality Servers) -->
+      <parallel id="COMPAT">
+        <onentry><log label="COMPAT" expr="'跨平台原生執行沙盒 (Personality Servers)'"/></onentry>
+        <state id="C1">
+          <onentry><log label="C1" expr="'z-linux-shim / (Linux ELF 原生轉譯)'"/></onentry>
+        </state>
+        <state id="C2">
+          <onentry><log label="C2" expr="'z-win-compat / (Windows PE / Wine 層)'"/></onentry>
+        </state>
+        <state id="C3">
+          <onentry><log label="C3" expr="'DBT 轉譯器 (選配) / (Box64 / FEX 跨指令集)'"/></onentry>
+        </state>
+      </parallel>
+    </parallel>
+    <!-- User Space — 8 大核心隔離服務進程 (最小特權沙盒) -->
+    <parallel id="US_SRV">
+      <onentry><log label="US_SRV" expr="'User Space — 8 大核心隔離服務進程 (最小特權沙盒)'"/></onentry>
+      <transition event="msg.US_SRV.US_TOP">
+        <log label="msg" expr="'US_SRV → US_TOP：語意請求轉譯 / Syscall 攔截'"/>
+      </transition>
+      <transition event="msg.US_SRV.KS">
+        <log label="msg" expr="'US_SRV → KS：Fastpath IPC (64-bit 暫存器) + Notification'"/>
+      </transition>
+      <!-- 基礎系統、除錯與硬體層 -->
+      <parallel id="SYS_GRP">
+        <onentry><log label="SYS_GRP" expr="'基礎系統、除錯與硬體層'"/></onentry>
+        <state id="P1">
+          <onentry><log label="P1" expr="'z-init / (Root Task 總管)'"/></onentry>
+        </state>
+        <state id="P8">
+          <onentry><log label="P8" expr="'z-debugd / (GDB RSP / 黑盒子除錯)'"/></onentry>
+        </state>
+        <state id="P2">
+          <onentry><log label="P2" expr="'z-hald / (感測與 DMA 驅動)'"/></onentry>
+        </state>
+        <state id="P7">
+          <onentry><log label="P7" expr="'z-netd / (通訊與 A/B OTA)'"/></onentry>
+        </state>
+      </parallel>
+      <!-- AI 原生神經反射弧 (Zero-Copy 共享記憶體互通) -->
+      <parallel id="AI_GRP">
+        <onentry><log label="AI_GRP" expr="'AI 原生神經反射弧 (Zero-Copy 共享記憶體互通)'"/></onentry>
+        <state id="P3">
+          <onentry><log label="P3" expr="'z-tensor-pool / (CMA / Lock-free Ring)'"/></onentry>
+        </state>
+        <state id="P4">
+          <onentry><log label="P4" expr="'z-npud / (NPU 推論排程器)'"/></onentry>
+        </state>
+        <state id="P5">
+          <onentry><log label="P5" expr="'z-agentd / (AI Agent 決策沙盒)'"/></onentry>
+        </state>
+        <state id="P6">
+          <onentry><log label="P6" expr="'z-actd / (高即時安全致動)'"/></onentry>
+        </state>
+      </parallel>
+    </parallel>
+    <!-- Kernel Space (EL1 / S-Mode) — ZeroN 純 64 位元微核心 -->
+    <parallel id="KS">
+      <onentry><log label="KS" expr="'Kernel Space (EL1 / S-Mode) — ZeroN 純 64 位元微核心'"/></onentry>
+      <transition event="msg.KS.US_SRV">
+        <log label="msg" expr="'KS → US_SRV：Fastpath IPC (64-bit 暫存器) + Notification'"/>
+      </transition>
+      <transition event="msg.KS.HW">
+        <log label="msg" expr="'KS → HW：ArchHal 硬體抽象層 (ARM64 / RISC-V 64)'"/>
+      </transition>
+      <state id="K1">
+        <onentry><log label="K1" expr="'Fastpath IPC 轉發'"/></onentry>
+      </state>
+      <state id="K2">
+        <onentry><log label="K2" expr="'Deadline 感知排程'"/></onentry>
+      </state>
+      <state id="K3">
+        <onentry><log label="K3" expr="'64-bit MMU / ASID 切換'"/></onentry>
+      </state>
+      <state id="K4">
+        <onentry><log label="K4" expr="'Capability 權能與 IRQ/異常轉發'"/></onentry>
+      </state>
+    </parallel>
+    <state id="HW">
+      <onentry><log label="HW" expr="'實體硬體層 (64-bit SoC / NPU / DMA / 感測與致動器)'"/></onentry>
+      <transition event="msg.HW.KS">
+        <log label="msg" expr="'HW → KS：ArchHal 硬體抽象層 (ARM64 / RISC-V 64)'"/>
+      </transition>
+    </state>
+  </parallel>
+</scxml>

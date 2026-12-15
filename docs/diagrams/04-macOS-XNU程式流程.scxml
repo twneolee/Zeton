@@ -1,0 +1,88 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- macOS（XNU 混合核心）程式流程
+     由 04-macOS-XNU程式流程.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 process 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="04-macOS-XNU程式流程" initial="M1">
+  <!-- 階段一：韌體與 Bootloader (iBoot / Apple Silicon SecureROM) -->
+  <state id="M1" initial="A">
+    <onentry><log label="M1" expr="'階段一：韌體與 Bootloader (iBoot / Apple Silicon SecureROM)'"/></onentry>
+    <state id="A">
+      <onentry><log label="A" expr="'上電執行 SecureROM 驗證簽章'"/></onentry>
+      <transition event="next" target="B"/>
+    </state>
+    <state id="B">
+      <onentry><log label="B" expr="'載入 iBoot 並初始化記憶體與顯示'"/></onentry>
+      <transition event="next" target="C"/>
+    </state>
+    <state id="C">
+      <onentry><log label="C" expr="'載入 Kernel Cache (KC) 與 Device Tree'"/></onentry>
+      <transition event="next" target="D"/>
+    </state>
+  </state>
+  <!-- 階段二：XNU 核心早期啟動 (osfmk/arm64/start.s &amp; arm_init.c) -->
+  <state id="M2" initial="D">
+    <onentry><log label="M2" expr="'階段二：XNU 核心早期啟動 (osfmk/arm64/start.s &amp; arm_init.c)'"/></onentry>
+    <state id="D">
+      <onentry><log label="D" expr="'組合語言 start.s 關閉中斷、建立頁表、開啟 MMU'"/></onentry>
+      <transition event="next" target="E"/>
+    </state>
+    <state id="E">
+      <onentry><log label="E" expr="'arm_init()：初始化 CPU 狀態、中斷向量與實體記憶體'"/></onentry>
+      <transition event="next" target="F"/>
+    </state>
+    <state id="F">
+      <onentry><log label="F" expr="'kernel_bootstrap() (osfmk/kern/startup.c)：初始化 Mach 子系統'"/></onentry>
+      <transition event="next" target="G"/>
+    </state>
+    <state id="G">
+      <onentry><log label="G" expr="'建立 Mach Zone 記憶體配置器、IPC 埠 (Port) 與排程器'"/></onentry>
+      <transition event="next" target="H"/>
+    </state>
+  </state>
+  <!-- 階段三：BSD 層與 I/O Kit 啟動 -->
+  <state id="M3" initial="H">
+    <onentry><log label="M3" expr="'階段三：BSD 層與 I/O Kit 啟動'"/></onentry>
+    <state id="H">
+      <onentry><log label="H" expr="'建立核心執行緒並呼叫 bsd_init() (bsd/kern/bsd_init.c)'"/></onentry>
+      <transition event="next" target="I"/>
+    </state>
+    <state id="I">
+      <onentry><log label="I" expr="'初始化 BSD 行程表、VFS 檔案系統、網路與 Sysctl'"/></onentry>
+      <transition event="next" target="J"/>
+    </state>
+    <state id="J">
+      <onentry><log label="J" expr="'IOKit 啟動 (IOKit::init)：依 Device Tree 比對並載入驅動 (KEXT / DriverKit)'"/></onentry>
+      <transition event="next" target="K"/>
+    </state>
+    <state id="K">
+      <onentry><log label="K" expr="'掛載 Root Filesystem 並啟動 PID 1 (/sbin/launchd)'"/></onentry>
+      <transition event="next" target="L">
+        <log label="edge" expr="'（虛線）'"/>
+      </transition>
+    </state>
+  </state>
+  <!-- 階段四：XNU 常態運作 (Mach Trap + BSD Syscall + I/O Kit) -->
+  <state id="M4" initial="L">
+    <onentry><log label="M4" expr="'階段四：XNU 常態運作 (Mach Trap + BSD Syscall + I/O Kit)'"/></onentry>
+    <transition event="evt.O" target="P">
+      <log label="event" expr="'BSD System Call'"/>
+    </transition>
+    <transition event="evt.M" target="N">
+      <log label="event" expr="'Mach Trap / IPC 訊息'"/>
+    </transition>
+    <transition event="evt.Q" target="R">
+      <log label="event" expr="'硬體中斷 / I/O 請求'"/>
+    </transition>
+    <state id="L">
+      <onentry><log label="L" expr="'XNU 進入事件驅動模式'"/></onentry>
+    </state>
+    <state id="N">
+      <onentry><log label="N" expr="'Mach 核心處理 (Port 轉發 / 排程 / VM)'"/></onentry>
+    </state>
+    <state id="P">
+      <onentry><log label="P" expr="'BSD 層處理 (檔案 / 網路 / 訊號)'"/></onentry>
+    </state>
+    <state id="R">
+      <onentry><log label="R" expr="'IOKit WorkLoop / DriverKit (部分驅動已移至 User Space)'"/></onentry>
+    </state>
+  </state>
+</scxml>

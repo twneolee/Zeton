@@ -1,0 +1,71 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 核心架構圖：macOS XNU 混合核心
+     由 09-架構-macOS-XNU.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 arch 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="09-架構-macOS-XNU" initial="system">
+  <parallel id="system">
+    <!-- User Space (EL0 / Ring 3) -->
+    <parallel id="US">
+      <onentry><log label="US" expr="'User Space (EL0 / Ring 3)'"/></onentry>
+      <transition event="msg.US.KS">
+        <log label="msg" expr="'US → KS：Mach Traps / BSD Syscalls / XPC (Mach IPC)'"/>
+      </transition>
+      <state id="U1">
+        <onentry><log label="U1" expr="'Cocoa / SwiftUI 應用程式'"/></onentry>
+      </state>
+      <state id="U2">
+        <onentry><log label="U2" expr="'launchd / BSD 系統工具 / CoreML'"/></onentry>
+      </state>
+      <state id="U3">
+        <onentry><log label="U3" expr="'DriverKit 驅動 (DEXT) / (現代外部裝置驅動)'"/></onentry>
+      </state>
+    </parallel>
+    <!-- Kernel Space (EL1 / Ring 0) — XNU 混合核心 -->
+    <parallel id="KS">
+      <onentry><log label="KS" expr="'Kernel Space (EL1 / Ring 0) — XNU 混合核心'"/></onentry>
+      <transition event="msg.KS.US">
+        <log label="msg" expr="'KS → US：Mach Traps / BSD Syscalls / XPC (Mach IPC)'"/>
+      </transition>
+      <transition event="msg.KS.HW">
+        <log label="msg" expr="'KS → HW：硬體抽象與中斷分派'"/>
+      </transition>
+      <!-- 作業系統核心層 -->
+      <parallel id="XNU_TOP">
+        <onentry><log label="XNU_TOP" expr="'作業系統核心層'"/></onentry>
+        <transition event="msg.XNU_TOP.XNU_IO">
+          <log label="msg" expr="'XNU_TOP → XNU_IO'"/>
+        </transition>
+        <state id="M1">
+          <onentry><log label="M1" expr="'Mach 核心層 / (IPC Port / 執行緒排程 / 虛擬記憶體 / 異常)'"/></onentry>
+          <transition event="msg.M1.B1">
+            <log label="msg" expr="'M1 → B1：同空間直接呼叫'"/>
+          </transition>
+        </state>
+        <state id="B1">
+          <onentry><log label="B1" expr="'BSD 核心層 / (POSIX 介面 / PID / VFS 檔案系統 / 網路)'"/></onentry>
+          <transition event="msg.B1.M1">
+            <log label="msg" expr="'B1 → M1：同空間直接呼叫'"/>
+          </transition>
+        </state>
+      </parallel>
+      <!-- 驅動框架層 -->
+      <parallel id="XNU_IO">
+        <onentry><log label="XNU_IO" expr="'驅動框架層'"/></onentry>
+        <transition event="msg.XNU_IO.XNU_TOP">
+          <log label="msg" expr="'XNU_IO → XNU_TOP'"/>
+        </transition>
+        <state id="I1">
+          <onentry><log label="I1" expr="'I/O Kit (物件導向 C++ 驅動框架 / WorkLoop)'"/></onentry>
+        </state>
+        <state id="I2">
+          <onentry><log label="I2" expr="'傳統核心驅動 (KEXT)'"/></onentry>
+        </state>
+      </parallel>
+    </parallel>
+    <state id="HW">
+      <onentry><log label="HW" expr="'Apple Silicon / Intel 硬體層 (CPU / Neural Engine / GPU)'"/></onentry>
+      <transition event="msg.HW.KS">
+        <log label="msg" expr="'HW → KS：硬體抽象與中斷分派'"/>
+      </transition>
+    </state>
+  </parallel>
+</scxml>

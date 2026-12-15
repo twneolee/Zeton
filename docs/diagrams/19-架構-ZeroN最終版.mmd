@@ -1,0 +1,45 @@
+flowchart TB
+    subgraph US_TOP ["User Space — 語意化 AI 命名空間 & 跨平台生態相容層"]
+        direction LR
+        subgraph AI_NS ["Neural Translators (語意智能節點)"]
+            NS1["/ai/vision/*<br/>(視覺感知)"]
+            NS2["/ai/llm/reasoner<br/>(推理決策)"]
+            NS3["/ai/memory/context<br/>(向量記憶)"]
+        end
+        subgraph COMPAT ["跨平台原生執行沙盒 (Personality Servers)"]
+            C1["z-linux-shim<br/>(Linux ELF 原生轉譯)"]
+            C2["z-win-compat<br/>(Windows PE / Wine 層)"]
+            C3["DBT 轉譯器 (選配)<br/>(Box64 / FEX 跨指令集)"]
+        end
+    end
+
+    subgraph US_SRV ["User Space — 8 大核心隔離服務進程 (最小特權沙盒)"]
+        direction TB
+        subgraph SYS_GRP ["基礎系統、除錯與硬體層"]
+            direction LR
+            P1["z-init<br/>(Root Task 總管)"]
+            P8["z-debugd<br/>(GDB RSP / 黑盒子除錯)"]
+            P2["z-hald<br/>(感測與 DMA 驅動)"]
+            P7["z-netd<br/>(通訊與 A/B OTA)"]
+        end
+        subgraph AI_GRP ["AI 原生神經反射弧 (Zero-Copy 共享記憶體互通)"]
+            direction LR
+            P3["z-tensor-pool<br/>(CMA / Lock-free Ring)"]
+            P4["z-npud<br/>(NPU 推論排程器)"]
+            P5["z-agentd<br/>(AI Agent 決策沙盒)"]
+            P6["z-actd<br/>(高即時安全致動)"]
+        end
+    end
+
+    US_TOP <==>|"語意請求轉譯 / Syscall 攔截"| US_SRV
+    US_SRV <==>|"Fastpath IPC (64-bit 暫存器) + Notification"| KS
+
+    subgraph KS ["Kernel Space (EL1 / S-Mode) — ZeroN 純 64 位元微核心"]
+        direction LR
+        K1["Fastpath IPC 轉發"]
+        K2["Deadline 感知排程"]
+        K3["64-bit MMU / ASID 切換"]
+        K4["Capability 權能與 IRQ/異常轉發"]
+    end
+
+    KS <==>|"ArchHal 硬體抽象層 (ARM64 / RISC-V 64)"| HW["實體硬體層 (64-bit SoC / NPU / DMA / 感測與致動器)"]

@@ -1,0 +1,21 @@
+flowchart TB
+    subgraph US ["User Space (EL0 / Ring 3) — 各自獨立的虛擬位址空間"]
+        direction LR
+        U1["應用程式 / AI Agent"]
+        U2["AI 推論服務<br/>(NPU Server)"]
+        U3["檔案系統服務<br/>(File Server)"]
+        U4["網路協定棧<br/>(Net Server)"]
+        U5["裝置驅動服務<br/>(DMA / UART / 感測器)"]
+    end
+
+    US <==>|"Fastpath IPC (暫存器) + Zero-Copy 共享記憶體"| KS
+
+    subgraph KS ["Kernel Space (EL1 / Ring 0) — 約 1~2 萬行程式碼"]
+        direction LR
+        K1["IPC 訊息轉發"]
+        K2["基礎執行緒排程"]
+        K3["MMU / 頁表切換"]
+        K4["Capability 權能與中斷轉發"]
+    end
+
+    KS <==>|"硬體中斷 (IRQ) / 頁表與特權控制"| HW["實體硬體層 (CPU / MMU / RAM / NPU / 周邊裝置)"]

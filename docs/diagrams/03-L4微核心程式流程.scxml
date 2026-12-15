@@ -1,0 +1,94 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- L4 微核心程式流程（seL4）
+     由 03-L4微核心程式流程.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 process 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="03-L4微核心程式流程" initial="S1">
+  <!-- 階段一：組合語言早期引導 (arch/arm/64/head.S) -->
+  <state id="S1" initial="A">
+    <onentry><log label="S1" expr="'階段一：組合語言早期引導 (arch/arm/64/head.S)'"/></onentry>
+    <state id="A">
+      <onentry><log label="A" expr="'Bootloader 跳轉進入 _start'"/></onentry>
+      <transition event="next" target="B"/>
+    </state>
+    <state id="B">
+      <onentry><log label="B" expr="'關閉中斷 / 切換至 EL1/EL2 特權模式'"/></onentry>
+      <transition event="next" target="C"/>
+    </state>
+    <state id="C">
+      <onentry><log label="C" expr="'設定早期核心頁表並開啟 MMU'"/></onentry>
+      <transition event="next" target="D"/>
+    </state>
+    <state id="D">
+      <onentry><log label="D" expr="'清除 BSS 段並跳轉至 C 語言入口'"/></onentry>
+      <transition event="next" target="E"/>
+    </state>
+  </state>
+  <!-- 階段二：極簡核心初始化 (src/arch/arm/kernel/boot.c) -->
+  <state id="S2" initial="E">
+    <onentry><log label="S2" expr="'階段二：極簡核心初始化 (src/arch/arm/kernel/boot.c)'"/></onentry>
+    <state id="E">
+      <onentry><log label="E" expr="'進入 init_kernel()'"/></onentry>
+      <transition event="next" target="F"/>
+    </state>
+    <state id="F">
+      <onentry><log label="F" expr="'init_cpu() / init_plat()：初始化中斷控制器 (GIC) 與系統計時器'"/></onentry>
+      <transition event="next" target="G"/>
+    </state>
+    <state id="G">
+      <onentry><log label="G" expr="'create_root_cnode()：建立根權能空間 (Root CNode)'"/></onentry>
+      <transition event="next" target="H"/>
+    </state>
+    <state id="H">
+      <onentry><log label="H" expr="'bi_finalise()：將剩餘所有實體記憶體與硬體 MMIO 打包成 BootInfo'"/></onentry>
+      <transition event="next" target="I"/>
+    </state>
+    <state id="I">
+      <onentry><log label="I" expr="'create_initial_thread()：建立第一個使用者空間行程 (Root Task)'"/></onentry>
+      <transition event="next" target="J"/>
+    </state>
+  </state>
+  <!-- 階段三：權力移交與核心進入被動狀態 -->
+  <state id="S3" initial="J">
+    <onentry><log label="S3" expr="'階段三：權力移交與核心進入被動狀態'"/></onentry>
+    <state id="J">
+      <onentry><log label="J" expr="'restore_user_context()：離開核心模式，跳轉至 Root Task (User Space)'"/></onentry>
+      <transition event="next" target="K">
+        <log label="edge" expr="'（虛線）'"/>
+      </transition>
+    </state>
+    <state id="K">
+      <onentry><log label="K" expr="'Root Task 接管硬體，自行在 User Space 啟動驅動、網路與 AI 引擎'"/></onentry>
+      <transition event="next" target="S4">
+        <!-- 原圖沒有畫這條線：照階段順序接到下一段 -->
+      </transition>
+    </state>
+  </state>
+  <!-- 階段四：核心常態運作 (極速處理器，無背景執行緒) -->
+  <state id="S4" initial="S4_idle">
+    <onentry><log label="S4" expr="'階段四：核心常態運作 (極速處理器，無背景執行緒)'"/></onentry>
+    <transition event="evt.O" target="P">
+      <log label="event" expr="'硬體中斷 (IRQ / NPU 推論完成)'"/>
+    </transition>
+    <transition event="evt.L" target="M">
+      <log label="event" expr="'System Call (主要為 Call / ReplyRecv 訊息傳遞)'"/>
+    </transition>
+    <state id="S4_idle">
+      <onentry><log label="S4_idle" expr="'等待事件'"/></onentry>
+    </state>
+    <state id="M">
+      <onentry><log label="M" expr="'handleSyscall()：驗證 Capability 權限'"/></onentry>
+      <transition event="next" target="N">
+        <log label="edge" expr="'Fastpath 快速路徑'"/>
+      </transition>
+    </state>
+    <state id="N">
+      <onentry><log label="N" expr="'直接暫存器傳遞訊息 + 切換 Context (不走複雜排程)'"/></onentry>
+    </state>
+    <state id="P">
+      <onentry><log label="P" expr="'handleInterrupt()：將硬體中斷轉為 Notification 訊號'"/></onentry>
+      <transition event="next" target="Q"/>
+    </state>
+    <state id="Q">
+      <onentry><log label="Q" expr="'喚醒 User Space 對應的驅動程式 / AI 服務執行緒'"/></onentry>
+    </state>
+  </state>
+</scxml>

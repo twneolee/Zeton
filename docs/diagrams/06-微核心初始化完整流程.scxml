@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 微核心初始化完整流程（開機第四步：4.1–4.5）
+     由 06-微核心初始化完整流程.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 process 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="06-微核心初始化完整流程" initial="S1">
+  <!-- 4.1 裸機硬體狀態重置 (組合語言 / 實體位址模式) -->
+  <state id="S1" initial="A">
+    <onentry><log label="S1" expr="'4.1 裸機硬體狀態重置 (組合語言 / 實體位址模式)'"/></onentry>
+    <state id="A">
+      <onentry><log label="A" expr="'Bootloader 跳轉至核心入口 (_start) / 暫存器攜帶 DTB 位址或 BootInfo'"/></onentry>
+      <transition event="next" target="B"/>
+    </state>
+    <state id="B">
+      <onentry><log label="B" expr="'關閉所有硬體中斷 (Mask IRQ/FIQ)'"/></onentry>
+      <transition event="next" target="C"/>
+    </state>
+    <state id="C">
+      <onentry><log label="C" expr="'檢查並切換 CPU 特權等級 / (如 ARM64 從 EL2 降回 EL1，或 RISC-V 進入 S-Mode)'"/></onentry>
+      <transition event="next" target="D"/>
+    </state>
+    <state id="D">
+      <onentry><log label="D" expr="'清除 CPU 內部快取 (I-Cache / D-Cache) 與關閉舊 MMU'"/></onentry>
+      <transition event="next" target="E"/>
+    </state>
+  </state>
+  <!-- 4.2 虛擬記憶體與 C 語言環境建構 (組合語言) -->
+  <state id="S2" initial="E">
+    <onentry><log label="S2" expr="'4.2 虛擬記憶體與 C 語言環境建構 (組合語言)'"/></onentry>
+    <state id="E">
+      <onentry><log label="E" expr="'建立早期靜態頁表 (Boot Page Tables) / 同時映射「實體位址(1:1)」與「高半部虛擬位址」'"/></onentry>
+      <transition event="next" target="F"/>
+    </state>
+    <state id="F">
+      <onentry><log label="F" expr="'開啟 MMU (記憶體管理單元)，正式進入虛擬記憶體世界'"/></onentry>
+      <transition event="next" target="G"/>
+    </state>
+    <state id="G">
+      <onentry><log label="G" expr="'將程式指標跳轉至高半部虛擬位址 (Higher-Half Kernel)'"/></onentry>
+      <transition event="next" target="H"/>
+    </state>
+    <state id="H">
+      <onentry><log label="H" expr="'將未初始化全域變數區 (.bss) 清零'"/></onentry>
+      <transition event="next" target="I"/>
+    </state>
+    <state id="I">
+      <onentry><log label="I" expr="'設定核心啟動堆疊指標 (Stack Pointer)'"/></onentry>
+      <transition event="next" target="J"/>
+    </state>
+  </state>
+  <!-- 4.3 平台與核心架構初始化 (C / Rust 核心程式碼) -->
+  <state id="S3" initial="J">
+    <onentry><log label="S3" expr="'4.3 平台與核心架構初始化 (C / Rust 核心程式碼)'"/></onentry>
+    <state id="J">
+      <onentry><log label="J" expr="'跳轉進入 C/Rust 主入口：init_kernel()'"/></onentry>
+      <transition event="next" target="K"/>
+    </state>
+    <state id="K">
+      <onentry><log label="K" expr="'解析硬體描述檔 (DTB / ACPI)：確認 RAM 範圍、CPU 核心數與中斷控制器位址'"/></onentry>
+      <transition event="next" target="L"/>
+    </state>
+    <state id="L">
+      <onentry><log label="L" expr="'設定異常與中斷向量表 (Vector Table / IDT)'"/></onentry>
+      <transition event="next" target="M"/>
+    </state>
+    <state id="M">
+      <onentry><log label="M" expr="'初始化中斷控制器 (如 ARM GIC / RISC-V PLIC) 與系統計時器 (Timer)'"/></onentry>
+      <transition event="next" target="N"/>
+    </state>
+    <state id="N">
+      <onentry><log label="N" expr="'喚醒其餘從屬 CPU 核心 (SMP Secondary Cores)'"/></onentry>
+      <transition event="next" target="O"/>
+    </state>
+  </state>
+  <!-- 4.4 權能系統與初始資源封裝 (微核心專屬關鍵) -->
+  <state id="S4" initial="O">
+    <onentry><log label="S4" expr="'4.4 權能系統與初始資源封裝 (微核心專屬關鍵)'"/></onentry>
+    <state id="O">
+      <onentry><log label="O" expr="'建立根權能空間 (Root CNode) 與物件類型表'"/></onentry>
+      <transition event="next" target="P"/>
+    </state>
+    <state id="P">
+      <onentry><log label="P" expr="'盤點剩餘所有實體記憶體頁框，標記為 Untyped Memory'"/></onentry>
+      <transition event="next" target="Q"/>
+    </state>
+    <state id="Q">
+      <onentry><log label="Q" expr="'映射硬體裝置 MMIO 區段 (如 NPU、DMA、UART 暫存器位址)'"/></onentry>
+      <transition event="next" target="R"/>
+    </state>
+    <state id="R">
+      <onentry><log label="R" expr="'將上述所有資源憑證打包成 BootInfo 結構'"/></onentry>
+      <transition event="next" target="S"/>
+    </state>
+  </state>
+  <!-- 4.5 建立第一個執行緒並交出控制權 -->
+  <state id="S5" initial="S">
+    <onentry><log label="S5" expr="'4.5 建立第一個執行緒並交出控制權'"/></onentry>
+    <state id="S">
+      <onentry><log label="S" expr="'為第一個 User Space 行程 (Root Task) 建立 TCB (執行緒控制塊) 與頁表'"/></onentry>
+      <transition event="next" target="T"/>
+    </state>
+    <state id="T">
+      <onentry><log label="T" expr="'設定 Root Task 的初始指令指標 (PC) 與堆疊指標 (SP)'"/></onentry>
+      <transition event="next" target="U"/>
+    </state>
+    <state id="U">
+      <onentry><log label="U" expr="'啟動系統排程計時器中斷 (Timer Tick)'"/></onentry>
+      <transition event="next" target="V"/>
+    </state>
+    <state id="V">
+      <onentry><log label="V" expr="'執行異常返回指令 (如 ARM 的 eret / RISC-V 的 sret) / CPU 降級至 User Mode，正式進入第 5 步！'"/></onentry>
+      <transition event="next" target="end"/>
+    </state>
+  </state>
+  <final id="end"/>
+</scxml>

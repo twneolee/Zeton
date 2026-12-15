@@ -1,0 +1,29 @@
+flowchart TB
+    subgraph US ["User Space (Ring 3 / EL0)"]
+        direction LR
+        U1["Win32 / UWP / AI 應用程式"]
+        U2["系統服務 (services.exe / lsass.exe)"]
+        U3["環境子系統 (csrss.exe) / ntdll.dll"]
+    end
+
+    US <==>|"Native API System Calls (Nt* 服務表) / ALPC"| KS
+
+    subgraph KS ["Kernel Space (Ring 0 / EL1) — Windows NT 核心"]
+        direction TB
+        subgraph NT_EXEC ["Executive 執行體層"]
+            direction LR
+            E1["物件管理器 & 安全參照監視器"]
+            E2["記憶體與快取管理器"]
+            E3["I/O 管理器 & PnP / 電源管理"]
+            E4["圖形子系統 (win32k.sys)"]
+        end
+        subgraph NT_KERN ["Kernel 與驅動層"]
+            direction LR
+            K1["NT Micro-Kernel 層<br/>(執行緒排程 / 中斷 / DPC / APC)"]
+            K2["核心裝置驅動堆疊 (.sys)<br/>(透過 IRP 封包傳遞)"]
+            K3["HAL (硬體抽象層 hal.dll)"]
+        end
+        NT_EXEC <--> NT_KERN
+    end
+
+    KS <==>|"HAL 暫存器與匯流排存取"| HW["實體硬體層 (x86-64 / ARM64 CPU / GPU / NPU)"]

@@ -1,0 +1,32 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- Neural Translator：AI 命名空間請求流程
+     由 13-Neural-Translator流程.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 process 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="13-Neural-Translator流程" initial="APP">
+  <state id="APP">
+    <onentry><log label="APP" expr="'AI Agent / 應用程式 / (只需標準讀寫介面)'"/></onentry>
+    <transition event="next" target="VNODE">
+      <log label="edge" expr="'寫入 Prompt 或影像串流'"/>
+    </transition>
+  </state>
+  <state id="VNODE">
+    <onentry><log label="VNODE" expr="'/ai/vision/object_detect / (虛擬智能節點 / Endpoint)'"/></onentry>
+    <transition event="next" target="TR">
+      <log label="edge" expr="'攔截並轉譯請求（虛線）'"/>
+    </transition>
+  </state>
+  <state id="TR">
+    <onentry><log label="TR" expr="'Neural Translator / (User Space 翻譯器服務)'"/></onentry>
+    <transition event="next.NPU" target="NPU">
+      <log label="edge" expr="'Zero-Copy 調度'"/>
+    </transition>
+    <transition event="next.APP" target="APP">
+      <log label="edge" expr="'讀取結果'"/>
+    </transition>
+  </state>
+  <state id="NPU">
+    <onentry><log label="NPU" expr="'z-npud (NPU 推論服務)'"/></onentry>
+    <transition event="next" target="TR">
+      <log label="edge" expr="'回傳結構化 JSON / 張量'"/>
+    </transition>
+  </state>
+</scxml>

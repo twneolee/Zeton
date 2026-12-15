@@ -1,0 +1,74 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 核心架構圖：Linux 宏核心
+     由 08-架構-Linux.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 arch 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="08-架構-Linux" initial="system">
+  <parallel id="system">
+    <!-- User Space (EL0 / Ring 3) -->
+    <parallel id="US">
+      <onentry><log label="US" expr="'User Space (EL0 / Ring 3)'"/></onentry>
+      <transition event="msg.US.KS">
+        <log label="msg" expr="'US → KS：System Call 介面 (SCI) / io_uring / mmap'"/>
+      </transition>
+      <state id="U1">
+        <onentry><log label="U1" expr="'應用程式 / AI Agent'"/></onentry>
+      </state>
+      <state id="U2">
+        <onentry><log label="U2" expr="'Systemd / Shell / 函式庫 (glibc)'"/></onentry>
+      </state>
+      <state id="U3">
+        <onentry><log label="U3" expr="'AI Runtime (ONNX / llama.cpp)'"/></onentry>
+      </state>
+    </parallel>
+    <!-- Kernel Space (EL1 / Ring 0) — 單一特權位址空間 -->
+    <parallel id="KS">
+      <onentry><log label="KS" expr="'Kernel Space (EL1 / Ring 0) — 單一特權位址空間'"/></onentry>
+      <transition event="msg.KS.US">
+        <log label="msg" expr="'KS → US：System Call 介面 (SCI) / io_uring / mmap'"/>
+      </transition>
+      <transition event="msg.KS.HW">
+        <log label="msg" expr="'KS → HW：直接讀寫硬體暫存器 (MMIO) / DMA / 中斷處理'"/>
+      </transition>
+      <!-- 核心子系統 -->
+      <parallel id="KS_TOP">
+        <onentry><log label="KS_TOP" expr="'核心子系統'"/></onentry>
+        <transition event="msg.KS_TOP.KS_DRV">
+          <log label="msg" expr="'KS_TOP → KS_DRV'"/>
+        </transition>
+        <state id="K1">
+          <onentry><log label="K1" expr="'行程排程器 / (EEVDF / CFS)'"/></onentry>
+        </state>
+        <state id="K2">
+          <onentry><log label="K2" expr="'虛擬記憶體 / (Buddy / Slab)'"/></onentry>
+        </state>
+        <state id="K3">
+          <onentry><log label="K3" expr="'虛擬檔案系統 / (VFS / ext4)'"/></onentry>
+        </state>
+        <state id="K4">
+          <onentry><log label="K4" expr="'網路協定棧 / (TCP/IP / Netfilter)'"/></onentry>
+        </state>
+      </parallel>
+      <!-- 裝置驅動與動態模組 (.ko) -->
+      <parallel id="KS_DRV">
+        <onentry><log label="KS_DRV" expr="'裝置驅動與動態模組 (.ko)'"/></onentry>
+        <transition event="msg.KS_DRV.KS_TOP">
+          <log label="msg" expr="'KS_DRV → KS_TOP'"/>
+        </transition>
+        <state id="D1">
+          <onentry><log label="D1" expr="'儲存 / 網卡驅動'"/></onentry>
+        </state>
+        <state id="D2">
+          <onentry><log label="D2" expr="'GPU / NPU 驅動 (DRM / dma-buf)'"/></onentry>
+        </state>
+        <state id="D3">
+          <onentry><log label="D3" expr="'感測器 / 匯流排 (I2C / SPI)'"/></onentry>
+        </state>
+      </parallel>
+    </parallel>
+    <state id="HW">
+      <onentry><log label="HW" expr="'實體硬體層 (CPU / MMU / RAM / NPU / 周邊裝置)'"/></onentry>
+      <transition event="msg.HW.KS">
+        <log label="msg" expr="'HW → KS：直接讀寫硬體暫存器 (MMIO) / DMA / 中斷處理'"/>
+      </transition>
+    </state>
+  </parallel>
+</scxml>

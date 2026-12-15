@@ -1,0 +1,25 @@
+flowchart TB
+    subgraph KS ["Kernel Space (EL1 / S-Mode) — ZeroN 微核心 (~1.5 萬行程式碼)"]
+        uCore["ZeroN Microkernel<br/>(無常駐背景程式：僅處理 Fastpath IPC / 排程 / IRQ 轉發 / Capability 檢查)"]
+    end
+
+    subgraph US_SYS ["User Space — 基礎系統與硬體驅動層 (特權授權服務)"]
+        P1["1. z-init (Root Task)<br/>[系統總管 / 記憶體與 Capability 分配 / 看門狗重啟]"]
+        P2["2. z-hald (Hardware & DMA Server)<br/>[管理 GPIO / I2C / SPI / 感測器中斷與 DMA 通道]"]
+        P3["3. z-netd (可選：輕量通訊服務)<br/>[lwIP 網路協定棧 / MQTT / 加密 OTA 更新]"]
+    end
+
+    subgraph US_AI ["User Space — AI 原生層 (Zero-Copy 共享記憶體互通)"]
+        P4["4. z-tensor-pool (共享記憶體與張量管理器)<br/>[管理實體連續記憶體 CMA / Lock-free Ring Buffer]"]
+        P5["5. z-npud (NPU / AI 加速器推論服務)<br/>[直接掌控 NPU MMIO / 模型排程 / KV Cache 管理]"]
+        P6["6. z-agentd (AI Agent 決策與記憶引擎)<br/>[執行工具呼叫 / 狀態機 / 本地小型語言或視覺模型邏輯]"]
+        P7["7. z-actd (高即時安全控制服務)<br/>[獨立隔離：接收決策並輸出馬達/致動器 PWM，內建硬體級安全熔斷]"]
+    end
+
+    KS <==>|"Fastpath IPC & Notification"| US_SYS
+    KS <==>|"Fastpath IPC & Notification"| US_AI
+
+    P2 <==>|"Zero-Copy 寫入感測幀"| P4
+    P4 <==>|"Zero-Copy 讀取張量"| P5
+    P5 <==>|"Fastpath 傳遞推論結果"| P6
+    P6 ==>|"高優先權控制指令"| P7

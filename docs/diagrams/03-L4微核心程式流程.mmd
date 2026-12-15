@@ -1,0 +1,26 @@
+flowchart TD
+    subgraph S1 ["階段一：組合語言早期引導 (arch/arm/64/head.S)"]
+        A["Bootloader 跳轉進入 _start"] --> B["關閉中斷 / 切換至 EL1/EL2 特權模式"]
+        B --> C["設定早期核心頁表並開啟 MMU"]
+        C --> D["清除 BSS 段並跳轉至 C 語言入口"]
+    end
+
+    subgraph S2 ["階段二：極簡核心初始化 (src/arch/arm/kernel/boot.c)"]
+        D --> E["進入 init_kernel()"]
+        E --> F["init_cpu() / init_plat()：初始化中斷控制器 (GIC) 與系統計時器"]
+        F --> G["create_root_cnode()：建立根權能空間 (Root CNode)"]
+        G --> H["bi_finalise()：將剩餘所有實體記憶體與硬體 MMIO 打包成 BootInfo"]
+        H --> I["create_initial_thread()：建立第一個使用者空間行程 (Root Task)"]
+    end
+
+    subgraph S3 ["階段三：權力移交與核心進入被動狀態"]
+        I --> J["restore_user_context()：離開核心模式，跳轉至 Root Task (User Space)"]
+        J -.-> K["Root Task 接管硬體，自行在 User Space 啟動驅動、網路與 AI 引擎"]
+    end
+
+    subgraph S4 ["階段四：核心常態運作 (極速處理器，無背景執行緒)"]
+        L["System Call (主要為 Call / ReplyRecv 訊息傳遞)"] --> M["handleSyscall()：驗證 Capability 權限"]
+        M -->|"Fastpath 快速路徑"| N["直接暫存器傳遞訊息 + 切換 Context (不走複雜排程)"]
+        O["硬體中斷 (IRQ / NPU 推論完成)"] --> P["handleInterrupt()：將硬體中斷轉為 Notification 訊號"]
+        P --> Q["喚醒 User Space 對應的驅動程式 / AI 服務執行緒"]
+    end

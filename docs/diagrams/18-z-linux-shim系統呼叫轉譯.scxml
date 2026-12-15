@@ -1,0 +1,96 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- z-linux-shim：Linux 系統呼叫攔截與轉譯
+     由 18-z-linux-shim系統呼叫轉譯.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 seq 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="18-z-linux-shim系統呼叫轉譯" initial="step01">
+  <!-- 參與者：
+       LinuxApp：Linux 原生執行檔 (如 Python / llama.cpp) / [User Mode / 沙盒內]
+       uCore：ZeroN 微核心 (Kernel Space) / [例外處理與 Fastpath IPC]
+       Shim：z-linux-shim (Linux 個性化伺服器) / [User Space]
+       Native：ZeroN 原生服務群 / (z-tensor-pool / z-npud / z-netd)
+  -->
+  <state id="step01">
+    <onentry>
+      <log label="note" expr="'[LinuxApp] 95% 純 CPU 計算指令直接以 100% 硬體原生速度執行'"/>
+      <log label="LinuxApp → uCore" expr="'1. 執行 ecall / svc #0 (a7 = Linux Syscall ID, 如 SYS_mmap / SYS_ioctl)'"/>
+    </onentry>
+    <transition event="next" target="step02"/>
+  </state>
+  <state id="step02">
+    <onentry>
+      <log label="uCore → uCore" expr="'2. 查表發現此執行緒綁定了「外部系統呼叫轉譯埠 (Personality Endpoint)」'"/>
+    </onentry>
+    <transition event="next" target="step03"/>
+  </state>
+  <state id="step03">
+    <onentry>
+      <log label="uCore → Shim" expr="'3. 凍結 LinuxApp 並透過 Fastpath IPC 轉發暫存器現場 (a0..a7)'"/>
+    </onentry>
+    <transition event="next" target="step04"/>
+  </state>
+  <state id="step04">
+    <onentry>
+      <log label="Shim → Shim" expr="'4. 解析 Linux Syscall 編號與參數'"/>
+    </onentry>
+    <transition event="next" target="alt05"/>
+  </state>
+  <state id="alt05" initial="alt05_choose">
+    <onentry>
+      <log label="alt" expr="'情境 A：申請記憶體或 NPU 緩衝區 (mmap / ioctl) ｜ 情境 B：讀取虛擬裝置 (open &quot;/dev/npu0&quot;)'"/>
+    </onentry>
+    <transition event="done.state.alt05" target="step06"/>
+    <state id="alt05_choose">
+      <transition event="branch.1" target="alt05_b1"><log label="branch" expr="'情境 A：申請記憶體或 NPU 緩衝區 (mmap / ioctl)'"/></transition>
+      <transition event="branch.2" target="alt05_b2"><log label="branch" expr="'情境 B：讀取虛擬裝置 (open &quot;/dev/npu0&quot;)'"/></transition>
+    </state>
+    <!-- 情境 A：申請記憶體或 NPU 緩衝區 (mmap / ioctl) -->
+    <state id="alt05_b1" initial="step08">
+        <state id="step08">
+          <onentry>
+            <log label="Shim → Native" expr="'5a. 向 z-tensor-pool 申請零拷貝共享頁框 Capability'"/>
+          </onentry>
+          <transition event="next" target="step09"/>
+        </state>
+        <state id="step09">
+          <onentry>
+            <log label="Native → Shim" expr="'回傳記憶體頁框憑證'"/>
+          </onentry>
+          <transition event="next" target="step10"/>
+        </state>
+        <state id="step10">
+          <onentry>
+            <log label="Shim → uCore" expr="'6a. 呼叫 sys_vspace_map() 將共享記憶體直接映射進 LinuxApp 頁表'"/>
+          </onentry>
+          <transition event="next" target="alt05_end"/>
+        </state>
+    </state>
+    <!-- 情境 B：讀取虛擬裝置 (open &quot;/dev/npu0&quot;) -->
+    <state id="alt05_b2" initial="step11">
+        <state id="step11">
+          <onentry>
+            <log label="Shim → Native" expr="'5b. 路由至 Neural Translator (/ai/llm/reasoner)'"/>
+          </onentry>
+          <transition event="next" target="step12"/>
+        </state>
+        <state id="step12">
+          <onentry>
+            <log label="Native → Shim" expr="'回傳推論結果'"/>
+          </onentry>
+          <transition event="next" target="alt05_end"/>
+        </state>
+    </state>
+    <final id="alt05_end"/>
+  </state>
+  <state id="step06">
+    <onentry>
+      <log label="Shim → uCore" expr="'7. 寫回 Linux 格式回傳值至暫存器 a0，呼叫 sys_tcb_resume()'"/>
+    </onentry>
+    <transition event="next" target="step07"/>
+  </state>
+  <state id="step07">
+    <onentry>
+      <log label="uCore → LinuxApp" expr="'8. 喚醒 LinuxApp，從 ecall 下一行繼續原生執行'"/>
+    </onentry>
+    <transition event="next" target="end"/>
+  </state>
+  <final id="end"/>
+</scxml>

@@ -1,0 +1,33 @@
+gantt
+    title ZeroN OS 64-bit 冷開機時序瀑布圖
+    dateFormat x
+    axisFormat %L ms
+
+    section T1: 韌體與打包載入
+    BootROM & SPL/OpenSBI 初始化 DDR 記憶體       :t1_1, 0, 5
+    Bootloader 一次載入打包映像 (Kernel + 服務群) :t1_2, after t1_1, 8
+
+    section T2: Kernel Space (ZeroN 微核心)
+    boot.S 關中斷 / 建 64-bit 頁表 / 開啟 MMU     :t2_1, after t1_2, 2
+    init_kernel() 初始化中斷 / Timer / Capability :t2_2, after t2_1, 3
+    交出 BootInfo 並退居被動仲裁模式            :milestone, m1, after t2_2, 0
+
+    section T3: User Space 系統總管
+    z-init (Root Task) 接管記憶體並建立系統頁表 :t3_1, after t2_2, 3
+
+    section T4-A: 除錯網與張量池優先就位
+    z-debugd 啟動並註冊全域 Fault Endpoint      :crit, t4_1, after t3_1, 2
+    除錯防護網就緒 (可捕捉後續所有服務崩潰)      :milestone, m2, after t4_1, 0
+    z-tensor-pool 初始化 CMA 與無鎖 Ring Buffer :t4_2, after t4_1, 3
+
+    section T4-B: 安全控制與感測驅動
+    z-actd 啟動致動器驅動 & 開啟安全心跳看門狗  :t4_3, after t4_2, 4
+    z-hald 初始化感測器 (Camera/IMU) 與 DMA     :t4_4, after t4_2, 6
+
+    section T4-C: AI 原生層與跨平台相容層
+    z-npud 映射 NPU MMIO & Flash XIP 直讀模型權重 :t4_5, after t4_2, 10
+    z-agentd & z-linux-shim 沙盒環境就緒          :t4_6, after t4_5, 5
+    z-netd 啟動網路與 A/B OTA 服務 (低優先權背景) :t4_7, after t4_4, 12
+
+    section 系統就緒
+    進入首幀零拷貝感知與 AI 推理閉環             :milestone, m3, after t4_6, 0

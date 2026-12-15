@@ -1,0 +1,8 @@
+flowchart TD
+    A["1. ROM Code (Mask ROM / BootROM)"] --> B["2. SPL / TPL (第一階段引導程式)"]
+    B --> C["3. U-Boot (第二階段 Bootloader)"]
+    C -->|"載入映像至 RAM"| D["Kernel Image (zImage / Image) + Device Tree (.dtb)"]
+    D --> E["4. Linux Kernel 初始化"]
+    E -->|"解析 .dtb 並掛載"| F["Rootfs (SquashFS / ext4 / initramfs)"]
+    F -->|"啟動 PID 1"| G["5. Init 系統 (BusyBox init / systemd / OpenRC)"]
+    G --> H["6. 應用程式與邊緣服務 (如 AI 推論引擎 / Agent)"]

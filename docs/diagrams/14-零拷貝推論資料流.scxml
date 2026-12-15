@@ -1,0 +1,99 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 端到端零拷貝推論資料流
+     由 14-零拷貝推論資料流.mmd（設計推演的 Mermaid 原圖）用 mermaid2scxml.py 以 seq 模式轉出。 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="14-零拷貝推論資料流" initial="step01">
+  <!-- 參與者：
+       Sensor：攝影機 / 感測硬體
+       uCore：微核心 (Zero Layer) / [IPC / IRQ / Capability 仲裁]
+       CamSrv：z-hald (感測驅動) / (User Space)
+       ShmPool：Ring Buffer &amp; Tensor Arena
+       NPUSrv：z-npud (NPU 推論服務) / (User Space)
+       Agent：z-agentd (AI Agent 沙盒) / (User Space)
+       ActSrv：z-actd (即時安全致動) / (User Space)
+  -->
+  <state id="step01">
+    <onentry>
+      <log label="Sensor → ShmPool" expr="'1. 透過硬體 DMA 直接寫入原始影像 Frame (Zero-Copy)'"/>
+    </onentry>
+    <transition event="next" target="step02"/>
+  </state>
+  <state id="step02">
+    <onentry>
+      <log label="Sensor → uCore" expr="'2. 觸發硬體中斷 (IRQ_CAM_DONE)'"/>
+    </onentry>
+    <transition event="next" target="step03"/>
+  </state>
+  <state id="step03">
+    <onentry>
+      <log label="uCore → CamSrv" expr="'3. 轉發極輕量 Notification 訊號'"/>
+    </onentry>
+    <transition event="next" target="step04"/>
+  </state>
+  <state id="step04">
+    <onentry>
+      <log label="CamSrv → ShmPool" expr="'4. 更新 Ring Buffer 寫入指標'"/>
+    </onentry>
+    <transition event="next" target="step05"/>
+  </state>
+  <state id="step05">
+    <onentry>
+      <log label="CamSrv → uCore" expr="'5. 發起 Fastpath IPC (暫存器傳遞描述符)'"/>
+    </onentry>
+    <transition event="next" target="step06"/>
+  </state>
+  <state id="step06">
+    <onentry>
+      <log label="uCore → NPUSrv" expr="'6. 驗證 Capability 後瞬間切換 Context 喚醒 NPU 服務'"/>
+    </onentry>
+    <transition event="next" target="step07"/>
+  </state>
+  <state id="step07">
+    <onentry>
+      <log label="NPUSrv → ShmPool" expr="'7. 直接讀取 Frame 並啟動硬體 NPU 執行推論 (Zero-Copy)'"/>
+    </onentry>
+    <transition event="next" target="step08"/>
+  </state>
+  <state id="step08">
+    <onentry>
+      <log label="NPUSrv → ShmPool" expr="'8. 將推論結果寫入輸出槽位'"/>
+    </onentry>
+    <transition event="next" target="step09"/>
+  </state>
+  <state id="step09">
+    <onentry>
+      <log label="NPUSrv → uCore" expr="'9. Fastpath IPC 通知推論完成'"/>
+    </onentry>
+    <transition event="next" target="step10"/>
+  </state>
+  <state id="step10">
+    <onentry>
+      <log label="uCore → Agent" expr="'10. 喚醒 AI Agent 決策服務'"/>
+    </onentry>
+    <transition event="next" target="step11"/>
+  </state>
+  <state id="step11">
+    <onentry>
+      <log label="Agent → ShmPool" expr="'11. 讀取推論結果並執行策略邏輯'"/>
+    </onentry>
+    <transition event="next" target="step12"/>
+  </state>
+  <state id="step12">
+    <onentry>
+      <log label="Agent → uCore" expr="'12. Fastpath IPC 傳送控制指令'"/>
+    </onentry>
+    <transition event="next" target="step13"/>
+  </state>
+  <state id="step13">
+    <onentry>
+      <log label="uCore → ActSrv" expr="'13. 喚醒致動器驅動 (最高即時優先權)'"/>
+    </onentry>
+    <transition event="next" target="step14"/>
+  </state>
+  <state id="step14">
+    <onentry>
+      <log label="ActSrv → Sensor" expr="'14. 透過 MMIO 暫存器輸出 PWM / CANbus 控制訊號'"/>
+    </onentry>
+    <transition event="next" target="end"/>
+  </state>
+  <final id="end"/>
+</scxml>

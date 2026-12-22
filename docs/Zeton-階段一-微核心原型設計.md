@@ -33,7 +33,7 @@
 | x86_64 交接時還在用韌體的頁表、GDT；那塊記憶體是 `EfiBootServicesData`，loader 標成 `Usable` | `main.cpp` 的 `map_type` | kernel 換成自己的 CR3、GDT、IDT、堆疊**以前，不能配置任何 Usable 頁** |
 | 真韌體（QEMU＋EDK2 預設）在 ARM、RISC-V 只給 ACPI、沒有 DTB；ARM 加 `acpi=off` 則相反 | 實測 loader 日誌 | 兩種都要會讀 |
 | 自家模擬器的 ARM、RISC-V 開機協定兩種都沒給 | `boot-zeton.js`、`rvboard.c` | 需要統一的硬體資訊格式（§4.2） |
-| 網頁版 RISC-V 只有 M-mode：沒有 S-mode、分頁、中斷 | `rv64.js` | **階段一的 kernel 在它上面跑不起來**（要換 CPU 核心，§14） |
+| 網頁版 RISC-V 已換成 vm-native 的 C 核心（S-mode、Sv39／48、CLINT、PLIC、內建 SBI；2026-12-23），但 Zeton 開機仍從 M-mode 進 kernel | `riscv-virt.js`、`boot-zeton.js` | 和 vm-native 一起改成 S-mode＋內建 SBI 開機 |
 | vm-native 的 RISC-V 有 S-mode、Sv39／48、PLIC、內建 SBI，但 `--zeton` 從 M-mode 進 kernel | `rvboard.c` | 要改成 S-mode＋內建 SBI 開機 |
 | vm-native RISC-V 的 `satp` 不留 ASID 位元，寫 `satp` 就清 TLB | `rv64.c` | ASID 寬度要在執行時探測，0 也要能跑 |
 | 網頁版 x86_64：沒有 1 GB 頁、PCID、SMEP、SMAP（設 CR4 會 #GP），實體位址 32 位元 | `long.js`、`cpu.js` | 一律先看 CPUID；直接對映區用 2 MB 頁 |
@@ -619,7 +619,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 
 | 步 | 內容 | 完成的標準 |
 |---|---|---|
-| S0 | 前置：BootInfo v2（四個寫入端）、loader 解析 ACPI／DTB、statemap 改 BigInt、vm-native RISC-V 改 S-mode＋SBI 開機、QEMU 測試腳本 | 現有測試全過；三架構 `PlatformInfo` 在 QEMU 與模擬器都印得對 |
+| S0 | 前置：BootInfo v2（四個寫入端）、loader 解析 ACPI／DTB、statemap 改 BigInt、vm-native 與網頁版 RISC-V 改 S-mode＋SBI 開機、QEMU 測試腳本 | 現有測試全過；三架構 `PlatformInfo` 在 QEMU 與模擬器都印得對 |
 | S1 | 高位址 kernel、暫時與正式頁表、loader 可搬移 | 原有畫面和模組照舊；寫 .text、執行 .data 會故障；載入位址被占用也能開 |
 | S2 | 例外、中斷控制器、計時器、`kmod` 可中斷、模組故障接 supervisor | 故意讓 gfx 的動作讀空指標，看到 `模組.state` 並自動重新載入；idle 時 CPU 真的睡 |
 | S3 | 權能、Untyped、CNode、Retype、Revoke | 主機端隨機測試一百萬步無錯 |
@@ -636,6 +636,6 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 
 目前沒有。已解決的：
 
-- **網頁版 RISC-V**：換成 vm-native 的 C 核心編成的 WebAssembly（2026-12-22 決定）。
+- **網頁版 RISC-V**：已換成 vm-native 的 C 核心編成的 WebAssembly（2026-12-22 決定、12-23 完成；`emulator/native/riscv64/`）。平台建立時給 `sbi: true` 就有內建 SBI。
 - **程式裡的 `wuji`**：全部改成 `zeton`（2026-12-22）。
 - **SCXML 直譯器放哪裡**：使用者要求每支程式自帶 SCXML、建置時放進執行檔，所以每支程式各帶一份直譯器（§10.2）。

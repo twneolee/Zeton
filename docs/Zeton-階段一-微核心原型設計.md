@@ -1,14 +1,15 @@
 # Zeton 階段一：微核心原型設計
 
-> 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 1 階段：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。三架構同步。
+> 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 1 階段：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。每一步先做 x86_64，再做 ARM64、RISC-V 64，三個都過才算完成。
 >
 > - 寫於 2026-12-22，基準 commit `6e3f3e9`。這份是設計，程式還沒動。
+> - 2026-12-23 併入 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求（文中的 R1–R16）：程式自帶 SCXML、狀態頁、服務看板、主／備 init、熱更新的三條規則、平台順序。
 > - 程式裡的識別字目前仍是 `wuji`（命名空間、section、巨集、ESP 路徑），本文照程式現況寫。
 > - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14。
 
 ## 1. 目標與範圍
 
-**做完的樣子**：三個架構開機後，kernel 建好自己的頁表、接管例外與計時器，把剩下的記憶體和硬體交給使用者空間的第一個程式 init。init 能建立執行緒和位址空間、用 IPC 互相呼叫、收硬體中斷；子程式當掉時只有它自己停，init 收得到故障訊息。
+**做完的樣子**：三個架構開機後，kernel 建好自己的頁表、接管例外與計時器，把剩下的記憶體和硬體交給使用者空間的第一個程式 init。init 能建立執行緒和位址空間、用 IPC 互相呼叫、收硬體中斷。每支程式由自己的 SCXML 驅動；當掉時只有它自己停，init 知道它當在哪個 state，並把它重啟。init 自己也有備援。螢幕上看得到每支程式目前的狀態。
 
 | 這一階段做 | 這一階段不做（排在哪裡） |
 |---|---|
@@ -17,8 +18,9 @@
 | 權能：Untyped、CNode、撤銷 | 多層 CNode、權能雜湊（需要時） |
 | 固定優先權＋時間片 | Deadline 排程、優先權繼承（階段四） |
 | 同步 IPC、Notification、故障 IPC | tensor-pool（階段二） |
-| init（靜態 ELF、自我測試） | init 的狀態圖、debugd（階段二） |
+| init：自帶 SCXML、重啟服務、主／備兩隻、螢幕看板 | debugd、shell（階段二） |
 | 使用者程式只用整數 | FP／SIMD 狀態保存（階段三，NPU／AI 之前） |
+| 熱更新要守的三條規則 | 真正在執行中換核心（階段二之後） |
 | | KPTI、KASLR（公開發佈前） |
 
 ## 2. 現況：設計要面對的事實
@@ -46,6 +48,7 @@
 2. **事件式核心〔定〕**。每顆 CPU 一個核心堆疊，進核心就關中斷，做完直接回使用者空間。核心裡沒有會睡著的程式。
 3. **現有的 6 個 SCXML 模組先留著〔定〕**。它們改跑在一條最低優先權的核心執行緒 `kmod`（就是現在的 idle 迴圈），可以被中斷、可以被搶。階段二再一個個搬到使用者空間，`kmod` 最後消失。
 4. **三架構同一套核心**。差異只在 `kernel/arch/<架構>/`，介面見 §11。
+5. **平台順序〔定〕**（R4）：每一步先在 x86_64 做通，再移植到 ARM64、RISC-V 64。三個平台都通過那一步的標準才進下一步，所以落後不會超過一步。
 
 ```mermaid
 flowchart LR
@@ -53,6 +56,16 @@ flowchart LR
   C --> R["init<br/>使用者空間"]
   C --> K["kmod<br/>現有 SCXML 模組"]
 ```
+
+### 3.1 為核心熱更新先守的三條規則〔定〕（R11）
+
+目標是以後能在執行中換掉整顆核心：停住所有 CPU → 新核心接手原來的物件 → 執行緒從原地繼續。現在不做，但下面三條事後很難補，所以從第一行程式就守：
+
+1. **狀態都從一個根找得到**。核心的全域狀態集中在一個 `KernelRoot` 結構（CPU 區、根 CNode、ASID 表、中斷表、排程佇列），有 magic、版本和大小。不准有散落的靜態可變資料；`kmod` 例外，它在階段二消失。
+2. **物件裡不放會隨核心版本改變的指標**：不放函式指標、不放指向 kernel 映像的指標，只放直接對映區的位址（換核心後不變）。物件開頭有型別和格式版本。
+3. **接手前可以反悔**。新核心先檢查 `KernelRoot` 的版本和不變量（§7.2），全部通過才動手；不通過就回到舊核心。物件格式有變時，新核心要帶著舊格式的轉換程式。
+
+核心可以搬移（§4.1）、不配置記憶體，剛好讓新舊兩份核心能同時放在記憶體裡。`kmod` 的狀態在 kernel 映像裡、沒辦法交接，所以真正的熱更新要等階段二把模組搬出去。
 
 ## 4. 開機交接
 
@@ -65,7 +78,7 @@ flowchart LR
 
 ### 4.2 BootInfo v2
 
-欄位加在 v1 的尾端，前 7232 bytes 不變。總長 7320 bytes。
+開機檔上限 `kMaxBootModules` 從 16 放大到 64（服務各自是獨立 ELF，16 個不夠），新欄位接在模組表後面。到模組表為止（前 6208 bytes）的位置不變，總長 10392 bytes。
 
 ```cpp
 enum class ConsoleKind : uint32_t { None = 0, Pc16550 = 1, Mmio16550 = 2, Pl011 = 3 };
@@ -137,7 +150,7 @@ struct PlatformInfo {            // 64 bytes
     <transition event="done" target="idle"/>
     <transition event="error.*" target="degraded"/>
   </state>
-  <state id="idle"><transition event="root.fault" target="degraded"/></state>
+  <state id="idle"><transition event="root.lost" target="degraded"/></state>
   <state id="degraded"/>
   <final id="panic"/>
 </scxml>
@@ -150,7 +163,7 @@ struct PlatformInfo {            // 64 bytes
 | `ipc` | 物件表、現有的模組佇列 |
 | `root` | 載入 init.elf、建立它的權能，排入排程。沒有 init.elf 送 `error.root.missing` |
 | `idle` | `kmod` 執行緒的常態 |
-| `degraded` | init 起不來或死了：模組、除錯信箱還活著，方便查問題（出貨版改成重開機） |
+| `degraded` | init 起不來，或主、備兩隻都死了（`root.lost`）：模組、除錯信箱還活著，方便查問題（出貨版改成重開機） |
 
 `emulator/tests/wuji.test.mjs` 檢查 state 順序，要跟著改。
 
@@ -315,8 +328,13 @@ struct CapSlot {            // 64 bytes，一條 cache line
 | 4 | IrqControl |
 | 5 | IoPort 0–0xFFFF（只有 x86_64） |
 | 6 | InitInfo 頁（唯讀） |
+| 7 | init.elf 原檔的 Frame（唯讀），用來再啟動一隻 init |
+| 8 | init 自己的物件所在的那塊 Untyped |
+| 9 | framebuffer 的裝置 Untyped（沒有畫面時是空的） |
 | 16 起 | 一般 Untyped，接著是裝置 Untyped |
 
+- 第 8 格讓備援 init 在接手後，可以用 `Revoke` 把舊的那隻整個回收，不留垃圾。CNode 不在這塊裡面，所以回收時不會連共用的 CNode 一起消失。
+- 畫面在 `root` 完成後交給 init，核心不再畫；只有 panic 時核心會直接蓋過去。
 - InitInfo 對映在 init 的位址空間，內容是格子範圍、每塊 Untyped 的位址大小、framebuffer、RSDP、DTB、`clock_hz`。
 - 裝置 Untyped 涵蓋**所有不是 RAM 的實體位址**，因為 PCI 的 BAR 不會出現在 UEFI 記憶體地圖上。扣掉核心自己用的中斷控制器；開發版再扣掉主控台 UART。
 
@@ -385,7 +403,7 @@ tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
 |---|---|---|---|---|
 | 種類：1 頁故障、2 非法指令、3 斷點／單步、4 除法或對齊、5 用了 FP | PC | 存取位址 | 1 讀、2 寫、3 執行 | 架構原始代碼（ESR、scause、錯誤碼） |
 
-處理者可以補上對映後 `Reply`，執行緒從原指令重來；也可以用 `SaveReply` 先留著慢慢查。debugd（階段二）就建立在這上面。
+處理者可以補上對映後 `Reply`，執行緒從原指令重來；也可以用 `SaveReply` 先留著慢慢查。debugd（階段二）就建立在這上面。每條執行緒設定故障端點時，用的是帶不同 badge 的權能，收到的人就知道是誰故障；badge 是建立者鑄造的，故障的程式改不了。
 
 ### 8.6 SCXML 的 `<send>` 怎麼對應〔定〕
 
@@ -416,7 +434,7 @@ stateDiagram-v2
   Running --> Inactive: Suspend
 ```
 
-- 圖上省略：在任何等待狀態都可以被 `Suspend` 回到 `Inactive`；等待的端點被銷毀時回到 `Ready`，狀態碼 `Aborted`。
+- 圖上省略：在任何等待狀態都可以被 `Suspend` 回到 `Inactive`；等待的端點、或該回覆它的執行緒被銷毀時回到 `Ready`，狀態碼 `Aborted`。
 - 64 級優先權，每級一條佇列，用 64 位元的點陣圖找最高級。同級輪流，時間片 10 ms。
 - 優先權 0 只有 `kmod`。使用者程式若一直忙碌，現有的 SCXML 模組會餓到；這是過渡期的取捨，init 平常要睡著等事件。
 - `kmod` 是核心裡唯一會被中斷的程式，所以它碰到核心共用的資料（日誌、排程佇列）時要先關中斷。
@@ -424,19 +442,100 @@ stateDiagram-v2
 - 使用者碰 FP／SIMD 指令時產生種類 5 的故障：x86 設 CR0.TS、ARM 設 CPACR、RISC-V 設 FS = 0。
 - TCB 預留「外來」旗標：設了之後所有系統呼叫都轉成故障 IPC。階段四的 Linux 相容層靠它攔截 `svc #0`／`syscall`，現在只留位置。
 
-## 10. init
+## 10. init 與服務
+
+### 10.1 載入
 
 - `os/services/init/`，靜態連結的 ELF64，放在 ESP 的 `\Wuji\init.elf`；模擬器映像的 `manifest.json` 加一個 `"init"` 欄位。loader 和 `kernel.statemap` 一樣把它當開機檔載入。
-- kernel 裡有一個小的 ELF 載入器，**只在開機用一次**，只收：靜態、頁對齊、沒有同時可寫又可執行的段、全部在 `kUserTop` 以下。其他程式之後由 init 自己載入。
-- 使用者端函式庫 `os/libs/sys/`：系統呼叫包裝、權能格管理、對映輔助。三架構各一個小標頭檔。
-- 階段一的 init 依序做完並各印一行結果：
-  1. 從 `DebugPutc` 說話。
-  2. 切 Untyped，建立端點、執行緒；兩條執行緒 `Call`／`ReplyRecv` 一萬次，量平均。
-  3. 建立第二個位址空間，載入內嵌的小程式，跨位址空間 IPC。
-  4. 小程式故意讀空指標 → init 收到故障 IPC，內容正確，其他執行緒照常。
-  5. 使用沒有的權能、超過的權利 → 拿到錯誤碼。
-  6. `Revoke` 後記憶體可以重用，重複 1000 次用量不變。
-  7. 計時器、一條裝置中斷（主控台 UART 收字）走到使用者空間。
+- 其他服務是各自獨立的 ELF（R8），放 `\Wuji\services\*.elf`，同樣當開機檔載入，由 init 載入執行。
+- kernel 裡有一個小的 ELF 載入器，**只用來啟動 init**，只收：靜態、頁對齊、沒有同時可寫又可執行的段、全部在 `kUserTop` 以下。
+- 使用者端函式庫 `os/libs/sys/`：系統呼叫包裝、權能格管理、對映輔助、ELF 載入、heap。三架構各一個小標頭檔。
+
+### 10.2 每支程式自帶 SCXML〔定〕（R1、R2、R3）
+
+```cpp
+// npud.scxml 畫流程；程式只補每個 state 的內容
+ZT_CHART("npud.scxml")                         // 原文放進 ELF 的 .wuji.scxml
+ZT_ENTER(npud, inferencing) { start_npu(); }   // 進入 state
+ZT_EXIT (npud, inferencing) { stop_npu(); }    // 離開 state
+ZT_ON   (npud, idle, tensor_ready) { ... }     // 走某條轉移
+int main() { return zt::run(); }               // 等 IPC／訊號 → 變成事件 → 推動狀態圖
+```
+
+- 巨集前綴 `ZT_` 是暫名，跟著 §14 第 2 題一起定。
+- 直譯器用同一份 `os/libs/scxml`，每支程式自己連結一份，在使用者空間執行。核心只留跑 `kernel.scxml` 的那份，等 `kmod` 消失後一起縮小。
+  - 現在的 kernel 綁定只有「進入 state」（`WUJI_STATE_ACTION`）。這裡要補「離開」和「轉移」兩種。
+- **內建原文**：建置時放進 ELF 的 `.wuji.scxml` section。
+- **載入時更換**：開機檔裡有 `services/<名稱>.scxml` 時，init 把它以唯讀 Frame 交給服務，優先使用。解析失敗，或圖上缺了程式必要的 state，就退回內建的，並回報原因。執行中更換沿用現有的「先載入新的、成功才取代」。
+- **建置時檢查**：`tools/scxml-check` 比對圖和程式的綁定。綁了圖上沒有的 state 或事件是錯誤；圖上有、程式沒綁的只提醒（那個 state 可能本來就沒有動作）。
+- **五個停點**：收到事件、離開 state、走轉移、進入 state、每個可執行動作之前。位置和現有 trace 的紀錄種類相同。
+  - 直譯器在停點看一下狀態頁裡的除錯欄位，符合就執行中斷點指令，變成種類 3 的故障 IPC。沒開除錯時只多一次讀取和比較。
+  - 階段一做到「init 能設一個停點並讓它繼續」；完整的介面由階段二的 debugd 接到現有的 SCXML 編輯器和除錯中心。
+
+### 10.3 狀態頁：當在哪個 state〔定〕（R7）
+
+- 每個服務一頁：自己可寫，init（之後還有 debugd）唯讀。除錯設定放另一頁，方向相反：init 可寫、服務唯讀。
+- 內容：目前的 state 集合（64 位元，和直譯器的 `configuration()` 一樣）、正在處理的事件、停點種類、轉移序號、心跳。由直譯器自動更新，寫服務的人不用管。
+- 服務故障時，init 用兩個來源判斷位置：
+  1. 狀態頁：當時在哪些 state、處理哪個事件。
+  2. 故障的 PC 查那支程式的 statemap：實際停在哪個 state 的程式碼。每支服務建置時也產生自己的 statemap。
+  - 兩者不一致時兩個都印。狀態頁是服務自己寫的，壞掉的程式可能寫壞它，所以只當線索。
+- 印出來像這樣：`[init] npud 故障：頁故障 讀 0x0  在 npud.inferencing（事件 tensor.ready）  第 2 次`
+
+### 10.4 螢幕看板（R5）
+
+- init 拿到 framebuffer 後畫一張表：每支服務一行，有名稱、目前的 state、處理過的事件數、重啟次數；顏色分正常、重啟中、放棄。最下面是最近幾行日誌。
+- 資料直接從狀態頁讀，不用打擾服務。一秒更新 10 次，只重畫有變的行。
+- 字型用 loader 現有的 `font.h`。沒有 framebuffer 時，每次狀態改變印一行到序列埠。
+- 階段二有了 gfx 服務，看板就變成它的一個用戶端。
+
+### 10.5 重啟服務與主／備 init〔定〕（R9、R10）
+
+**重啟服務**：故障 IPC → init 記錄位置和次數 → `Revoke` 那支服務的 Untyped（整個位址空間、執行緒、頁框一次回收）→ 從原檔重新建立。不在原地重設暫存器，因為全域變數可能已經壞了。30 秒內故障超過 3 次就停止重啟、看板標成放棄（和現有 supervisor 的上限一致）。
+
+**兩隻 init**：
+
+```mermaid
+sequenceDiagram
+  participant A as init A（主）
+  participant K as 核心
+  participant B as init B（備）
+  A->>K: 用同一份 init.elf 建立 B，共用 CNode
+  loop 平常
+    A->>A: 監督服務、更新心跳
+    B->>B: 每 100 ms 醒來看 A 的心跳
+  end
+  A--xK: A 故障（或心跳停 500 ms）
+  K->>B: 故障 IPC（B 是 A 的故障端點）
+  B->>K: Suspend A
+  B->>B: 讀服務表，成為主
+  B->>K: Revoke A 的記憶體，建立新的備援
+```
+
+- 主、備**共用同一張 CNode**，所以 A 做出來的權能 B 本來就拿得到，不用同步；位址空間各自獨立，A 的野指標碰不到 B。
+- **B 的優先權比 A 高一級**：A 卡在迴圈裡不放 CPU 時，B 才醒得來。B 平常都在睡，不占時間。
+- **先 `Suspend` 再接手**：A 如果只是卡住而沒死，也不會出現兩個主控。
+- 服務表（有哪些服務、用哪些格、重啟幾次）放在主、備共享的頁，每次修改分「準備」「完成」兩步寫。B 接手時把只做到一半的那一項整個重做。
+- 其他服務不受影響：它們的端點、記憶體切自別塊 Untyped，都還在。正在等 A 回覆的服務，在 A 被回收時收到 `Aborted`。函式庫只對標明「可以重送」的請求自動重送；其餘交給呼叫的人決定，因為 A 可能已經做了一半。
+- 反過來，B 死了由 A 重建。兩隻同時死，核心送 `root.lost`，進 `degraded`。
+- 角色也是一張 SCXML（`init.scxml`）：`boot` → `primary`／`standby` → `takeover` → `primary`。
+
+核心不需要為這些增加功能：用到的只有故障端點、`Suspend`、`SetTimer`、`Revoke`。
+
+### 10.6 階段一的驗收項目
+
+init 依序做完，看板和序列埠各顯示一行結果：
+
+1. 從 `DebugPutc` 說話。
+2. 切 Untyped，建立端點、執行緒；兩條執行緒 `Call`／`ReplyRecv` 一萬次，量平均。
+3. 載入一支獨立的測試服務 `demo.elf`，跨位址空間 IPC；`demo` 由自己的 SCXML 驅動。
+4. `demo` 在某個 state 裡讀空指標 → init 報出正確的 state 和事件，重啟它，其他執行緒照常。
+5. 使用沒有的權能、超過的權利 → 拿到錯誤碼。
+6. `Revoke` 後記憶體可以重用，重啟 `demo` 1000 次用量不變。
+7. 計時器、一條裝置中斷（主控台 UART 收字）走到使用者空間。
+8. 開機檔換一份 `demo.scxml`，不重新編譯就改變流程；換成壞掉的檔案會退回內建的。
+9. 在 `demo` 的進入、離開、事件、轉移各停一次，再繼續。
+10. 讓主 init 故障一次、卡住一次 → 備援都接手，`demo` 沒有被重啟，之後又有新的備援。
 
 ## 11. 架構介面
 
@@ -511,12 +610,13 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | QEMU＋EDK2 | 三架構無畫面開機，檢查序列埠；開 `-cpu max` 再跑一次 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
+- 主／備 init：在主 init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
 - init 的結果用固定格式印到序列埠（`ok 3 - cross-aspace call`），測試程式只認這個格式。
 - **測不到的**：cache 維護、記憶體排序、真正的速度。模擬器和 QEMU TCG 都不會暴露前兩項。要等 HVF、WHPX（x86）和 ARM 實機；在那之前相關程式要在註解寫明理由並單獨審查。
 
 ## 13. 實作步驟
 
-每一步都是可以開機、測試全過的狀態，至少一個 commit。
+每一步都是可以開機、測試全過的狀態，至少一個 commit。順序是 x86_64 → ARM64 → RISC-V 64，三個平台都達到標準才算完成。
 
 | 步 | 內容 | 完成的標準 |
 |---|---|---|
@@ -525,9 +625,11 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | S2 | 例外、中斷控制器、計時器、`kmod` 可中斷、模組故障接 supervisor | 故意讓 gfx 的動作讀空指標，看到 `模組.state` 並自動重新載入；idle 時 CPU 真的睡 |
 | S3 | 權能、Untyped、CNode、Retype、Revoke | 主機端隨機測試一百萬步無錯 |
 | S4 | 執行緒、排程、使用者模式、init.elf | init 從使用者空間印出第一行；使用者程式碰不到核心位址 |
-| S5 | Endpoint、一般路徑、Fastpath、權能轉送 | init 第 2、3、5、6 項；開關 Fastpath 結果一樣 |
-| S6 | Notification、故障 IPC、執行緒計時器、中斷到使用者空間 | init 第 4、7 項 |
-| S7 | 驗收：三架構 × 全部平台、量指令數、更新文件 | §1 的「做完的樣子」逐項有測試 |
+| S5 | Endpoint、一般路徑、Fastpath、權能轉送 | §10.6 第 1、2、5 項；開關 Fastpath 結果一樣 |
+| S6 | Notification、故障 IPC、執行緒計時器、中斷到使用者空間 | 第 7 項 |
+| S7 | 服務框架：程式自帶 SCXML、狀態頁、停點、`scxml-check`、載入獨立 ELF、重啟服務、看板 | 第 3、4、6、8、9 項；螢幕看得到每支程式的 state |
+| S8 | 主／備 init | 第 10 項＋隨機注入故障 |
+| S9 | 驗收：三架構 × 全部平台、量指令數、更新文件 | §1 的「做完的樣子」逐項有測試 |
 
 順序的理由：S0 沒做，S1 之後除錯會看到錯的 state 名稱；S2 排在權能之前，因為後面每一步出錯都靠它印出位置。S3 幾乎不碰硬體，可以和 S2 平行做。
 
@@ -536,5 +638,6 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | # | 問題 | 建議 | 不這樣做的代價 |
 |---|---|---|---|
 | 1 | 網頁版 RISC-V 只有 M-mode，S1 之後開不了新 kernel | 把 vm-native 的 `rv64.c` 編成 WebAssembly 取代 `rv64.js`，做法和 ARM64 一樣；由 RISC-V 那邊的對話做。完成前網頁版停在 S0 的 kernel，RISC-V 改用 vm-native 和 QEMU 測 | 不換核心：網頁版 RISC-V 從此只能跑舊 kernel |
-| 2 | 階段二起，SCXML 直譯器放哪裡（設計摘要 §13 的待定項） | 每個服務自己連結一份 `libs/scxml`（約 660 行）；核心只留跑 `kernel.scxml` 的那份 | 留在核心：每個事件都要進核心，解析器一直在信任範圍裡 |
-| 3 | 程式裡的 `wuji` 要不要也改成 `zeton` | 要改就在 S0 之前、單獨一個 commit。牽涉到命名空間、section、ESP 路徑、`WUJI_*` 環境變數、`wuji-mcp`，其他對話也要配合 | 越晚改，牽涉的檔案越多 |
+| 2 | 程式裡的 `wuji` 要不要也改成 `zeton` | 要改就在 S0 之前、單獨一個 commit。牽涉到命名空間、section、ESP 路徑、`WUJI_*` 環境變數、`wuji-mcp`，其他對話也要配合 | 越晚改，牽涉的檔案越多 |
+
+已解決：SCXML 直譯器放哪裡（原第 2 題）。使用者要求每支程式自帶 SCXML、建置時放進執行檔，所以每支程式各帶一份直譯器（§10.2）。

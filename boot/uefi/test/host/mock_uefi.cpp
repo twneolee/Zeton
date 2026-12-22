@@ -74,6 +74,7 @@ struct Alloc {
     bool pool;
 };
 std::vector<Alloc> g_allocs;
+bool g_occupied = false; // --occupy：kernel 的載入位址已經有人用
 
 EFI_STATUS EFIAPI AllocatePages(EFI_ALLOCATE_TYPE t, EFI_MEMORY_TYPE type, UINTN pages, EFI_PHYSICAL_ADDRESS* addr) {
     need_bs("AllocatePages");
@@ -90,14 +91,20 @@ EFI_STATUS EFIAPI AllocatePages(EFI_ALLOCATE_TYPE t, EFI_MEMORY_TYPE type, UINTN
 
 EFI_STATUS EFIAPI FreePages(EFI_PHYSICAL_ADDRESS a, UINTN pages) {
     need_bs("FreePages");
-    for (size_t i = 0; i < g_allocs.size(); ++i)
-        if (g_allocs[i].base == a && !g_allocs[i].pool) {
-            if (g_allocs[i].pages != pages) die("FreePages 頁數不符：配置 %llu、釋放 %llu", (unsigned long long)g_allocs[i].pages, (unsigned long long)pages);
-            munmap(reinterpret_cast<void*>(a), pages * 4096);
-            g_allocs.erase(g_allocs.begin() + long(i));
-            ++g_map_key;
-            return EFI_SUCCESS;
-        }
+    // UEFI 規格容許只還一部分（前段、後段、中間）；範圍一定要在同一次配置裡
+    for (size_t i = 0; i < g_allocs.size(); ++i) {
+        Alloc& al = g_allocs[i];
+        if (al.pool || a < al.base || a >= al.base + al.pages * 4096) continue;
+        uint64_t head = (a - al.base) / 4096;
+        if ((a & 4095) || !pages || head + pages > al.pages) die("FreePages 範圍不符：配置 %llu 頁、從第 %llu 頁釋放 %llu 頁", (unsigned long long)al.pages, (unsigned long long)head, (unsigned long long)pages);
+        munmap(reinterpret_cast<void*>(a), pages * 4096);
+        Alloc tail{a + pages * 4096, al.pages - head - pages, al.type, false};
+        if (head) al.pages = head;
+        else g_allocs.erase(g_allocs.begin() + long(i));
+        if (tail.pages) g_allocs.push_back(tail);
+        ++g_map_key;
+        return EFI_SUCCESS;
+    }
     die("FreePages 釋放沒有配置過的 %llx", (unsigned long long)a);
 }
 
@@ -497,21 +504,34 @@ struct Elf64_Phdr_ { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz
 void check_kernel() {
     auto elf = slurp(g_esp + "/Zeton/kernel.elf");
     auto* eh = reinterpret_cast<const Elf64_Ehdr_*>(elf.data());
-    if (g_entry != eh->entry) die("entry %llx != e_entry %llx", (unsigned long long)g_entry, (unsigned long long)eh->entry);
+    uint64_t shift = g_bi->kernel_phys - (eh->entry & ~0xFFFull); // 被搬了多少
+    if (g_occupied ? shift == 0 : shift != 0) die("kernel_phys %llx（位址%s被占用）", (unsigned long long)g_bi->kernel_phys, g_occupied ? "" : "沒有");
+    if (shift & 0x1FFFFF) die("搬移量 %llx 不是 2 MiB 的倍數", (unsigned long long)shift);
+    if (g_entry != eh->entry + shift) die("entry %llx != e_entry %llx + 搬移量", (unsigned long long)g_entry, (unsigned long long)eh->entry);
     int loads = 0;
     for (int i = 0; i < eh->phnum; ++i) {
         auto* ph = reinterpret_cast<const Elf64_Phdr_*>(elf.data() + eh->phoff + i * eh->phentsize);
         if (ph->type != 1 || !ph->memsz) continue;
         ++loads;
-        auto* mem = reinterpret_cast<const uint8_t*>(ph->paddr);
+        auto* mem = reinterpret_cast<const uint8_t*>(ph->paddr + shift);
         if (std::memcmp(mem, elf.data() + ph->offset, ph->filesz) != 0) die("segment %d 內容不符", i);
         for (uint64_t b = ph->filesz; b < ph->memsz; ++b)
             if (mem[b]) die("segment %d 的 .bss 沒有清成 0", i);
-        if (!covered(ph->paddr, ph->memsz, zeton::MemoryType::KernelImage)) die("記憶體地圖沒有把 kernel segment %d 標成 KernelImage", i);
-        if (!in_ranges(ph->paddr, ph->memsz)) die("kernel segment %d 不在交接的 cache 範圍裡", i);
+        if (!covered(ph->paddr + shift, ph->memsz, zeton::MemoryType::KernelImage)) die("記憶體地圖沒有把 kernel segment %d 標成 KernelImage", i);
+        if (!in_ranges(ph->paddr + shift, ph->memsz)) die("kernel segment %d 不在交接的 cache 範圍裡", i);
     }
     if (g_bi->version != 2) die("BootInfo 版本 %u", g_bi->version);
-    if (g_bi->kernel_phys != (eh->entry & ~0xFFFull)) die("kernel_phys %llx", (unsigned long long)g_bi->kernel_phys);
+    uint64_t lo = ~0ull, hi = 0; // 對齊多要的頁要還乾淨
+    for (int i = 0; i < eh->phnum; ++i) {
+        auto* ph = reinterpret_cast<const Elf64_Phdr_*>(elf.data() + eh->phoff + i * eh->phentsize);
+        if (ph->type != 1 || !ph->memsz) continue;
+        lo = std::min<uint64_t>(lo, ph->paddr + shift);
+        hi = std::max<uint64_t>(hi, (ph->paddr + shift + ph->memsz + 4095) & ~4095ull);
+    }
+    uint64_t kernel_pages = 0;
+    for (auto& al : g_allocs)
+        if (al.type == EfiLoaderCode) kernel_pages += al.pages;
+    if (kernel_pages != (hi - lo) / 4096) die("kernel 占 %llu 頁，留下的 EfiLoaderCode 有 %llu 頁", (unsigned long long)(hi - lo) / 4096, (unsigned long long)kernel_pages);
     // 韌體表格是空的：x86 用 COM1 慣例位址、RISC-V 退到 SBI、ARM 沒有主控台
     static const zeton::ConsoleKind want[] = {zeton::ConsoleKind::Pc16550, zeton::ConsoleKind::None, zeton::ConsoleKind::Sbi};
     if (g_bi->platform.console != want[ZETON_LOADER_ARCH]) die("主控台種類 %u", unsigned(g_bi->platform.console));
@@ -593,6 +613,7 @@ int main(int argc, char** argv) {
             if (v == "none") g_gop_w = g_gop_h = 0;
             else if (std::sscanf(v.c_str(), "%ux%u", &g_gop_w, &g_gop_h) != 2) die("--gop WxH");
         } else if (a == "--rgb") g_bgr = false;
+        else if (a == "--occupy") g_occupied = true;
         else if (a == "--no-serial") g_serial = false;
         else if (a == "--ebs-fail") g_ebs_fail = std::atoi(next().c_str());
         else if (a == "--expect-fail") expect_fail = next();
@@ -651,6 +672,12 @@ int main(int argc, char** argv) {
         g_mode.FrameBufferBase = reinterpret_cast<uint64_t>(g_fb.data());
         g_mode.FrameBufferSize = g_fb.size() * 4;
         g_gop.Mode = &g_mode;
+    }
+
+    if (g_occupied) { // kernel 映像中間有一頁已經被占用（不在 g_allocs：韌體自己的）
+        auto elf = slurp(g_esp + "/Zeton/kernel.elf");
+        void* at = reinterpret_cast<void*>((reinterpret_cast<const Elf64_Ehdr_*>(elf.data())->entry & ~0xFFFull) + 0x100000);
+        if (mmap(at, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) != at) die("--occupy：占不到 %p", at);
     }
 
     if (setjmp(g_jmp) == 0) {

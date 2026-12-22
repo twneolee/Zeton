@@ -50,6 +50,9 @@ for id in 0 1 2; do
   grep -q "ExitBootServices 呼叫 3 次" "$OUT/$a-ebs-retry.log" || { echo "map key 重試次數不對"; exit 1; }
   run "$a-ebs-giveup" $id --esp "$esp" --ebs-fail 9 --expect-fail "ExitBootServices keeps failing"
 
+  # kernel 的載入位址被占用：搬到別的 2 MiB 對齊位址，多要的頁還乾淨
+  run "$a-occupied" $id --esp "$esp" --occupy --expect-log "is in use, relocating to"
+
   # 沒有 kernel.elf
   t="$OUT/esp-$a-nokernel"; rm -rf "$t"; cp -r "$esp" "$t"; rm "$t/Zeton/kernel.elf"
   run "$a-no-kernel" $id --esp "$t" --png "$OUT/$a-no-kernel.png" --expect-fail "missing \\Zeton\\kernel.elf"

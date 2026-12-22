@@ -363,8 +363,9 @@ J.A.R.V.I.S/
 - 🔶 驗證範圍：
   - 已測：主機端假 UEFI（三架構設定、41 個情境，含開機管理程式 13 個）；模擬器 ARM64／RISC-V 真 CPU 跑 EFI 檔到 kernel idle。
   - **真的 QEMU 8.2.2＋EDK2**（2026-12-22，雲端）：x86_64（q35）、aarch64（virt、cortex-a72）、riscv64（virt）都從 UEFI loader 開到 kernel idle。
-  - 還沒做：kernel 位址固定，如果那段被韌體佔用，開機會失敗（階段一 S1 改成可搬移）。實機還沒試。
+  - kernel 的載入位址被韌體佔用時會搬到別的地方（階段一 S1）。實機還沒試。
 - ✅ 階段一 S0（2026-12-23）：BootInfo v2（硬體資訊由 loader 解析 ACPI／DTB）、RISC-V 從 S-mode 開機、位址改 64 位元精確、QEMU 自動測試（8 種情境）。
+- ✅ 階段一 S1（2026-12-23）：kernel 執行在高位址 `0xFFFF_FFFF_8020_0000`、用自己的頁表。程式碼不可寫、資料不可執行、空指標和堆疊爆掉都會故障，並印出是哪個 state。QEMU 32 種情境、網頁版與原生模擬器三架構都通過。
 - ⬜ 實體頁框配置器、分頁、higher-half、ASID。
 - ⬜ 中斷（GDT/IDT、向量表）、計時器、Deadline 排程器。
 - ⬜ 第一次進入使用者空間，init（Root Task）。

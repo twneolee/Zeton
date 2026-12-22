@@ -1,6 +1,9 @@
 // Zeton — x86_64 架構實作：COM1 序列埠早期主控台
 #include <zeton/arch.h>
 
+extern "C" char zeton_isr_table[], trap_stack_top[];
+extern "C" uint64_t zeton_gdt[];
+
 namespace {
 
 inline void outb(uint16_t port, uint8_t v) { asm volatile("outb %0, %1" ::"a"(v), "Nd"(port)); }
@@ -35,6 +38,55 @@ void early_console_putc(char c) {
     outb(COM1, uint8_t(c));
 }
 
+void early_console_remap(void*) {} // I/O port，和頁表無關
+void drop_low_mappings(uint64_t) {}
+void tlb_sync_new() {}             // x86：從不存在變成存在不用清
+
+namespace {
+void cpuid(uint32_t leaf, uint32_t sub, uint32_t& a, uint32_t& b, uint32_t& c, uint32_t& d) {
+    asm volatile("cpuid" : "=a"(a), "=b"(b), "=c"(c), "=d"(d) : "a"(leaf), "c"(sub));
+}
+uint64_t rdmsr(uint32_t n) { uint32_t l, h; asm volatile("rdmsr" : "=a"(l), "=d"(h) : "c"(n)); return uint64_t(h) << 32 | l; }
+void wrmsr(uint32_t n, uint64_t v) { asm volatile("wrmsr" ::"c"(n), "a"(uint32_t(v)), "d"(uint32_t(v >> 32))); }
+
+struct __attribute__((packed)) Gate { uint16_t lo, sel; uint8_t ist, type; uint16_t mid; uint32_t hi, zero; };
+struct __attribute__((packed)) Tss { uint32_t _0; uint64_t rsp[3]; uint64_t _1; uint64_t ist[7]; uint64_t _2; uint16_t _3, iomap; };
+struct __attribute__((packed)) DescPtr { uint16_t limit; uint64_t base; };
+alignas(16) Gate g_idt[256];
+alignas(16) Tss g_tss;
+} // namespace
+
+void cpu_init() {
+    for (int i = 0; i < 32; ++i) { // 例外；硬體中斷在 S2
+        uint64_t f = reinterpret_cast<uint64_t>(zeton_isr_table) + uint64_t(i) * 16;
+        g_idt[i] = {uint16_t(f), 0x08, 1, 0x8E, uint16_t(f >> 16), uint32_t(f >> 32), 0};
+    }
+    DescPtr idt{sizeof(g_idt) - 1, reinterpret_cast<uint64_t>(g_idt)};
+    asm volatile("lidt %0" ::"m"(idt));
+    g_tss.ist[0] = reinterpret_cast<uint64_t>(trap_stack_top);
+    g_tss.iomap = sizeof(Tss);
+    uint64_t t = reinterpret_cast<uint64_t>(&g_tss), lim = sizeof(Tss) - 1;
+    zeton_gdt[3] = lim | (t & 0xFFFFFF) << 16 | 0x89ull << 40 | (t >> 24 & 0xFF) << 56;
+    zeton_gdt[4] = t >> 32;
+    asm volatile("ltr %w0" ::"r"(0x18));
+
+    uint32_t a, b, c, d, max;
+    cpuid(0, 0, max, b, c, d);
+    wrmsr(0xC0000080, rdmsr(0xC0000080) | 1u << 11);  // EFER.NXE
+    uint64_t cr;
+    asm volatile("mov %%cr0, %0" : "=r"(cr));
+    asm volatile("mov %0, %%cr0" ::"r"(cr | 1u << 16)); // WP：核心也不能寫唯讀頁
+    cpuid(1, 0, a, b, c, d);
+    if (d & 1u << 16) wrmsr(0x277, (rdmsr(0x277) & ~0xFF00ull) | 0x0100); // PAT 第 1 項 = WC（framebuffer）
+    if (max >= 7) {
+        cpuid(7, 0, a, b, c, d);
+        asm volatile("mov %%cr4, %0" : "=r"(cr));
+        if (b & 1u << 7) cr |= 1u << 20;   // SMEP
+        if (b & 1u << 20) cr |= 1u << 21;  // SMAP
+        asm volatile("mov %0, %%cr4" ::"r"(cr));
+    }
+}
+
 void cpu_relax() { asm volatile("pause"); }
 
 [[noreturn]] void halt_forever() {
@@ -42,3 +94,9 @@ void cpu_relax() { asm volatile("pause"); }
 }
 
 } // namespace zeton::arch
+
+extern "C" [[noreturn]] void zeton_arch_exception(uint64_t vec, uint64_t err, uint64_t rip, uint64_t cr2) {
+    using zeton::Fault;
+    if (vec == 14) zeton::fatal_trap(err & 16 ? Fault::Exec : err & 2 ? Fault::Write : Fault::Read, "#PF", err, rip, cr2);
+    zeton::fatal_trap(vec == 6 ? Fault::Illegal : Fault::Other, vec == 6 ? "#UD" : vec == 13 ? "#GP" : vec == 8 ? "#DF" : "vector", vec << 32 | err, rip, 0);
+}

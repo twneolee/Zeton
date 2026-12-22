@@ -1,8 +1,8 @@
 # aarch64
 
-- `entry.S` — 設定 SP、安裝例外向量表（VBAR_EL1）、`kmain(x0 = BootInfo*)`；從 EL2 進入時先降到 EL1
-- `arch.cpp` — PL011 UART 早期主控台（MMIO `0x09000000`）；同步例外印出 ESR／ELR／FAR 後停住
-- `linker.ld` — 載入位址 `0x40200000`（RAM 起點 `0x40000000` 後 2 MiB）
+- `entry.S` — 從 EL2 進入時先降到 EL1；建暫時頁表、開 MMU、跳到高位址、安裝例外向量表，再進 `kmain`。頁表寫在 cache 關著的時候，開 MMU 前要 `dc ivac`（模擬器測不出來）
+- `arch.cpp` — PL011 UART 早期主控台（MMIO `0x09000000`）；例外交給 `fatal_trap` 印出後停住
+- `linker.ld` — 執行位址 `0xFFFF_FFFF_8020_0000`；載入位址 `0x40200000`（RAM 起點 `0x40000000` 後 2 MiB）
 
 編譯為 `-mgeneral-regs-only -mstrict-align`：kernel 不用 FP/SIMD；MMU 關閉時記憶體是 Device 型別，不能非對齊存取。
 在 Zeton 模擬器的「ARM64（virt）」平台上執行：開機資訊（BootInfo）由模擬器的 Zeton 開機協定準備（見 `emulator/web/js/core/boot-zeton.js`）。

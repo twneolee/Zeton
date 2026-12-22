@@ -1,4 +1,5 @@
 #include <zeton/kheap.h>
+#include <zeton/mm.h>
 #include <zeton/trace.h>
 #include <zeton/trace_out.h>
 
@@ -18,7 +19,7 @@ void commit() { *reinterpret_cast<volatile uint32_t*>(g_base + kCommitReg) = 1; 
 void init(const BootInfo& bi) {
     g_base = nullptr;
     for (uint32_t i = 0; i < bi.memory_region_count; ++i)
-        if (bi.memory[i].type == MemoryType::TraceDevice) g_base = reinterpret_cast<volatile uint8_t*>(bi.memory[i].base);
+        if (bi.memory[i].type == MemoryType::TraceDevice) g_base = static_cast<volatile uint8_t*>(mm::map_mmio(bi.memory[i].base, kPageSize));
 }
 
 bool enabled() { return g_base != nullptr; }
@@ -27,7 +28,7 @@ void chart_register(int chart, const void* text, uint32_t size, const char* name
     if (!g_base) return;
     put(uint8_t(Type::Register));
     put(uint8_t(chart));
-    put64(reinterpret_cast<uint64_t>(text));
+    put64(mm::v2p(text)); // 模擬器直接讀 RAM：要實體位址
     put32(size);
     puts(name);
     commit();

@@ -1,26 +1,41 @@
 /* Zeton kernel — x86_64 linker script
- * 目前以實體位址 2 MiB 載入（UEFI identity map）。
- * 之後切換到 higher-half 時，把 VMA 改為 0xFFFFFFFF80200000 並用 AT() 指定 LMA。 */
-ENTRY(_start)
+ * 執行位址（VMA）三架構相同：0xFFFF_FFFF_8020_0000；載入位址（LMA）0x200000，被占用時 loader 會放到別的 2 MiB 對齊位址。
+ * ELF 進入點是實體位址（entry.S 開分頁前只用 PC 相對定址，所以放哪裡都能跑）。 */
+KVMA = 0xFFFFFFFF80200000;
+KLMA = 0x200000;
+_start_phys = _start - KVMA + KLMA;
+ENTRY(_start_phys)
 
 SECTIONS
 {
-    . = 0x200000;
+    . = KVMA;
     __kernel_start = .;
 
-    .text : ALIGN(4K) { *(.text.entry) *(.text .text.*) }
-    /* .zeton.text.<模組>.<state> 不在這裡列出：連結器會把每個名稱各自輸出成 section
-       （orphan），緊接在 .text 後面，讓 tools/statemap 讀得到每個 state 的範圍。 */
+    /* ---- 可執行、唯讀 ---- */
+    .text : AT(ADDR(.text) - KVMA + KLMA) ALIGN(4K) { *(.text.entry) *(.text .text.*) }
+    /* .zeton.text.<模組>.<state> 不在這裡列出：連結器把每個名稱各自輸出成 section（orphan），
+       緊接在 .text 後面，讓 tools/statemap 讀得到每個 state 的範圍。 */
 
-    .rodata : ALIGN(4K) { *(.rodata .rodata.*) . = ALIGN(4K); }
-    /* .rodata 結尾對齊到頁：之後的 .zeton.model.* / .zeton.data.*（可寫）才不會和唯讀資料共用一頁 */
-    .init_array : ALIGN(8) {
+    /* ---- 唯讀 ---- */
+    .rodata : AT(ADDR(.rodata) - KVMA + KLMA) ALIGN(4K) {
+        __rodata_start = .;
+        *(.rodata .rodata.*)
+        . = ALIGN(8);
+        __start_zeton_actions = .;
+        KEEP(*(zeton_actions))
+        __stop_zeton_actions = .;
         __init_array_start = .;
         KEEP(*(SORT(.init_array.*))) KEEP(*(.init_array))
         __init_array_end = .;
+        . = ALIGN(4K);
+        __rodata_end = .;
     }
-    .data : ALIGN(4K) { *(.data .data.*) }
-    .bss : ALIGN(4K) { *(COMMON) *(.bss .bss.*) }
+
+    /* ---- 可寫、不可執行（.zeton.data.*、.zeton.model.* 這些 orphan 也在這一段）---- */
+    .data : AT(ADDR(.data) - KVMA + KLMA) ALIGN(4K) {
+        *(.data .data.*)
+    }
+    .bss : AT(ADDR(.bss) - KVMA + KLMA) ALIGN(4K) { __bss_start = .; *(.bss .bss.*) *(COMMON) }
 
     __kernel_end = .;
 

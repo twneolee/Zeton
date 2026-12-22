@@ -1,6 +1,7 @@
 // Zeton — 模組管理：每個 SCXML 開機模組由 libs/scxml 直譯器執行
 #include <zeton/kheap.h>
 #include <zeton/klog.h>
+#include <zeton/mm.h>
 #include <zeton/module.h>
 #include <zeton/state_section.h>
 #include <zeton/supervisor.h>
@@ -109,7 +110,7 @@ void load_all(const BootInfo& bi) {
         if (!ends_with(bm.name, ".scxml")) continue; // 其他開機檔（例如 kernel.statemap）不是狀態圖
         int idx = int(g_count++);
         Descriptor& d = g_mods[idx];
-        d.scxml = reinterpret_cast<const char*>(bm.base);
+        d.scxml = static_cast<const char*>(mm::p2v(bm.base));
         d.scxml_size = bm.size;
         d.state = State::Loaded;
         d.fault_count = 0;

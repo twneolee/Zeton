@@ -2,6 +2,8 @@
 # 在真的 QEMU＋EDK2 上開 Zeton，看序列埠有沒有開到 idle、硬體資訊對不對（沒有視窗，自動結束）
 #   os/scripts/test-qemu.sh [情境…]     不給 = 全部
 #   情境：x86_64  x86_64-max  aarch64  aarch64-dtb  aarch64-max  aarch64-gicv2  riscv64  riscv64-dtb
+#         <架構>-occupied   kernel.elf 改成要求載入到不存在的位址：loader 要搬到別的地方，一樣開到 idle
+#         <架構>-test_<名稱>  kernel 故意犯錯（kernel/core/selftest.cpp）：要故障，而且指得出 state
 #     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PCID、PAN…）
 # 先建置：os/scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
 #   Ubuntu／Debian：apt install qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64
@@ -18,6 +20,21 @@ KERNEL_OK='\[kern\] init complete, idle'
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
   esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$arch/esp"; return 1; }
+  case "$name" in
+    *-occupied) python3 - "$esp/Zeton/kernel.elf" <<'PY' || return 1
+import struct, sys
+f = sys.argv[1]; b = bytearray(open(f, 'rb').read()); d = 1 << 45   # 32 TiB：一定沒有 RAM
+struct.pack_into('<Q', b, 24, struct.unpack_from('<Q', b, 24)[0] + d)
+o, n = struct.unpack_from('<Q', b, 32)[0], struct.unpack_from('<H', b, 56)[0]
+for i in range(n):
+    p = o + 56 * i
+    if struct.unpack_from('<I', b, p)[0] == 1: struct.pack_into('<Q', b, p + 24, struct.unpack_from('<Q', b, p + 24)[0] + d)
+open(f, 'wb').write(b)
+PY
+      ;;
+    *-test_*) local st=${name#*-}
+      printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="'"$st"'"><state id="'"$st"'"><transition event="done" target="idle"/></state><state id="idle"/></scxml>' > "$esp/Zeton/modules/kernel.scxml" ;;
+  esac
   case "$arch" in
     x86_64)
       code=$(fw /usr/share/OVMF/OVMF_CODE_4M.fd "$BREW/edk2-x86_64-code.fd"); vars=$(fw /usr/share/OVMF/OVMF_VARS_4M.fd "$BREW/edk2-i386-vars.fd")
@@ -53,12 +70,24 @@ run() { # 情境
   local pid=$! t=0
   while kill -0 $pid 2>/dev/null && [ $t -lt $((LIMIT * 2)) ] && ! grep -aqE "$KERNEL_OK|BOOT FAILED|\[trap\]" "$log" 2>/dev/null; do sleep 0.5; t=$((t + 1)); done
   sleep 0.3; kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  case "$name" in
+    *-test_*)
+      if grep -aqE 'NOT CAUGHT' "$log" || ! grep -aqE "\\[trap\\] kernel state: ${name#*-}" "$log"; then echo "失敗 $name：沒有故障或指不出 state（$log）"; tail -n 5 "$log"; return 1; fi
+      echo "通過 $name  $(grep -aE '\[trap\] (read|write|exec)' "$log" | tr -d '\r')"; return 0 ;;
+    *-occupied) grep -aq 'relocating to' "$log" || { echo "失敗 $name：loader 沒有搬移"; return 1; } ;;
+  esac
   if ! grep -aqE "$KERNEL_OK" "$log"; then echo "失敗 $name：沒開到 idle（$log）"; tail -n 5 "$log" "$OUT/$name.err"; return 1; fi
   if ! grep -aqE "$want" "$log"; then echo "失敗 $name：硬體資訊不對"; grep -aE '\[plat\]|platform:' "$log"; echo "  應該符合：$want"; return 1; fi
   echo "通過 $name（$((t / 2)) 秒）  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
 }
 
-[ $# -gt 0 ] || set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb
+if [ $# -eq 0 ]; then
+  set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb
+  for a in x86_64 aarch64 riscv64; do
+    set -- "$@" "$a-occupied"
+    for t in write_text write_rodata write_alias exec_data null guard stack; do set -- "$@" "$a-test_$t"; done
+  done
+fi
 bad=0; skip=0
 for s in "$@"; do run "$s"; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
 echo "QEMU：$(($# - bad - skip)) 個通過、$bad 個失敗、$skip 個略過"

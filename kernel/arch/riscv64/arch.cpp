@@ -38,6 +38,11 @@ void early_console_putc(char c) {
     UART[0] = uint8_t(c);
 }
 
+void early_console_remap(void* regs) { UART = static_cast<volatile uint8_t*>(regs); }
+void cpu_init() { asm volatile("csrc sstatus, %0" ::"r"(1ul << 18)); } // SUM = 0：核心不能碰使用者頁；stvec 在 entry.S 設好
+void drop_low_mappings(uint64_t) {}
+void tlb_sync_new() { asm volatile("sfence.vma" ::: "memory"); } // RISC-V 允許快取「不存在」的項目
+
 void cpu_relax() { asm volatile("nop"); }
 
 [[noreturn]] void halt_forever() {
@@ -45,3 +50,14 @@ void cpu_relax() { asm volatile("nop"); }
 }
 
 } // namespace zeton::arch
+
+extern "C" [[noreturn]] void zeton_arch_exception(uint64_t cause, uint64_t pc, uint64_t tval) {
+    using zeton::Fault;
+    switch (cause) {
+    case 1: case 12: zeton::fatal_trap(Fault::Exec, "instruction fault", cause, pc, tval);
+    case 5: case 13: zeton::fatal_trap(Fault::Read, "load fault", cause, pc, tval);
+    case 7: case 15: zeton::fatal_trap(Fault::Write, "store fault", cause, pc, tval);
+    case 2: zeton::fatal_trap(Fault::Illegal, "illegal instruction", cause, pc, tval);
+    }
+    zeton::fatal_trap(Fault::Other, "exception", cause, pc, tval);
+}

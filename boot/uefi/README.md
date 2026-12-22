@@ -60,8 +60,9 @@ banner → graphics → scan → menu → start
 
 ## 記憶體與 BootInfo
 
-- kernel：依 `p_paddr` 一次配置（`AllocateAddress`）。位址被韌體佔用時失敗訊息會寫出範圍
-  （kernel 還是固定位址連結：x86_64 `0x200000`、aarch64 `0x4020_0000`、riscv64 `0x8020_0000`）
+- kernel：依 `p_paddr` 一次配置（`AllocateAddress`）。位址（x86_64 `0x200000`、aarch64 `0x4020_0000`、riscv64 `0x8020_0000`）
+  被韌體佔用時改放任一塊 2 MiB 對齊的記憶體，進入點跟著位移，實際位置寫在 `BootInfo.kernel_phys`；
+  執行位址和載入位址相同的 ELF 不能搬，失敗訊息會寫出範圍
 - BootInfo 與開機模組用 OS loader 自訂的記憶體種類 `0x80000057`，記憶體地圖上轉成 `MemoryType::BootModules`
   （kernel 會一直用到，不能當成可回收）；相鄰同種類的區塊合併
 - `BootInfo` 是 version 2（kernel 只收 2）：多了 `dtb`、`kernel_phys`、`flags`、`platform`，開機檔上限 64 個

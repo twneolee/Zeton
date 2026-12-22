@@ -1,6 +1,7 @@
 // Zeton — state 位址查詢
 // 之後的例外處理會呼叫 find(PC) / find(存取位址)，把故障歸到「模組.state」再回報給 AI supervisor。
 #include <zeton/klog.h>
+#include <zeton/mm.h>
 #include <zeton/statemap_lookup.h>
 
 namespace zeton::statemap {
@@ -22,11 +23,11 @@ bool init(const BootInfo& bi) {
         const BootModule& m = bi.modules[i];
         if (!nameIs(m.name, "kernel.statemap")) continue;
         if (m.size < sizeof(StatemapHeader)) return false;
-        auto* h = reinterpret_cast<const StatemapHeader*>(m.base);
+        auto* h = static_cast<const StatemapHeader*>(mm::p2v(m.base));
         if (h->magic != kStatemapMagic || h->version != kStatemapVersion || h->entry_size != sizeof(StatemapEntry))
             return false;
         if (sizeof(StatemapHeader) + uint64_t(h->count) * sizeof(StatemapEntry) > m.size) return false;
-        g_entries = reinterpret_cast<const StatemapEntry*>(m.base + sizeof(StatemapHeader));
+        g_entries = reinterpret_cast<const StatemapEntry*>(h + 1);
         g_count = h->count;
         return true;
     }

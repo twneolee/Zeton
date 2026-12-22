@@ -1,6 +1,7 @@
 // Zeton — aarch64 架構實作：PL011 UART（位址由 BootInfo.platform 給）
 #include <zeton/arch.h>
-#include <zeton/klog.h>
+
+extern "C" void zeton_arch_drop_low(uint64_t delta);
 
 namespace {
 
@@ -30,6 +31,11 @@ void early_console_putc(char c) {
     UART[DR] = uint8_t(c);
 }
 
+void early_console_remap(void* regs) { UART = static_cast<volatile uint32_t*>(regs); }
+void cpu_init() {} // VBAR、SCTLR 在 entry.S 設好
+void drop_low_mappings(uint64_t delta) { zeton_arch_drop_low(delta); }
+void tlb_sync_new() { asm volatile("dsb ishst\n isb"); }
+
 void cpu_relax() { asm volatile("yield"); }
 
 [[noreturn]] void halt_forever() {
@@ -38,20 +44,13 @@ void cpu_relax() { asm volatile("yield"); }
 
 } // namespace zeton::arch
 
-// 同步例外／SError：印出 ESR、ELR、FAR 後停住（entry.S 的向量表呼叫）
+// 例外（entry.S 的向量表）：kind 0 同步、1 IRQ、2 FIQ、3 SError；+4 = 從 EL0 來
 extern "C" [[noreturn]] void zeton_arch_exception(uint64_t kind, uint64_t esr, uint64_t elr, uint64_t far) {
-    using namespace zeton;
-    klog::puts("\n[trap] ");
-    klog::puts((kind & 3) == 3 ? "SError" : "sync exception");
-    klog::puts((kind & 4) ? " from EL0" : " at EL1");
-    klog::puts("  ESR=");
-    klog::hex(esr);
-    klog::puts(" (EC=");
-    klog::hex(esr >> 26);
-    klog::puts(")  ELR=");
-    klog::hex(elr);
-    klog::puts("  FAR=");
-    klog::hex(far);
-    klog::puts("\n");
-    arch::halt_forever();
+    using zeton::Fault;
+    uint32_t ec = uint32_t(esr >> 26) & 0x3F;
+    if ((kind & 3) == 0 && (ec == 0x20 || ec == 0x21)) zeton::fatal_trap(Fault::Exec, "instruction abort", esr, elr, far);
+    if ((kind & 3) == 0 && (ec == 0x24 || ec == 0x25)) zeton::fatal_trap(esr & 1 << 6 ? Fault::Write : Fault::Read, "data abort", esr, elr, far);
+    if ((kind & 3) == 0 && ec == 0) zeton::fatal_trap(Fault::Illegal, "undefined instruction", esr, elr, 0);
+    static const char* const names[] = {"sync exception", "unexpected IRQ", "unexpected FIQ", "SError"};
+    zeton::fatal_trap(Fault::Other, names[kind & 3], esr, elr, far);
 }

@@ -201,11 +201,13 @@ const char* act_load_kernel() {
     };
     // 一次配置涵蓋所有 PT_LOAD 的連續實體頁（各 segment 可能共用頁，逐段配置會重複配置而失敗）
     uint64_t lo = ~0ull, hi = 0;
+    bool relocatable = true; // 執行位址和載入位址不同 = kernel 自己開分頁，放在別的實體位址也能跑
     for (uint16_t i = 0; i < eh->e_phnum; ++i) {
         auto* ph = phdr(i);
         if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
         if (ph->p_offset + ph->p_filesz > size || ph->p_filesz > ph->p_memsz)
             return bad("error.kernel.format", "kernel.elf segment out of range");
+        if (ph->p_vaddr == ph->p_paddr) relocatable = false;
         if (ph->p_paddr < lo) lo = ph->p_paddr;
         if (ph->p_paddr + ph->p_memsz > hi) hi = ph->p_paddr + ph->p_memsz;
     }
@@ -213,6 +215,23 @@ const char* act_load_kernel() {
     EFI_PHYSICAL_ADDRESS region = lo & ~0xFFFull;
     UINTN pages = (hi - region + 0xFFF) / 0x1000;
     st = C.bs->AllocatePages(AllocateAddress, EfiLoaderCode, pages, &region);
+    uint64_t shift = 0; // 實際位置 − 連結時的載入位址（2 MiB 的倍數；往低處搬時是繞回的負數）
+    if (EFI_ERROR(st) && relocatable) {
+        // 位址被占用：多要 2 MiB，在裡面挑對齊的位置，前後多的還回去
+        constexpr uint64_t kBig = 0x200000;
+        EFI_PHYSICAL_ADDRESS any = 0;
+        UINTN all = pages + kBig / 0x1000 - 1;
+        if (!EFI_ERROR(C.bs->AllocatePages(AllocateAnyPages, EfiLoaderCode, all, &any))) {
+            uint64_t want = any + ((region - any) & (kBig - 1));
+            UINTN head = (want - any) / 0x1000, tail = all - head - pages;
+            if (head) C.bs->FreePages(any, head);
+            if (tail) C.bs->FreePages(want + pages * 0x1000, tail);
+            log().s("kernel address ").hex(region).s(" is in use, relocating to ").hex(want).end();
+            shift = want - region;
+            region = want;
+            st = EFI_SUCCESS;
+        }
+    }
     if (EFI_ERROR(st)) {
         C.why.s("kernel address ").hex(lo & ~0xFFFull).s("-").hex(hi).s(" is not free RAM (status ").hex(st).c(')');
         C.bs->FreePages(base, (size + 0xFFF) / 0x1000);
@@ -221,12 +240,14 @@ const char* act_load_kernel() {
     for (uint16_t i = 0; i < eh->e_phnum; ++i) {
         auto* ph = phdr(i);
         if (ph->p_type != PT_LOAD || ph->p_memsz == 0) continue;
-        auto* dst = reinterpret_cast<uint8_t*>(ph->p_paddr);
+        auto* dst = reinterpret_cast<uint8_t*>(ph->p_paddr + shift);
         auto* src = reinterpret_cast<const uint8_t*>(base + ph->p_offset);
         for (uint64_t b = 0; b < ph->p_filesz; ++b) dst[b] = src[b];
         for (uint64_t b = ph->p_filesz; b < ph->p_memsz; ++b) dst[b] = 0; // .bss
     }
-    C.entry = eh->e_entry;
+    C.entry = eh->e_entry + shift; // 進入點是實體位址
+    lo += shift;
+    hi += shift;
     C.bs->FreePages(base, (size + 0xFFF) / 0x1000);
     add_range(region, pages * 0x1000);
     C.bi->kernel_phys = region;

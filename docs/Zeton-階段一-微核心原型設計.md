@@ -2,7 +2,7 @@
 
 > 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 1 階段：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。每一步先做 x86_64，再做 ARM64、RISC-V 64，三個都過才算完成。
 >
-> - 寫於 2026-12-22，基準 commit `6e3f3e9`。**進度：S0 完成（2026-12-23）**，S1 起還沒開始。
+> - 寫於 2026-12-22，基準 commit `6e3f3e9`。**進度：S0、S1 完成（2026-12-23）**，S2 起還沒開始。
 > - 2026-12-23 併入 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求（文中的 R1–R16）：程式自帶 SCXML、狀態頁、服務看板、主／備 init、熱更新的三條規則、平台順序。
 > - 程式裡的識別字已從 `wuji` 改成 `zeton`（2026-12-22）。
 > - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14（目前沒有）。
@@ -39,7 +39,7 @@
 | 網頁版 x86_64：沒有 1 GB 頁、PCID、SMEP、SMAP（設 CR4 會 #GP），實體位址 32 位元 | `long.js`、`cpu.js` | 一律先看 CPUID；直接對映區用 2 MB 頁 |
 | vm-native 的 HVF、WHPX 拿掉 TSC-deadline、x2APIC | `hvf.c`、`whpx.c` | 計時器用 Local APIC one-shot |
 | 模擬器的 statemap 用 JS Number 存位址，64 位元高位址會失準（實算：間隔約 2 KB 內的位址變成同一個數） | `statemap.js` | S0 已改 BigInt（statemap、中斷點、位址顯示；`core/addr.js`） |
-| trace 裝置的 Register 紀錄要的是**實體**位址，kernel 現在直接把指標送出去 | `trace.h`、`trace.cpp` | 開分頁後要換算 |
+| trace 裝置的 Register 紀錄要的是**實體**位址，kernel 原本直接把指標送出去 | `trace.h`、`trace.cpp` | S1 已改成送換算後的實體位址 |
 | 現有大小：RX 約 27–37 KB，RW 約 1.3 MB（SCXML arena 1 MB、IPC 佇列、64 KB 堆疊） | 三架構建置結果 | kernel 映像用一個 2 MB 區就夠 |
 
 ## 3. 整體做法
@@ -74,7 +74,8 @@ flowchart LR
 - 三架構的 kernel 都連結在虛擬位址 **`0xFFFF_FFFF_8020_0000`**；實體載入位址（LMA）維持現在的 `0x20_0000`、`0x4020_0000`、`0x8020_0000`。
 - ELF 進入點維持**實體位址**：linker script 用 `_start_phys = _start - KVMA + KLMA; ENTRY(_start_phys)`。loader 和兩個模擬器都照 `p_paddr` 載入、跳到 `e_entry`，載入方式不用改。
   - 已試連結：三架構都成功，`.zeton.text.*`／`.zeton.data.*` 這些 orphan section 的 LMA 正確，`zeton-statemap` 產出 7 筆、0 警告。x86_64 要改用 `-mcmodel=kernel`；aarch64、riscv64 的 code model 不用改。
-- **載入位址被占用時可以搬**：loader 先照 `p_paddr` 配置；失敗就配置任一塊 2 MB 對齊的記憶體，載入後進入點加上位移，並把實際位址寫進 `BootInfo.kernel_phys`。entry.S 開分頁前只用 PC 相對定址，所以不需要重定位表。
+- **載入位址被占用時可以搬**：loader 先照 `p_paddr` 配置；失敗就配置任一塊 2 MB 對齊的記憶體，載入後進入點加上位移，並把實際位址寫進 `BootInfo.kernel_phys`。entry.S 開分頁前只用 PC 相對定址，所以不需要重定位表。只搬「執行位址和載入位址不同」的 ELF（也就是會自己開分頁的 kernel）；多要的頁會還給韌體。
+- 已知限制：x86 韌體如果開了 5 層分頁（CR4.LA57），kernel 的 4 層頁表不能用，會開不起來。QEMU 的 EDK2（含 `-cpu max`）沒有開；在長模式裡關不掉，要處理得由 loader 先切換，等遇到這種機器再做。
 
 ### 4.2 BootInfo v2
 
@@ -119,11 +120,13 @@ struct PlatformInfo {            // 64 bytes
 | 1 | entry.S（低位址） | 關中斷、降到 EL1（ARM）、用 PC 相對位址建**暫時頁表**（放 `.bss`）、開 MMU、跳到高位址 | 停機 |
 | 2 | entry.S（高位址） | 核心堆疊、例外向量、（x86）GDT／IDT／TSS | 停機 |
 | 3 | `kmain` | 檢查 BootInfo、早期主控台 | 印原因、停機 |
-| 4 | `mm::early` | 掃記憶體地圖，建**正式頁表**，切換，拿掉低位址的恆等對映 | 印原因、停機 |
+| 4 | `mm::init` | 掃記憶體地圖，建**正式頁表**，切換，拿掉低位址的恆等對映 | 印原因、停機 |
 | 5 | `module::load_all` | 解析 SCXML | 沒有 kernel.scxml 就照內建順序 |
 | 6 | `kernel.scxml` | §4.4 | 看狀態圖 |
 
-第 1–4 步不由狀態圖驅動：狀態圖的原文放在 BootInfo 的模組記憶體裡，要有正式頁表才讀得到。這一段的觀察方式是早期主控台和模擬器的 StageObserver。
+第 1–4 步不由狀態圖驅動：狀態圖的原文放在 BootInfo 的模組記憶體裡，要有正式頁表才讀得到。這一段的觀察方式是早期主控台和模擬器的 StageObserver。statemap 在第 4 步之後立刻載入，之後任何一步故障都指得出 state。
+
+暫時頁表由 `core/early.cpp` 建立。它在實體位址執行、kernel 卻連結在高位址，所以單獨用 `-fpie` 編譯，保證只有 PC 相對定址。
 
 **暫時頁表**：恆等對映＋高位址對映 kernel 映像（2 MB 頁）、BootInfo 所在的 2 MB 區、主控台一頁。不多對映，免得 ARM 把裝置位址當成 Normal 記憶體去推測讀取。
 
@@ -160,7 +163,7 @@ struct PlatformInfo {            // 64 bytes
 
 | state | 動作 |
 |---|---|
-| `memory` | 回報記憶體用量、檢查 W^X、把可回收的區塊收回 |
+| `memory` | 回報記憶體用量、走一遍頁表檢查 W^X，違反就送 `error.wx`（S1 完成；`traps`、`root`、`degraded` 在 S2、S4 加上） |
 | `traps` | 中斷控制器、計時器；等到第一次計時器中斷才送 `done`，1 秒沒來送 `error.timer` |
 | `ipc` | 物件表、現有的模組佇列 |
 | `root` | 載入 init.elf、建立它的權能，排入排程。沒有 init.elf 送 `error.root.missing` |
@@ -179,7 +182,7 @@ struct PlatformInfo {            // 64 bytes
 | `0x1_0000` – `0x3F_FFFF_FFFF` | 使用者空間，上限 `kUserTop = 0x40_0000_0000`（256 GB） | 依 Frame 權能 |
 | x86_64、aarch64：`0xFFFF_8000_0000_0000` 起<br/>riscv64（Sv39）：`0xFFFF_FFC0_0000_0000` 起，最多 128 GB | **直接對映區**：全部 RAM | RW、不可執行；和 kernel 的唯讀段重疊的頁改成唯讀 |
 | `0xFFFF_FFF0_0000_0000` 起 4 GB | 裝置（MMIO）視窗 | Device／UC、RW、不可執行 |
-| `0xFFFF_FFF8_0000_0000` 起 | 核心堆疊，前後各留一頁不對映 | RW、不可執行 |
+| `0xFFFF_FFF8_0000_0000` 起 | 核心堆疊，前後各留一頁不對映（S4 起；現在開機用的 64 KB 堆疊在 kernel 映像的 `.bss`，下面留一頁不對映） | RW、不可執行 |
 | `0xFFFF_FFFF_8000_0000` 起 2 GB | kernel 映像 | .text RX、.rodata R、其餘 RW |
 
 - 只有直接對映區的起點因架構而異，其他三架構相同。用 Sv39 的大小當共同上限，QEMU 和 vm-native 都支援；Sv48 之後再開。
@@ -210,12 +213,12 @@ struct PlatformInfo {            // 64 bytes
 
 ### 5.4 開機期的頁框
 
-`mm::early` 有一個只進不退的配置器，掃 `BootInfo.memory` 取頁，用途只有正式頁表和核心堆疊。規則：
+`mm::init` 有一個只進不退的配置器：從 `BootInfo.memory` 挑最大的一塊 Usable（最多 1 GB），用途只有正式頁表和核心堆疊。規則：
 
 1. 正式頁表以外的東西，都等切換到正式頁表**以後**才配置。
-2. 正式頁表自己需要的頁，第一輪從 `.bss` 的固定區拿（64 頁，夠對映約 60 GB RAM）；更大的機器先對映前 32 GB，切換後再補。
+2. 正式頁表分兩輪建：第一輪只對映 kernel 映像、主控台和挑出來的那塊 RAM，頁表頁從 `.bss` 的固定區拿（24 頁）；切換後第二輪對映其餘 RAM，頁表頁從那塊 RAM 拿，所以和機器有多少 RAM 無關。
 3. 低 1 MB（x86）永遠不用。
-4. `KernelImage`、`BootModules` 保留；`BootloaderReclaim`、`Usable` 在切換後可用。
+4. `KernelImage`、`BootModules` 保留；`BootloaderReclaim`、`Usable` 在切換後可用。直接對映區只對映這四種和 `AcpiReclaim`；`Reserved`、`Mmio` 不對映，免得 ARM 對裝置做推測讀取。
 5. 記憶體地圖超過 256 筆時 loader 目前直接截斷、沒有訊息。改成印警告並設 `flags`，少用記憶體沒關係，但要看得到。
 
 剩下的 RAM 切成 2 的次方大小、對齊的區塊，變成 Untyped 交給 init。
@@ -592,7 +595,9 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 
 | 位置 | 內容 |
 |---|---|
-| `kernel/core/mm.cpp` | 開機頁框、正式頁表、map／unmap |
+| `kernel/core/{early,mm}.cpp` | 暫時頁表；開機頁框、正式頁表（S1 完成）、map／unmap |
+| `kernel/core/selftest.cpp` | 故意犯錯的 `test_*` state，平常進不去；測試換掉 `kernel.scxml` 才會用到（S1 完成） |
+| `kernel/arch/*/include/zeton/arch_pte.h` | 頁表項目格式（S1 完成） |
 | `kernel/core/{cap,untyped,cnode}.cpp` | 權能 |
 | `kernel/core/{thread,sched,endpoint,notification,fault}.cpp` | 執行緒、IPC |
 | `kernel/core/{syscall,irq,elf,root}.cpp` | 分派、中斷、init 載入 |
@@ -608,7 +613,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | 主機端 | 純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量 | 邏輯錯、記憶體錯 |
 | 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣 | 快速路徑的捷徑錯 |
 | 模擬器 | `node --test`：網頁版 x86_64、ARM64；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
-| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），共 8 種 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
+| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），共 8 種；每個架構再加「載入位址被占用」和 7 種故意犯錯，合計 32 種 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
 - 主／備 init：在主 init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
@@ -622,7 +627,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | 步 | 內容 | 完成的標準 |
 |---|---|---|
 | S0 ✅ | 前置：BootInfo v2（四個寫入端）、loader 解析 ACPI／DTB、statemap 改 BigInt、vm-native 與網頁版 RISC-V 改 S-mode＋SBI 開機、QEMU 測試腳本 | 現有測試全過；三架構 `PlatformInfo` 在 QEMU 與模擬器都印得對 |
-| S1 | 高位址 kernel、暫時與正式頁表、loader 可搬移 | 原有畫面和模組照舊；寫 .text、執行 .data 會故障；載入位址被占用也能開 |
+| S1 ✅ | 高位址 kernel、暫時與正式頁表、loader 可搬移 | 原有畫面和模組照舊；寫 .text、執行 .data 會故障；載入位址被占用也能開 |
 | S2 | 例外、中斷控制器、計時器、`kmod` 可中斷、模組故障接 supervisor | 故意讓 gfx 的動作讀空指標，看到 `模組.state` 並自動重新載入；idle 時 CPU 真的睡 |
 | S3 | 權能、Untyped、CNode、Retype、Revoke | 主機端隨機測試一百萬步無錯 |
 | S4 | 執行緒、排程、使用者模式、init.elf | init 從使用者空間印出第一行；使用者程式碰不到核心位址 |

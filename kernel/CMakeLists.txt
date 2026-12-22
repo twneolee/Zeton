@@ -3,6 +3,9 @@ set(ZETON_KERNEL_TARGET ${ZETON_ARCH}-unknown-elf)
 
 set(KERNEL_CORE_SOURCES
   core/kmain.cpp
+  core/early.cpp
+  core/mm.cpp
+  core/selftest.cpp
   core/klog.cpp
   core/framebuffer.cpp
   core/ipc.cpp
@@ -23,9 +26,10 @@ add_library(zeton_kernel_obj OBJECT ${KERNEL_CORE_SOURCES} ${KERNEL_ARCH_SOURCES
 target_include_directories(zeton_kernel_obj PRIVATE
   ${CMAKE_SOURCE_DIR}/include
   ${CMAKE_SOURCE_DIR}/libs/scxml/include
-  ${CMAKE_CURRENT_SOURCE_DIR}/include)
+  ${CMAKE_CURRENT_SOURCE_DIR}/include
+  ${CMAKE_CURRENT_SOURCE_DIR}/arch/${ZETON_ARCH}/include)
 if(ZETON_ARCH STREQUAL "x86_64")
-  set(ZETON_ARCH_FLAGS -mno-red-zone -mcmodel=small -mno-sse -mno-sse2 -mno-mmx -mno-80387)
+  set(ZETON_ARCH_FLAGS -mno-red-zone -mcmodel=kernel -mno-sse -mno-sse2 -mno-mmx -mno-80387)
   set(ZETON_ARCH_ASM_FLAGS "")
 elseif(ZETON_ARCH STREQUAL "aarch64")
   # 不用 FP/SIMD（kernel 不保存 FP 狀態）；MMU 關閉時記憶體是 Device 型別 → 不能非對齊存取
@@ -42,6 +46,13 @@ target_compile_options(zeton_kernel_obj PRIVATE
   $<$<COMPILE_LANGUAGE:ASM>:${ZETON_ARCH_ASM_FLAGS}>
   $<$<COMPILE_LANGUAGE:CXX>:${ZETON_COMMON_FLAGS}>
   $<$<COMPILE_LANGUAGE:CXX>:-fno-pic -fno-threadsafe-statics ${ZETON_ARCH_FLAGS}>)
+
+# early.cpp 在開分頁前的實體位址執行：只能用 PC 相對定址（說明在檔案開頭）
+set(_early_flags "-fpie;-fvisibility=hidden;-fno-jump-tables")
+if(ZETON_ARCH STREQUAL "x86_64")
+  list(APPEND _early_flags -mcmodel=small)
+endif()
+set_source_files_properties(core/early.cpp PROPERTIES COMPILE_OPTIONS "${_early_flags}")
 
 set(ZETON_KERNEL_LD ${CMAKE_CURRENT_SOURCE_DIR}/arch/${ZETON_ARCH}/linker.ld)
 set(ZETON_KERNEL_ELF ${CMAKE_BINARY_DIR}/kernel.elf)

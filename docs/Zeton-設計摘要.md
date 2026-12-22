@@ -405,6 +405,7 @@ J.A.R.V.I.S/
 | loader 測試 | `bash os/boot/uefi/test/host/run.sh`（主機端假 UEFI，41 個情境）；`cd emulator; node --test tests/zeton-uefi.test.mjs tests/zeton-bootmgr.test.mjs`（模擬器真 CPU） | 開機畫面 PNG |
 | BIOS 機器用的硬碟映像 | `os/scripts/mkdisk-duet.sh`／`.ps1`（自動下載 OpenCore 發行包，用其中的 OpenDuet；`tools/mkdisk` 做 GPT＋FAT32 ESP） | `os/build/x86_64/zeton-duet.img`：BIOS → boot0 → boot1f32 → DUET → BDS → `EFI/OC/OpenCore.efi`（＝bootmgr.efi）。映像結構有測試，真的 OpenDuet 還沒試；開機階段可用 `observe-boot.mjs` 觀察 |
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
+| RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |

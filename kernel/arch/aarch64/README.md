@@ -5,6 +5,6 @@
 - `linker.ld` — 載入位址 `0x40200000`（RAM 起點 `0x40000000` 後 2 MiB）
 
 編譯為 `-mgeneral-regs-only -mstrict-align`：kernel 不用 FP/SIMD；MMU 關閉時記憶體是 Device 型別，不能非對齊存取。
-在 Wuji 模擬器的「ARM64（virt）」平台上執行：開機資訊（BootInfo）由模擬器的 Wuji 開機協定準備（見 `emulator/web/js/core/boot-wuji.js`）。
+在 Zeton 模擬器的「ARM64（virt）」平台上執行：開機資訊（BootInfo）由模擬器的 Zeton 開機協定準備（見 `emulator/web/js/core/boot-wuji.js`）。
 QEMU `-kernel` 直接開會失敗：那時 x0 是 DTB 不是 BootInfo，kernel 會拒絕。QEMU／實機請用 UEFI loader `BOOTAA64.EFI`
 （`build/aarch64/esp`，`scripts/run-qemu.ps1 -Arch aarch64`）：loader 關掉 MMU／cache 後以 `x0 = BootInfo*` 跳進來。

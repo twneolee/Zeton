@@ -1,6 +1,6 @@
-# Wuji 架構摘要
+# Zeton 架構摘要
 
-完整設計摘要見 claude.ai 專案文件「Wuji-設計摘要」。
+完整設計摘要見 claude.ai 專案文件「Zeton-設計摘要」。
 
 ## 開機交接
 - loader 與 kernel 只透過 `include/wuji/boot_info.h` 的 `BootInfo` 交接

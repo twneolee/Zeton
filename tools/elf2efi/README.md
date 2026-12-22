@@ -1,6 +1,6 @@
 # wuji-elf2efi
 
-把 PIE ELF64 轉成 UEFI 應用程式（PE32+）。Wuji 的 riscv64 UEFI loader（`BOOTRISCV64.EFI`）用它，
+把 PIE ELF64 轉成 UEFI 應用程式（PE32+）。Zeton 的 riscv64 UEFI loader（`BOOTRISCV64.EFI`）用它，
 因為 lld-link 不支援 RISC-V 的 PE/COFF。
 
 ```

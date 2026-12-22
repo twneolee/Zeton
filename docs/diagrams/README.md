@@ -1,6 +1,6 @@
 # 設計推演的流程圖（SCXML）
 
-早期 Google AI 模式設計推演（`../Wuji-設計推演-GoogleAI對話.md`，原檔「無極.html」）裡的 Mermaid 圖，全部轉成 W3C SCXML。
+早期 Google AI 模式設計推演（`../Zeton-設計推演-GoogleAI對話.md`，原檔「無極.html」）裡的 Mermaid 圖，全部轉成 W3C SCXML。
 重複的圖（同一張圖在「轉 .md」那段又出現一次、或後來有更新版）只留最新的一份，共 19 張。
 
 每張圖兩個檔：`.mmd` 是原圖（Mermaid 原文，沒改），`.scxml` 是轉出來的狀態圖。
@@ -54,4 +54,4 @@
 ## 檢查過
 
 - 模擬器的 SCXML 直譯器（`emulator/web/js/scxml/interpreter.js`）：19 張都能解析、啟動，每個 state 都走得到。
-- SCXML Editor 的驗證（含「Wuji kernel 的限制」）：19 張都是「沒有問題」。
+- SCXML Editor 的驗證（含「Zeton kernel 的限制」）：19 張都是「沒有問題」。

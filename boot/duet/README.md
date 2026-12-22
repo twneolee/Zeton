@@ -1,4 +1,4 @@
-# Wuji DUET（在只有 BIOS 的機器上建出 UEFI 環境，再開 Wuji UEFI loader）
+# Zeton DUET（在只有 BIOS 的機器上建出 UEFI 環境，再開 Zeton UEFI loader）
 
 和 OpenDuet 一樣分三段，介面也一樣（boot1 在 ESP 根目錄找 `boot`、讀到 20000h、DL = 開機磁碟），
 所以和 OpenDuet 的各段可以互換，出問題時能一段一段對照。

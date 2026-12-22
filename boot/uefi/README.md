@@ -1,6 +1,6 @@
-# Wuji UEFI Loader（無極開機程式）
+# Zeton UEFI Loader（無極開機程式）
 
-UEFI 應用程式：從 ESP 載入 Wuji kernel 與開機模組，畫開機畫面，ExitBootServices 後交給 kernel。
+UEFI 應用程式：從 ESP 載入 Zeton kernel 與開機模組，畫開機畫面，ExitBootServices 後交給 kernel。
 三個架構同一份程式：
 
 | 架構 | 檔名 | 怎麼產生 | 交給 kernel 時 |
@@ -50,7 +50,7 @@ banner → graphics → scan → menu → start
                      └───────┴─ error.none：找不到能開的、或全部失敗 → failed（停機）
 ```
 
-- scan：所有有檔案系統的分割區（開機的那顆排第一）——Wuji（`\EFI\BOOT\BOOT<ARCH>.EFI`＋`\Wuji\kernel.elf`）、
+- scan：所有有檔案系統的分割區（開機的那顆排第一）——Zeton（`\EFI\BOOT\BOOT<ARCH>.EFI`＋`\Wuji\kernel.elf`）、
   Windows（`\EFI\Microsoft\Boot\bootmgfw.efi`）、Linux（`\EFI\<名稱>\shim<arch>.efi`／`grub<arch>.efi`）、其他 `BOOT<ARCH>.EFI`；
   不列自己（`LoadedImage.FilePath`），最多 12 項
 - menu：畫在開機畫面上（文字模式印在主控台）；方向鍵、1–9、Enter。沒人按鍵就倒數 3 秒開第一個沒失敗的
@@ -64,7 +64,7 @@ banner → graphics → scan → menu → start
   （kernel 還是固定位址連結：x86_64 `0x200000`、aarch64 `0x4020_0000`、riscv64 `0x8020_0000`）
 - BootInfo 與開機模組用 OS loader 自訂的記憶體種類 `0x80000057`，記憶體地圖上轉成 `MemoryType::BootModules`
   （kernel 會一直用到，不能當成可回收）；相鄰同種類的區塊合併
-- `BootInfo` 格式不變（version 1），模擬器的 Wuji 開機協定照舊相容
+- `BootInfo` 格式不變（version 1），模擬器的 Zeton 開機協定照舊相容
 
 ## 檔案
 
@@ -107,4 +107,4 @@ tools/gen_font.py
    BIOS → boot0 → boot1f32 → DUET（在 BIOS 上建出 UEFI 環境）→ BDS → `\EFI\OC\OpenCore.efi`（就是 BOOTX64.EFI）。
    映像的結構有測試（`node --test tools/mkdisk`），但 OpenDuet 實際開機還沒試過。
 4. **QEMU**：`scripts/run-qemu.ps1 -Arch x86_64|aarch64|riscv64`（Mac／Linux：`scripts/run-qemu.sh <arch>`）。
-   aarch64、riscv64 的 QEMU 設定還沒在真的 QEMU 上跑過。
+   2026-12-22 在 Linux 的 QEMU 8.2.2＋EDK2 實測：三架構都從 loader 開到 kernel idle（指令和腳本相近，腳本本身在 Mac／Windows 還沒試）。

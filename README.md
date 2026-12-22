@@ -1,4 +1,4 @@
-# Wuji（無極）— J.A.R.V.I.S
+# Zeton（無極）— J.A.R.V.I.S
 
 以 AI 為核心的微核心作業系統。C++ 撰寫、自製 UEFI loader、目標 x86_64 / ARM64 / RISC-V，**只支援 64 位元**（沒有 32 位元版）；
 每個模組由 SCXML 狀態圖驅動，可熱重載；多 AI 模型監控、自我修復。
@@ -9,11 +9,11 @@
 
 | 名稱 | 是什麼 | 程式裡 |
 |---|---|---|
-| 無極（Wuji） | 整個作業系統：很小的微核心，其他一切從它長出來 | 命名空間 `wuji`、`include/wuji/`、section `.wuji.*`、巨集 `WUJI_*` |
+| 無極（Zeton） | 整個作業系統：很小的微核心，其他一切從它長出來 | 命名空間 `wuji`、`include/wuji/`、section `.wuji.*`、巨集 `WUJI_*` |
 | 太極（Taiji） | AI 第三模型：平衡兩組、決定誰監控誰訓練、熱抽換故障 AI | `ai/taiji/taiji.scxml` |
 | 陽（Yang）／陰（Yin） | AI 群組 1／群組 2：監控與訓練，可互換角色 | `ai/yang/`、`ai/yin/` |
 
-舊名稱 NovaOS 在 2026-12 改掉（與其他專案撞名）。
+英文名沿革：NovaOS → Wuji（2026-12-14）→ Zeton（2026-12-22）。程式裡的識別字、路徑、畫面字樣目前仍是 `wuji`／Wuji。
 
 ## 目錄結構
 
@@ -23,7 +23,7 @@ J.A.R.V.I.S/os/
 ├─ include/wuji/             loader / kernel / 工具共用：boot_info.h、state_section.h、statemap.h
 ├─ boot/
 │  ├─ uefi/                  UEFI loader → BOOTX64.EFI／BOOTAA64.EFI／BOOTRISCV64.EFI（說明：boot/uefi/README.md）
-│  ├─ duet/                  Wuji DUET：BIOS 機器上建出 UEFI 再開 loader（boot0、boot1f32 完成；第三段進行中）
+│  ├─ duet/                  Zeton DUET：BIOS 機器上建出 UEFI 再開 loader（boot0、boot1f32 完成；第三段進行中）
 │  └─ scxml/                 loader.scxml、bootmgr.scxml：loader 與開機管理程式（\EFI\Wuji\bootmgr.efi）的流程（內嵌；ESP 上的優先）
 ├─ kernel/
 │  ├─ kernel.scxml           kernel 自己的開機狀態圖（每個 state 對映自己的 section）
@@ -56,19 +56,19 @@ cd os
 .\scripts\run-qemu.ps1                # -Arch aarch64 / riscv64（Mac：scripts/run-qemu.sh <arch>）
 .\scripts\mkdisk-duet.ps1             # 只有 BIOS 的機器：build\x86_64\wuji-duet.img（OpenDuet 先建出 UEFI）
 
-# riscv64：Wuji 模擬器
+# riscv64：Zeton 模擬器
 .\scripts\build.ps1 -Arch riscv64     # → build\riscv64\image（kernel.elf、kernel.statemap、modules\、manifest.json）
 cd ..\emulator; npm start             # → http://localhost:8080/ 按「載入 Wuji」
 
-# aarch64：Wuji 模擬器（平台選「ARM64（virt）」）
+# aarch64：Zeton 模擬器（平台選「ARM64（virt）」）
 .\scripts\build.ps1 -Arch aarch64     # → build\aarch64\image
 ```
 
-UEFI 開機流程：`EFI\BOOT\BOOT{X64,AA64,RISCV64}.EFI`（Wuji UEFI loader，流程由 `boot/scxml/loader.scxml` 驅動、
+UEFI 開機流程：`EFI\BOOT\BOOT{X64,AA64,RISCV64}.EFI`（Zeton UEFI loader，流程由 `boot/scxml/loader.scxml` 驅動、
 圖形開機畫面）→ 載入 `Wuji\kernel.elf`、`Wuji\modules\*.scxml`、`Wuji\kernel.statemap` → ExitBootServices
 → `kmain(BootInfo*)`。詳見 `boot/uefi/README.md`。
 
-模擬器開機：Wuji 開機協定（`emulator/web/js/core/boot-wuji.js`）在主機端做同樣的事（不經過 UEFI），
+模擬器開機：Zeton 開機協定（`emulator/web/js/core/boot-wuji.js`）在主機端做同樣的事（不經過 UEFI），
 `a0`／`x0`／`rdi = BootInfo*`。
 
 ## 每個 state 對映自己的 section
@@ -89,7 +89,7 @@ loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外�
 - [x] UEFI loader：GOP、ACPI RSDP、ELF64 載入、SCXML 模組載入、記憶體地圖、交接
 - [x] UEFI loader 流程改由 `loader.scxml` 驅動（ESP 上可換）、圖形開機畫面（無極／太極、流程列、日誌）
 - [x] aarch64 UEFI loader（BOOTAA64.EFI）、riscv64 UEFI loader（BOOTRISCV64.EFI，經 tools/elf2efi）；
-      主機端假 UEFI 測試、模擬器真 CPU 測試（kernel 開到 idle）。QEMU 上的 aarch64／riscv64 還沒實測
+      主機端假 UEFI 測試、模擬器真 CPU 測試（kernel 開到 idle）。真的 QEMU 8.2.2＋EDK2 三架構都開到 idle（2026-12-22）
 - [x] kernel：序列埠日誌、開機畫面、IPC 端點表、模組登記
 - [x] state ↔ section 對映：巨集、wuji-statemap 工具、kernel 位址查詢
 - [ ] 實體頁框配置器 / 分頁 / higher-half
@@ -100,6 +100,6 @@ loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外�
 - [x] AI supervisor（規則式第一版）：接收 `#_supervisor` 故障 → 交給值班的監控模組 → 重新載入最後一份正常版本；
       同一模組故障超過 3 次改送 `fix.unknown`（監控模組進入 training）
 - [ ] AI supervisor
-- [x] riscv64：在 Wuji 模擬器開機（kernel 日誌、開機畫面、SCXML 模組、statemap）
-- [x] aarch64：在 Wuji 模擬器（ARM64 virt）開機（PL011 主控台、例外向量、開機畫面、SCXML 模組、statemap）
-- [x] 網頁模擬器（上層 `J.A.R.V.I.S/emulator/`）：RV64、SCXML 除錯器、Wuji 開機、PC → state
+- [x] riscv64：在 Zeton 模擬器開機（kernel 日誌、開機畫面、SCXML 模組、statemap）
+- [x] aarch64：在 Zeton 模擬器（ARM64 virt）開機（PL011 主控台、例外向量、開機畫面、SCXML 模組、statemap）
+- [x] 網頁模擬器（上層 `J.A.R.V.I.S/emulator/`）：RV64、SCXML 除錯器、Zeton 開機、PC → state

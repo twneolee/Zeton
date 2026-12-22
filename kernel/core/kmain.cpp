@@ -37,7 +37,7 @@ void run_global_constructors() {
 
 // ---- states ----
 ZETON_STATE_TEXT(kernel, console) void st_console() {
-    arch::early_console_init();
+    arch::early_console_init(&g_boot->platform);
     klog::puts("\n==============================\n");
     klog::puts(" Zeton kernel  (J.A.R.V.I.S)\n");
     klog::puts("==============================\n");
@@ -45,6 +45,22 @@ ZETON_STATE_TEXT(kernel, console) void st_console() {
     klog::hex(reinterpret_cast<uint64_t>(__kernel_start));
     klog::puts(" - ");
     klog::hex(reinterpret_cast<uint64_t>(__kernel_end));
+    klog::puts("  phys ");
+    klog::hex(g_boot->kernel_phys);
+    klog::puts("\n");
+    // 測試（os/scripts/test-qemu.sh、emulator/tests）比對這一行
+    const PlatformInfo& p = g_boot->platform;
+    auto num = [](const char* label, uint64_t v) { klog::puts(label); klog::dec(v); };
+    auto addr = [](const char* label, uint64_t v) { klog::puts(label); klog::hex(v); };
+    num("[plat] console=", uint32_t(p.console));
+    addr(" base=", p.console_base);
+    num(" irq=", p.console_irq);
+    num("  irqchip=", uint32_t(p.irqchip));
+    addr(" base=", p.irqchip_base[0]);
+    addr(",", p.irqchip_base[1]);
+    num(" irqs=", p.irq_count);
+    num("  clock=", p.clock_hz);
+    num(" timer_irq=", p.timer_irq);
     klog::puts("\n");
 }
 
@@ -55,12 +71,15 @@ ZETON_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
 
     for (uint32_t i = 0; i < g_boot->memory_region_count; ++i)
         if (g_boot->memory[i].type == MemoryType::Usable) g_usable_bytes += g_boot->memory[i].pages * 4096;
+    if (g_boot->flags & kBootFlagMemoryMapTruncated) klog::line("mem", "WARNING: firmware memory map too long, some RAM is ignored");
     klog::puts("[mem] regions=");
     klog::dec(g_boot->memory_region_count);
     klog::puts("  usable=");
     klog::dec(g_usable_bytes / (1024 * 1024));
     klog::puts(" MiB\n[acpi] rsdp=");
     klog::hex(g_boot->acpi_rsdp);
+    klog::puts("  dtb=");
+    klog::hex(g_boot->dtb);
     klog::puts("\n");
 }
 
@@ -104,7 +123,7 @@ ZETON_STATE_ACTION(kernel, statemap, st_statemap)
 
 extern "C" [[noreturn]] void kmain(BootInfo* bi) {
     if (!bi || bi->magic != kBootInfoMagic || bi->version != kBootInfoVersion) {
-        arch::early_console_init();
+        arch::early_console_init(nullptr);
         klog::line("boot", "invalid BootInfo, halting");
         arch::halt_forever();
     }

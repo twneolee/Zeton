@@ -2,7 +2,7 @@
 
 > 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 1 階段：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。每一步先做 x86_64，再做 ARM64、RISC-V 64，三個都過才算完成。
 >
-> - 寫於 2026-12-22，基準 commit `6e3f3e9`。這份是設計，程式還沒動。
+> - 寫於 2026-12-22，基準 commit `6e3f3e9`。**進度：S0 完成（2026-12-23）**，S1 起還沒開始。
 > - 2026-12-23 併入 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求（文中的 R1–R16）：程式自帶 SCXML、狀態頁、服務看板、主／備 init、熱更新的三條規則、平台順序。
 > - 程式裡的識別字已從 `wuji` 改成 `zeton`（2026-12-22）。
 > - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14（目前沒有）。
@@ -32,13 +32,13 @@
 | 三架構的 UEFI loader 和 kernel 在**真的 QEMU 8.2.2＋EDK2** 都開到 `init complete, idle` | 雲端實測（q35、ARM virt cortex-a72、RISC-V virt） | 設計摘要的「還沒在真 QEMU 跑過」可以結案；QEMU 可以當每一步的測試平台 |
 | x86_64 交接時還在用韌體的頁表、GDT；那塊記憶體是 `EfiBootServicesData`，loader 標成 `Usable` | `main.cpp` 的 `map_type` | kernel 換成自己的 CR3、GDT、IDT、堆疊**以前，不能配置任何 Usable 頁** |
 | 真韌體（QEMU＋EDK2 預設）在 ARM、RISC-V 只給 ACPI、沒有 DTB；ARM 加 `acpi=off` 則相反 | 實測 loader 日誌 | 兩種都要會讀 |
-| 自家模擬器的 ARM、RISC-V 開機協定兩種都沒給 | `boot-zeton.js`、`rvboard.c` | 需要統一的硬體資訊格式（§4.2） |
-| 網頁版 RISC-V 已換成 vm-native 的 C 核心（S-mode、Sv39／48、CLINT、PLIC、內建 SBI；2026-12-23），但 Zeton 開機仍從 M-mode 進 kernel | `riscv-virt.js`、`boot-zeton.js` | 和 vm-native 一起改成 S-mode＋內建 SBI 開機 |
-| vm-native 的 RISC-V 有 S-mode、Sv39／48、PLIC、內建 SBI，但 `--zeton` 從 M-mode 進 kernel | `rvboard.c` | 要改成 S-mode＋內建 SBI 開機 |
+| 自家模擬器的 ARM、RISC-V 開機協定兩種都沒給 | `boot-zeton.js`、`rvboard.c` | 需要統一的硬體資訊格式（§4.2）；S0 已補上，兩版也都給 DTB |
+| 網頁版 RISC-V 已換成 vm-native 的 C 核心（S-mode、Sv39／48、CLINT、PLIC、內建 SBI；2026-12-23） | `riscv-virt.js`、`boot-zeton.js` | S0 已改成 S-mode＋內建 SBI 開機 |
+| vm-native 的 RISC-V 有 S-mode、Sv39／48、PLIC、內建 SBI | `rvboard.c` | S0 已改成 S-mode＋內建 SBI 開機（還沒設 `stvec` 就出例外會停下來回報） |
 | vm-native RISC-V 的 `satp` 不留 ASID 位元，寫 `satp` 就清 TLB | `rv64.c` | ASID 寬度要在執行時探測，0 也要能跑 |
 | 網頁版 x86_64：沒有 1 GB 頁、PCID、SMEP、SMAP（設 CR4 會 #GP），實體位址 32 位元 | `long.js`、`cpu.js` | 一律先看 CPUID；直接對映區用 2 MB 頁 |
 | vm-native 的 HVF、WHPX 拿掉 TSC-deadline、x2APIC | `hvf.c`、`whpx.c` | 計時器用 Local APIC one-shot |
-| 模擬器的 statemap 用 JS Number 存位址，64 位元高位址會失準（實算：間隔約 2 KB 內的位址變成同一個數） | `statemap.js` | 搬到高位址前要改 BigInt，不然 state 對錯人 |
+| 模擬器的 statemap 用 JS Number 存位址，64 位元高位址會失準（實算：間隔約 2 KB 內的位址變成同一個數） | `statemap.js` | S0 已改 BigInt（statemap、中斷點、位址顯示；`core/addr.js`） |
 | trace 裝置的 Register 紀錄要的是**實體**位址，kernel 現在直接把指標送出去 | `trace.h`、`trace.cpp` | 開分頁後要換算 |
 | 現有大小：RX 約 27–37 KB，RW 約 1.3 MB（SCXML arena 1 MB、IPC 佇列、64 KB 堆疊） | 三架構建置結果 | kernel 映像用一個 2 MB 區就夠 |
 
@@ -81,7 +81,7 @@ flowchart LR
 開機檔上限 `kMaxBootModules` 從 16 放大到 64（服務各自是獨立 ELF，16 個不夠），新欄位接在模組表後面。到模組表為止（前 6208 bytes）的位置不變，總長 10392 bytes。
 
 ```cpp
-enum class ConsoleKind : uint32_t { None = 0, Pc16550 = 1, Mmio16550 = 2, Pl011 = 3 };
+enum class ConsoleKind : uint32_t { None = 0, Pc16550 = 1, Mmio16550 = 2, Pl011 = 3, Sbi = 4 };
 enum class IrqChip : uint32_t { None = 0, Apic = 1, GicV2 = 2, GicV3 = 3, Plic = 4 };
 
 struct PlatformInfo {            // 64 bytes
@@ -106,9 +106,11 @@ struct PlatformInfo {            // 64 bytes
 - **ACPI／DTB 由 loader 解析成 `PlatformInfo`〔定〕**，kernel 不解析。模擬器知道自己的硬體，直接填。這樣解析器不在核心的信任範圍裡，三種開機方式的 kernel 程式也完全相同。
   - ACPI：MADT（APIC、GIC、PLIC）、GTDT（ARM 計時器）、RHCT（RISC-V timebase）、SPCR（主控台）。
   - x86 的 `clock_hz`：CPUID 15h；沒有就用 UEFI `Stall` 量 TSC。
-  - 要確認：QEMU 8.2.2 的 RISC-V ACPI 有沒有描述 PLIC。沒有的話，RISC-V 的外部中斷測試用 `acpi=off`（走 DTB）。
+  - 已確認：QEMU 8.2.2 的 RISC-V ACPI **沒有**描述 PLIC，也沒有 UART。所以 RISC-V 的外部中斷測試用 `acpi=off`（走 DTB）；主控台退到 `Sbi`（經韌體輸出）。
+  - 表格沒寫主控台時：x86 用 COM1（0x3F8），RISC-V 用 `Sbi`，ARM 沒有主控台。暫存器間隔不是 1 byte 的 16550 還不支援。
+  - 解析程式是 `os/boot/uefi/platform.cpp`，ACPI 優先、DTB 補缺的；壞表格的隨機測試在 `test/host/platform_test.cpp`。
 - RSDP、DTB 原封不動再交給 init，PCI 列舉、裝置驅動是使用者空間的事。
-- 版本 2 和 1 不相容，kernel 只收 2。寫 BootInfo 的有四處，**同一個 commit 一起改**：`os/boot/uefi/main.cpp`、`emulator/web/js/core/boot-zeton.js`、`vm-native/src/rv/rvboard.c`、`vm-native/src/arm/armboard.c`（加上測試用的 `mock_uefi.cpp`）。
+- 版本 2 和 1 不相容，kernel 只收 2。寫 BootInfo 的有四處，**同一個 commit 一起改**：`os/boot/uefi/main.cpp`、`emulator/web/js/core/boot-zeton.js`、`vm-native/src/zeton_boot.h`（RISC-V、ARM64 共用）、測試用的 `mock_uefi.cpp`。大小與欄位位置有 `static_assert`。
 
 ### 4.3 進入 kernel 的順序
 
@@ -606,7 +608,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | 主機端 | 純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量 | 邏輯錯、記憶體錯 |
 | 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣 | 快速路徑的捷徑錯 |
 | 模擬器 | `node --test`：網頁版 x86_64、ARM64；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
-| QEMU＋EDK2 | 三架構無畫面開機，檢查序列埠；開 `-cpu max` 再跑一次 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
+| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），共 8 種 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
 - 主／備 init：在主 init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
@@ -619,7 +621,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 
 | 步 | 內容 | 完成的標準 |
 |---|---|---|
-| S0 | 前置：BootInfo v2（四個寫入端）、loader 解析 ACPI／DTB、statemap 改 BigInt、vm-native 與網頁版 RISC-V 改 S-mode＋SBI 開機、QEMU 測試腳本 | 現有測試全過；三架構 `PlatformInfo` 在 QEMU 與模擬器都印得對 |
+| S0 ✅ | 前置：BootInfo v2（四個寫入端）、loader 解析 ACPI／DTB、statemap 改 BigInt、vm-native 與網頁版 RISC-V 改 S-mode＋SBI 開機、QEMU 測試腳本 | 現有測試全過；三架構 `PlatformInfo` 在 QEMU 與模擬器都印得對 |
 | S1 | 高位址 kernel、暫時與正式頁表、loader 可搬移 | 原有畫面和模組照舊；寫 .text、執行 .data 會故障；載入位址被占用也能開 |
 | S2 | 例外、中斷控制器、計時器、`kmod` 可中斷、模組故障接 supervisor | 故意讓 gfx 的動作讀空指標，看到 `模組.state` 並自動重新載入；idle 時 CPU 真的睡 |
 | S3 | 權能、Untyped、CNode、Retype、Revoke | 主機端隨機測試一百萬步無錯 |

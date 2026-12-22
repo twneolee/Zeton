@@ -22,13 +22,23 @@ run() { # 名稱 架構編號 參數…
   fi
 }
 
+# ACPI／DTB 解析（platform.cpp）：正常的表格、互補、故意弄壞（ASan 抓越界）
+SAN=(-fsanitize=address,undefined -fno-sanitize-recover=all) PCXX=""
+for c in clang++ g++; do
+  if echo 'int main(){}' | "$c" -x c++ "${SAN[@]}" -o "$OUT/san-probe" - 2>/dev/null; then PCXX=$c; break; fi
+done
+[ -n "$PCXX" ] || { echo "注意：clang++、g++ 都沒有 ASan 執行庫，platform 測試不檢查越界"; PCXX=clang++; SAN=(); }
+"$PCXX" -std=c++20 -O1 -g -Wall -Wextra ${SAN[@]+"${SAN[@]}"} -I "$OS/include" -I "$OS/boot/uefi" \
+  "$HERE/platform_test.cpp" "$OS/boot/uefi/platform.cpp" -o "$OUT/platform-test"
+"$OUT/platform-test"
+
 for id in 0 1 2; do
   a=${ARCHS[$id]}
   esp="$OS/build/$a/esp"
   [ -f "$esp/Zeton/kernel.elf" ] || { echo "找不到 $esp（先 os/scripts/build.sh $a）"; exit 1; }
   clang++ -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-parameter -DZETON_LOADER_TEST=$id \
     -I "$OS/include" -I "$OS/libs/scxml/include" -I "$OS/boot/uefi" -I "$OUT" \
-    "$HERE/mock_uefi.cpp" "$OS/boot/uefi/main.cpp" "$OS/boot/uefi/console.cpp" "$OS/boot/uefi/splash.cpp" \
+    "$HERE/mock_uefi.cpp" "$OS/boot/uefi/main.cpp" "$OS/boot/uefi/platform.cpp" "$OS/boot/uefi/console.cpp" "$OS/boot/uefi/splash.cpp" \
     "$OS/libs/scxml/src/xml.cpp" "$OS/libs/scxml/src/chart.cpp" -o "$OUT/mock-$a"
   echo "== $a"
 
@@ -49,11 +59,12 @@ for id in 0 1 2; do
   run "$a-wrong-arch" $id --esp "$t" --expect-fail "kernel.elf is for another CPU"
 done
 
+# （狀態圖編輯器存檔會在 <state> 加排版屬性，sed 要容許）
 # ESP 上的 loader.scxml：多一個 state（沒有內建動作，直接 done）並用 <log>；壞掉的檔案退回內嵌版本；改流程讓沒有 GOP 變成失敗
 esp="$OS/build/x86_64/esp"
 t="$OUT/esp-override"; rm -rf "$t"; cp -r "$esp" "$t"
 sed -e 's|<transition event="done" target="load_kernel"/>|<transition event="done" target="hello"/>|' \
-    -e 's|<state id="load_kernel">|<state id="hello"><onentry><log label="hello" expr="from ESP"/></onentry><transition event="done" target="load_kernel"/></state>\n  <state id="load_kernel">|' \
+    -e 's|<state id="load_kernel"\([^>]*\)>|<state id="hello"><onentry><log label="hello" expr="from ESP"/></onentry><transition event="done" target="load_kernel"/></state>\n  <state id="load_kernel"\1>|' \
     "$OS/boot/scxml/loader.scxml" > "$t/Zeton/loader.scxml"
 run "override-extra-state" 0 --esp "$t" --png "$OUT/override-extra-state.png" \
   --expect-log "flow: \\Zeton\\loader.scxml from ESP" --expect-log "[loader.scxml] hello: from ESP" --expect-log "hello: no built-in action"
@@ -119,7 +130,7 @@ bm "bootmgr-not-self" 0 --esp "$g" --self '\EFI\BOOT\BOOTX64.EFI' --expect-start
 # ESP 上的 bootmgr.scxml：多一個 state 用 <log>
 o="$OUT/esp-bm-override"; rm -rf "$o"; cp -r "$m" "$o"
 sed -e 's|<transition event="done" target="menu"/>|<transition event="done" target="hello"/>|' \
-    -e 's|<state id="menu">|<state id="hello"><onentry><log label="hello" expr="bootmgr from ESP"/></onentry><transition event="done" target="menu"/></state>\n  <state id="menu">|' \
+    -e 's|<state id="menu"\([^>]*\)>|<state id="hello"><onentry><log label="hello" expr="bootmgr from ESP"/></onentry><transition event="done" target="menu"/></state>\n  <state id="menu"\1>|' \
     "$OS/boot/scxml/bootmgr.scxml" > "$o/EFI/Zeton/bootmgr.scxml"
 bm "bootmgr-override" 0 --esp "$o" "${SELF[@]}" --expect-start 'disk0:\EFI\BOOT\BOOTX64.EFI' --expect-log "[bootmgr.scxml] hello: bootmgr from ESP"
 

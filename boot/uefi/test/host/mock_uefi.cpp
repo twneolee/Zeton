@@ -510,6 +510,11 @@ void check_kernel() {
         if (!covered(ph->paddr, ph->memsz, zeton::MemoryType::KernelImage)) die("記憶體地圖沒有把 kernel segment %d 標成 KernelImage", i);
         if (!in_ranges(ph->paddr, ph->memsz)) die("kernel segment %d 不在交接的 cache 範圍裡", i);
     }
+    if (g_bi->version != 2) die("BootInfo 版本 %u", g_bi->version);
+    if (g_bi->kernel_phys != (eh->entry & ~0xFFFull)) die("kernel_phys %llx", (unsigned long long)g_bi->kernel_phys);
+    // 韌體表格是空的：x86 用 COM1 慣例位址、RISC-V 退到 SBI、ARM 沒有主控台
+    static const zeton::ConsoleKind want[] = {zeton::ConsoleKind::Pc16550, zeton::ConsoleKind::None, zeton::ConsoleKind::Sbi};
+    if (g_bi->platform.console != want[ZETON_LOADER_ARCH]) die("主控台種類 %u", unsigned(g_bi->platform.console));
     std::printf("  kernel: %d PT_LOAD 內容正確，entry 0x%llx\n", loads, (unsigned long long)g_entry);
 }
 
@@ -542,6 +547,8 @@ void check_modules() {
 }
 
 } // namespace
+
+extern "C" uint64_t zeton_loader_clock_hz(EFI_BOOT_SERVICES*) { return ZETON_LOADER_ARCH == 2 ? 0 : 1234567890; }
 
 extern "C" [[noreturn]] void zeton_loader_handoff(uint64_t entry, zeton::BootInfo* bi, const loader::Range* r, uint32_t n) {
     if (!g_exited) die("還沒 ExitBootServices 就交接");

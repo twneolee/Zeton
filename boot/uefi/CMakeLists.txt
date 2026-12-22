@@ -80,7 +80,7 @@ function(zeton_efi_app name output)
   add_custom_target(${name} DEPENDS ${_out})
 endfunction()
 
-zeton_efi_app(zeton_loader ${_efi_name} main.cpp ${_arch_src})
+zeton_efi_app(zeton_loader ${_efi_name} main.cpp platform.cpp ${_arch_src})
 zeton_efi_app(zeton_bootmgr bootmgr.efi bootmgr.cpp)
 
 set(ZETON_LOADER_EFI ${CMAKE_BINARY_DIR}/${_efi_name} PARENT_SCOPE)

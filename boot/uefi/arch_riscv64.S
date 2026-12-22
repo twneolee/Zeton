@@ -20,3 +20,10 @@ zeton_loader_handoff:
     sfence.vma
 1:  fence.i                         // kernel 程式是剛寫進記憶體的
     jr      t0
+
+// uint64_t zeton_loader_clock_hz(EFI_BOOT_SERVICES*)：S-mode 讀不到頻率，由 ACPI RHCT／DTB 提供
+    .global zeton_loader_clock_hz
+    .p2align 2
+zeton_loader_clock_hz:
+    li      a0, 0
+    ret

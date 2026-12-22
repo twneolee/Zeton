@@ -63,3 +63,10 @@ zeton_loader_handoff:
     mov     x2, xzr
     mov     x3, xzr
     br      x19
+
+// uint64_t zeton_loader_clock_hz(EFI_BOOT_SERVICES*)
+    .global zeton_loader_clock_hz
+    .p2align 2
+zeton_loader_clock_hz:
+    mrs     x0, cntfrq_el0
+    ret

@@ -64,7 +64,8 @@ banner → graphics → scan → menu → start
   （kernel 還是固定位址連結：x86_64 `0x200000`、aarch64 `0x4020_0000`、riscv64 `0x8020_0000`）
 - BootInfo 與開機模組用 OS loader 自訂的記憶體種類 `0x80000057`，記憶體地圖上轉成 `MemoryType::BootModules`
   （kernel 會一直用到，不能當成可回收）；相鄰同種類的區塊合併
-- `BootInfo` 格式不變（version 1），模擬器的 Zeton 開機協定照舊相容
+- `BootInfo` 是 version 2（kernel 只收 2）：多了 `dtb`、`kernel_phys`、`flags`、`platform`，開機檔上限 64 個
+- `platform`（主控台、中斷控制器、計時器）由 `platform.cpp` 解析：ACPI 優先，DTB 補缺的；真韌體的測試是 `os/scripts/test-qemu.sh`
 
 ## 檔案
 

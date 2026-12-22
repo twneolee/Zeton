@@ -8,7 +8,7 @@
 //
 //   banner              印出版本、韌體
 //   graphics            GOP → BootInfo.framebuffer，畫開機畫面（沒有 GOP：error.gop，繼續文字模式）
-//   acpi                ACPI RSDP（2.0，沒有就 1.0）；順便記下 DTB 位址
+//   acpi                ACPI RSDP（2.0，沒有就 1.0）、DTB → BootInfo.platform（platform.cpp：主控台、中斷控制器、計時器）
 //   load_kernel         \Zeton\kernel.elf（ELF64，依 p_paddr 放好）
 //   load_modules        \Zeton\modules\*.scxml、\Zeton\kernel.statemap
 //   exit_boot_services  記憶體地圖 → ExitBootServices（map key 失效：error.mapkey，狀態圖決定重試）
@@ -17,6 +17,7 @@
 // 沒有對應動作的 state（自己在 loader.scxml 加的）直接送 done，可以用 <log> 印訊息。
 #include "elf64.h"
 #include "loader.h"
+#include "platform.h"
 #include <zeton/scxml/chart.h>
 
 #include "loader_scxml.inc" // kEmbeddedLoaderScxml（CMake 由 boot/scxml/loader.scxml 產生）
@@ -35,7 +36,6 @@ struct Ctx {
     EFI_FILE_PROTOCOL* root = nullptr;
     BootInfo* bi = nullptr;
     uint64_t entry = 0;
-    uint64_t dtb = 0;
     Range ranges[2 + kMaxBootModules];
     uint32_t nranges = 0;
     int ebs_attempts = 0;
@@ -149,15 +149,27 @@ const char* act_acpi() {
         const auto& t = C.st->ConfigurationTable[i];
         if (guid_eq(t.VendorGuid, kAcpi20TableGuid)) C.bi->acpi_rsdp = reinterpret_cast<uint64_t>(t.VendorTable);
         else if (guid_eq(t.VendorGuid, kAcpi10TableGuid)) rsdp1 = reinterpret_cast<uint64_t>(t.VendorTable);
-        else if (guid_eq(t.VendorGuid, kDtbTableGuid)) C.dtb = reinterpret_cast<uint64_t>(t.VendorTable);
+        else if (guid_eq(t.VendorGuid, kDtbTableGuid)) C.bi->dtb = reinterpret_cast<uint64_t>(t.VendorTable);
     }
     if (!C.bi->acpi_rsdp) C.bi->acpi_rsdp = rsdp1;
     Line l = log();
     l.s("ACPI RSDP: ");
     if (C.bi->acpi_rsdp) l.hex(C.bi->acpi_rsdp).s(C.bi->acpi_rsdp == rsdp1 ? " (1.0)" : " (2.0)");
     else l.s("none");
-    if (C.dtb) l.s("   DTB: ").hex(C.dtb);
+    if (C.bi->dtb) l.s("   DTB: ").hex(C.bi->dtb);
     l.end();
+
+    PlatformInfo& p = C.bi->platform;
+    p.clock_hz = zeton_loader_clock_hz(C.bs);
+    platform_from_acpi(C.bi->acpi_rsdp, kArchId, p);
+    platform_from_dtb(C.bi->dtb, kArchId, p);
+    if (p.console == ConsoleKind::None) { // 表格沒寫：x86 的 COM1 是慣例位址；RISC-V 可以請 SBI 韌體代印
+        if constexpr (kArchId == 0) { p.console = ConsoleKind::Pc16550; p.console_base = 0x3F8; p.console_irq = 4; }
+        if constexpr (kArchId == 2) p.console = ConsoleKind::Sbi;
+    }
+    log().s("platform: console ").s(console_name(p.console)).s(" @ ").hex(p.console_base).s(" irq ").dec(p.console_irq)
+        .s(", ").s(irqchip_name(p.irqchip)).s(" @ ").hex(p.irqchip_base[0]).c('/').hex(p.irqchip_base[1])
+        .s(", clock ").dec(p.clock_hz).s(" Hz, timer irq ").dec(p.timer_irq).end();
     return "done";
 }
 
@@ -217,6 +229,7 @@ const char* act_load_kernel() {
     C.entry = eh->e_entry;
     C.bs->FreePages(base, (size + 0xFFF) / 0x1000);
     add_range(region, pages * 0x1000);
+    C.bi->kernel_phys = region;
     log().s("kernel.elf: ").bytes(size).s(" -> ").hex(lo).s("-").hex(hi).s(", entry ").hex(C.entry).end();
     if (C.entry < lo || C.entry >= hi) return fail("error.kernel.format", "kernel entry point outside the loaded image");
     return "done";
@@ -317,7 +330,10 @@ const char* act_exit_boot_services() {
             C.bi->memory[count - 1].pages += d->NumberOfPages;
             continue;
         }
-        if (count == kMaxMemoryRegions) break;
+        if (count == kMaxMemoryRegions) {
+            C.bi->flags |= kBootFlagMemoryMapTruncated; // 還沒 ExitBootServices 也不能印（會改記憶體地圖）：kernel 印
+            break;
+        }
         C.bi->memory[count++] = {d->PhysicalStart, d->NumberOfPages, t, 0};
     }
     C.bi->memory_region_count = count;

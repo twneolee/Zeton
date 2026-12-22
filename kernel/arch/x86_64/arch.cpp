@@ -10,13 +10,15 @@ inline uint8_t inb(uint16_t port) {
     return v;
 }
 
-constexpr uint16_t COM1 = 0x3F8;
+uint16_t COM1 = 0x3F8;
 
 } // namespace
 
 namespace zeton::arch {
 
-void early_console_init() {
+void early_console_init(const PlatformInfo* p) {
+    if (p) COM1 = p->console == ConsoleKind::Pc16550 ? uint16_t(p->console_base) : 0;
+    if (!COM1) return;
     outb(COM1 + 1, 0x00); // 關中斷
     outb(COM1 + 3, 0x80); // DLAB
     outb(COM1 + 0, 0x01); // 115200 baud
@@ -27,6 +29,7 @@ void early_console_init() {
 }
 
 void early_console_putc(char c) {
+    if (!COM1) return;
     if (c == '\n') early_console_putc('\r');
     while ((inb(COM1 + 5) & 0x20) == 0) cpu_relax();
     outb(COM1, uint8_t(c));

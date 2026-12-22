@@ -364,6 +364,7 @@ J.A.R.V.I.S/
   - 已測：主機端假 UEFI（三架構設定、41 個情境，含開機管理程式 13 個）；模擬器 ARM64／RISC-V 真 CPU 跑 EFI 檔到 kernel idle。
   - **真的 QEMU 8.2.2＋EDK2**（2026-12-22，雲端）：x86_64（q35）、aarch64（virt、cortex-a72）、riscv64（virt）都從 UEFI loader 開到 kernel idle。
   - 還沒做：kernel 位址固定，如果那段被韌體佔用，開機會失敗（階段一 S1 改成可搬移）。實機還沒試。
+- ✅ 階段一 S0（2026-12-23）：BootInfo v2（硬體資訊由 loader 解析 ACPI／DTB）、RISC-V 從 S-mode 開機、位址改 64 位元精確、QEMU 自動測試（8 種情境）。
 - ⬜ 實體頁框配置器、分頁、higher-half、ASID。
 - ⬜ 中斷（GDT/IDT、向量表）、計時器、Deadline 排程器。
 - ⬜ 第一次進入使用者空間，init（Root Task）。
@@ -386,7 +387,7 @@ J.A.R.V.I.S/
 | 項目 | ZeroN 推演 | Zeton 現況／決定 |
 |---|---|---|
 | 名稱 | ZeroN（撞名） | **Zeton（無極）**，定案 |
-| 語言 | Rust（no_std） | **C++20**，定案 |
+| 語言 | Rust（no_std） | **C++20**，定案（2026-12-23 再比較過：核心維持 C++；使用者空間服務各自是獨立 ELF，階段二可以逐支考慮 Rust） |
 | 平台 | ARM64＋RISC-V 優先 | **三架構**，順序 x86_64 → ARM64 → RISC-V 64，完成度保持一致，定案 |
 | 模組在哪裡跑 | 全部是使用者空間服務 | 目前 6 個模組跑在核心裡（還沒有使用者模式）；目標是移到使用者空間，每個服務各帶一份 SCXML 直譯器（已定） |
 | 服務名稱前綴 | `z-`（Zero） | **待定**（例如 `zeton-` 或其他） |
@@ -407,6 +408,7 @@ J.A.R.V.I.S/
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
+| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確；日誌在 `os/build/qemu-test/` |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |
 | SCXML Editor | `cmake -S tools/scxml-editor -B tools/scxml-editor/build-mac -DCMAKE_BUILD_TYPE=Release && cmake --build …`（Windows 用 VS2022 開資料夾） | Mac：`Zeton SCXML Editor.app`；Windows：`scxml-editor.exe`；Linux：`scxml-editor`＋測試用 `scxml-editor-headless` |

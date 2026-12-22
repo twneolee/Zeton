@@ -12,7 +12,7 @@ extern "C" const zeton::StateAction __stop_zeton_actions[];
 namespace zeton::module {
 
 namespace {
-constexpr uint32_t kMaxModules = kMaxBootModules;
+constexpr uint32_t kMaxModules = 16;   // 核心內的模組；開機檔可以更多（服務的 ELF…）
 Descriptor g_mods[kMaxModules];
 uint32_t g_count = 0;
 scxml::Hooks g_hooks;

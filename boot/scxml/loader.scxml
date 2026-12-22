@@ -1,4 +1,3 @@
-<?xml version="1.0" encoding="UTF-8"?>
 <!-- Wuji UEFI Loader 開機流程（boot/uefi 建置時內嵌進 BOOT*.EFI）
      ESP 上放一份 \Wuji\loader.scxml 會優先使用：改流程不用重新編譯 loader。
      每個 atomic state 對應 loader 的一個動作（boot/uefi/main.cpp 的 kActions），動作做完送出事件：
@@ -9,30 +8,32 @@
        error.exit        ExitBootServices 一直失敗
      沒有對應動作的 state 直接送 done（可以自己加 state，用 <log> 印訊息）。
      名稱以 fail 開頭的 final 是失敗終點；其他 final 表示交給 kernel。 -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="loader" initial="banner">
-  <state id="banner">
-    <transition event="done" target="graphics"/>
-  </state>
-  <state id="graphics">
-    <transition event="done" target="acpi"/>
-    <transition event="error.gop" target="acpi"/> <!-- 沒有 GOP 也可繼續（序列埠開機） -->
-  </state>
-  <state id="acpi">
-    <transition event="done" target="load_kernel"/>
-  </state>
-  <state id="load_kernel">
-    <transition event="done" target="load_modules"/>
-    <transition event="error.*" target="failed"/>
-  </state>
-  <state id="load_modules">
-    <transition event="done" target="exit_boot_services"/>
-    <transition event="error.*" target="failed"/>
-  </state>
-  <state id="exit_boot_services">
-    <transition event="done" target="handoff"/>
-    <transition event="error.mapkey" target="exit_boot_services"/> <!-- map key 失效 → 重試（loader 最多試 4 次） -->
-    <transition event="error.*" target="failed"/>
-  </state>
-  <final id="handoff"/>
-  <final id="failed"/>
+<scxml initial="banner" name="loader" version="1.0" xmlns="http://www.w3.org/2005/07/scxml" xmlns:viz="http://phrogz.net/visual-scxml">
+	<state id="banner" viz:xywh="110 -160 120 40">
+		<transition event="done" target="graphics"/>
+	</state>
+	<state id="graphics" viz:xywh="110 10 120 40">
+		<transition event="done" target="acpi"/>
+		<transition event="error.gop" target="acpi"/>
+		<!-- 沒有 GOP 也可繼續（序列埠開機） -->
+	</state>
+	<state id="acpi" viz:xywh="370 -170 120 40">
+		<transition event="done" target="load_kernel"/>
+	</state>
+	<state id="load_kernel" viz:xywh="320 120 120 40">
+		<transition event="done" target="load_modules"/>
+		<transition event="error.*" target="failed"/>
+	</state>
+	<state id="load_modules" viz:xywh="500 -30 120 40">
+		<transition event="done" target="exit_boot_services"/>
+		<transition event="error.*" target="failed"/>
+	</state>
+	<state id="exit_boot_services" viz:xywh="800 -190 120 40">
+		<transition event="done" target="handoff"/>
+		<transition event="error.mapkey" target="exit_boot_services"/>
+		<!-- map key 失效 → 重試（loader 最多試 4 次） -->
+		<transition event="error.*" target="failed"/>
+	</state>
+	<final id="handoff" viz:xywh="1150 -360 120 40"/>
+	<final id="failed" viz:xywh="1150 30 120 40"/>
 </scxml>

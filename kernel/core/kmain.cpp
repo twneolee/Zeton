@@ -1,22 +1,22 @@
-// Wuji kernel — C++ 進入點
+// Zeton kernel — C++ 進入點
 //
 // kernel 自己的開機流程由狀態圖 kernel/kernel.scxml 驅動：
 //   console → framebuffer → ipc → modules → statemap → idle
-// 進入每個 state 時，libs/scxml 直譯器呼叫 WUJI_STATE_ACTION 綁定的函式；kmain 只負責送 "done"。
+// 進入每個 state 時，libs/scxml 直譯器呼叫 ZETON_STATE_ACTION 綁定的函式；kmain 只負責送 "done"。
 // 改 kernel.scxml 就能改開機順序，不用重新編譯。
-// 每個 state 的程式放在自己的 section（.wuji.text.kernel.<state>），
-// 資料放在 .wuji.data.kernel.<state> / .wuji.model.kernel，tools/statemap 會產生對照表。
-#include <wuji/arch.h>
-#include <wuji/boot_info.h>
-#include <wuji/framebuffer.h>
-#include <wuji/ipc.h>
-#include <wuji/klog.h>
-#include <wuji/module.h>
-#include <wuji/state_section.h>
-#include <wuji/statemap_lookup.h>
-#include <wuji/trace_out.h>
+// 每個 state 的程式放在自己的 section（.zeton.text.kernel.<state>），
+// 資料放在 .zeton.data.kernel.<state> / .zeton.model.kernel，tools/statemap 會產生對照表。
+#include <zeton/arch.h>
+#include <zeton/boot_info.h>
+#include <zeton/framebuffer.h>
+#include <zeton/ipc.h>
+#include <zeton/klog.h>
+#include <zeton/module.h>
+#include <zeton/state_section.h>
+#include <zeton/statemap_lookup.h>
+#include <zeton/trace_out.h>
 
-using namespace wuji;
+using namespace zeton;
 
 extern "C" void (*__init_array_start[])();
 extern "C" void (*__init_array_end[])();
@@ -25,21 +25,21 @@ extern "C" char __kernel_start[], __kernel_end[];
 namespace {
 
 // ---- datamodel：跨 state 保存 ----
-WUJI_MODEL(kernel) BootInfo* g_boot = nullptr;
-WUJI_MODEL(kernel) uint64_t g_usable_bytes = 0;
+ZETON_MODEL(kernel) BootInfo* g_boot = nullptr;
+ZETON_MODEL(kernel) uint64_t g_usable_bytes = 0;
 
 // ---- state 私有資料 ----
-WUJI_STATE_DATA(kernel, modules) uint32_t g_registered = 0;
+ZETON_STATE_DATA(kernel, modules) uint32_t g_registered = 0;
 
 void run_global_constructors() {
     for (auto* f = __init_array_start; f != __init_array_end; ++f) (*f)();
 }
 
 // ---- states ----
-WUJI_STATE_TEXT(kernel, console) void st_console() {
+ZETON_STATE_TEXT(kernel, console) void st_console() {
     arch::early_console_init();
     klog::puts("\n==============================\n");
-    klog::puts(" Wuji kernel  (J.A.R.V.I.S)\n");
+    klog::puts(" Zeton kernel  (J.A.R.V.I.S)\n");
     klog::puts("==============================\n");
     klog::puts("[kern] image ");
     klog::hex(reinterpret_cast<uint64_t>(__kernel_start));
@@ -48,7 +48,7 @@ WUJI_STATE_TEXT(kernel, console) void st_console() {
     klog::puts("\n");
 }
 
-WUJI_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
+ZETON_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
     fb::init(g_boot->framebuffer);
     fb::draw_boot_splash();
     klog::line("gfx", fb::available() ? "boot framebuffer ready" : "no framebuffer");
@@ -64,12 +64,12 @@ WUJI_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
     klog::puts("\n");
 }
 
-WUJI_STATE_TEXT(kernel, ipc) void st_ipc() {
+ZETON_STATE_TEXT(kernel, ipc) void st_ipc() {
     ipc::init();
     klog::line("ipc", "endpoint table ready");
 }
 
-WUJI_STATE_TEXT(kernel, modules) void st_modules() {
+ZETON_STATE_TEXT(kernel, modules) void st_modules() {
     module::start_all();  // 啟動其他模組的狀態圖（kernel 自己的已在執行）
     g_registered = module::count();
     klog::puts("[module] ");
@@ -78,7 +78,7 @@ WUJI_STATE_TEXT(kernel, modules) void st_modules() {
     klog::puts(trace::enabled() ? " (trace on)\n" : "\n");
 }
 
-WUJI_STATE_TEXT(kernel, statemap) void st_statemap() {
+ZETON_STATE_TEXT(kernel, statemap) void st_statemap() {
     if (!statemap::init(*g_boot)) {
         klog::line("statemap", "kernel.statemap not loaded (fault attribution disabled)");
         return;
@@ -94,11 +94,11 @@ WUJI_STATE_TEXT(kernel, statemap) void st_statemap() {
 }
 
 // 狀態 → 動作綁定（kernel.scxml 的 state id）
-WUJI_STATE_ACTION(kernel, console, st_console)
-WUJI_STATE_ACTION(kernel, framebuffer, st_framebuffer)
-WUJI_STATE_ACTION(kernel, ipc, st_ipc)
-WUJI_STATE_ACTION(kernel, modules, st_modules)
-WUJI_STATE_ACTION(kernel, statemap, st_statemap)
+ZETON_STATE_ACTION(kernel, console, st_console)
+ZETON_STATE_ACTION(kernel, framebuffer, st_framebuffer)
+ZETON_STATE_ACTION(kernel, ipc, st_ipc)
+ZETON_STATE_ACTION(kernel, modules, st_modules)
+ZETON_STATE_ACTION(kernel, statemap, st_statemap)
 
 } // namespace
 

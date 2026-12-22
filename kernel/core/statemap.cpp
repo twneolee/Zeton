@@ -1,9 +1,9 @@
-// Wuji — state 位址查詢
+// Zeton — state 位址查詢
 // 之後的例外處理會呼叫 find(PC) / find(存取位址)，把故障歸到「模組.state」再回報給 AI supervisor。
-#include <wuji/klog.h>
-#include <wuji/statemap_lookup.h>
+#include <zeton/klog.h>
+#include <zeton/statemap_lookup.h>
 
-namespace wuji::statemap {
+namespace zeton::statemap {
 
 namespace {
 const StatemapEntry* g_entries = nullptr;
@@ -65,4 +65,4 @@ void describe(uint64_t addr) {
     klog::puts("\n");
 }
 
-} // namespace wuji::statemap
+} // namespace zeton::statemap

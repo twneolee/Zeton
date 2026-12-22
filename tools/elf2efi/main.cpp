@@ -1,6 +1,6 @@
-// wuji-elf2efi — 把 PIE ELF64 轉成 UEFI 應用程式（PE32+）
+// zeton-elf2efi — 把 PIE ELF64 轉成 UEFI 應用程式（PE32+）
 //
-//   wuji-elf2efi <in.elf> -o <out.efi> [--subsystem 10]
+//   zeton-elf2efi <in.elf> -o <out.efi> [--subsystem 10]
 //
 // 為什麼需要：lld-link（PE/COFF 連結器）不支援 RISC-V，所以 BOOTRISCV64.EFI 先用 ld.lld 連結成 PIE ELF，
 // 再由這個工具轉成 PE32+。x86_64、aarch64 也能用（目前它們直接用 lld-link）。
@@ -51,7 +51,7 @@ constexpr int64_t DT_NULL = 0, DT_RELA = 7, DT_RELASZ = 8, DT_RELAENT = 9, DT_RE
 constexpr uint64_t kPage = 0x1000, kFileAlign = 0x200, kHeaders = 0x400;
 
 [[noreturn]] void die(const std::string& m) {
-    std::cerr << "wuji-elf2efi: " << m << "\n";
+    std::cerr << "zeton-elf2efi: " << m << "\n";
     std::exit(1);
 }
 
@@ -92,9 +92,9 @@ int main(int argc, char** argv) {
         if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "--subsystem" && i + 1 < argc) subsystem = uint16_t(std::strtoul(argv[++i], nullptr, 0));
         else if (in.empty()) in = a;
-        else die("用法：wuji-elf2efi <in.elf> -o <out.efi> [--subsystem 10]");
+        else die("用法：zeton-elf2efi <in.elf> -o <out.efi> [--subsystem 10]");
     }
-    if (in.empty() || out.empty()) die("用法：wuji-elf2efi <in.elf> -o <out.efi> [--subsystem 10]");
+    if (in.empty() || out.empty()) die("用法：zeton-elf2efi <in.elf> -o <out.efi> [--subsystem 10]");
 
     std::ifstream f(in, std::ios::binary);
     if (!f) die("開不了 " + in);

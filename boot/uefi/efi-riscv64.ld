@@ -1,4 +1,4 @@
-/* Wuji UEFI Loader — riscv64 連結腳本
+/* Zeton UEFI Loader — riscv64 連結腳本
  * lld-link 不支援 RISC-V，所以先用 ld.lld 連結成 PIE ELF（BOOTRISCV64.elf），再由 tools/elf2efi 轉成 PE32+。
  * 規則（elf2efi 要求）：位址從 0x1000 開始（前 4 KiB 給 PE 標頭）、每個 PT_LOAD 對齊 4 KiB、只有 RELATIVE 重定位。 */
 ENTRY(efi_main)

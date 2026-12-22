@@ -1,7 +1,7 @@
-#include <wuji/arch.h>
-#include <wuji/klog.h>
+#include <zeton/arch.h>
+#include <zeton/klog.h>
 
-namespace wuji::klog {
+namespace zeton::klog {
 
 void puts(const char* s) {
     while (*s) arch::early_console_putc(*s++);
@@ -31,4 +31,4 @@ void line(const char* tag, const char* msg) {
     puts("\n");
 }
 
-} // namespace wuji::klog
+} // namespace zeton::klog

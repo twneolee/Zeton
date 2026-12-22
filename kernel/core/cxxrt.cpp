@@ -1,8 +1,8 @@
-// Wuji — freestanding C++ 執行期最小支援
+// Zeton — freestanding C++ 執行期最小支援
 #include <stddef.h>
 #include <stdint.h>
-#include <wuji/arch.h>
-#include <wuji/klog.h>
+#include <zeton/arch.h>
+#include <zeton/klog.h>
 
 extern "C" {
 
@@ -36,8 +36,8 @@ int memcmp(const void* x, const void* y, size_t n) {
 }
 
 void __cxa_pure_virtual() {
-    wuji::klog::line("panic", "pure virtual call");
-    wuji::arch::halt_forever();
+    zeton::klog::line("panic", "pure virtual call");
+    zeton::arch::halt_forever();
 }
 
 int __cxa_atexit(void (*)(void*), void*, void*) { return 0; } // kernel 不會結束

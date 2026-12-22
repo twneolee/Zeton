@@ -1,4 +1,4 @@
-; Wuji DUET — boot1f32：FAT32 分割區（ESP）的開機磁區
+; Zeton DUET — boot1f32：FAT32 分割區（ESP）的開機磁區
 ;
 ; boot0 把它讀到 0000:7C00、DL = 開機磁碟，跳過來。它：
 ;   1. 讀自己的 BPB（第 3–89 byte，mkdisk 安裝時保留分割區原本的）算出 FAT 與資料區位置

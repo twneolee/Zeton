@@ -1,8 +1,8 @@
-; Wuji DUET — 測試用的 boot 檔（之後換成真正的 DUET 第三段）
+; Zeton DUET — 測試用的 boot 檔（之後換成真正的 DUET 第三段）
 ;
 ; boot1f32 把它讀到 2000:0000、DL = 開機磁碟。它檢查自己後面約 20 KiB 的固定圖樣都正確
 ; （等於驗證 boot1f32 沿著 FAT 簇鏈把多個簇都讀對了），把結果印在螢幕（INT 10h）和 COM1，然後停住：
-;   "Wuji DUET stage: drive 80, 20480 bytes OK"   或   "... BAD"
+;   "Zeton DUET stage: drive 80, 20480 bytes OK"   或   "... BAD"
         bits 16
         org 0
 
@@ -73,7 +73,7 @@ putc:   push ax
         out dx, al
         ret
 
-m1:     db "Wuji DUET stage: drive ", 0
+m1:     db "Zeton DUET stage: drive ", 0
 m2:     db ", 20480 bytes ", 0
 mok:    db "OK", 13, 10, 0
 mbad:   db "BAD", 13, 10, 0

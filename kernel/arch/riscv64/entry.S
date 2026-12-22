@@ -1,4 +1,4 @@
-// Wuji kernel entry (riscv64)
+// Zeton kernel entry (riscv64)
 // 進入時：a0 = BootInfo*（由開機程式／模擬器準備），Machine 或 Supervisor mode 皆可
     .section .text.entry, "ax"
     .global _start

@@ -1,6 +1,6 @@
-// Wuji UEFI Loader（BOOTX64.EFI／BOOTAA64.EFI／BOOTRISCV64.EFI）
+// Zeton UEFI Loader（BOOTX64.EFI／BOOTAA64.EFI／BOOTRISCV64.EFI）
 //
-// 開機流程由 SCXML 狀態圖驅動（boot/scxml/loader.scxml，建置時內嵌；ESP 上有 \Wuji\loader.scxml 時改用那一份，
+// 開機流程由 SCXML 狀態圖驅動（boot/scxml/loader.scxml，建置時內嵌；ESP 上有 \Zeton\loader.scxml 時改用那一份，
 // 改流程不用重新編譯）。每個 state 對應一個動作，動作做完送出一個事件，狀態圖決定下一步：
 //
 //   banner → graphics → acpi → load_kernel → load_modules → exit_boot_services → handoff（final）
@@ -9,15 +9,15 @@
 //   banner              印出版本、韌體
 //   graphics            GOP → BootInfo.framebuffer，畫開機畫面（沒有 GOP：error.gop，繼續文字模式）
 //   acpi                ACPI RSDP（2.0，沒有就 1.0）；順便記下 DTB 位址
-//   load_kernel         \Wuji\kernel.elf（ELF64，依 p_paddr 放好）
-//   load_modules        \Wuji\modules\*.scxml、\Wuji\kernel.statemap
+//   load_kernel         \Zeton\kernel.elf（ELF64，依 p_paddr 放好）
+//   load_modules        \Zeton\modules\*.scxml、\Zeton\kernel.statemap
 //   exit_boot_services  記憶體地圖 → ExitBootServices（map key 失效：error.mapkey，狀態圖決定重試）
-//   handoff             跳進 kernel（各架構的 wuji_loader_handoff）
+//   handoff             跳進 kernel（各架構的 zeton_loader_handoff）
 //
 // 沒有對應動作的 state（自己在 loader.scxml 加的）直接送 done，可以用 <log> 印訊息。
 #include "elf64.h"
 #include "loader.h"
-#include <wuji/scxml/chart.h>
+#include <zeton/scxml/chart.h>
 
 #include "loader_scxml.inc" // kEmbeddedLoaderScxml（CMake 由 boot/scxml/loader.scxml 產生）
 
@@ -26,7 +26,7 @@ namespace loader {
 namespace {
 
 // OS loader 自訂的記憶體種類（UEFI 保留 0x80000000 以上給 OS loader）：在記憶體地圖上分得出 kernel 還要用的資料
-constexpr uint32_t kEfiWujiBootData = 0x80000057; // 'W'：BootInfo、開機模組 → MemoryType::BootModules
+constexpr uint32_t kEfiZetonBootData = 0x80000057; // 'W'：BootInfo、開機模組 → MemoryType::BootModules
 
 struct Ctx {
     EFI_SYSTEM_TABLE* st = nullptr;
@@ -116,7 +116,7 @@ EFI_STATUS read_file(EFI_FILE_PROTOCOL* dir, const CHAR16* path, uint32_t mem_ty
 
 // ---------- 動作：每個 state 一個，回傳要送給狀態圖的事件 ----------
 const char* act_banner() {
-    log().s("Wuji UEFI Loader ").s(kVersion).s(" (").s(kArchName).s(")  J.A.R.V.I.S").end();
+    log().s("Zeton UEFI Loader ").s(kVersion).s(" (").s(kArchName).s(")  J.A.R.V.I.S").end();
     log().s("firmware: ").w(C.st->FirmwareVendor).s(" rev ").hex(C.st->FirmwareRevision).end();
     return "done";
 }
@@ -164,8 +164,8 @@ const char* act_acpi() {
 
 const char* act_load_kernel() {
     uint64_t base = 0, size = 0;
-    EFI_STATUS st = read_file(C.root, u"\\Wuji\\kernel.elf", EfiLoaderData, base, size);
-    if (st == EFI_NOT_FOUND) return fail("error.kernel.missing", "missing \\Wuji\\kernel.elf");
+    EFI_STATUS st = read_file(C.root, u"\\Zeton\\kernel.elf", EfiLoaderData, base, size);
+    if (st == EFI_NOT_FOUND) return fail("error.kernel.missing", "missing \\Zeton\\kernel.elf");
     if (EFI_ERROR(st)) return fail("error.kernel.read", "cannot read kernel.elf", st);
 
     auto* eh = reinterpret_cast<const Elf64_Ehdr*>(base);
@@ -236,8 +236,8 @@ BootModule* add_module(const char* name, uint64_t base, uint64_t size) {
 
 const char* act_load_modules() {
     EFI_FILE_PROTOCOL* dir = nullptr;
-    if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, u"\\Wuji\\modules", EFI_FILE_MODE_READ, 0))) {
-        log().s("modules: no \\Wuji\\modules directory").end();
+    if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\modules", EFI_FILE_MODE_READ, 0))) {
+        log().s("modules: no \\Zeton\\modules directory").end();
     } else {
         // EFI_FILE_INFO：Size(0) FileSize(8) PhysicalSize(16) 3×EFI_TIME(24..71) Attribute(72) FileName(80)
         alignas(8) uint8_t buf[512];
@@ -252,7 +252,7 @@ const char* act_load_modules() {
                 continue;
             }
             uint64_t base = 0, size = 0;
-            EFI_STATUS st = read_file(dir, wname, kEfiWujiBootData, base, size);
+            EFI_STATUS st = read_file(dir, wname, kEfiZetonBootData, base, size);
             if (EFI_ERROR(st)) {
                 log().s("module ").w(wname).s(": read failed ").hex(st).end();
                 continue;
@@ -265,7 +265,7 @@ const char* act_load_modules() {
         dir->Close(dir);
     }
     uint64_t base = 0, size = 0;
-    if (!EFI_ERROR(read_file(C.root, u"\\Wuji\\kernel.statemap", kEfiWujiBootData, base, size))) {
+    if (!EFI_ERROR(read_file(C.root, u"\\Zeton\\kernel.statemap", kEfiZetonBootData, base, size))) {
         add_module("kernel.statemap", base, size);
         log().s("file: kernel.statemap (").bytes(size).c(')').end();
     }
@@ -284,7 +284,7 @@ MemoryType map_type(uint32_t t) {
     case EfiACPIMemoryNVS: return MemoryType::AcpiNvs;
     case EfiMemoryMappedIO:
     case EfiMemoryMappedIOPortSpace: return MemoryType::Mmio;
-    case kEfiWujiBootData: return MemoryType::BootModules;
+    case kEfiZetonBootData: return MemoryType::BootModules;
     default: return MemoryType::Reserved;
     }
 }
@@ -434,7 +434,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     // BootInfo 放在自訂的記憶體種類：kernel 會一直用它，記憶體地圖上要標成 BootModules
     EFI_PHYSICAL_ADDRESS bi_addr = 0;
     UINTN bi_pages = (sizeof(BootInfo) + 0xFFF) / 0x1000;
-    EFI_STATUS s = C.bs->AllocatePages(AllocateAnyPages, EFI_MEMORY_TYPE(kEfiWujiBootData), bi_pages, &bi_addr);
+    EFI_STATUS s = C.bs->AllocatePages(AllocateAnyPages, EFI_MEMORY_TYPE(kEfiZetonBootData), bi_pages, &bi_addr);
     if (EFI_ERROR(s)) halt_early("AllocatePages(BootInfo)", s);
     C.bi = reinterpret_cast<BootInfo*>(bi_addr);
     for (size_t i = 0; i < sizeof(BootInfo); ++i) reinterpret_cast<uint8_t*>(C.bi)[i] = 0;
@@ -443,7 +443,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     C.bi->arch = kArchId;
     add_range(bi_addr, bi_pages * 0x1000);
 
-    // 狀態圖：先找 ESP 上的 \Wuji\loader.scxml，沒有（或讀不懂）就用內嵌的
+    // 狀態圖：先找 ESP 上的 \Zeton\loader.scxml，沒有（或讀不懂）就用內嵌的
     constexpr UINTN kArenaSize = 128 * 1024;
     void* arena_mem = nullptr;
     s = C.bs->AllocatePool(EfiLoaderData, kArenaSize, &arena_mem);
@@ -454,10 +454,10 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     const char* err = nullptr;
     bool loaded = false;
     uint64_t ov_base = 0, ov_size = 0;
-    if (!EFI_ERROR(read_file(C.root, u"\\Wuji\\loader.scxml", EfiLoaderData, ov_base, ov_size))) {
+    if (!EFI_ERROR(read_file(C.root, u"\\Zeton\\loader.scxml", EfiLoaderData, ov_base, ov_size))) {
         loaded = load_chart(reinterpret_cast<const char*>(ov_base), ov_size, arena, &err);
-        if (loaded) log().s("flow: \\Wuji\\loader.scxml from ESP").end();
-        else log().s("flow: \\Wuji\\loader.scxml rejected (").s(err ? err : "?").s("), using built-in").end();
+        if (loaded) log().s("flow: \\Zeton\\loader.scxml from ESP").end();
+        else log().s("flow: \\Zeton\\loader.scxml rejected (").s(err ? err : "?").s("), using built-in").end();
     }
     if (!loaded && !load_chart(reinterpret_cast<const char*>(kEmbeddedLoaderScxml), sizeof(kEmbeddedLoaderScxml) - 1, arena, &err))
         halt_early(err ? err : "built-in loader.scxml", EFI_LOAD_ERROR);
@@ -471,7 +471,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     }
 
     Line footer;
-    footer.s("Wuji UEFI Loader ").s(kVersion).s(" - ").s(kArchName);
+    footer.s("Zeton UEFI Loader ").s(kVersion).s(" - ").s(kArchName);
 
     F.chart->start();
     for (int step = 0; step < 64; ++step) {
@@ -499,7 +499,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
                 halt_failed();
             }
             splash::status("starting kernel");
-            wuji_loader_handoff(C.entry, C.bi, C.ranges, C.nranges);
+            zeton_loader_handoff(C.entry, C.bi, C.ranges, C.nranges);
         }
 
         const char* event = "done";
@@ -519,7 +519,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
                 if (st->ConOut->EnableCursor) st->ConOut->EnableCursor(st->ConOut, false);
                 splash::draw(F.nodes, footer.text());
                 repaint_nodes();
-                log().s("Wuji UEFI Loader ").s(kVersion).s(" (").s(kArchName).s(") - graphics ").dec(C.bi->framebuffer.width).c('x').dec(C.bi->framebuffer.height).end();
+                log().s("Zeton UEFI Loader ").s(kVersion).s(" (").s(kArchName).s(") - graphics ").dec(C.bi->framebuffer.width).c('x').dec(C.bi->framebuffer.height).end();
             } else {
                 event = "error.gop";
             }

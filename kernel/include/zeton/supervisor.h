@@ -1,4 +1,4 @@
-// Wuji — AI supervisor（第一版：規則式）
+// Zeton — AI supervisor（第一版：規則式）
 //
 // 接收模組送給 "#_supervisor" 的事件（例如 gfx 的 supervisor.fault），然後：
 //   1. 記錄故障（module::report_fault）
@@ -9,7 +9,7 @@
 // 之後把第 3 步換成真正的 AI 模型；介面（事件）不變。
 #pragma once
 
-namespace wuji::supervisor {
+namespace zeton::supervisor {
 
 constexpr unsigned kMaxRepairs = 3;
 
@@ -18,4 +18,4 @@ void on_event(int from_chart, const char* event);
 // 由 module::run_pending 在所有狀態圖都穩定後呼叫；有處理事件回傳 true
 bool process();
 
-} // namespace wuji::supervisor
+} // namespace zeton::supervisor

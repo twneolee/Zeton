@@ -4,33 +4,33 @@
        boot0     BIOS 讀到 7C00，把自己搬到 0600
        boot1f32  ESP 的開機磁區，讀到 7C00；把根目錄的 boot 讀到 2000:0000（線性 0x20000）
        boot      Start（16 位元：A20、E820、進保護模式）→ Efi64（0x21000，進長模式）→ EfiLdr（0x10000，解壓 DxeIpl／DxeCore）
-       之後 DXE → BDS 找 \EFI\OC\OpenCore.efi（Wuji 的 bootmgr.efi 也可以放這裡）
+       之後 DXE → BDS 找 \EFI\OC\OpenCore.efi（Zeton 的 bootmgr.efi 也可以放這裡）
      還沒用真的 OpenDuet 映像驗證過（沙盒拿不到 OpenCore 的發行檔）；位址不對時改這裡就好，不用動模擬器。 -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:wuji="urn:wuji:probe" version="1.0" name="openduet" initial="bios">
+<scxml xmlns="http://www.w3.org/2005/07/scxml" xmlns:zeton="urn:zeton:probe" version="1.0" name="openduet" initial="bios">
   <state id="bios">
-    <wuji:probe pc="0x7C00" event="pc.mbr"/>
+    <zeton:probe pc="0x7C00" event="pc.mbr"/>
     <transition event="pc.mbr" target="boot0"/>
   </state>
   <state id="boot0">
-    <wuji:probe pc="0x7C00" event="pc.vbr"/>
+    <zeton:probe pc="0x7C00" event="pc.vbr"/>
     <transition event="pc.vbr" target="boot1f32"/>
   </state>
   <state id="boot1f32">
-    <wuji:probe pc="0x20000" event="pc.start"/>
+    <zeton:probe pc="0x20000" event="pc.start"/>
     <transition event="pc.start" target="start"/>
   </state>
   <state id="start">
-    <wuji:probe pc="0x21000" event="pc.efi64"/>
+    <zeton:probe pc="0x21000" event="pc.efi64"/>
     <transition event="pc.efi64" target="efi64"/>
   </state>
   <state id="efi64">
-    <wuji:probe pc="0x10000" event="pc.efildr"/>
+    <zeton:probe pc="0x10000" event="pc.efildr"/>
     <transition event="pc.efildr" target="efildr"/>
   </state>
   <state id="efildr">
-    <!-- DXE 之後沒有固定位址；看序列埠或畫面：Wuji Boot Manager 一開就會在 COM1 印出版本 -->
-    <wuji:probe serial="Wuji Boot Manager" event="serial.bootmgr"/>
-    <wuji:probe serial="OC: " event="serial.opencore"/>
+    <!-- DXE 之後沒有固定位址；看序列埠或畫面：Zeton Boot Manager 一開就會在 COM1 印出版本 -->
+    <zeton:probe serial="Zeton Boot Manager" event="serial.bootmgr"/>
+    <zeton:probe serial="OC: " event="serial.opencore"/>
     <transition event="serial.bootmgr" target="bootmgr"/>
     <transition event="serial.opencore" target="bootmgr"/>
   </state>

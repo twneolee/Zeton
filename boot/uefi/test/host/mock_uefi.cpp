@@ -1,9 +1,9 @@
-// Wuji UEFI Loader — 主機端測試：假的 UEFI 韌體
+// Zeton UEFI Loader — 主機端測試：假的 UEFI 韌體
 //
 // 把 loader 的 main.cpp／console.cpp／splash.cpp（和 libs/scxml）用主機編譯器編進來，
 // 提供一個最小的 UEFI：boot services、ConOut、序列埠、GOP（記憶體裡的 framebuffer）、
 // 由主機目錄模擬的 ESP 檔案系統、記憶體地圖、ExitBootServices。
-// loader 呼叫 wuji_loader_handoff（或卡在失敗迴圈的 Stall）時跳回這裡，檢查 BootInfo、kernel 放置位置、記憶體地圖，
+// loader 呼叫 zeton_loader_handoff（或卡在失敗迴圈的 Stall）時跳回這裡，檢查 BootInfo、kernel 放置位置、記憶體地圖，
 // 並把 framebuffer 存成 PNG。
 //
 //   mock_uefi --esp <目錄> --scenario <名稱> [--png <輸出.png>] [--gop WxH|none] [--bgr] [--ebs-fail N]
@@ -43,7 +43,7 @@ std::string g_started;               // 開機管理程式最後 StartImage 的�
 std::vector<std::string> g_fail_start, g_keys;
 uint64_t g_fake_us = 0;
 uint64_t g_entry = 0;
-wuji::BootInfo* g_bi = nullptr;
+zeton::BootInfo* g_bi = nullptr;
 std::vector<loader::Range> g_ranges;
 int g_ebs_calls = 0;
 
@@ -411,7 +411,7 @@ EFI_BOOT_SERVICES g_bs{};
 EFI_SYSTEM_TABLE g_st{};
 EFI_CONFIGURATION_TABLE g_cfg[2];
 uint8_t g_fake_rsdp[36], g_fake_dtb[64];
-CHAR16 g_vendor[] = u"Wuji mock firmware";
+CHAR16 g_vendor[] = u"Zeton mock firmware";
 
 // ---- PNG（未壓縮的 deflate stored 區塊，不需要 zlib）----
 uint32_t crc_table[256];
@@ -478,7 +478,7 @@ std::vector<uint8_t> slurp(const std::string& p) {
     return d;
 }
 
-bool covered(uint64_t base, uint64_t size, wuji::MemoryType t) {
+bool covered(uint64_t base, uint64_t size, zeton::MemoryType t) {
     for (uint32_t i = 0; i < g_bi->memory_region_count; ++i) {
         auto& r = g_bi->memory[i];
         if (r.type == t && r.base <= base && base + size <= r.base + r.pages * 4096) return true;
@@ -495,7 +495,7 @@ struct Elf64_Ehdr_ { uint8_t ident[16]; uint16_t type, machine; uint32_t version
 struct Elf64_Phdr_ { uint32_t type, flags; uint64_t offset, vaddr, paddr, filesz, memsz, align; };
 
 void check_kernel() {
-    auto elf = slurp(g_esp + "/Wuji/kernel.elf");
+    auto elf = slurp(g_esp + "/Zeton/kernel.elf");
     auto* eh = reinterpret_cast<const Elf64_Ehdr_*>(elf.data());
     if (g_entry != eh->entry) die("entry %llx != e_entry %llx", (unsigned long long)g_entry, (unsigned long long)eh->entry);
     int loads = 0;
@@ -507,7 +507,7 @@ void check_kernel() {
         if (std::memcmp(mem, elf.data() + ph->offset, ph->filesz) != 0) die("segment %d 內容不符", i);
         for (uint64_t b = ph->filesz; b < ph->memsz; ++b)
             if (mem[b]) die("segment %d 的 .bss 沒有清成 0", i);
-        if (!covered(ph->paddr, ph->memsz, wuji::MemoryType::KernelImage)) die("記憶體地圖沒有把 kernel segment %d 標成 KernelImage", i);
+        if (!covered(ph->paddr, ph->memsz, zeton::MemoryType::KernelImage)) die("記憶體地圖沒有把 kernel segment %d 標成 KernelImage", i);
         if (!in_ranges(ph->paddr, ph->memsz)) die("kernel segment %d 不在交接的 cache 範圍裡", i);
     }
     std::printf("  kernel: %d PT_LOAD 內容正確，entry 0x%llx\n", loads, (unsigned long long)g_entry);
@@ -515,7 +515,7 @@ void check_kernel() {
 
 void check_modules() {
     std::vector<std::string> want;
-    if (DIR* d = opendir((g_esp + "/Wuji/modules").c_str())) {
+    if (DIR* d = opendir((g_esp + "/Zeton/modules").c_str())) {
         while (dirent* e = readdir(d)) {
             std::string n = e->d_name;
             if (n.size() > 6 && n.substr(n.size() - 6) == ".scxml") want.push_back(n);
@@ -525,25 +525,25 @@ void check_modules() {
     want.push_back("kernel.statemap");
     if (g_bi->boot_module_count != want.size()) die("開機模組 %u 個，應該 %zu 個", g_bi->boot_module_count, want.size());
     for (auto& n : want) {
-        const wuji::BootModule* m = nullptr;
+        const zeton::BootModule* m = nullptr;
         for (uint32_t i = 0; i < g_bi->boot_module_count; ++i)
             if (n == g_bi->modules[i].name) m = &g_bi->modules[i];
         if (!m) die("少了模組 %s", n.c_str());
-        auto bytes = slurp(g_esp + (n == "kernel.statemap" ? "/Wuji/" : "/Wuji/modules/") + n);
+        auto bytes = slurp(g_esp + (n == "kernel.statemap" ? "/Zeton/" : "/Zeton/modules/") + n);
         if (m->size != bytes.size() || std::memcmp(reinterpret_cast<void*>(m->base), bytes.data(), bytes.size()) != 0)
             die("模組 %s 內容不符", n.c_str());
-        if (!covered(m->base, m->size, wuji::MemoryType::BootModules)) die("模組 %s 在記憶體地圖上不是 BootModules", n.c_str());
+        if (!covered(m->base, m->size, zeton::MemoryType::BootModules)) die("模組 %s 在記憶體地圖上不是 BootModules", n.c_str());
         if (!in_ranges(m->base, m->size)) die("模組 %s 不在交接的 cache 範圍裡", n.c_str());
     }
     uint64_t bi = reinterpret_cast<uint64_t>(g_bi);
-    if (!covered(bi, sizeof(wuji::BootInfo), wuji::MemoryType::BootModules)) die("BootInfo 在記憶體地圖上不是 BootModules");
-    if (!in_ranges(bi, sizeof(wuji::BootInfo))) die("BootInfo 不在交接的 cache 範圍裡");
+    if (!covered(bi, sizeof(zeton::BootInfo), zeton::MemoryType::BootModules)) die("BootInfo 在記憶體地圖上不是 BootModules");
+    if (!in_ranges(bi, sizeof(zeton::BootInfo))) die("BootInfo 不在交接的 cache 範圍裡");
     std::printf("  modules: %u 個（含 kernel.statemap）內容正確\n", g_bi->boot_module_count);
 }
 
 } // namespace
 
-extern "C" [[noreturn]] void wuji_loader_handoff(uint64_t entry, wuji::BootInfo* bi, const loader::Range* r, uint32_t n) {
+extern "C" [[noreturn]] void zeton_loader_handoff(uint64_t entry, zeton::BootInfo* bi, const loader::Range* r, uint32_t n) {
     if (!g_exited) die("還沒 ExitBootServices 就交接");
     g_entry = entry;
     g_bi = bi;
@@ -667,7 +667,7 @@ int main(int argc, char** argv) {
         std::printf("  如預期失敗：%s\n", expect_fail.c_str());
         return 0;
     }
-#if defined(WUJI_TEST_BOOTMGR)
+#if defined(ZETON_TEST_BOOTMGR)
     if (g_end != End::Started) die("開機管理程式沒有開任何東西");
     if (!expect_start.empty() && g_started != expect_start) die("開的是 %s，應該是 %s", g_started.c_str(), expect_start.c_str());
     if (all.find("BOOT FAILED") != std::string::npos) die("不該失敗");
@@ -676,13 +676,13 @@ int main(int argc, char** argv) {
     return 0;
 #else
     if (g_end != End::Handoff) die("沒有交接給 kernel");
-    if (g_bi->magic != wuji::kBootInfoMagic || g_bi->version != wuji::kBootInfoVersion) die("BootInfo magic/version 錯");
+    if (g_bi->magic != zeton::kBootInfoMagic || g_bi->version != zeton::kBootInfoVersion) die("BootInfo magic/version 錯");
     if (g_bi->arch != loader::kArchId) die("BootInfo.arch = %u", g_bi->arch);
     if (g_bi->acpi_rsdp != reinterpret_cast<uint64_t>(g_fake_rsdp)) die("ACPI RSDP 沒填");
     if (g_gop_w) {
         auto& fb = g_bi->framebuffer;
         if (fb.base != g_mode.FrameBufferBase || fb.width != g_gop_w || fb.height != g_gop_h || fb.pixels_per_line != g_gop_w ||
-            fb.format != (g_bgr ? wuji::PixelFormat::BGRX8 : wuji::PixelFormat::RGBX8))
+            fb.format != (g_bgr ? zeton::PixelFormat::BGRX8 : zeton::PixelFormat::RGBX8))
             die("BootInfo.framebuffer 不對");
         // 圖形畫面之後 ConOut 不能再有字（會蓋在畫面上）
         if (g_conout.find("kernel.elf") != std::string::npos) die("圖形模式時還寫 ConOut");

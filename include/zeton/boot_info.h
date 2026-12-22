@@ -1,12 +1,12 @@
-// Wuji — 開機資訊（Bootloader → Kernel 的交接結構）
+// Zeton — 開機資訊（Bootloader → Kernel 的交接結構）
 // 由 boot/uefi 與 kernel 共用。修改時兩邊必須一起重新編譯。
 #pragma once
 
 #include <stdint.h>
 
-namespace wuji {
+namespace zeton {
 
-constexpr uint64_t kBootInfoMagic = 0x57554A49424F4F54ull; // "WUJIBOOT"
+constexpr uint64_t kBootInfoMagic = 0x5A45544F4E4F5331ull; // "ZETONOS1"
 constexpr uint32_t kBootInfoVersion = 1;
 
 enum class PixelFormat : uint32_t {
@@ -33,7 +33,7 @@ enum class MemoryType : uint32_t {
     BootloaderReclaim = 5, // loader 使用過、kernel 接手後可回收
     KernelImage = 6,
     BootModules = 7,     // SCXML 等開機模組資料
-    TraceDevice = 8,     // SCXML trace 裝置（MMIO，格式見 wuji/trace.h；只有模擬器提供）
+    TraceDevice = 8,     // SCXML trace 裝置（MMIO，格式見 zeton/trace.h；只有模擬器提供）
 };
 
 struct MemoryRegion {
@@ -67,4 +67,4 @@ struct BootInfo {
     BootModule modules[kMaxBootModules];
 };
 
-} // namespace wuji
+} // namespace zeton

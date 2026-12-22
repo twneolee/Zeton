@@ -1,4 +1,4 @@
-/* Wuji kernel — aarch64 linker script
+/* Zeton kernel — aarch64 linker script
  * 載入位址 0x4020_0000：RAM 起點 0x4000_0000（QEMU virt）後 2 MiB，前面留給韌體／DTB。 */
 ENTRY(_start)
 
@@ -8,7 +8,7 @@ SECTIONS
     __kernel_start = .;
 
     .text : ALIGN(4K) { *(.text.entry) *(.text .text.*) }
-    /* .wuji.text.<模組>.<state> 不在這裡列出：連結器各自輸出成 section（orphan），保留每個 state 的範圍 */
+    /* .zeton.text.<模組>.<state> 不在這裡列出：連結器各自輸出成 section（orphan），保留每個 state 的範圍 */
 
     .rodata : ALIGN(4K) { *(.rodata .rodata.*) . = ALIGN(4K); }
     .init_array : ALIGN(8) {

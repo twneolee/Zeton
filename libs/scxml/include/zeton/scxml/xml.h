@@ -1,9 +1,9 @@
-// Wuji libs/scxml — 極簡 XML 解析（freestanding）
+// Zeton libs/scxml — 極簡 XML 解析（freestanding）
 // 支援：元素、屬性、文字、註解、CDATA、<?...?>、<!DOCTYPE>、實體（具名 5 個 + 數字，數字只取 ASCII）
 #pragma once
-#include <wuji/scxml/arena.h>
+#include <zeton/scxml/arena.h>
 
-namespace wuji::scxml {
+namespace zeton::scxml {
 
 struct XmlAttr {
     const char* name;
@@ -30,4 +30,4 @@ const char* xml_local(const char* tag); // 去掉 "prefix:"
 bool str_eq(const char* a, const char* b);
 size_t str_len(const char* s);
 
-} // namespace wuji::scxml
+} // namespace zeton::scxml

@@ -1,4 +1,4 @@
-// Wuji libs/scxml — freestanding SCXML 直譯器（kernel 用）
+// Zeton libs/scxml — freestanding SCXML 直譯器（kernel 用）
 //
 // 演算法與 emulator/web/js/scxml/interpreter.js 相同（W3C SCXML 1.0 附錄 D）。
 // 不用例外、RTTI、標準函式庫；所有記憶體來自呼叫者提供的 Arena。
@@ -12,9 +12,9 @@
 // 狀態編號：<scxml> 根為 0，其餘 <state>/<parallel>/<final> 依文件前序編號 1、2、3…
 // 與 JS 直譯器相同，trace 紀錄只傳編號，模擬器用同一份 .scxml 對回名稱。
 #pragma once
-#include <wuji/scxml/xml.h>
+#include <zeton/scxml/xml.h>
 
-namespace wuji::scxml {
+namespace zeton::scxml {
 
 constexpr int kMaxStates = 64;        // 含根；configuration 用 64 位元 bitset
 constexpr int kMaxTransitions = 128;
@@ -121,4 +121,4 @@ private:
     bool running_;
 };
 
-} // namespace wuji::scxml
+} // namespace zeton::scxml

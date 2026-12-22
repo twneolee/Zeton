@@ -1,4 +1,4 @@
-// wuji-mkdisk 的讀回工具（測試用，也可以手動看映像內容）：驗證 GPT（含 CRC）、讀 FAT32 目錄樹與檔案
+// zeton-mkdisk 的讀回工具（測試用，也可以手動看映像內容）：驗證 GPT（含 CRC）、讀 FAT32 目錄樹與檔案
 //   node tools/mkdisk/read.mjs <映像.img>
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';

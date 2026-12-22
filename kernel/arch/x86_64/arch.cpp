@@ -1,5 +1,5 @@
-// Wuji — x86_64 架構實作：COM1 序列埠早期主控台
-#include <wuji/arch.h>
+// Zeton — x86_64 架構實作：COM1 序列埠早期主控台
+#include <zeton/arch.h>
 
 namespace {
 
@@ -14,7 +14,7 @@ constexpr uint16_t COM1 = 0x3F8;
 
 } // namespace
 
-namespace wuji::arch {
+namespace zeton::arch {
 
 void early_console_init() {
     outb(COM1 + 1, 0x00); // 關中斷
@@ -38,4 +38,4 @@ void cpu_relax() { asm volatile("pause"); }
     for (;;) asm volatile("cli; hlt");
 }
 
-} // namespace wuji::arch
+} // namespace zeton::arch

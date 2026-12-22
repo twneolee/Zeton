@@ -4,8 +4,8 @@
 >
 > - 寫於 2026-12-22，基準 commit `6e3f3e9`。這份是設計，程式還沒動。
 > - 2026-12-23 併入 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求（文中的 R1–R16）：程式自帶 SCXML、狀態頁、服務看板、主／備 init、熱更新的三條規則、平台順序。
-> - 程式裡的識別字目前仍是 `wuji`（命名空間、section、巨集、ESP 路徑），本文照程式現況寫。
-> - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14。
+> - 程式裡的識別字已從 `wuji` 改成 `zeton`（2026-12-22）。
+> - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14（目前沒有）。
 
 ## 1. 目標與範圍
 
@@ -32,9 +32,9 @@
 | 三架構的 UEFI loader 和 kernel 在**真的 QEMU 8.2.2＋EDK2** 都開到 `init complete, idle` | 雲端實測（q35、ARM virt cortex-a72、RISC-V virt） | 設計摘要的「還沒在真 QEMU 跑過」可以結案；QEMU 可以當每一步的測試平台 |
 | x86_64 交接時還在用韌體的頁表、GDT；那塊記憶體是 `EfiBootServicesData`，loader 標成 `Usable` | `main.cpp` 的 `map_type` | kernel 換成自己的 CR3、GDT、IDT、堆疊**以前，不能配置任何 Usable 頁** |
 | 真韌體（QEMU＋EDK2 預設）在 ARM、RISC-V 只給 ACPI、沒有 DTB；ARM 加 `acpi=off` 則相反 | 實測 loader 日誌 | 兩種都要會讀 |
-| 自家模擬器的 ARM、RISC-V 開機協定兩種都沒給 | `boot-wuji.js`、`rvboard.c` | 需要統一的硬體資訊格式（§4.2） |
-| 網頁版 RISC-V 只有 M-mode：沒有 S-mode、分頁、中斷 | `rv64.js` | **階段一的 kernel 在它上面跑不起來**（§14 第 1 題） |
-| vm-native 的 RISC-V 有 S-mode、Sv39／48、PLIC、內建 SBI，但 `--wuji` 從 M-mode 進 kernel | `rvboard.c` | 要改成 S-mode＋內建 SBI 開機 |
+| 自家模擬器的 ARM、RISC-V 開機協定兩種都沒給 | `boot-zeton.js`、`rvboard.c` | 需要統一的硬體資訊格式（§4.2） |
+| 網頁版 RISC-V 只有 M-mode：沒有 S-mode、分頁、中斷 | `rv64.js` | **階段一的 kernel 在它上面跑不起來**（要換 CPU 核心，§14） |
+| vm-native 的 RISC-V 有 S-mode、Sv39／48、PLIC、內建 SBI，但 `--zeton` 從 M-mode 進 kernel | `rvboard.c` | 要改成 S-mode＋內建 SBI 開機 |
 | vm-native RISC-V 的 `satp` 不留 ASID 位元，寫 `satp` 就清 TLB | `rv64.c` | ASID 寬度要在執行時探測，0 也要能跑 |
 | 網頁版 x86_64：沒有 1 GB 頁、PCID、SMEP、SMAP（設 CR4 會 #GP），實體位址 32 位元 | `long.js`、`cpu.js` | 一律先看 CPUID；直接對映區用 2 MB 頁 |
 | vm-native 的 HVF、WHPX 拿掉 TSC-deadline、x2APIC | `hvf.c`、`whpx.c` | 計時器用 Local APIC one-shot |
@@ -73,7 +73,7 @@ flowchart LR
 
 - 三架構的 kernel 都連結在虛擬位址 **`0xFFFF_FFFF_8020_0000`**；實體載入位址（LMA）維持現在的 `0x20_0000`、`0x4020_0000`、`0x8020_0000`。
 - ELF 進入點維持**實體位址**：linker script 用 `_start_phys = _start - KVMA + KLMA; ENTRY(_start_phys)`。loader 和兩個模擬器都照 `p_paddr` 載入、跳到 `e_entry`，載入方式不用改。
-  - 已試連結：三架構都成功，`.wuji.text.*`／`.wuji.data.*` 這些 orphan section 的 LMA 正確，`wuji-statemap` 產出 7 筆、0 警告。x86_64 要改用 `-mcmodel=kernel`；aarch64、riscv64 的 code model 不用改。
+  - 已試連結：三架構都成功，`.zeton.text.*`／`.zeton.data.*` 這些 orphan section 的 LMA 正確，`zeton-statemap` 產出 7 筆、0 警告。x86_64 要改用 `-mcmodel=kernel`；aarch64、riscv64 的 code model 不用改。
 - **載入位址被占用時可以搬**：loader 先照 `p_paddr` 配置；失敗就配置任一塊 2 MB 對齊的記憶體，載入後進入點加上位移，並把實際位址寫進 `BootInfo.kernel_phys`。entry.S 開分頁前只用 PC 相對定址，所以不需要重定位表。
 
 ### 4.2 BootInfo v2
@@ -108,7 +108,7 @@ struct PlatformInfo {            // 64 bytes
   - x86 的 `clock_hz`：CPUID 15h；沒有就用 UEFI `Stall` 量 TSC。
   - 要確認：QEMU 8.2.2 的 RISC-V ACPI 有沒有描述 PLIC。沒有的話，RISC-V 的外部中斷測試用 `acpi=off`（走 DTB）。
 - RSDP、DTB 原封不動再交給 init，PCI 列舉、裝置驅動是使用者空間的事。
-- 版本 2 和 1 不相容，kernel 只收 2。寫 BootInfo 的有四處，**同一個 commit 一起改**：`os/boot/uefi/main.cpp`、`emulator/web/js/core/boot-wuji.js`、`vm-native/src/rv/rvboard.c`、`vm-native/src/arm/armboard.c`（加上測試用的 `mock_uefi.cpp`）。
+- 版本 2 和 1 不相容，kernel 只收 2。寫 BootInfo 的有四處，**同一個 commit 一起改**：`os/boot/uefi/main.cpp`、`emulator/web/js/core/boot-zeton.js`、`vm-native/src/rv/rvboard.c`、`vm-native/src/arm/armboard.c`（加上測試用的 `mock_uefi.cpp`）。
 
 ### 4.3 進入 kernel 的順序
 
@@ -165,7 +165,7 @@ struct PlatformInfo {            // 64 bytes
 | `idle` | `kmod` 執行緒的常態 |
 | `degraded` | init 起不來，或主、備兩隻都死了（`root.lost`）：模組、除錯信箱還活著，方便查問題（出貨版改成重開機） |
 
-`emulator/tests/wuji.test.mjs` 檢查 state 順序，要跟著改。
+`emulator/tests/zeton.test.mjs` 檢查 state 順序，要跟著改。
 
 ## 5. 位址空間
 
@@ -241,7 +241,7 @@ struct PlatformInfo {            // 64 bytes
 | `kmod` 執行 SCXML 模組的動作時 | 用 `statemap` 查出模組與 state → `module::report_fault` → 現有的 AI supervisor 流程；丟棄那次動作、`kmod` 回到主迴圈 |
 | 核心本身 | panic：印暫存器、`模組.state`、最近的日誌，停機 |
 
-第三列讓現在的自我修復流程第一次能接住**真的**例外，不只是狀態圖自己送的 `supervisor.fault`。動作執行到一半被丟棄時，它改到一半的模組資料靠重新載入狀態圖復原；它若改了共用的核心資料就救不回來，所以動作只准碰自己的 `.wuji.data`／`.wuji.model`。
+第三列讓現在的自我修復流程第一次能接住**真的**例外，不只是狀態圖自己送的 `supervisor.fault`。動作執行到一半被丟棄時，它改到一半的模組資料靠重新載入狀態圖復原；它若改了共用的核心資料就救不回來，所以動作只准碰自己的 `.zeton.data`／`.zeton.model`。
 
 ### 6.3 計時器與中斷
 
@@ -446,8 +446,8 @@ stateDiagram-v2
 
 ### 10.1 載入
 
-- `os/services/init/`，靜態連結的 ELF64，放在 ESP 的 `\Wuji\init.elf`；模擬器映像的 `manifest.json` 加一個 `"init"` 欄位。loader 和 `kernel.statemap` 一樣把它當開機檔載入。
-- 其他服務是各自獨立的 ELF（R8），放 `\Wuji\services\*.elf`，同樣當開機檔載入，由 init 載入執行。
+- `os/services/init/`，靜態連結的 ELF64，放在 ESP 的 `\Zeton\init.elf`；模擬器映像的 `manifest.json` 加一個 `"init"` 欄位。loader 和 `kernel.statemap` 一樣把它當開機檔載入。
+- 其他服務是各自獨立的 ELF（R8），放 `\Zeton\services\*.elf`，同樣當開機檔載入，由 init 載入執行。
 - kernel 裡有一個小的 ELF 載入器，**只用來啟動 init**，只收：靜態、頁對齊、沒有同時可寫又可執行的段、全部在 `kUserTop` 以下。
 - 使用者端函式庫 `os/libs/sys/`：系統呼叫包裝、權能格管理、對映輔助、ELF 載入、heap。三架構各一個小標頭檔。
 
@@ -455,17 +455,16 @@ stateDiagram-v2
 
 ```cpp
 // npud.scxml 畫流程；程式只補每個 state 的內容
-ZT_CHART("npud.scxml")                         // 原文放進 ELF 的 .wuji.scxml
+ZT_CHART("npud.scxml")                         // 原文放進 ELF 的 .zeton.scxml
 ZT_ENTER(npud, inferencing) { start_npu(); }   // 進入 state
 ZT_EXIT (npud, inferencing) { stop_npu(); }    // 離開 state
 ZT_ON   (npud, idle, tensor_ready) { ... }     // 走某條轉移
 int main() { return zt::run(); }               // 等 IPC／訊號 → 變成事件 → 推動狀態圖
 ```
 
-- 巨集前綴 `ZT_` 是暫名，跟著 §14 第 2 題一起定。
 - 直譯器用同一份 `os/libs/scxml`，每支程式自己連結一份，在使用者空間執行。核心只留跑 `kernel.scxml` 的那份，等 `kmod` 消失後一起縮小。
-  - 現在的 kernel 綁定只有「進入 state」（`WUJI_STATE_ACTION`）。這裡要補「離開」和「轉移」兩種。
-- **內建原文**：建置時放進 ELF 的 `.wuji.scxml` section。
+  - 現在的 kernel 綁定只有「進入 state」（`ZETON_STATE_ACTION`）。這裡要補「離開」和「轉移」兩種。
+- **內建原文**：建置時放進 ELF 的 `.zeton.scxml` section。
 - **載入時更換**：開機檔裡有 `services/<名稱>.scxml` 時，init 把它以唯讀 Frame 交給服務，優先使用。解析失敗，或圖上缺了程式必要的 state，就退回內建的，並回報原因。執行中更換沿用現有的「先載入新的、成功才取代」。
 - **建置時檢查**：`tools/scxml-check` 比對圖和程式的綁定。綁了圖上沒有的 state 或事件是錯誤；圖上有、程式沒綁的只提醒（那個 state 可能本來就沒有動作）。
 - **五個停點**：收到事件、離開 state、走轉移、進入 state、每個可執行動作之前。位置和現有 trace 的紀錄種類相同。
@@ -539,10 +538,10 @@ init 依序做完，看板和序列埠各顯示一行結果：
 
 ## 11. 架構介面
 
-`kernel/include/wuji/arch.h` 擴充成下面這組。`kernel/core/` 不准出現 `#if` 架構判斷。
+`kernel/include/zeton/arch.h` 擴充成下面這組。`kernel/core/` 不准出現 `#if` 架構判斷。
 
 ```cpp
-namespace wuji::arch {
+namespace zeton::arch {
 // 主控台（現有）
 void early_console_init(const PlatformInfo&);
 void early_console_putc(char);
@@ -635,9 +634,8 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 
 ## 14. 待確認
 
-| # | 問題 | 建議 | 不這樣做的代價 |
-|---|---|---|---|
-| 1 | 網頁版 RISC-V 只有 M-mode，S1 之後開不了新 kernel | 把 vm-native 的 `rv64.c` 編成 WebAssembly 取代 `rv64.js`，做法和 ARM64 一樣；由 RISC-V 那邊的對話做。完成前網頁版停在 S0 的 kernel，RISC-V 改用 vm-native 和 QEMU 測 | 不換核心：網頁版 RISC-V 從此只能跑舊 kernel |
-| 2 | 程式裡的 `wuji` 要不要也改成 `zeton` | 要改就在 S0 之前、單獨一個 commit。牽涉到命名空間、section、ESP 路徑、`WUJI_*` 環境變數、`wuji-mcp`，其他對話也要配合 | 越晚改，牽涉的檔案越多 |
+目前沒有。已解決的：
 
-已解決：SCXML 直譯器放哪裡（原第 2 題）。使用者要求每支程式自帶 SCXML、建置時放進執行檔，所以每支程式各帶一份直譯器（§10.2）。
+- **網頁版 RISC-V**：換成 vm-native 的 C 核心編成的 WebAssembly（2026-12-22 決定）。
+- **程式裡的 `wuji`**：全部改成 `zeton`（2026-12-22）。
+- **SCXML 直譯器放哪裡**：使用者要求每支程式自帶 SCXML、建置時放進執行檔，所以每支程式各帶一份直譯器（§10.2）。

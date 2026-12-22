@@ -1,9 +1,9 @@
-// Wuji libs/scxml — 線性配置器（freestanding，不釋放；整份狀態圖的生命週期相同）
+// Zeton libs/scxml — 線性配置器（freestanding，不釋放；整份狀態圖的生命週期相同）
 #pragma once
 #include <stddef.h>
 #include <stdint.h>
 
-namespace wuji::scxml {
+namespace zeton::scxml {
 
 struct Arena {
     uint8_t* base = nullptr;
@@ -31,4 +31,4 @@ struct Arena {
     }
 };
 
-} // namespace wuji::scxml
+} // namespace zeton::scxml

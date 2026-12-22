@@ -9,25 +9,25 @@
 
 | 名稱 | 是什麼 | 程式裡 |
 |---|---|---|
-| 無極（Zeton） | 整個作業系統：很小的微核心，其他一切從它長出來 | 命名空間 `wuji`、`include/wuji/`、section `.wuji.*`、巨集 `WUJI_*` |
+| 無極（Zeton） | 整個作業系統：很小的微核心，其他一切從它長出來 | 命名空間 `zeton`、`include/zeton/`、section `.zeton.*`、巨集 `ZETON_*` |
 | 太極（Taiji） | AI 第三模型：平衡兩組、決定誰監控誰訓練、熱抽換故障 AI | `ai/taiji/taiji.scxml` |
 | 陽（Yang）／陰（Yin） | AI 群組 1／群組 2：監控與訓練，可互換角色 | `ai/yang/`、`ai/yin/` |
 
-英文名沿革：NovaOS → Wuji（2026-12-14）→ Zeton（2026-12-22）。程式裡的識別字、路徑、畫面字樣目前仍是 `wuji`／Wuji。
+英文名沿革：NovaOS → Wuji（2026-12-14）→ Zeton（2026-12-22，文件和程式都改了）。
 
 ## 目錄結構
 
 ```
 J.A.R.V.I.S/os/
 ├─ CMakeLists.txt            頂層建置（clang + lld，產生 build/<arch>/esp 或 image）
-├─ include/wuji/             loader / kernel / 工具共用：boot_info.h、state_section.h、statemap.h
+├─ include/zeton/             loader / kernel / 工具共用：boot_info.h、state_section.h、statemap.h
 ├─ boot/
 │  ├─ uefi/                  UEFI loader → BOOTX64.EFI／BOOTAA64.EFI／BOOTRISCV64.EFI（說明：boot/uefi/README.md）
 │  ├─ duet/                  Zeton DUET：BIOS 機器上建出 UEFI 再開 loader（boot0、boot1f32 完成；第三段進行中）
-│  └─ scxml/                 loader.scxml、bootmgr.scxml：loader 與開機管理程式（\EFI\Wuji\bootmgr.efi）的流程（內嵌；ESP 上的優先）
+│  └─ scxml/                 loader.scxml、bootmgr.scxml：loader 與開機管理程式（\EFI\Zeton\bootmgr.efi）的流程（內嵌；ESP 上的優先）
 ├─ kernel/
 │  ├─ kernel.scxml           kernel 自己的開機狀態圖（每個 state 對映自己的 section）
-│  ├─ include/wuji/          kernel 介面：arch / klog / framebuffer / ipc / module / statemap_lookup
+│  ├─ include/zeton/          kernel 介面：arch / klog / framebuffer / ipc / module / statemap_lookup
 │  ├─ core/                  kmain、IPC、模組管理、開機 framebuffer、C++ 執行期
 │  └─ arch/
 │     ├─ x86_64/             entry.S、序列埠、linker.ld（已實作）
@@ -51,36 +51,36 @@ J.A.R.V.I.S/os/
 winget install LLVM.LLVM Kitware.CMake Ninja-build.Ninja SoftwareFreedomConservancy.QEMU
 cd os
 
-# UEFI → QEMU（三個架構都有 build\<arch>\esp：EFI\BOOT\BOOT*.EFI + Wuji\）
+# UEFI → QEMU（三個架構都有 build\<arch>\esp：EFI\BOOT\BOOT*.EFI + Zeton\）
 .\scripts\build.ps1 -Arch x86_64      # → build\x86_64\esp
 .\scripts\run-qemu.ps1                # -Arch aarch64 / riscv64（Mac：scripts/run-qemu.sh <arch>）
-.\scripts\mkdisk-duet.ps1             # 只有 BIOS 的機器：build\x86_64\wuji-duet.img（OpenDuet 先建出 UEFI）
+.\scripts\mkdisk-duet.ps1             # 只有 BIOS 的機器：build\x86_64\zeton-duet.img（OpenDuet 先建出 UEFI）
 
 # riscv64：Zeton 模擬器
 .\scripts\build.ps1 -Arch riscv64     # → build\riscv64\image（kernel.elf、kernel.statemap、modules\、manifest.json）
-cd ..\emulator; npm start             # → http://localhost:8080/ 按「載入 Wuji」
+cd ..\emulator; npm start             # → http://localhost:8080/ 按「載入 Zeton」
 
 # aarch64：Zeton 模擬器（平台選「ARM64（virt）」）
 .\scripts\build.ps1 -Arch aarch64     # → build\aarch64\image
 ```
 
 UEFI 開機流程：`EFI\BOOT\BOOT{X64,AA64,RISCV64}.EFI`（Zeton UEFI loader，流程由 `boot/scxml/loader.scxml` 驅動、
-圖形開機畫面）→ 載入 `Wuji\kernel.elf`、`Wuji\modules\*.scxml`、`Wuji\kernel.statemap` → ExitBootServices
+圖形開機畫面）→ 載入 `Zeton\kernel.elf`、`Zeton\modules\*.scxml`、`Zeton\kernel.statemap` → ExitBootServices
 → `kmain(BootInfo*)`。詳見 `boot/uefi/README.md`。
 
-模擬器開機：Zeton 開機協定（`emulator/web/js/core/boot-wuji.js`）在主機端做同樣的事（不經過 UEFI），
+模擬器開機：Zeton 開機協定（`emulator/web/js/core/boot-zeton.js`）在主機端做同樣的事（不經過 UEFI），
 `a0`／`x0`／`rdi = BootInfo*`。
 
 ## 每個 state 對映自己的 section
 
 ```cpp
-#include <wuji/state_section.h>
-WUJI_STATE_TEXT(net, dhcp) void dhcp_onentry() { ... }   // → .wuji.text.net.dhcp
-WUJI_STATE_DATA(net, dhcp) static uint32_t xid;          // → .wuji.data.net.dhcp（state 私有暫存）
-WUJI_MODEL(net)            static Ipv4 address;          // → .wuji.model.net（跨 state 保存）
+#include <zeton/state_section.h>
+ZETON_STATE_TEXT(net, dhcp) void dhcp_onentry() { ... }   // → .zeton.text.net.dhcp
+ZETON_STATE_DATA(net, dhcp) static uint32_t xid;          // → .zeton.data.net.dhcp（state 私有暫存）
+ZETON_MODEL(net)            static Ipv4 address;          // → .zeton.model.net（跨 state 保存）
 ```
 
-建置時 `../tools/statemap`（wuji-statemap）讀 `kernel.elf` 的 section 表產生 `kernel.statemap`，
+建置時 `../tools/statemap`（zeton-statemap）讀 `kernel.elf` 的 section 表產生 `kernel.statemap`，
 loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外的 PC / 存取位址對回「模組.state」。
 可讀版本在 `build/kernel.statemap.txt`。
 
@@ -91,7 +91,7 @@ loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外�
 - [x] aarch64 UEFI loader（BOOTAA64.EFI）、riscv64 UEFI loader（BOOTRISCV64.EFI，經 tools/elf2efi）；
       主機端假 UEFI 測試、模擬器真 CPU 測試（kernel 開到 idle）。真的 QEMU 8.2.2＋EDK2 三架構都開到 idle（2026-12-22）
 - [x] kernel：序列埠日誌、開機畫面、IPC 端點表、模組登記
-- [x] state ↔ section 對映：巨集、wuji-statemap 工具、kernel 位址查詢
+- [x] state ↔ section 對映：巨集、zeton-statemap 工具、kernel 位址查詢
 - [ ] 實體頁框配置器 / 分頁 / higher-half
 - [ ] GDT/IDT/中斷、計時器、排程器
 - [x] libs/scxml 直譯器：kernel.scxml 驅動開機，6 個模組狀態圖實際執行（含跨模組 `<send>`）

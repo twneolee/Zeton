@@ -1,15 +1,15 @@
 #!/usr/bin/env node
-// wuji-mkdisk — 把一個目錄做成可開機的磁碟映像：GPT ＋ 一個 FAT32 的 EFI 系統分割區（ESP）
+// zeton-mkdisk — 把一個目錄做成可開機的磁碟映像：GPT ＋ 一個 FAT32 的 EFI 系統分割區（ESP）
 //
-//   node tools/mkdisk/mkdisk.mjs --esp <目錄> -o <輸出.img> [--size <MiB>] [--label WUJI]
+//   node tools/mkdisk/mkdisk.mjs --esp <目錄> -o <輸出.img> [--size <MiB>] [--label ZETON]
 //                                [--duet <目錄> [--duet-boot <檔案>]]
 //
 // --duet：裝上 OpenDuet（OpenCorePkg 的 Utilities/LegacyBoot），讓只有 BIOS 的機器也能開 UEFI 程式：
 //   BIOS → MBR 的 boot0 → ESP 開機磁區的 boot1f32 → 根目錄的 boot（DUET：自己建出 UEFI 環境）→ BDS
-//   → \EFI\OC\OpenCore.efi（DUET 的 BDS 先找這個）：放 Wuji 開機管理程式 \EFI\Wuji\bootmgr.efi（選單：Wuji／Windows／Linux），
-//   ESP 上沒有開機管理程式時放 BOOTX64.EFI（直接開 Wuji loader）。
+//   → \EFI\OC\OpenCore.efi（DUET 的 BDS 先找這個）：放 Zeton 開機管理程式 \EFI\Zeton\bootmgr.efi（選單：Zeton／Windows／Linux），
+//   ESP 上沒有開機管理程式時放 BOOTX64.EFI（直接開 Zeton loader）。
 //   目錄可以是 OpenCore 發行包的 Utilities/LegacyBoot（boot0、boot1f32、bootx64），
-//   或 Wuji 自己的 os/boot/duet（boot0.bin、boot1f32.bin；第三段 boot 檔用 --duet-boot 指定）。
+//   或 Zeton 自己的 os/boot/duet（boot0.bin、boot1f32.bin；第三段 boot 檔用 --duet-boot 指定）。
 //
 // 零相依（Node ≥ 18），輸出可重現：GUID、序號、時間戳都是固定值。長檔名（LFN）、小寫 8.3 名稱都支援。
 import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
@@ -18,8 +18,8 @@ import { fileURLToPath } from 'node:url';
 
 const SECTOR = 512;
 const ESP_TYPE = 'C12A7328-F81F-11D2-BA4B-00A0C93EC93B';
-const DISK_GUID = '57554A49-0000-4000-8000-4449534B0001';   // "WUJI" … "DISK"
-const PART_GUID = '57554A49-0000-4000-8000-455350000001';   // "WUJI" … "ESP"
+const DISK_GUID = '5A45544F-0000-4000-8000-4449534B0001';   // "ZETO" … "DISK"
+const PART_GUID = '5A45544F-0000-4000-8000-455350000001';   // "ZETO" … "ESP"
 const FIXED_DATE = { y: 2026, m: 1, d: 1 };
 
 // ---------------- 小工具 ----------------
@@ -129,7 +129,7 @@ function lfnEntries(name, short) {
 }
 
 // 建 FAT32 檔案系統（回傳 Uint8Array，大小 = sectors × 512）
-export function buildFat32(tree, sectors, { hiddenSectors = 0, label = 'WUJI', volumeId = 0x57554a49 } = {}) {
+export function buildFat32(tree, sectors, { hiddenSectors = 0, label = 'ZETON', volumeId = 0x5a45544f } = {}) {
   const spc = sectors <= 532480 ? 1 : sectors <= 16777216 ? 8 : 16; // 260 MiB 以下 512 B 一簇
   const reserved = 32, nfats = 2;
   let fatSz = 1;
@@ -211,7 +211,7 @@ export function buildFat32(tree, sectors, { hiddenSectors = 0, label = 'WUJI', v
   // 開機磁區（BPB）、FSInfo、備份
   const bs = new Uint8Array(SECTOR), v = new DataView(bs.buffer);
   bs.set([0xeb, 0x58, 0x90], 0);
-  [...'WUJI    '].forEach((c, i) => (bs[3 + i] = c.charCodeAt(0)));
+  [...'ZETON   '].forEach((c, i) => (bs[3 + i] = c.charCodeAt(0)));
   v.setUint16(11, SECTOR, true); bs[13] = spc; v.setUint16(14, reserved, true); bs[16] = nfats;
   bs[21] = 0xf8; v.setUint16(24, 63, true); v.setUint16(26, 255, true);
   v.setUint32(28, hiddenSectors, true); v.setUint32(32, sectors, true); v.setUint32(36, fatSz, true);
@@ -220,7 +220,7 @@ export function buildFat32(tree, sectors, { hiddenSectors = 0, label = 'WUJI', v
   [...label.toUpperCase().padEnd(11).slice(0, 11)].forEach((c, i) => (bs[71 + i] = c.charCodeAt(0)));
   [...'FAT32   '].forEach((c, i) => (bs[82 + i] = c.charCodeAt(0)));
   // 開機碼（沒裝 DUET 時）：印訊息、停住
-  const msg = 'Wuji ESP: not a bootable BIOS disk (use UEFI, or mkdisk --duet)\r\n';
+  const msg = 'Zeton ESP: not a bootable BIOS disk (use UEFI, or mkdisk --duet)\r\n';
   const code = [0xfa, 0x31, 0xc0, 0x8e, 0xd8, 0xbe, 0x00, 0x00, 0xfc, 0xac, 0x84, 0xc0, 0x74, 0x06, 0xb4, 0x0e,
     0xcd, 0x10, 0xeb, 0xf5, 0xf4, 0xeb, 0xfd]; // cli; xor ax,ax; mov ds,ax; mov si,msg; cld; lodsb; test; jz; int10; jmp; hlt
   const msgAt = 90 + code.length;
@@ -239,7 +239,7 @@ export function buildFat32(tree, sectors, { hiddenSectors = 0, label = 'WUJI', v
 }
 
 // ---------------- GPT ----------------
-export function buildDisk(tree, { sizeMiB = 64, label = 'WUJI', duet = null } = {}) {
+export function buildDisk(tree, { sizeMiB = 64, label = 'ZETON', duet = null } = {}) {
   const total = sizeMiB * 2048;
   const first = 2048;
   const lastUsable = total - 34;
@@ -251,7 +251,7 @@ export function buildDisk(tree, { sizeMiB = 64, label = 'WUJI', duet = null } = 
 
   // 保護性 MBR
   const mbr = disk.subarray(0, SECTOR), mv = new DataView(mbr.buffer, mbr.byteOffset, SECTOR);
-  mv.setUint32(440, 0x57554a49, true); // 磁碟簽章
+  mv.setUint32(440, 0x5a45544f, true); // 磁碟簽章
   mbr.set([0x00, 0x00, 0x02, 0x00, 0xee, 0xff, 0xff, 0xff], 446);
   mv.setUint32(446 + 8, 1, true);
   mv.setUint32(446 + 12, Math.min(total - 1, 0xffffffff), true);
@@ -299,8 +299,8 @@ export function installDuet(disk, partStart, { boot0, boot1f32 }) {
   }
 }
 
-// DUET 版的目錄樹：根目錄加 boot（bootx64），EFI\OC\OpenCore.efi = Wuji 開機管理程式（EFI\Wuji\bootmgr.efi；
-// 沒有的話用 BOOTX64.EFI，直接開 Wuji loader）。回傳的 tree.ocFrom 記下用了哪一個
+// DUET 版的目錄樹：根目錄加 boot（bootx64），EFI\OC\OpenCore.efi = Zeton 開機管理程式（EFI\Zeton\bootmgr.efi；
+// 沒有的話用 BOOTX64.EFI，直接開 Zeton loader）。回傳的 tree.ocFrom 記下用了哪一個
 export function addDuetFiles(tree, bootx64) {
   const find = (node, name) => node.children?.find((c) => c.name.toLowerCase() === name.toLowerCase());
   const efi = find(tree, 'EFI'), boot = efi && find(efi, 'BOOT'), x64 = boot && find(boot, 'BOOTX64.EFI');
@@ -309,17 +309,17 @@ export function addDuetFiles(tree, bootx64) {
   tree.children.push({ name: 'boot', data: bootx64 });
   let oc = find(efi, 'OC');
   if (!oc) efi.children.push((oc = { name: 'OC', dir: true, children: [] }));
-  const wuji = find(efi, 'Wuji'), bm = wuji && find(wuji, 'bootmgr.efi');
+  const zeton = find(efi, 'Zeton'), bm = zeton && find(zeton, 'bootmgr.efi');
   if (!find(oc, 'OpenCore.efi')) {
     oc.children.push({ name: 'OpenCore.efi', data: (bm ?? x64).data });
-    tree.ocFrom = bm ? 'EFI/Wuji/bootmgr.efi' : 'EFI/BOOT/BOOTX64.EFI';
+    tree.ocFrom = bm ? 'EFI/Zeton/bootmgr.efi' : 'EFI/BOOT/BOOTX64.EFI';
   } else tree.ocFrom = 'EFI/OC/OpenCore.efi';
   return tree;
 }
 
 // ---------------- 命令列 ----------------
 function main(argv) {
-  const opt = { size: 64, label: 'WUJI' };
+  const opt = { size: 64, label: 'ZETON' };
   for (let i = 0; i < argv.length; ++i) {
     const a = argv[i], next = () => argv[++i];
     if (a === '--esp') opt.esp = next();
@@ -328,13 +328,13 @@ function main(argv) {
     else if (a === '--label') opt.label = next();
     else if (a === '--duet') opt.duet = next();
     else if (a === '--duet-boot') opt.duetBoot = next();
-    else throw new Error(`不認得的參數 ${a}\n用法：mkdisk.mjs --esp <目錄> -o <輸出.img> [--size MiB] [--label WUJI] [--duet <目錄> [--duet-boot <檔案>]]`);
+    else throw new Error(`不認得的參數 ${a}\n用法：mkdisk.mjs --esp <目錄> -o <輸出.img> [--size MiB] [--label ZETON] [--duet <目錄> [--duet-boot <檔案>]]`);
   }
-  if (!opt.esp || !opt.out) throw new Error('用法：mkdisk.mjs --esp <目錄> -o <輸出.img> [--size MiB] [--label WUJI] [--duet <目錄> [--duet-boot <檔案>]]');
+  if (!opt.esp || !opt.out) throw new Error('用法：mkdisk.mjs --esp <目錄> -o <輸出.img> [--size MiB] [--label ZETON] [--duet <目錄> [--duet-boot <檔案>]]');
   const tree = readTree(opt.esp);
   let duet = null;
   if (opt.duet) {
-    // OpenDuet（boot0、boot1f32、bootx64）或 Wuji DUET（os/boot/duet 的 boot0.bin、boot1f32.bin）
+    // OpenDuet（boot0、boot1f32、bootx64）或 Zeton DUET（os/boot/duet 的 boot0.bin、boot1f32.bin）
     const rd = (...names) => {
       for (const n of names) {
         const p = join(opt.duet, n);
@@ -351,5 +351,5 @@ function main(argv) {
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === process.argv[1]) {
-  try { main(process.argv.slice(2)); } catch (e) { console.error(`wuji-mkdisk：${e.message}`); process.exit(1); }
+  try { main(process.argv.slice(2)); } catch (e) { console.error(`zeton-mkdisk：${e.message}`); process.exit(1); }
 }

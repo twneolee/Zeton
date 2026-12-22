@@ -1,14 +1,14 @@
-// Wuji UEFI Loader — 圖形開機畫面（GOP framebuffer）
+// Zeton UEFI Loader — 圖形開機畫面（GOP framebuffer）
 //
 //   ┌──────────────────────────────────────────────┐
 //   │                  ◯  ← 無極：一個空的圓          │
 //   │                 (☯) ← 太極：從無極生出          │
 //   │                 無極                          │
-//   │       WUJI · AI-CORE MICROKERNEL OS          │
+//   │       ZETON · AI-CORE MICROKERNEL OS          │
 //   │      ●───●───●───◉───○───○───○   ← loader.scxml 的每個 state
 //   │               load_kernel                    │
 //   │        kernel.elf 1.2 MiB -> 0x00200000       │
-//   │ [log] ...                     Wuji UEFI Loader│
+//   │ [log] ...                     Zeton UEFI Loader│
 //   └──────────────────────────────────────────────┘
 //
 // 全部用整數運算（RISC-V 版不用浮點），圖示邊緣用 4×4 超取樣反鋸齒。
@@ -37,7 +37,7 @@ char g_log[kLogRows][kLogCols + 1];
 int g_log_count = 0;
 
 constexpr uint32_t kBgTop = 0x05080F, kBgBottom = 0x0D1829;
-constexpr uint32_t kLight = 0xE9F2FF, kDark = 0x0A1220, kRing = 0x39B4FF, kWuji = 0x1F3D5C;
+constexpr uint32_t kLight = 0xE9F2FF, kDark = 0x0A1220, kRing = 0x39B4FF, kZeton = 0x1F3D5C;
 constexpr uint32_t kText = 0xE9F2FF, kDim = 0x6F88A3, kLogText = 0x4F6884, kDone = 0x39B4FF, kPending = 0x2A3F57,
                    kFail = 0xFF5A5A;
 
@@ -140,7 +140,7 @@ uint32_t title(uint32_t top) {
 // ---- 圖示：無極（外圈）生太極（陰陽圖）----
 // 座標單位：1/8 像素，(X, Y) 相對圓心，Y 向下
 struct Icon {
-    int64_t r8, ring8, wuji_in8, wuji_out8;
+    int64_t r8, ring8, zeton_in8, zeton_out8;
 };
 
 uint32_t icon_sample(const Icon& ic, int64_t X, int64_t Y, uint32_t background) {
@@ -157,7 +157,7 @@ uint32_t icon_sample(const Icon& ic, int64_t X, int64_t Y, uint32_t background) 
     }
     int64_t ro = ic.r8 + ic.ring8;
     if (d2 <= ro * ro) return kRing;
-    if (d2 >= ic.wuji_in8 * ic.wuji_in8 && d2 <= ic.wuji_out8 * ic.wuji_out8) return kWuji;
+    if (d2 >= ic.zeton_in8 * ic.zeton_in8 && d2 <= ic.zeton_out8 * ic.zeton_out8) return kZeton;
     return background;
 }
 
@@ -166,11 +166,11 @@ void icon(uint32_t cx, uint32_t cy, uint32_t r) {
     ic.r8 = int64_t(r) * 8;
     ic.ring8 = int64_t(S) * 16;                 // 2 px（大螢幕 4 px）
     int64_t wr = int64_t(r) * 8 * 29 / 20;      // 無極外圈：1.45 R
-    ic.wuji_in8 = wr - int64_t(S) * 6;
-    ic.wuji_out8 = wr + int64_t(S) * 6;
+    ic.zeton_in8 = wr - int64_t(S) * 6;
+    ic.zeton_out8 = wr + int64_t(S) * 6;
     int64_t glow_in = ic.r8 + ic.ring8, glow_out = ic.r8 * 5 / 4;
 
-    int32_t ext = int32_t(ic.wuji_out8 / 8) + 2;
+    int32_t ext = int32_t(ic.zeton_out8 / 8) + 2;
     for (int32_t py = -ext; py <= ext; ++py) {
         int32_t y = int32_t(cy) + py;
         if (y < 0 || uint32_t(y) >= H) continue;
@@ -268,7 +268,7 @@ void draw(int node_count, const char* footer) {
 
     uint32_t y = cy + r * 29 / 20 + H / 40;
     y += title(y) + 8 * S;
-    text_centered(y, "WUJI - AI-CORE MICROKERNEL OS", kDim, S, 2 * S);
+    text_centered(y, "ZETON - AI-CORE MICROKERNEL OS", kDim, S, 2 * S);
     y += font::kCellH * S;
 
     // 流程列：每個 state 一個節點

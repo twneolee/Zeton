@@ -1,18 +1,18 @@
-// Wuji 開機管理程式（\EFI\Wuji\bootmgr.efi；OpenDuet 機器上放在 \EFI\OC\OpenCore.efi，由 DUET 的 BDS 開）
+// Zeton 開機管理程式（\EFI\Zeton\bootmgr.efi；OpenDuet 機器上放在 \EFI\OC\OpenCore.efi，由 DUET 的 BDS 開）
 //
-// 流程由 SCXML 驅動（boot/scxml/bootmgr.scxml 內嵌；ESP 上有 \EFI\Wuji\bootmgr.scxml 時改用那一份）：
+// 流程由 SCXML 驅動（boot/scxml/bootmgr.scxml 內嵌；ESP 上有 \EFI\Zeton\bootmgr.scxml 時改用那一份）：
 //
 //   banner → graphics → scan → menu → start ──(error.*)──→ menu（剛剛失敗的那一項標成失敗）
 //                          └─ error.none（找不到可開的系統，或全部失敗）→ failed
 //
-//   scan   在每個有檔案系統的分割區找：Wuji（\EFI\BOOT\BOOT<ARCH>.EFI ＋ \Wuji\kernel.elf）、
+//   scan   在每個有檔案系統的分割區找：Zeton（\EFI\BOOT\BOOT<ARCH>.EFI ＋ \Zeton\kernel.elf）、
 //          Windows（\EFI\Microsoft\Boot\bootmgfw.efi）、Linux（\EFI\<名稱>\shim<arch>.efi 或 grub<arch>.efi）、
 //          其他 \EFI\BOOT\BOOT<ARCH>.EFI
 //   menu   開機畫面上列出來（文字模式就印在主控台）：方向鍵、數字鍵選，Enter 開機；
 //          沒人按鍵就倒數 3 秒，開第一個沒失敗的（失敗回來後也一樣，所以沒人在旁邊時會一個一個試下去）
 //   start  LoadImage（照 裝置路徑＋檔案路徑）→ StartImage。開起來的程式回來（失敗或結束）→ error.start
 #include "loader.h"
-#include <wuji/scxml/chart.h>
+#include <zeton/scxml/chart.h>
 
 #include "bootmgr_scxml.inc" // kEmbeddedBootmgrScxml（CMake 由 boot/scxml/bootmgr.scxml 產生）
 
@@ -20,10 +20,10 @@ namespace loader {
 
 namespace {
 
-#if WUJI_LOADER_ARCH == 0
+#if ZETON_LOADER_ARCH == 0
 const CHAR16* const kBootName = u"BOOTX64.EFI";
 const CHAR16* const kSuffix = u"x64";
-#elif WUJI_LOADER_ARCH == 1
+#elif ZETON_LOADER_ARCH == 1
 const CHAR16* const kBootName = u"BOOTAA64.EFI";
 const CHAR16* const kSuffix = u"aa64";
 #else
@@ -129,8 +129,8 @@ void scan_volume(EFI_HANDLE dev, int index) {
 
     CHAR16 boot[48] = u"\\EFI\\BOOT\\";
     wcat(boot, 48, kBootName);
-    bool wuji = exists(root, boot) && exists(root, u"\\Wuji\\kernel.elf");
-    if (wuji) add(dev, "Wuji", boot, tag);
+    bool zeton = exists(root, boot) && exists(root, u"\\Zeton\\kernel.elf");
+    if (zeton) add(dev, "Zeton", boot, tag);
     if (exists(root, u"\\EFI\\Microsoft\\Boot\\bootmgfw.efi")) add(dev, "Windows", u"\\EFI\\Microsoft\\Boot\\bootmgfw.efi", tag);
 
     // \EFI\<名稱>\shim<arch>.efi／grub<arch>.efi（Linux 發行版）
@@ -143,7 +143,7 @@ void scan_volume(EFI_HANDLE dev, int index) {
             uint64_t attr = *reinterpret_cast<uint64_t*>(buf + 72);
             auto* dname = reinterpret_cast<const CHAR16*>(buf + 80);
             if (!(attr & 0x10) || dname[0] == u'.' || wieq(dname, u"BOOT") || wieq(dname, u"Microsoft") ||
-                wieq(dname, u"OC") || wieq(dname, u"Wuji"))
+                wieq(dname, u"OC") || wieq(dname, u"Zeton"))
                 continue;
             static const CHAR16* const kStems[] = {u"shim", u"grub"};
             for (const CHAR16* stem : kStems) {
@@ -163,7 +163,7 @@ void scan_volume(EFI_HANDLE dev, int index) {
         }
         efi->Close(efi);
     }
-    if (!wuji && exists(root, boot)) {
+    if (!zeton && exists(root, boot)) {
         Line name;
         name.w(kBootName);
         add(dev, name.text(), boot, tag);
@@ -173,7 +173,7 @@ void scan_volume(EFI_HANDLE dev, int index) {
 
 // ---------- 動作 ----------
 const char* act_banner() {
-    log().s("Wuji Boot Manager ").s(kVersion).s(" (").s(kArchName).s(")  J.A.R.V.I.S").end();
+    log().s("Zeton Boot Manager ").s(kVersion).s(" (").s(kArchName).s(")  J.A.R.V.I.S").end();
     log().s("firmware: ").w(C.st->FirmwareVendor).s(" rev ").hex(C.st->FirmwareRevision).end();
     return "done";
 }
@@ -205,7 +205,7 @@ const char* act_scan() {
     EFI_HANDLE* handles = nullptr;
     UINTN count = 0;
     if (!EFI_ERROR(C.bs->LocateHandleBuffer(ByProtocol, &kSimpleFsGuid, nullptr, &count, &handles)) && handles) {
-        // 自己所在的磁碟先掃，Wuji 排在最前面
+        // 自己所在的磁碟先掃，Zeton 排在最前面
         if (C.li) scan_volume(C.li->DeviceHandle, 0);
         int idx = 1;
         for (UINTN i = 0; i < count; ++i)
@@ -416,7 +416,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
     if (EFI_ERROR(C.bs->AllocatePool(EfiLoaderData, kArenaSize, &arena_mem))) halt("AllocatePool(SCXML arena)");
     scxml::Arena arena{static_cast<uint8_t*>(arena_mem), kArenaSize, 0};
 
-    // ESP 上的 \EFI\Wuji\bootmgr.scxml 優先
+    // ESP 上的 \EFI\Zeton\bootmgr.scxml 優先
     const char* err = nullptr;
     bool loaded = false;
     EFI_SIMPLE_FILE_SYSTEM_PROTOCOL* fs = nullptr;
@@ -425,17 +425,17 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
         fs->OpenVolume(fs, &root);
     uint8_t* ov = nullptr;
     UINTN ov_size = 0;
-    if (!EFI_ERROR(read_all(root, u"\\EFI\\Wuji\\bootmgr.scxml", ov, ov_size))) {
+    if (!EFI_ERROR(read_all(root, u"\\EFI\\Zeton\\bootmgr.scxml", ov, ov_size))) {
         loaded = load_chart(reinterpret_cast<const char*>(ov), ov_size, arena, &err);
-        if (loaded) log().s("flow: \\EFI\\Wuji\\bootmgr.scxml from ESP").end();
-        else log().s("flow: \\EFI\\Wuji\\bootmgr.scxml rejected (").s(err ? err : "?").s("), using built-in").end();
+        if (loaded) log().s("flow: \\EFI\\Zeton\\bootmgr.scxml from ESP").end();
+        else log().s("flow: \\EFI\\Zeton\\bootmgr.scxml rejected (").s(err ? err : "?").s("), using built-in").end();
     }
     if (root) root->Close(root);
     if (!loaded && !load_chart(reinterpret_cast<const char*>(kEmbeddedBootmgrScxml), sizeof(kEmbeddedBootmgrScxml) - 1, arena, &err))
         halt(err ? err : "built-in bootmgr.scxml");
 
     Line footer;
-    footer.s("Wuji Boot Manager ").s(kVersion).s(" - ").s(kArchName);
+    footer.s("Zeton Boot Manager ").s(kVersion).s(" - ").s(kArchName);
     const char* last_state = "";
     const char* last_event = "";
 
@@ -464,7 +464,7 @@ extern "C" EFI_STATUS EFIAPI efi_main(EFI_HANDLE image, EFI_SYSTEM_TABLE* st) {
                 log_use_conout(false);
                 if (st->ConOut->EnableCursor) st->ConOut->EnableCursor(st->ConOut, false);
                 splash::draw(0, footer.text());
-                log().s("Wuji Boot Manager ").s(kVersion).s(" (").s(kArchName).s(") - graphics ").dec(g_fb.width).c('x').dec(g_fb.height).end();
+                log().s("Zeton Boot Manager ").s(kVersion).s(" (").s(kArchName).s(") - graphics ").dec(g_fb.width).c('x').dec(g_fb.height).end();
             } else {
                 event = "error.gop";
             }

@@ -1,10 +1,10 @@
-// Wuji — 輸出 SCXML trace 紀錄到 trace 裝置（沒有裝置時全部是空操作）
+// Zeton — 輸出 SCXML trace 紀錄到 trace 裝置（沒有裝置時全部是空操作）
 #pragma once
-#include <wuji/boot_info.h>
-#include <wuji/scxml/chart.h>
-#include <wuji/trace.h>
+#include <zeton/boot_info.h>
+#include <zeton/scxml/chart.h>
+#include <zeton/trace.h>
 
-namespace wuji::trace {
+namespace zeton::trace {
 
 void init(const BootInfo& bi);
 bool enabled();
@@ -21,4 +21,4 @@ struct HostCommand {
 bool poll_command(HostCommand& out); // 有命令時讀出並回傳 true
 void ack(Ack code);
 
-} // namespace wuji::trace
+} // namespace zeton::trace

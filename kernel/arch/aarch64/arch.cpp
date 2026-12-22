@@ -1,6 +1,6 @@
-// Wuji — aarch64 架構實作：PL011 UART（QEMU virt 與 Wuji 模擬器 arm-virt 同為 0x0900_0000）
-#include <wuji/arch.h>
-#include <wuji/klog.h>
+// Zeton — aarch64 架構實作：PL011 UART（QEMU virt 與 Zeton 模擬器 arm-virt 同為 0x0900_0000）
+#include <zeton/arch.h>
+#include <zeton/klog.h>
 
 namespace {
 
@@ -10,7 +10,7 @@ constexpr uint32_t FR_TXFF = 1u << 5;
 
 } // namespace
 
-namespace wuji::arch {
+namespace zeton::arch {
 
 void early_console_init() {
     UART[CR] = 0;              // 停用後再設定
@@ -33,11 +33,11 @@ void cpu_relax() { asm volatile("yield"); }
     for (;;) asm volatile("wfi");
 }
 
-} // namespace wuji::arch
+} // namespace zeton::arch
 
 // 同步例外／SError：印出 ESR、ELR、FAR 後停住（entry.S 的向量表呼叫）
-extern "C" [[noreturn]] void wuji_arch_exception(uint64_t kind, uint64_t esr, uint64_t elr, uint64_t far) {
-    using namespace wuji;
+extern "C" [[noreturn]] void zeton_arch_exception(uint64_t kind, uint64_t esr, uint64_t elr, uint64_t far) {
+    using namespace zeton;
     klog::puts("\n[trap] ");
     klog::puts((kind & 3) == 3 ? "SError" : "sync exception");
     klog::puts((kind & 4) ? " from EL0" : " at EL1");

@@ -1,15 +1,15 @@
-// Wuji — 模組管理（kernel 負責啟動所有模組）
+// Zeton — 模組管理（kernel 負責啟動所有模組）
 //
 // 每個模組 = 一份 SCXML 狀態圖（由 libs/scxml 直譯器執行）+ IPC 端點（之後加上可執行映像）。
 // 修改 .scxml 後重新載入即可改變行為，不需重新編譯 kernel。
-// 狀態圖之間的 <send target="#模組名"> 由這裡轉送；進入 state 時呼叫 WUJI_STATE_ACTION 綁定的函式。
+// 狀態圖之間的 <send target="#模組名"> 由這裡轉送；進入 state 時呼叫 ZETON_STATE_ACTION 綁定的函式。
 // AI supervisor（ai/yang、yin、taiji）透過同樣機制監看模組，發現故障時卸載、修正並重新載入。
 #pragma once
-#include <wuji/boot_info.h>
-#include <wuji/ipc.h>
-#include <wuji/scxml/chart.h>
+#include <zeton/boot_info.h>
+#include <zeton/ipc.h>
+#include <zeton/scxml/chart.h>
 
-namespace wuji::module {
+namespace zeton::module {
 
 enum class State : uint8_t { Loaded, Running, Faulted, Reloading, Stopped };
 
@@ -46,4 +46,4 @@ bool restore(uint32_t index);           // 重新載入最後一份正常版本
 // idle 迴圈呼叫：處理主機命令信箱（注入事件、熱重載）
 void poll();
 
-} // namespace wuji::module
+} // namespace zeton::module

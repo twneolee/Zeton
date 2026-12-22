@@ -18,12 +18,13 @@
 
 - **作業系統名稱：無極，英文名 Zeton**。
   - 沿革：NovaOS →（2026-12-14，和其他公開專案嚴重撞名）Wuji →（2026-12-22）Zeton。
-  - **程式裡的識別字還沒改**：命名空間、section、巨集、環境變數、ESP 路徑、檔名、畫面上的字樣仍是 `wuji`／Wuji。文件提到這些時照程式現況寫，才能直接複製使用。
+  - 程式也在 2026-12-22 一起改完（命名空間、section、巨集、環境變數、ESP 路徑、檔名、畫面字樣）；手上有改名前的修改時，用 `tools/rename-zeton.mjs` 轉換。
+  - 只有客體看得到的硬體身分（磁碟序號、EDID、USB 廠商字樣、ACPI OEM）仍是 Wuji：已裝好的 Windows 會把改掉的當成新硬體。
 - 命名取自「無極生太極，太極生兩儀」：
 
 | 名稱 | 哲學 | 在系統裡是什麼 | 程式裡 |
 |---|---|---|---|
-| 無極（Zeton） | 未分化、無邊際的本源（○） | 整個作業系統：極小的微核心，其他一切從它長出來 | 命名空間 `wuji`、`include/wuji/`、section `.wuji.*`、巨集 `WUJI_*` |
+| 無極（Zeton） | 未分化、無邊際的本源（○） | 整個作業系統：極小的微核心，其他一切從它長出來 | 命名空間 `zeton`、`include/zeton/`、section `.zeton.*`、巨集 `ZETON_*` |
 | 太極（Taiji） | 陰陽分化之始（☯） | AI 第三模型：平衡兩組 AI、決定誰監控誰訓練、熱抽換故障 AI | `os/ai/taiji/` |
 | 陽（Yang）／陰（Yin） | 兩儀 | AI 群組 1／群組 2：監控與訓練，可以互換角色 | `os/ai/yang/`、`os/ai/yin/` |
 
@@ -52,7 +53,7 @@
 | 核心語言 | C++（C++20，freestanding：無例外、無 RTTI）。ZeroN 推演建議 Rust，**沒有採用**，因為已有的 loader、kernel、SCXML 直譯器、工具都是 C++ |
 | 架構 | 微核心（Microkernel）：核心只留 IPC、權能、排程、位址空間、中斷轉發；驅動、檔案系統、網路、AI 都在使用者空間的服務裡 |
 | 模組行為 | 每個模組一張 SCXML 狀態圖，可熱重載（§5） |
-| 開機 | 自寫 UEFI Boot Loader（遵循標準規範，可顯示圖示與文字），ESP 上的路徑是 `\Wuji\`；另有開機管理程式；只有 BIOS 的機器先經 DUET（§8） |
+| 開機 | 自寫 UEFI Boot Loader（遵循標準規範，可顯示圖示與文字），ESP 上的路徑是 `\Zeton\`；另有開機管理程式；只有 BIOS 的機器先經 DUET（§8） |
 | 平台 | x86_64、ARM64（aarch64）、RISC-V 64；硬體差異關在 `arch/`（§4.6） |
 | 位元 | **只支援 64 位元**：不做 32 位元版，也不跑 32 位元程式 |
 | 工具鏈 | LLVM/clang + lld + CMake（≥3.20）+ Ninja |
@@ -158,11 +159,11 @@ flowchart TB
 ### 4.5 每個 SCXML state 對映 ELF 裡自己的 section（✅）
 
 - section 命名：
-  - 程式：`.wuji.text.<模組>.<state>`
-  - state 私有資料：`.wuji.data.<模組>.<state>`
-  - 模組 datamodel：`.wuji.model.<模組>`
-- 巨集：`WUJI_STATE_TEXT / WUJI_STATE_DATA / WUJI_MODEL`（`os/include/wuji/state_section.h`）。
-- `tools/statemap`（wuji-statemap）由 kernel.elf 產生 `kernel.statemap`（magic `WSTM`）。kernel 用它把例外 PC 或存取位址對回「模組.state」。
+  - 程式：`.zeton.text.<模組>.<state>`
+  - state 私有資料：`.zeton.data.<模組>.<state>`
+  - 模組 datamodel：`.zeton.model.<模組>`
+- 巨集：`ZETON_STATE_TEXT / ZETON_STATE_DATA / ZETON_MODEL`（`os/include/zeton/state_section.h`）。
+- `tools/statemap`（zeton-statemap）由 kernel.elf 產生 `kernel.statemap`（magic `ZSTM`）。kernel 用它把例外 PC 或存取位址對回「模組.state」。
 
 ### 4.6 ArchHal：架構差異只放在 `arch/`
 
@@ -195,7 +196,7 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 
 - 核心負責啟動所有模組；每個模組各有一份 statechart，從 `.scxml` 載入。修改 SCXML 後重新載入就能改變行為，不用重新編譯。
 - 開機程式也由 SCXML 組成（✅）：
-  - `os/boot/scxml/loader.scxml` 驅動 UEFI loader，ESP 上的 `\Wuji\loader.scxml` 優先。
+  - `os/boot/scxml/loader.scxml` 驅動 UEFI loader，ESP 上的 `\Zeton\loader.scxml` 優先。
   - `bootmgr.scxml` 驅動開機管理程式。
 - 網路堆疊以 SCXML 建構與執行；進入核心後，各顯示卡驅動以微服務形式提供。
 - **每支程式自帶 SCXML**：建置時原文放進執行檔，載入時可以換；寫程式只要補上每個 state 的內容（階段一設計 §10.2）。
@@ -203,7 +204,7 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 - 開機階段也用狀態圖觀察：模擬器的 StageObserver，見 §8。
 - 編輯狀態圖：網頁的 SCXML Studio（在模擬器裡），或桌面版 **SCXML Editor**（`tools/scxml-editor`，見 §14.2）。
 - 設計推演裡的流程圖、架構圖、循序圖、開機時序圖，都已轉成 SCXML：`docs/claude/diagrams/`（19 張，原圖 `.mmd` 一起保留）。
-- BootInfo magic：`WUJIBOOT`。
+- BootInfo magic：`ZETONOS1`。
 
 ## 6. AI 子系統
 
@@ -251,7 +252,7 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 
 ```
 UEFI 機器：韌體 → \EFI\BOOT\BOOT<ARCH>.EFI（Zeton loader，loader.scxml 驅動）→ kernel＋模組 → kernel.scxml
-           或 韌體 → \EFI\Wuji\bootmgr.efi（選單：Zeton／Windows／Linux）→ 選中的 EFI
+           或 韌體 → \EFI\Zeton\bootmgr.efi（選單：Zeton／Windows／Linux）→ 選中的 EFI
 BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，自寫）→ 第三段（現在用 OpenDuet）
            → DUET 建出 UEFI 環境 → \EFI\OC\OpenCore.efi（＝bootmgr.efi）→ 同上
 ```
@@ -264,7 +265,7 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
     - BOOTAA64.EFI：D-cache 寫回、關 MMU／cache 後交接，`x0 = BootInfo*`
     - BOOTRISCV64.EFI：S-mode、`satp = 0`，`a0 = BootInfo*`
   - BootInfo 和模組用自訂記憶體種類 0x80000057，交接後對應 `BootModules`。
-- **開機管理程式 `\EFI\Wuji\bootmgr.efi`**（✅）：
+- **開機管理程式 `\EFI\Zeton\bootmgr.efi`**（✅）：
   - 由 `bootmgr.scxml` 驅動：banner → graphics → scan → menu → start。
   - 掃所有分割區，列出 Zeton、Windows、Linux。
   - 選單：方向鍵、1–9、Enter；沒人按鍵 3 秒後自動開。
@@ -274,8 +275,8 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
   - 第三段⬜：16 位元前段（檢查長模式、E820、A20、進長模式）＋64 位元韌體核心，之後再以 SCXML 驅動（計畫 C）。現在先用 OpenDuet。
   - 硬碟映像：`mkdisk-duet`。
 - **開機階段觀察器**（✅）：
-  - 用 SCXML 狀態圖加 `<wuji:probe pc|serial|screen>` 探針，觀察 BIOS → boot0 → boot1f32 → 第三段開到哪一段。
-  - 狀態圖：`os/boot/duet/wuji-duet.scxml`、`openduet.scxml`。
+  - 用 SCXML 狀態圖加 `<zeton:probe pc|serial|screen>` 探針，觀察 BIOS → boot0 → boot1f32 → 第三段開到哪一段。
+  - 狀態圖：`os/boot/duet/zeton-duet.scxml`、`openduet.scxml`。
   - 命令列：`emulator/tools/observe-boot.mjs <img> <scxml>`。
 - 開機流程對照白板（Zeton、Linux、Windows、macOS、傳統 BIOS、DUET）：https://claude.ai/artifact/3JxsY33cY6ciWguRpGFfyh
 
@@ -302,7 +303,7 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
 | 硬體／模擬器 | 核心早期（還沒進使用者空間） | 模擬器中斷點與單步（✅ Zeton 模擬器、vm-native）、QEMU `-s -S`＋GDB；實機用 JTAG／SWD；early UART |
 | 核心 | 例外、狀態 | 例外時印 ESR／ELR／FAR 等，statemap 把 PC 對回「模組.state」（✅）；SCXML trace 裝置（✅） |
 | 使用者空間服務 | 驅動、AI、相容層 | **debugd**（⬜） |
-| 整機 | VM 層 | 除錯中心 `/debug`＋wuji-mcp（AI 也能操控）（✅，§14） |
+| 整機 | VM 層 | 除錯中心 `/debug`＋zeton-mcp（AI 也能操控）（✅，§14） |
 
 **debugd 設計**：
 1. 服務觸發例外時，核心凍結那條執行緒，經 Fault Endpoint 把例外 IPC 送給 debugd。
@@ -354,7 +355,7 @@ J.A.R.V.I.S/
 - ✅ UEFI loader：GOP、ACPI RSDP、ELF64、SCXML 模組、記憶體地圖、交接（`BootInfo`）。loader 0.2 的三架構、SCXML 驅動、圖形開機畫面見 §8。
 - ✅ 開機管理程式、開機階段觀察器、Zeton DUET 第一、二段（§8）。
 - ✅ kernel：序列埠日誌、開機畫面、IPC 端點表、模組登記。
-- ✅ state ↔ section 對映、wuji-statemap、位址查詢。
+- ✅ state ↔ section 對映、zeton-statemap、位址查詢。
 - ✅ libs/scxml freestanding 直譯器（與模擬器 JS 版逐行一致）：kernel.scxml 驅動開機，6 個模組含跨模組 `<send>`。
 - ✅ SCXML trace 裝置、熱重載 `module::reload()`、主機命令信箱。
 - ✅ 規則式 AI supervisor。
@@ -398,18 +399,18 @@ J.A.R.V.I.S/
 
 | 元件 | 指令 | 產出 |
 |---|---|---|
-| Zeton x86_64 | `os/scripts/build.ps1 -Arch x86_64`（Mac：`build.sh x86_64`） | `os/build/x86_64/esp`（`EFI/BOOT/BOOTX64.EFI` + `Wuji/`）＋ `image/`（模擬器） |
+| Zeton x86_64 | `os/scripts/build.ps1 -Arch x86_64`（Mac：`build.sh x86_64`） | `os/build/x86_64/esp`（`EFI/BOOT/BOOTX64.EFI` + `Zeton/`）＋ `image/`（模擬器） |
 | Zeton aarch64 | `build.ps1 -Arch aarch64` | `esp`（`BOOTAA64.EFI`）＋ `image/`（模擬器 ARM64 virt） |
 | Zeton riscv64 | `build.ps1 -Arch riscv64` | `esp`（`BOOTRISCV64.EFI`，ld.lld → `tools/elf2efi`）＋ `image/`（kernel.elf、kernel.statemap、modules/、manifest.json） |
-| loader 測試 | `bash os/boot/uefi/test/host/run.sh`（主機端假 UEFI，41 個情境）；`cd emulator; node --test tests/wuji-uefi.test.mjs tests/wuji-bootmgr.test.mjs`（模擬器真 CPU） | 開機畫面 PNG |
-| BIOS 機器用的硬碟映像 | `os/scripts/mkdisk-duet.sh`／`.ps1`（自動下載 OpenCore 發行包，用其中的 OpenDuet；`tools/mkdisk` 做 GPT＋FAT32 ESP） | `os/build/x86_64/wuji-duet.img`：BIOS → boot0 → boot1f32 → DUET → BDS → `EFI/OC/OpenCore.efi`（＝bootmgr.efi）。映像結構有測試，真的 OpenDuet 還沒試；開機階段可用 `observe-boot.mjs` 觀察 |
+| loader 測試 | `bash os/boot/uefi/test/host/run.sh`（主機端假 UEFI，41 個情境）；`cd emulator; node --test tests/zeton-uefi.test.mjs tests/zeton-bootmgr.test.mjs`（模擬器真 CPU） | 開機畫面 PNG |
+| BIOS 機器用的硬碟映像 | `os/scripts/mkdisk-duet.sh`／`.ps1`（自動下載 OpenCore 發行包，用其中的 OpenDuet；`tools/mkdisk` 做 GPT＋FAT32 ESP） | `os/build/x86_64/zeton-duet.img`：BIOS → boot0 → boot1f32 → DUET → BDS → `EFI/OC/OpenCore.efi`（＝bootmgr.efi）。映像結構有測試，真的 OpenDuet 還沒試；開機階段可用 `observe-boot.mjs` 觀察 |
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |
-| SCXML Editor | `cmake -S tools/scxml-editor -B tools/scxml-editor/build-mac -DCMAKE_BUILD_TYPE=Release && cmake --build …`（Windows 用 VS2022 開資料夾） | Mac：`Wuji SCXML Editor.app`；Windows：`scxml-editor.exe`；Linux：`scxml-editor`＋測試用 `scxml-editor-headless` |
+| SCXML Editor | `cmake -S tools/scxml-editor -B tools/scxml-editor/build-mac -DCMAKE_BUILD_TYPE=Release && cmake --build …`（Windows 用 VS2022 開資料夾） | Mac：`Zeton SCXML Editor.app`；Windows：`scxml-editor.exe`；Linux：`scxml-editor`＋測試用 `scxml-editor-headless` |
 
-- CMake 選項：`-DWUJI_ARCH=x86_64|aarch64|riscv64`（只接受這三個）。
+- CMake 選項：`-DZETON_ARCH=x86_64|aarch64|riscv64`（只接受這三個）。
 - 建置主機：Intel Mac（目前主要平台）與 Windows PC，兩台經網路指向同一個 J.A.R.V.I.S 目錄。
 
 ### 14.1 網頁模擬器（emulator/，Zeton Emulator）
@@ -431,8 +432,8 @@ J.A.R.V.I.S/
     - PCIe＋UHCI／EHCI／xHCI。
   - 可開 Zeton aarch64 與 Linux（CirrOS 0.6.2／Ubuntu 5.15 kernel → shell）。Linux 映像放 `iso/arm64/`。
   - 長期目標：ARM 版 macOS 需要 Apple 的 vmapple 機器。下一步：速度（解碼快取／JIT）。
-- **伺服器路徑**：`/wuji/`（riscv64）、`/wuji-x64/`（x86_64）、`/wuji-arm64/`（aarch64）、`/arm64-linux/`、`/wuji-src/`（模組原始檔）。
-- **環境變數**：`WUJI_IMAGE`、`WUJI_X64_IMAGE`、`WUJI_ARM64_IMAGE`、`WUJI_ARM64_LINUX`、`WUJI_HOST`、`WUJI_NET_TOKEN`、`WUJI_DEBUG_TOKEN`。
+- **伺服器路徑**：`/zeton/`（riscv64）、`/zeton-x64/`（x86_64）、`/zeton-arm64/`（aarch64）、`/arm64-linux/`、`/zeton-src/`（模組原始檔）。
+- **環境變數**：`ZETON_IMAGE`、`ZETON_X64_IMAGE`、`ZETON_ARM64_IMAGE`、`ZETON_ARM64_LINUX`、`ZETON_HOST`、`ZETON_NET_TOKEN`、`ZETON_DEBUG_TOKEN`。
 - **PC 平台**：
   - 保護模式、長模式；JIT 到 WebAssembly；SSE～SSE4.2。
   - 目標客體：DOS extender 遊戲、Windows 3.x/9x、32/64 位元 Linux、Zeton。
@@ -440,7 +441,7 @@ J.A.R.V.I.S/
 - **SCXML 整合**：執行流程與每個 PC 裝置都有 SCXML 狀態圖；有 SCXML Studio 編輯器和 SCXML 中斷點。
 - **執行頁與 DEBUG 頁分開**：DEBUG 頁從伺服器列出 VM、點選除錯，訊息全走 WebSocket（`/debug`），區網其他電腦也能連。
 - **AI 控制層**：
-  - `wuji-mcp` 把 `/debug` 包成 MCP 工具。
+  - `zeton-mcp` 把 `/debug` 包成 MCP 工具。
   - 支援快照／還原、每台 VM 的 AI 控制開關、客體內 agent 執行指令。
 - **測試用迷你 UEFI**（`emulator/tests/uefi-sim.mjs`）：
   - 在 ARM64／RISC-V 核心上直接跑 Zeton 的 EFI 檔，含 LoadImage／StartImage。

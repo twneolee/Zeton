@@ -1,6 +1,6 @@
-#include <wuji/scxml/chart.h>
+#include <zeton/scxml/chart.h>
 
-namespace wuji::scxml {
+namespace zeton::scxml {
 
 namespace {
 inline Mask bit(int i) { return Mask(1) << i; }
@@ -473,4 +473,4 @@ bool Chart::is(const char* state_id) const {
     return false;
 }
 
-} // namespace wuji::scxml
+} // namespace zeton::scxml

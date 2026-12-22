@@ -1,19 +1,19 @@
-// Wuji — kernel.statemap 檔案格式（tools/statemap 產生，kernel 讀取）
+// Zeton — kernel.statemap 檔案格式（tools/statemap 產生，kernel 讀取）
 // 小端序，全部 8-byte 對齊：
 //   StatemapHeader
 //   StatemapEntry[count]
 #pragma once
 #include <stdint.h>
 
-namespace wuji {
+namespace zeton {
 
-constexpr uint32_t kStatemapMagic = 0x4D545357; // "WSTM"（位元組順序：W S T M）
+constexpr uint32_t kStatemapMagic = 0x4D54535A; // "ZSTM"（位元組順序：Z S T M）
 constexpr uint32_t kStatemapVersion = 1;
 
 enum class StatemapKind : uint32_t {
-    Text = 0,   // .wuji.text.<module>.<state>
-    Data = 1,   // .wuji.data.<module>.<state>
-    Model = 2,  // .wuji.model.<module>（state 為空字串）
+    Text = 0,   // .zeton.text.<module>.<state>
+    Data = 1,   // .zeton.data.<module>.<state>
+    Model = 2,  // .zeton.model.<module>（state 為空字串）
 };
 
 struct StatemapHeader {
@@ -35,4 +35,4 @@ struct StatemapEntry {
 static_assert(sizeof(StatemapHeader) == 16);
 static_assert(sizeof(StatemapEntry) == 104);
 
-} // namespace wuji
+} // namespace zeton

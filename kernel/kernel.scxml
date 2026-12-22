@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Wuji kernel 開機流程。每個 state 的程式在 .wuji.text.kernel.<state>（見 kernel/core/kmain.cpp） -->
+<!-- Zeton kernel 開機流程。每個 state 的程式在 .zeton.text.kernel.<state>（見 kernel/core/kmain.cpp） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="console">
   <state id="console"><transition event="done" target="framebuffer"/></state>
   <state id="framebuffer"><transition event="done" target="ipc"/></state>

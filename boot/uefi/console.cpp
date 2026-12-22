@@ -1,4 +1,4 @@
-// Wuji UEFI Loader — 日誌輸出
+// Zeton UEFI Loader — 日誌輸出
 #include "loader.h"
 
 namespace loader {

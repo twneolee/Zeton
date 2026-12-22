@@ -1,4 +1,4 @@
-﻿# 在 QEMU 中用 UEFI 開機 Wuji（三個架構都走 EFI\BOOT\BOOT*.EFI → Wuji UEFI loader）
+﻿# 在 QEMU 中用 UEFI 開機 Zeton（三個架構都走 EFI\BOOT\BOOT*.EFI → Zeton UEFI loader）
 # 需求：QEMU for Windows（內含 edk2 韌體：edk2-x86_64-code.fd、edk2-aarch64-code.fd、edk2-riscv-code.fd）
 #   winget install SoftwareFreedomConservancy.QEMU
 #   .\scripts\run-qemu.ps1                  # x86_64（q35 + OVMF）

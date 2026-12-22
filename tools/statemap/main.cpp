@@ -1,11 +1,11 @@
-// wuji-statemap — 從 kernel.elf 的 section 表產生 kernel.statemap
+// zeton-statemap — 從 kernel.elf 的 section 表產生 kernel.statemap
 //
-//   wuji-statemap <kernel.elf> -o <kernel.statemap> [--txt <表格.txt>]
+//   zeton-statemap <kernel.elf> -o <kernel.statemap> [--txt <表格.txt>]
 //
-// 讀取所有 .wuji.text.<mod>.<state>、.wuji.data.<mod>.<state>、.wuji.model.<mod> section，
-// 輸出 state ↔ 位址範圍對照表（格式見 os/include/wuji/statemap.h），並印出可讀表格。
+// 讀取所有 .zeton.text.<mod>.<state>、.zeton.data.<mod>.<state>、.zeton.model.<mod> section，
+// 輸出 state ↔ 位址範圍對照表（格式見 os/include/zeton/statemap.h），並印出可讀表格。
 // 主機端工具：一般 C++17，不使用 freestanding 旗標。
-#include <wuji/statemap.h>
+#include <zeton/statemap.h>
 
 #include <algorithm>
 #include <cctype>
@@ -41,7 +41,7 @@ constexpr uint64_t SHF_WRITE = 1, SHF_ALLOC = 2, SHF_EXECINSTR = 4;
 constexpr uint32_t SHT_NOBITS = 8;
 
 [[noreturn]] void die(const std::string& msg) {
-    std::cerr << "wuji-statemap: " << msg << "\n";
+    std::cerr << "zeton-statemap: " << msg << "\n";
     std::exit(1);
 }
 
@@ -61,7 +61,7 @@ T readAt(const std::vector<uint8_t>& buf, uint64_t off) {
 }
 
 struct Item {
-    wuji::StatemapEntry e;
+    zeton::StatemapEntry e;
     std::string section;
     uint64_t flags;
 };
@@ -75,12 +75,12 @@ int main(int argc, char** argv) {
         if (a == "-o" && i + 1 < argc) out = argv[++i];
         else if (a == "--txt" && i + 1 < argc) txt = argv[++i];
         else if (a == "-h" || a == "--help") {
-            std::cout << "用法：wuji-statemap <kernel.elf> -o <kernel.statemap> [--txt <table.txt>]\n";
+            std::cout << "用法：zeton-statemap <kernel.elf> -o <kernel.statemap> [--txt <table.txt>]\n";
             return 0;
         } else if (in.empty()) in = a;
         else die("多餘的參數：" + a);
     }
-    if (in.empty() || out.empty()) die("用法：wuji-statemap <kernel.elf> -o <kernel.statemap> [--txt <table.txt>]");
+    if (in.empty() || out.empty()) die("用法：zeton-statemap <kernel.elf> -o <kernel.statemap> [--txt <table.txt>]");
 
     std::ifstream f(in, std::ios::binary);
     if (!f) die("無法開啟 " + in);
@@ -107,15 +107,21 @@ int main(int argc, char** argv) {
     for (uint32_t i = 0; i < eh.shnum; ++i) {
         Elf64Shdr s = sh(i);
         std::string name = secName(s.name);
-        wuji::StatemapKind kind;
+        zeton::StatemapKind kind;
         std::string rest;
-        if (name.rfind(".wuji.text.", 0) == 0) { kind = wuji::StatemapKind::Text; rest = name.substr(11); }
-        else if (name.rfind(".wuji.data.", 0) == 0) { kind = wuji::StatemapKind::Data; rest = name.substr(11); }
-        else if (name.rfind(".wuji.model.", 0) == 0) { kind = wuji::StatemapKind::Model; rest = name.substr(12); }
+        auto strip = [&](const char* prefix) {   // 長度跟著字首走，不寫死數字
+            std::string p(prefix);
+            if (name.rfind(p, 0) != 0) return false;
+            rest = name.substr(p.size());
+            return true;
+        };
+        if (strip(".zeton.text.")) kind = zeton::StatemapKind::Text;
+        else if (strip(".zeton.data.")) kind = zeton::StatemapKind::Data;
+        else if (strip(".zeton.model.")) kind = zeton::StatemapKind::Model;
         else continue;
 
         std::string mod = rest, st;
-        if (kind != wuji::StatemapKind::Model) {
+        if (kind != zeton::StatemapKind::Model) {
             auto dot = rest.find('.');
             if (dot == std::string::npos) { warn(name + "：缺少 state 名稱，略過"); continue; }
             mod = rest.substr(0, dot);
@@ -123,13 +129,13 @@ int main(int argc, char** argv) {
             if (!validName(st)) { warn(name + "：state 名稱只能用 [A-Za-z0-9_]，略過"); continue; }
         }
         if (!validName(mod)) { warn(name + "：模組名稱只能用 [A-Za-z0-9_]，略過"); continue; }
-        if (mod.size() >= sizeof(wuji::StatemapEntry::module) || st.size() >= sizeof(wuji::StatemapEntry::state)) {
+        if (mod.size() >= sizeof(zeton::StatemapEntry::module) || st.size() >= sizeof(zeton::StatemapEntry::state)) {
             warn(name + "：名稱太長，略過");
             continue;
         }
         if (!(s.flags & SHF_ALLOC)) { warn(name + "：沒有 alloc 旗標，不會被載入，略過"); continue; }
-        if (kind == wuji::StatemapKind::Text && !(s.flags & SHF_EXECINSTR)) warn(name + "：程式 section 不可執行");
-        if (kind != wuji::StatemapKind::Text && !(s.flags & SHF_WRITE)) warn(name + "：資料 section 不可寫（是 const 嗎？）");
+        if (kind == zeton::StatemapKind::Text && !(s.flags & SHF_EXECINSTR)) warn(name + "：程式 section 不可執行");
+        if (kind != zeton::StatemapKind::Text && !(s.flags & SHF_WRITE)) warn(name + "：資料 section 不可寫（是 const 嗎？）");
         if (s.size == 0) continue;
 
         Item it{};
@@ -144,13 +150,15 @@ int main(int argc, char** argv) {
         items.push_back(it);
     }
 
+    if (items.empty()) die(in + " 裡沒有任何 .zeton.text／data／model section（字首改了，或 state_section.h 沒用到）");
+
     std::sort(items.begin(), items.end(), [](const Item& a, const Item& b) { return a.e.start < b.e.start; });
     for (size_t i = 1; i < items.size(); ++i)
         if (items[i].e.start < items[i - 1].e.end) warn(items[i].section + " 與 " + items[i - 1].section + " 位址重疊");
 
     // 輸出二進位
-    wuji::StatemapHeader hdr{wuji::kStatemapMagic, wuji::kStatemapVersion, static_cast<uint32_t>(items.size()),
-                             sizeof(wuji::StatemapEntry)};
+    zeton::StatemapHeader hdr{zeton::kStatemapMagic, zeton::kStatemapVersion, static_cast<uint32_t>(items.size()),
+                             sizeof(zeton::StatemapEntry)};
     std::ofstream o(out, std::ios::binary);
     if (!o) die("無法寫入 " + out);
     o.write(reinterpret_cast<const char*>(&hdr), sizeof(hdr));

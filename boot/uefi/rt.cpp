@@ -1,4 +1,4 @@
-// Wuji UEFI Loader — freestanding 執行期：編譯器可能自動產生 memset/memcpy/memmove 呼叫
+// Zeton UEFI Loader — freestanding 執行期：編譯器可能自動產生 memset/memcpy/memmove 呼叫
 // （主機端測試 test/host 不編這個檔，用系統的 libc）
 #include <stddef.h>
 #include <stdint.h>

@@ -1,4 +1,4 @@
-// Wuji UEFI Loader — ELF64 最小定義
+// Zeton UEFI Loader — ELF64 最小定義
 #pragma once
 #include <stdint.h>
 

@@ -1,8 +1,8 @@
-#include <wuji/klog.h>
-#include <wuji/module.h>
-#include <wuji/supervisor.h>
+#include <zeton/klog.h>
+#include <zeton/module.h>
+#include <zeton/supervisor.h>
 
-namespace wuji::supervisor {
+namespace zeton::supervisor {
 
 namespace {
 
@@ -92,4 +92,4 @@ bool process() {
     return true;
 }
 
-} // namespace wuji::supervisor
+} // namespace zeton::supervisor

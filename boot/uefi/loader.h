@@ -1,34 +1,34 @@
-// Wuji UEFI Loader — 內部共用宣告
+// Zeton UEFI Loader — 內部共用宣告
 #pragma once
 
 #include "efi.h"
-#include <wuji/boot_info.h>
+#include <zeton/boot_info.h>
 
 // 目標架構：0 = x86_64、1 = aarch64、2 = riscv64（與 BootInfo::arch 相同）
-// 主機端測試（test/host）用 -DWUJI_LOADER_TEST=<編號> 假裝成某個架構
-#if defined(WUJI_LOADER_TEST)
-#define WUJI_LOADER_ARCH WUJI_LOADER_TEST
+// 主機端測試（test/host）用 -DZETON_LOADER_TEST=<編號> 假裝成某個架構
+#if defined(ZETON_LOADER_TEST)
+#define ZETON_LOADER_ARCH ZETON_LOADER_TEST
 #elif defined(__x86_64__)
-#define WUJI_LOADER_ARCH 0
+#define ZETON_LOADER_ARCH 0
 #elif defined(__aarch64__)
-#define WUJI_LOADER_ARCH 1
+#define ZETON_LOADER_ARCH 1
 #elif defined(__riscv) && __riscv_xlen == 64
-#define WUJI_LOADER_ARCH 2
+#define ZETON_LOADER_ARCH 2
 #else
-#error "Wuji UEFI loader：不支援的架構"
+#error "Zeton UEFI loader：不支援的架構"
 #endif
 
 namespace loader {
 
-using namespace wuji;
+using namespace zeton;
 
 constexpr const char* kVersion = "0.2";
 
-#if WUJI_LOADER_ARCH == 0
+#if ZETON_LOADER_ARCH == 0
 constexpr uint32_t kArchId = 0;
 constexpr uint16_t kElfMachine = 62;   // EM_X86_64
 constexpr const char* kArchName = "x86_64";
-#elif WUJI_LOADER_ARCH == 1
+#elif ZETON_LOADER_ARCH == 1
 constexpr uint32_t kArchId = 1;
 constexpr uint16_t kElfMachine = 183;  // EM_AARCH64
 constexpr const char* kArchName = "aarch64";
@@ -46,7 +46,7 @@ struct Range {
     uint64_t size;
 };
 } // namespace loader
-extern "C" [[noreturn]] void wuji_loader_handoff(uint64_t entry, wuji::BootInfo* bi, const loader::Range* ranges,
+extern "C" [[noreturn]] void zeton_loader_handoff(uint64_t entry, zeton::BootInfo* bi, const loader::Range* ranges,
                                                  uint32_t count);
 namespace loader {
 

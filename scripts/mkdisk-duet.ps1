@@ -1,12 +1,12 @@
-﻿# 做一顆「只有 BIOS 的機器也能開 Wuji」的硬碟映像：GPT ＋ FAT32 ESP ＋ OpenDuet（說明見 mkdisk-duet.sh）
+﻿# 做一顆「只有 BIOS 的機器也能開 Zeton」的硬碟映像：GPT ＋ FAT32 ESP ＋ OpenDuet（說明見 mkdisk-duet.sh）
 #   .\scripts\mkdisk-duet.ps1 [-OpenCore <RELEASE.zip 或解開的目錄>]
 # 沒給 -OpenCore：下載 acidanthera/OpenCorePkg 最新的 RELEASE.zip（放在 build\opencore，之後重用）。
 # 先建好 x86_64：.\scripts\build.ps1 -Arch x86_64。需要 node。
-param([string]$OpenCore = $env:WUJI_OPENCORE, [string]$Out = "")
+param([string]$OpenCore = $env:ZETON_OPENCORE, [string]$Out = "")
 $ErrorActionPreference = "Stop"
 $root = Split-Path -Parent $PSScriptRoot
 $esp = Join-Path $root "build\x86_64\esp"
-if (-not $Out) { $Out = Join-Path $root "build\x86_64\wuji-duet.img" }
+if (-not $Out) { $Out = Join-Path $root "build\x86_64\zeton-duet.img" }
 if (-not (Test-Path (Join-Path $esp "EFI\BOOT\BOOTX64.EFI"))) { throw "找不到 $esp（先執行 scripts\build.ps1 -Arch x86_64）" }
 
 $cache = Join-Path $root "build\opencore"

@@ -1,6 +1,6 @@
-#include <wuji/kheap.h>
+#include <zeton/kheap.h>
 
-namespace wuji::kheap {
+namespace zeton::kheap {
 
 namespace {
 alignas(16) uint8_t g_heap[1024 * 1024]; // .bss
@@ -9,4 +9,4 @@ scxml::Arena g_arena{g_heap, sizeof(g_heap), 0};
 
 scxml::Arena& arena() { return g_arena; }
 
-} // namespace wuji::kheap
+} // namespace zeton::kheap

@@ -3,9 +3,9 @@
 kernel 裡執行每個模組的 W3C SCXML 狀態圖。不用例外、RTTI、標準函式庫，記憶體全部來自呼叫者給的 `Arena`。
 
 ```
-include/wuji/scxml/arena.h   線性配置器
-include/wuji/scxml/xml.h     極簡 XML 解析
-include/wuji/scxml/chart.h   直譯器（Chart）
+include/zeton/scxml/arena.h   線性配置器
+include/zeton/scxml/xml.h     極簡 XML 解析
+include/zeton/scxml/chart.h   直譯器（Chart）
 src/xml.cpp  src/chart.cpp
 ```
 
@@ -28,7 +28,7 @@ src/xml.cpp  src/chart.cpp
 ## kernel 怎麼用
 
 - `kernel/core/module_manager.cpp`：每個 `*.scxml` 開機模組建立一個 `Chart`，`hooks` 接到
-  trace 裝置、state 動作（`WUJI_STATE_ACTION`）、跨模組 `<send target="#模組名">`、`<log>`
+  trace 裝置、state 動作（`ZETON_STATE_ACTION`）、跨模組 `<send target="#模組名">`、`<log>`
 - `kernel/core/kmain.cpp`：`kernel.scxml` 驅動開機順序，kmain 只送 `done`
 
 ## 停在 executable content（模擬器的動作中斷點）

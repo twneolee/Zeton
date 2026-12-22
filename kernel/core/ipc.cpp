@@ -1,8 +1,8 @@
-// Wuji — IPC 初版：靜態端點表 + 環形佇列（單核、無排程器階段）
+// Zeton — IPC 初版：靜態端點表 + 環形佇列（單核、無排程器階段）
 // TODO: 排程器完成後改為阻塞式 send/receive，並加入權限（capability）檢查。
-#include <wuji/ipc.h>
+#include <zeton/ipc.h>
 
-namespace wuji::ipc {
+namespace zeton::ipc {
 
 namespace {
 constexpr uint32_t kMaxEndpoints = 64;
@@ -53,4 +53,4 @@ Status receive(EndpointId ep, Message& out) {
     return Status::Ok;
 }
 
-} // namespace wuji::ipc
+} // namespace zeton::ipc

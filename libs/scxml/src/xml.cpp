@@ -1,6 +1,6 @@
-#include <wuji/scxml/xml.h>
+#include <zeton/scxml/xml.h>
 
-namespace wuji::scxml {
+namespace zeton::scxml {
 
 bool str_eq(const char* a, const char* b) {
     if (!a || !b) return a == b;
@@ -186,4 +186,4 @@ const char* xml_local(const char* tag) {
     return l;
 }
 
-} // namespace wuji::scxml
+} // namespace zeton::scxml

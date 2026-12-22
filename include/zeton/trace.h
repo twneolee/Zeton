@@ -1,4 +1,4 @@
-// Wuji — SCXML trace 裝置協定（kernel 寫、模擬器讀）
+// Zeton — SCXML trace 裝置協定（kernel 寫、模擬器讀）
 //
 // 裝置位置由 BootInfo 的記憶體地圖提供（MemoryType::TraceDevice），沒有就不輸出。
 // 暫存器（kernel → 主機：trace 紀錄）：
@@ -24,7 +24,7 @@
 #pragma once
 #include <stdint.h>
 
-namespace wuji::trace {
+namespace zeton::trace {
 
 enum class Type : uint8_t { Register = 1, Event = 2, Transition = 3, Enter = 4, Exit = 5, Error = 6, Exec = 7 };
 
@@ -38,4 +38,4 @@ constexpr uint32_t kAckReg = 0x14;
 enum class Command : uint32_t { None = 0, Reload = 1, Event = 2 };
 enum class Ack : uint32_t { Ok = 0, BadRequest = 1, NoModule = 2, LoadFailed = 3 };
 
-} // namespace wuji::trace
+} // namespace zeton::trace

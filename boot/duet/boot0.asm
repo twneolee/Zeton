@@ -1,4 +1,4 @@
-; Wuji DUET — boot0：MBR 開機程式（磁碟第 0 磁區的前 440 bytes）
+; Zeton DUET — boot0：MBR 開機程式（磁碟第 0 磁區的前 440 bytes）
 ;
 ; BIOS 把第 0 磁區讀到 0000:7C00、DL = 開機磁碟，跳過來。boot0：
 ;   1. 把自己搬到 0000:0600（騰出 7C00h 給下一段）

@@ -1,14 +1,14 @@
-// Wuji UEFI Loader — aarch64 交接
+// Zeton UEFI Loader — aarch64 交接
 //
 // UEFI 在 AArch64 上開著 MMU 與 cache（identity map）。kernel 的進入條件和 Linux arm64 一樣：
 // MMU 關閉、D-cache 關閉，所以要先把 loader 寫過、kernel 會讀的記憶體寫回到 PoC，再關 MMU，然後跳過去。
 //
-// void wuji_loader_handoff(uint64_t entry /*x0*/, BootInfo* bi /*x1*/, const Range* ranges /*x2*/, uint32_t count /*w3*/)
+// void zeton_loader_handoff(uint64_t entry /*x0*/, BootInfo* bi /*x1*/, const Range* ranges /*x2*/, uint32_t count /*w3*/)
 // Range = { u64 base, u64 size }；跳進 kernel 時 x0 = BootInfo*，x1–x3 = 0
     .text
-    .global wuji_loader_handoff
+    .global zeton_loader_handoff
     .p2align 2
-wuji_loader_handoff:
+zeton_loader_handoff:
     msr     daifset, #0xf           // 遮罩所有中斷
     mov     x19, x0
     mov     x20, x1

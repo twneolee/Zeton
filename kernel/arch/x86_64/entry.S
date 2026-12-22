@@ -1,4 +1,4 @@
-// Wuji kernel entry (x86_64)
+// Zeton kernel entry (x86_64)
 // loader 以 SysV ABI 呼叫：rdi = BootInfo*
     .section .text.entry, "ax"
     .global _start

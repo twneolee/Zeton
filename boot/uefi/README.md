@@ -10,7 +10,7 @@ UEFI 應用程式：從 ESP 載入 Zeton kernel 與開機模組，畫開機畫�
 | riscv64 | `EFI\BOOT\BOOTRISCV64.EFI` | clang `riscv64-unknown-elf -fpie` + ld.lld → `tools/elf2efi` | S-mode、`satp = 0`、SIE 關閉、`fence.i`，`a0 = BootInfo*`、`a1 = 0` |
 
 lld-link 不支援 RISC-V 的 PE/COFF，所以 riscv64 先連結成 PIE ELF（`efi-riscv64.ld`），
-再由 `J.A.R.V.I.S/tools/elf2efi`（wuji-elf2efi）把 `R_RISCV_RELATIVE` 轉成 PE 的 DIR64 重定位。
+再由 `J.A.R.V.I.S/tools/elf2efi`（zeton-elf2efi）把 `R_RISCV_RELATIVE` 轉成 PE 的 DIR64 重定位。
 
 ## 開機流程由 SCXML 驅動
 
@@ -24,7 +24,7 @@ banner → graphics → acpi → load_kernel → load_modules → exit_boot_serv
 
 - 每個 atomic state 對應 `main.cpp` 的一個動作（`kActions`），動作做完送出事件（`done`、`error.gop`、
   `error.kernel.missing|format|arch|alloc|read`、`error.mapkey`、`error.exit`），狀態圖決定下一步。
-- **ESP 上有 `\Wuji\loader.scxml` 時用它**（讀不懂就退回內嵌版本並記在日誌）：改開機流程不用重新編譯 loader。
+- **ESP 上有 `\Zeton\loader.scxml` 時用它**（讀不懂就退回內嵌版本並記在日誌）：改開機流程不用重新編譯 loader。
   - 自己加的 state 沒有內建動作時直接送 `done`，可以用 `<log label expr>` 印訊息。
   - 名稱以 `fail` 開頭的 final 是失敗終點（畫面顯示 BOOT FAILED、停機）；其他 final 表示交給 kernel。
   - 例：把 `graphics` 的 `error.gop` 改指向 `failed`，就變成「沒有顯示卡不開機」。
@@ -40,9 +40,9 @@ GOP 可用（32 位元 RGBX／BGRX）時畫圖形畫面，之後日誌改寫序�
 - 失敗時節點變紅、顯示原因；最下面是捲動日誌、右下角版本與架構
 - 字型點陣在 `font.h`（`tools/gen_font.py` 產生：DejaVu Sans Mono、Noto Serif CJK TC Bold 的「無極」）
 
-## 開機管理程式（`bootmgr.cpp` → `\EFI\Wuji\bootmgr.efi`）
+## 開機管理程式（`bootmgr.cpp` → `\EFI\Zeton\bootmgr.efi`）
 
-選單式的 UEFI 開機管理程式，流程由 `boot/scxml/bootmgr.scxml` 驅動（ESP 上的 `\EFI\Wuji\bootmgr.scxml` 優先）：
+選單式的 UEFI 開機管理程式，流程由 `boot/scxml/bootmgr.scxml` 驅動（ESP 上的 `\EFI\Zeton\bootmgr.scxml` 優先）：
 
 ```
 banner → graphics → scan → menu → start
@@ -50,7 +50,7 @@ banner → graphics → scan → menu → start
                      └───────┴─ error.none：找不到能開的、或全部失敗 → failed（停機）
 ```
 
-- scan：所有有檔案系統的分割區（開機的那顆排第一）——Zeton（`\EFI\BOOT\BOOT<ARCH>.EFI`＋`\Wuji\kernel.elf`）、
+- scan：所有有檔案系統的分割區（開機的那顆排第一）——Zeton（`\EFI\BOOT\BOOT<ARCH>.EFI`＋`\Zeton\kernel.elf`）、
   Windows（`\EFI\Microsoft\Boot\bootmgfw.efi`）、Linux（`\EFI\<名稱>\shim<arch>.efi`／`grub<arch>.efi`）、其他 `BOOT<ARCH>.EFI`；
   不列自己（`LoadedImage.FilePath`），最多 12 項
 - menu：畫在開機畫面上（文字模式印在主控台）；方向鍵、1–9、Enter。沒人按鍵就倒數 3 秒開第一個沒失敗的
@@ -73,7 +73,7 @@ main.cpp        loader：efi_main、各 state 的動作、狀態圖驅動
 bootmgr.cpp     開機管理程式（bootmgr.efi）
 console.cpp     日誌（序列埠／ConOut／開機畫面）
 splash.cpp      圖形開機畫面          font.h  點陣字（產生的）
-arch_x86_64.cpp arch_aarch64.S arch_riscv64.S   各架構交接 wuji_loader_handoff
+arch_x86_64.cpp arch_aarch64.S arch_riscv64.S   各架構交接 zeton_loader_handoff
 rt.cpp          memset／memcpy／memmove（freestanding）
 efi.h elf64.h loader.h          定義
 efi-riscv64.ld  riscv64 連結腳本（給 elf2efi）
@@ -91,19 +91,19 @@ tools/gen_font.py
    什麼都沒有、第二顆磁碟、不列自己、ESP 上的 bootmgr.scxml、三架構；選單存成 `bootmgr-menu.png`。
    ```sh
    bash os/scripts/build.sh x86_64 && bash os/scripts/build.sh aarch64 && bash os/scripts/build.sh riscv64
-   bash os/boot/uefi/test/host/run.sh            # PNG 在 /tmp/wuji-loader-test
+   bash os/boot/uefi/test/host/run.sh            # PNG 在 /tmp/zeton-loader-test
    ```
-2. **模擬器的真 CPU**（`emulator/tests/wuji-uefi.test.mjs` + `uefi-sim.mjs` 迷你 UEFI）：
+2. **模擬器的真 CPU**（`emulator/tests/zeton-uefi.test.mjs` + `uefi-sim.mjs` 迷你 UEFI）：
    BOOTAA64.EFI、BOOTRISCV64.EFI 的機器碼直接在 ARM64／RISC-V 核心上跑（PE 載入與重定位、開機畫面畫進真的
    framebuffer、ExitBootServices、交接程式；aarch64 先開 MMU 再看 loader 有沒有關掉），之後 kernel 用 loader 準備的
    BootInfo 開到 idle。
    ```sh
-   cd emulator && node --test tests/wuji-uefi.test.mjs      # WUJI_UEFI_PNG=<目錄> 另存開機畫面
-   cd emulator && node --test tests/wuji-bootmgr.test.mjs   # bootmgr.efi → StartImage loader → kernel（迷你 UEFI 有 LoadImage／StartImage）
+   cd emulator && node --test tests/zeton-uefi.test.mjs      # ZETON_UEFI_PNG=<目錄> 另存開機畫面
+   cd emulator && node --test tests/zeton-bootmgr.test.mjs   # bootmgr.efi → StartImage loader → kernel（迷你 UEFI 有 LoadImage／StartImage）
    ```
 3. **只有 BIOS 的機器（含模擬器的 PC 平台）**：`scripts/mkdisk-duet.sh`（Windows：`mkdisk-duet.ps1`）
    下載 OpenCore 發行包，用其中的 OpenDuet（`Utilities/LegacyBoot` 的 boot0、boot1f32、bootx64）
-   加上 `build/x86_64/esp` 做成 `build/x86_64/wuji-duet.img`（`tools/mkdisk`）：
+   加上 `build/x86_64/esp` 做成 `build/x86_64/zeton-duet.img`（`tools/mkdisk`）：
    BIOS → boot0 → boot1f32 → DUET（在 BIOS 上建出 UEFI 環境）→ BDS → `\EFI\OC\OpenCore.efi`（就是 BOOTX64.EFI）。
    映像的結構有測試（`node --test tools/mkdisk`），但 OpenDuet 實際開機還沒試過。
 4. **QEMU**：`scripts/run-qemu.ps1 -Arch x86_64|aarch64|riscv64`（Mac／Linux：`scripts/run-qemu.sh <arch>`）。

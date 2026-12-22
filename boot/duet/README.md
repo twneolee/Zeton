@@ -29,32 +29,32 @@ BIOS INT 19h：第 0 磁區 → 0000:7C00，DL = 80h
 |---|---|
 | `boot0.asm` → `boot0.bin` | MBR 開機程式（變數放在 0500h，程式約 370 bytes） |
 | `boot1f32.asm` → `boot1f32.bin` | FAT32 開機磁區（BPB 第 3–89 byte 是佔位，安裝時保留分割區自己的） |
-| `stage-test.asm` → `stage-test.bin` | 第三段的測試程式：檢查自己後面 20 KiB 的圖樣，印 `Wuji DUET stage: drive 80, 20480 bytes OK`（螢幕＋COM1） |
+| `stage-test.asm` → `stage-test.bin` | 第三段的測試程式：檢查自己後面 20 KiB 的圖樣，印 `Zeton DUET stage: drive 80, 20480 bytes OK`（螢幕＋COM1） |
 | `build.sh` | 用 nasm 重新組譯（`.bin` 進 git，平常不需要 nasm） |
 
 ## 做映像、測試
 
 ```sh
-node tools/mkdisk/mkdisk.mjs --esp os/build/x86_64/esp -o wuji-duet.img \
+node tools/mkdisk/mkdisk.mjs --esp os/build/x86_64/esp -o zeton-duet.img \
      --duet os/boot/duet --duet-boot os/boot/duet/stage-test.bin
-cd emulator && node --test tests/wuji-duet.test.mjs
+cd emulator && node --test tests/zeton-duet.test.mjs
 ```
 
-`emulator/tests/wuji-duet.test.mjs` 在模擬器的 PC 平台從 BIOS 開機，7 項：正常開機、簇不連續（FAT 鏈跳到後面）、
+`emulator/tests/zeton-duet.test.mjs` 在模擬器的 PC 平台從 BIOS 開機，7 項：正常開機、簇不連續（FAT 鏈跳到後面）、
 內容被改壞會報 BAD、只有 MBR 沒有 GPT、沒有 BOOT 檔、GPT 裡沒有 ESP、開機磁區沒有 55AA。
 
 限制：只支援 512 bytes 磁區、需要 INT 13h 延伸讀取、GPT 分割區位置只看低 32 位元（2 TiB 以內）。
 
 ## 觀察開機階段（SCXML 狀態圖＋探針）
 
-`wuji-duet.scxml`、`openduet.scxml` 是「預期的開機階段」狀態圖，模擬器的 `emulator/web/js/debug/stage-observer.js`
-照圖在 PC 平台上下探針（`<wuji:probe pc=… | serial=… | screen=… event=…/>`，只在所屬狀態作用中時有效），
+`zeton-duet.scxml`、`openduet.scxml` 是「預期的開機階段」狀態圖，模擬器的 `emulator/web/js/debug/stage-observer.js`
+照圖在 PC 平台上下探針（`<zeton:probe pc=… | serial=… | screen=… event=…/>`，只在所屬狀態作用中時有效），
 探針一觸發就送事件給狀態圖，所以看得出機器實際開到哪一段、卡在哪一段：
 
 ```
-node emulator/tools/observe-boot.mjs build/wuji-duet.img os/boot/duet/wuji-duet.scxml
-node emulator/tools/observe-boot.mjs build/wuji-duet.img os/boot/duet/openduet.scxml 60   # 真的 OpenDuet 映像
+node emulator/tools/observe-boot.mjs build/zeton-duet.img os/boot/duet/zeton-duet.scxml
+node emulator/tools/observe-boot.mjs build/zeton-duet.img os/boot/duet/openduet.scxml 60   # 真的 OpenDuet 映像
 ```
 
-測試：`emulator/tests/wuji-duet-observe.test.mjs`（正常、boot0／boot1 錯誤碼、第三段壞掉、探針位址寫錯、openduet 圖的前三段）。
+測試：`emulator/tests/zeton-duet-observe.test.mjs`（正常、boot0／boot1 錯誤碼、第三段壞掉、探針位址寫錯、openduet 圖的前三段）。
 `openduet.scxml` 的位址照 OpenCore 原始碼與 README，還沒用真的 OpenDuet 映像驗證；不對時改圖就好。

@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# 做一顆「只有 BIOS 的機器也能開 Wuji」的硬碟映像：GPT ＋ FAT32 ESP ＋ OpenDuet
+# 做一顆「只有 BIOS 的機器也能開 Zeton」的硬碟映像：GPT ＋ FAT32 ESP ＋ OpenDuet
 #   BIOS → boot0（MBR）→ boot1f32（ESP 開機磁區）→ boot（DUET：建出 UEFI 環境）→ BDS
-#   → \EFI\OC\OpenCore.efi（= Wuji 的 BOOTX64.EFI）→ kernel
+#   → \EFI\OC\OpenCore.efi（= Zeton 的 BOOTX64.EFI）→ kernel
 #
 #   scripts/mkdisk-duet.sh [OpenCore 發行包 .zip 或解開的目錄]
 # 沒給參數：下載 acidanthera/OpenCorePkg 最新的 RELEASE.zip（放在 build/opencore，之後重用）。
 # 先建好 x86_64：scripts/build.sh x86_64。需要 node、curl、unzip。
-# 輸出：build/x86_64/wuji-duet.img（模擬器 PC 平台掛成硬碟、從硬碟開機；也可以寫進隨身碟給舊電腦）
+# 輸出：build/x86_64/zeton-duet.img（模擬器 PC 平台掛成硬碟、從硬碟開機；也可以寫進隨身碟給舊電腦）
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 ESP="$ROOT/build/x86_64/esp"
-OUT="${WUJI_DUET_IMG:-$ROOT/build/x86_64/wuji-duet.img}"
+OUT="${ZETON_DUET_IMG:-$ROOT/build/x86_64/zeton-duet.img}"
 [ -f "$ESP/EFI/BOOT/BOOTX64.EFI" ] || { echo "找不到 $ESP（先執行 scripts/build.sh x86_64）"; exit 1; }
 
-SRC="${1:-${WUJI_OPENCORE:-}}"
+SRC="${1:-${ZETON_OPENCORE:-}}"
 CACHE="$ROOT/build/opencore"
 if [ -z "$SRC" ]; then
   if [ ! -d "$CACHE/pkg" ]; then

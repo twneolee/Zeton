@@ -1,5 +1,5 @@
-// Wuji — riscv64 架構實作：16550 UART（記憶體映射，QEMU virt 與 Wuji 模擬器同為 0x1000_0000）
-#include <wuji/arch.h>
+// Zeton — riscv64 架構實作：16550 UART（記憶體映射，QEMU virt 與 Zeton 模擬器同為 0x1000_0000）
+#include <zeton/arch.h>
 
 namespace {
 
@@ -7,7 +7,7 @@ volatile uint8_t* const UART = reinterpret_cast<volatile uint8_t*>(0x10000000);
 
 } // namespace
 
-namespace wuji::arch {
+namespace zeton::arch {
 
 void early_console_init() {
     UART[1] = 0x00; // 關中斷
@@ -30,4 +30,4 @@ void cpu_relax() { asm volatile("nop"); }
     for (;;) asm volatile("wfi");
 }
 
-} // namespace wuji::arch
+} // namespace zeton::arch

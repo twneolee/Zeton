@@ -1,4 +1,4 @@
-// Wuji — IPC（微核心：模組之間唯一的溝通方式）
+// Zeton — IPC（微核心：模組之間唯一的溝通方式）
 //
 // 設計方向：
 //   - 每個模組（service / AI module）擁有一個或多個 Endpoint
@@ -7,7 +7,7 @@
 #pragma once
 #include <stdint.h>
 
-namespace wuji::ipc {
+namespace zeton::ipc {
 
 using EndpointId = uint32_t;
 constexpr EndpointId kInvalidEndpoint = 0;
@@ -28,4 +28,4 @@ EndpointId create_endpoint(const char* owner_name);
 Status send(const Message& m);
 Status receive(EndpointId ep, Message& out);
 
-} // namespace wuji::ipc
+} // namespace zeton::ipc

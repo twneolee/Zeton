@@ -1,4 +1,4 @@
-// wuji-mkdisk 測試：node --test tools/mkdisk/
+// zeton-mkdisk 測試：node --test tools/mkdisk/
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import { buildDisk, addDuetFiles } from './mkdisk.mjs';
@@ -12,7 +12,7 @@ function sampleTree() {
   const many = Array.from({ length: 40 }, (_, i) => file(`module-number-${String(i).padStart(2, '0')}.scxml`, bytes(100 + i, i)));
   return dir('', [
     dir('EFI', [dir('BOOT', [file('BOOTX64.EFI', bytes(83456, 1))])]),
-    dir('Wuji', [
+    dir('Zeton', [
       file('kernel.elf', bytes(49960, 2)),
       file('kernel.statemap', bytes(744, 3)),
       file('empty.txt', new Uint8Array(0)),
@@ -36,9 +36,9 @@ test('GPT＋FAT32：寫進去的目錄樹讀得回來（長檔名、小寫 8.3�
   assert.deepEqual(flat(r.fs.root), flat(tree.children));
   const all = walk(r.fs.root);
   // kernel.elf 是小寫 8.3：短名 KERNEL.ELF 加小寫旗標，不用長檔名
-  assert.equal(all.find((x) => x.path === 'Wuji/kernel.elf').node.short, 'kernel.elf');
+  assert.equal(all.find((x) => x.path === 'Zeton/kernel.elf').node.short, 'kernel.elf');
   // 長檔名的短名不重複
-  const shorts = all.filter((x) => x.path.startsWith('Wuji/longname')).map((x) => x.node.short);
+  const shorts = all.filter((x) => x.path.startsWith('Zeton/longname')).map((x) => x.node.short);
   assert.equal(new Set(shorts).size, 2);
   assert.match(shorts[0], /~\d/);
 });
@@ -75,16 +75,16 @@ test('--duet：boot0 進 MBR（保留分割表）、boot1f32 進 ESP 開機磁�
   assert.deepEqual(oc.node.data, all.find((x) => x.path === 'EFI/BOOT/BOOTX64.EFI').node.data);
 });
 
-test('--duet：ESP 上有 EFI/Wuji/bootmgr.efi → OpenCore.efi 放開機管理程式（DUET 開起來先出選單）', () => {
+test('--duet：ESP 上有 EFI/Zeton/bootmgr.efi → OpenCore.efi 放開機管理程式（DUET 開起來先出選單）', () => {
   const t = sampleTree(), bm = bytes(5000, 3);
-  t.children.find((c) => c.name === 'EFI').children.push(dir('Wuji', [{ name: 'bootmgr.efi', data: bm }]));
+  t.children.find((c) => c.name === 'EFI').children.push(dir('Zeton', [{ name: 'bootmgr.efi', data: bm }]));
   const tree = addDuetFiles(t, bytes(100, 1));
-  assert.equal(tree.ocFrom, 'EFI/Wuji/bootmgr.efi');
+  assert.equal(tree.ocFrom, 'EFI/Zeton/bootmgr.efi');
   const all = walk(readDisk(buildDisk(tree, { sizeMiB: 64 }).disk).fs.root);
   assert.deepEqual(all.find((x) => x.path === 'EFI/OC/OpenCore.efi').node.data, bm);
   assert.equal(addDuetFiles(sampleTree(), bytes(100, 1)).ocFrom, 'EFI/BOOT/BOOTX64.EFI');
 });
 
 test('--duet：沒有 BOOTX64.EFI → 錯誤', () => {
-  assert.throws(() => addDuetFiles(dir('', [dir('Wuji', [])]), bytes(10, 1)), /BOOTX64/);
+  assert.throws(() => addDuetFiles(dir('', [dir('Zeton', [])]), bytes(10, 1)), /BOOTX64/);
 });

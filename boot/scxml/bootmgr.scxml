@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Wuji 開機管理程式的流程（boot/uefi/bootmgr.cpp 建置時內嵌）
-     ESP 上放一份 \EFI\Wuji\bootmgr.scxml 會優先使用：改流程不用重新編譯。
+<!-- Zeton 開機管理程式的流程（boot/uefi/bootmgr.cpp 建置時內嵌）
+     ESP 上放一份 \EFI\Zeton\bootmgr.scxml 會優先使用：改流程不用重新編譯。
      每個 atomic state 對應一個動作（bootmgr.cpp 的 kActions），動作做完送出事件：
        done          成功
        error.gop     沒有可用的 GOP（繼續用文字主控台）

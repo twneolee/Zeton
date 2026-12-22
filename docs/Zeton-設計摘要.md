@@ -361,13 +361,13 @@ J.A.R.V.I.S/
 - ✅ 規則式 AI supervisor。
 - ✅ riscv64、x86_64、aarch64 都能在模擬器開機（aarch64：PL011 主控台，例外向量印 ESR/ELR/FAR）。
 - 🔶 驗證範圍：
-  - 已測：主機端假 UEFI（三架構設定、41 個情境，含開機管理程式 13 個）；模擬器 ARM64／RISC-V 真 CPU 跑 EFI 檔到 kernel idle。
+  - 已測：主機端假 UEFI（三架構設定、44 個情境，含開機管理程式 13 個）；模擬器 ARM64／RISC-V 真 CPU 跑 EFI 檔到 kernel idle。
   - **真的 QEMU 8.2.2＋EDK2**（2026-12-22，雲端）：x86_64（q35）、aarch64（virt、cortex-a72）、riscv64（virt）都從 UEFI loader 開到 kernel idle。
   - kernel 的載入位址被韌體佔用時會搬到別的地方（階段一 S1）。實機還沒試。
 - ✅ 階段一 S0（2026-12-23）：BootInfo v2（硬體資訊由 loader 解析 ACPI／DTB）、RISC-V 從 S-mode 開機、位址改 64 位元精確、QEMU 自動測試（8 種情境）。
 - ✅ 階段一 S1（2026-12-23）：kernel 執行在高位址 `0xFFFF_FFFF_8020_0000`、用自己的頁表。程式碼不可寫、資料不可執行、空指標和堆疊爆掉都會故障，並印出是哪個 state。QEMU 32 種情境、網頁版與原生模擬器三架構都通過。
-- ⬜ 實體頁框配置器、分頁、higher-half、ASID。
-- ⬜ 中斷（GDT/IDT、向量表）、計時器、Deadline 排程器。
+- 🔶 分頁、higher-half ✅；開機期頁框配置器 ✅（之後由 Untyped 取代）；ASID ⬜。
+- 🔶 例外入口（GDT/IDT、向量表）✅；中斷、計時器、Deadline 排程器 ⬜。
 - ⬜ 第一次進入使用者空間，init（Root Task）。
 - ⬜ Capability 權能樹、Fastpath IPC（1+7 暫存器）、Notification。
 - ⬜ 多核：Zeton 自己叫醒其他核（ARM 用 PSCI CPU_ON；模擬器兩版都已支援 1–4 顆）。
@@ -404,12 +404,12 @@ J.A.R.V.I.S/
 | Zeton x86_64 | `os/scripts/build.ps1 -Arch x86_64`（Mac：`build.sh x86_64`） | `os/build/x86_64/esp`（`EFI/BOOT/BOOTX64.EFI` + `Zeton/`）＋ `image/`（模擬器） |
 | Zeton aarch64 | `build.ps1 -Arch aarch64` | `esp`（`BOOTAA64.EFI`）＋ `image/`（模擬器 ARM64 virt） |
 | Zeton riscv64 | `build.ps1 -Arch riscv64` | `esp`（`BOOTRISCV64.EFI`，ld.lld → `tools/elf2efi`）＋ `image/`（kernel.elf、kernel.statemap、modules/、manifest.json） |
-| loader 測試 | `bash os/boot/uefi/test/host/run.sh`（主機端假 UEFI，41 個情境）；`cd emulator; node --test tests/zeton-uefi.test.mjs tests/zeton-bootmgr.test.mjs`（模擬器真 CPU） | 開機畫面 PNG |
+| loader 測試 | `bash os/boot/uefi/test/host/run.sh`（主機端假 UEFI，44 個情境）；`cd emulator; node --test tests/zeton-uefi.test.mjs tests/zeton-bootmgr.test.mjs`（模擬器真 CPU） | 開機畫面 PNG |
 | BIOS 機器用的硬碟映像 | `os/scripts/mkdisk-duet.sh`／`.ps1`（自動下載 OpenCore 發行包，用其中的 OpenDuet；`tools/mkdisk` 做 GPT＋FAT32 ESP） | `os/build/x86_64/zeton-duet.img`：BIOS → boot0 → boot1f32 → DUET → BDS → `EFI/OC/OpenCore.efi`（＝bootmgr.efi）。映像結構有測試，真的 OpenDuet 還沒試；開機階段可用 `observe-boot.mjs` 觀察 |
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
-| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確；日誌在 `os/build/qemu-test/` |
+| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障（共 32 種）；日誌在 `os/build/qemu-test/` |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |
 | SCXML Editor | `cmake -S tools/scxml-editor -B tools/scxml-editor/build-mac -DCMAKE_BUILD_TYPE=Release && cmake --build …`（Windows 用 VS2022 開資料夾） | Mac：`Zeton SCXML Editor.app`；Windows：`scxml-editor.exe`；Linux：`scxml-editor`＋測試用 `scxml-editor-headless` |

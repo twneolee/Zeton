@@ -42,7 +42,7 @@ J.A.R.V.I.S/os/
 │  ├─ yin/                 陰：AI 群組 2，可與陽互換角色
 │  └─ taiji/               太極：第三模型，平衡陰陽兩組、熱抽換故障 AI 模組
 ├─ scripts/                  build、run-qemu、mkdisk-duet（BIOS 機器用的 OpenDuet 硬碟映像）
-└─ docs/                     設計文件（architecture.md）
+└─ docs/                     設計文件（清單見 docs/README.md；Zeton-*.md 由 scripts/sync-docs.sh 從 docs/claude 同步）
 ```
 
 ## 建置與執行（Windows）

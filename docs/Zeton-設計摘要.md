@@ -1,0 +1,498 @@
+# Zeton 無極（AI 原生微核心作業系統）— 設計摘要與建置總覽
+
+> 整合三份來源，後續工作以這份為基準：
+> - 早期在 Google AI 模式的設計推演（系統暫名 ZeroN）：`docs/claude/Zeton-設計推演-GoogleAI對話.md`
+> - 「新作業系統建置」對話的原始設計，以及之後各對話的決策
+> - J.A.R.V.I.S 版本庫（main）的實際進度
+>
+> 階段一（微核心原型）的詳細設計：`docs/claude/Zeton-階段一-微核心原型設計.md`
+>
+> 最後整理：2026-12-22（英文名改為 Zeton、QEMU 實測、階段一設計）。前一次：2026-12-15（推演的流程圖已轉成 SCXML，見 §5）。本次重整：併入 ZeroN 推演（微核心分層、服務拓撲、z-debugd、ArchHal、開機時序、跨平台執行、只支援 64 位元），並把「設計目標」與「目前做到哪」分開寫。
+>
+> 標記：**✅ 已做**、**🔶 部分**、**⬜ 規劃**。設計目標與現況不同的地方，寫在 §13〈待定與差異〉。
+
+---
+
+## 0. 名稱與緣起
+
+- **作業系統名稱：無極，英文名 Zeton**。
+  - 沿革：NovaOS →（2026-12-14，和其他公開專案嚴重撞名）Wuji →（2026-12-22）Zeton。
+  - **程式裡的識別字還沒改**：命名空間、section、巨集、環境變數、ESP 路徑、檔名、畫面上的字樣仍是 `wuji`／Wuji。文件提到這些時照程式現況寫，才能直接複製使用。
+- 命名取自「無極生太極，太極生兩儀」：
+
+| 名稱 | 哲學 | 在系統裡是什麼 | 程式裡 |
+|---|---|---|---|
+| 無極（Zeton） | 未分化、無邊際的本源（○） | 整個作業系統：極小的微核心，其他一切從它長出來 | 命名空間 `wuji`、`include/wuji/`、section `.wuji.*`、巨集 `WUJI_*` |
+| 太極（Taiji） | 陰陽分化之始（☯） | AI 第三模型：平衡兩組 AI、決定誰監控誰訓練、熱抽換故障 AI | `os/ai/taiji/` |
+| 陽（Yang）／陰（Yin） | 兩儀 | AI 群組 1／群組 2：監控與訓練，可以互換角色 | `os/ai/yang/`、`os/ai/yin/` |
+
+- **「0 → N」的設計意涵**（來自 ZeroN 推演）：
+  - **Zero（無）**：核心空間極度精簡、零冗餘，受信任運算基（TCB）最小。
+  - **N（無極）**：使用者空間無限延伸，包括 Native（原生）、Neural（AI）和 Node（節點）。
+- **標語**（候選）：*Zero Kernel Bloat. Infinite Edge Intelligence.*／始於無極，生生不息。
+- **撞名提醒**：舊名 Wuji 在機器人硬體領域已有公司與工具（wuji-technology、wuji-cli），ZeroN 也撞名（zeron.sh）。Zeton 初步搜尋沒看到同名的作業系統，但有名字相近的 ZETA（BeOS 系的舊作業系統）；公開發佈前要再正式查商標。
+- **相容**：NovaOS 時期的舊名稱（`NOVAOS_*`、`novaos-mcp`）已經全部移除。
+
+## 1. 定位
+
+- 長期認真的專案：從零打造作業系統，會公開發佈。
+- **以 AI 為核心的微核心系統**：開機後直接跑在硬體上，不依賴其他 OS。
+  - AI 不是外掛在舊系統上，而是系統的第一公民：感測輸入、NPU 推論、情境記憶、自主 Agent 都在核心的權能邊界內運作。
+- 目標硬體：
+  - 邊緣 AI 裝置：ARM64、RISC-V 64 的 SoC，帶 NPU。
+  - 一般 PC 與伺服器：x86_64。
+- **只支援 64 位元**（見 §11）。
+- 自我修復：模組或服務出錯時，系統要知道是哪個模組、在哪個 state、為什麼失敗，然後修正並重新載入（見 §6、§9）。
+
+## 2. 核心技術選擇
+
+| 項目 | 決定 |
+|---|---|
+| 核心語言 | C++（C++20，freestanding：無例外、無 RTTI）。ZeroN 推演建議 Rust，**沒有採用**，因為已有的 loader、kernel、SCXML 直譯器、工具都是 C++ |
+| 架構 | 微核心（Microkernel）：核心只留 IPC、權能、排程、位址空間、中斷轉發；驅動、檔案系統、網路、AI 都在使用者空間的服務裡 |
+| 模組行為 | 每個模組一張 SCXML 狀態圖，可熱重載（§5） |
+| 開機 | 自寫 UEFI Boot Loader（遵循標準規範，可顯示圖示與文字），ESP 上的路徑是 `\Wuji\`；另有開機管理程式；只有 BIOS 的機器先經 DUET（§8） |
+| 平台 | x86_64、ARM64（aarch64）、RISC-V 64；硬體差異關在 `arch/`（§4.6） |
+| 位元 | **只支援 64 位元**：不做 32 位元版，也不跑 32 位元程式 |
+| 工具鏈 | LLVM/clang + lld + CMake（≥3.20）+ Ninja |
+
+## 3. 系統架構（設計目標）
+
+```mermaid
+flowchart TB
+    subgraph TOP ["使用者空間：AI 命名空間 & 跨平台相容層"]
+        direction LR
+        NS["Neural Translators<br/>/ai/vision/* · /ai/llm/reasoner · /ai/memory/context · /dev/actuator/*"]
+        COMPAT["相容層<br/>Linux ELF · Windows PE · 跨指令集轉譯"]
+    end
+    subgraph SRV ["使用者空間：核心服務（最小特權沙盒，各有 SCXML 狀態圖）"]
+        direction LR
+        S1["init（Root Task）"] --- S2["debugd"] --- S3["tensor-pool"]
+        S4["hald"] --- S5["npud"] --- S6["agentd"] --- S7["actd"] --- S8["netd"]
+        AI["太極／陽／陰<br/>AI supervisor"]
+    end
+    subgraph K ["核心空間（EL1 / S-mode / Ring 0）：Zeton 微核心"]
+        direction LR
+        K1["Fastpath IPC"] --- K2["Capability 權能"] --- K3["排程（Deadline 感知）"] --- K4["位址空間 / ASID"] --- K5["IRQ／例外轉發"] --- K6["SCXML 直譯器＋statemap"]
+    end
+    TOP <==> SRV
+    SRV <==>|"Fastpath IPC（64 位元暫存器）+ Notification + 零拷貝共享記憶體"| K
+    K <==>|"ArchHal：x86_64 / aarch64 / riscv64"| HW["硬體：CPU · NPU · DMA · 感測器 · 致動器 · 網路"]
+```
+
+### 3.1 核心空間（Zero 層）
+
+- 只做五件事：IPC 轉發、Capability 驗證、排程、位址空間與頁表、中斷與例外轉發。另外有 SCXML 直譯器和 statemap，用來驅動模組狀態與除錯（§5）。
+- **不放**驅動、檔案系統、網路堆疊、外部系統呼叫的轉換層，也**沒有常駐背景執行緒**：核心只在被呼叫時才動。
+- 目標規模約 1.5 萬行以內。
+
+### 3.2 核心服務（N 層）
+
+以下服務清單來自 ZeroN 推演。名稱前綴 `z-` 是暫名，定案前先照原樣寫。數字是啟動順序。
+
+| 啟動序 | 服務 | 職責 | 權能邊界 | 出錯時 |
+|---|---|---|---|---|
+| 1 | init（Root Task） | 接收核心交出的全部記憶體與硬體資源，切分後建立其他服務、發放權能 | 一開始擁有全部；發完後降權為健康監控 | 不可崩潰；出錯就由硬體看門狗重開機 |
+| 2 | debugd | 除錯與遙測（§9），**先於所有驅動啟動** | 全域 Fault Endpoint、各服務的 TCB／位址空間檢視權；出貨版可不啟動或鎖住 | 自己出錯就由 init 重啟 |
+| 3 | tensor-pool | 零拷貝張量池：實體連續記憶體＋無鎖環形佇列，發共享頁框 | 只有指定記憶體區的映射權，不能碰硬體 | 重置佇列指標、重新授權 |
+| 4 | actd | 即時安全致動（PWM、CAN bus），檢查物理安全邊界 | 只有致動器 MMIO；最高即時優先權 | **比 AI 早啟動**；心跳逾時就進入安全停機（Fail-safe） |
+| 5 | hald | 感測器與 DMA 驅動（攝影機、IMU、LiDAR…） | 只有感測器 MMIO 與 IRQ | 由 init 在毫秒內熱重啟，不中斷推論與控制 |
+| 6 | npud | NPU 推論排程，模型權重直讀（XIP／映射） | 只有 NPU MMIO、輸入張量唯讀；不能上網 | 單獨重置 NPU 再重啟 |
+| 7 | agentd | AI 決策大腦：規劃、情境記憶、工具呼叫 | **完全沒有硬體權**，只能透過 IPC 與 Neural Translator | 失控或幻覺就隔離重啟，不會波及硬體 |
+| 8 | netd | 網路、遙測、A/B 雙分區 OTA（可選） | 只有網卡 MMIO，與控制迴路隔離 | 斷網或被攻擊時，裝置仍能本地自主運作 |
+
+- 一般用途的服務（`os/services/gfx`、`os/services/net`）和顯示卡驅動也是這一層的微服務。
+- 每個服務都由自己的 SCXML 狀態圖驅動，也可以熱重載。
+
+### 3.3 AI 命名空間（Neural Translators）
+
+- 概念借自 GNU Hurd 的 Translator（「一切皆可掛載翻譯器」），在這裡變成「一切皆智能節點」。
+- 程式只要讀寫 `/ai/vision/detect`、`/ai/llm/reasoner`、`/ai/memory/context` 這類路徑，背後就會路由到本地 NPU 或雲端模型。
+- 模型可以依電量和算力熱抽換，命名空間本身也是沙盒邊界。
+
+### 3.4 端到端推論資料流（範例）
+
+```
+感測器 ─(1 DMA 直寫)→ tensor-pool 共享記憶體
+   │(2 IRQ)                     │(4 零拷貝讀)
+   ▼                            ▼
+微核心 ─(3 Notification)→ hald ─(5 Fastpath IPC)→ npud ─(6 結果)→ agentd ─(7 指令)→ actd ─(8 MMIO)→ 致動器
+```
+
+## 4. 核心機制
+
+### 4.1 IPC
+
+- **控制面**：L4 風格的 Fastpath IPC，同步會合（rendezvous）。核心不排佇列、不配置記憶體、不拷貝資料。
+- 短訊息直接放在暫存器裡：**1 個 tag ＋ 7 個 64 位元字**，共 64 bytes，剛好一條 cache line。
+  - ARM64 用 x0–x7，RISC-V 用 a0–a7。
+  - x86_64 用 rdi、rsi、rdx、r10、r8、r9、r12、r13（階段一設計 §8.1）。
+- **非同步**：硬體中斷與事件轉成 Notification 訊號。
+- **資料面**：大資料（張量、影像）一律走 tensor-pool 的零拷貝共享記憶體，IPC 只傳描述符。描述符內容是 buffer_id、offset、長度、shape、時間戳、旗標。
+- 對照：Mach 的 port 佇列要配置緩衝、多次拷貝，所以不採用。
+
+### 4.2 Capability 權能
+
+- 每個服務只拿到它需要的權能（最小特權），例如：
+  - MMIO 區段、IRQ、記憶體頁框
+  - 別的服務的 endpoint
+  - 除錯用的 TCB／位址空間檢視權
+- init 是權能樹的根。
+- 出貨版可以不發除錯權能（例如看硬體熔絲）；安全金鑰區不發給任何除錯服務。
+
+### 4.3 排程
+
+- Deadline 感知排程。即時服務（actd）的優先權最高。
+- 核心本身沒有背景執行緒。
+
+### 4.4 記憶體與位址空間
+
+- 64 位元高半部（higher-half）核心：低位址給使用者空間，高位址給核心。
+- 用 PAN／SMAP 防止核心誤讀寫使用者記憶體。
+- 用 ASID 切換位址空間，不用每次刷整個 TLB。Fastpath IPC 頻繁在服務間切換，這點很關鍵。
+- 映射時要分清 **Normal（可快取）** 和 **Device（MMIO，不快取、強排序）**：
+  - tensor-pool 和 DMA 緩衝用 Normal，並搭配 cache 維護。
+  - 驅動映射的硬體暫存器一律用 Device。
+
+### 4.5 每個 SCXML state 對映 ELF 裡自己的 section（✅）
+
+- section 命名：
+  - 程式：`.wuji.text.<模組>.<state>`
+  - state 私有資料：`.wuji.data.<模組>.<state>`
+  - 模組 datamodel：`.wuji.model.<模組>`
+- 巨集：`WUJI_STATE_TEXT / WUJI_STATE_DATA / WUJI_MODEL`（`os/include/wuji/state_section.h`）。
+- `tools/statemap`（wuji-statemap）由 kernel.elf 產生 `kernel.statemap`（magic `WSTM`）。kernel 用它把例外 PC 或存取位址對回「模組.state」。
+
+### 4.6 ArchHal：架構差異只放在 `arch/`
+
+- 只有 `kernel/arch/<架構>/` 處理架構差異，其他核心程式只看一組統一介面。
+- 進入 C++ 核心主程式以後，三架構共用同一套程式。
+
+| 能力 | aarch64 | riscv64 | x86_64 |
+|---|---|---|---|
+| 早期開機、頁表 | EL2→EL1、TTBR0/TTBR1 | satp（Sv39/Sv48） | 長模式、CR3（4/5 級） |
+| 例外入口 | VBAR_EL1 | stvec | IDT |
+| 中斷控制器 | GICv2/v3 | PLIC＋CLINT | APIC／I/O APIC |
+| 計時器 | Generic timer | SBI timer／Sstc | APIC timer／TSC deadline |
+| 叫醒其他核 | PSCI | SBI HSM | INIT-SIPI-SIPI |
+| 硬體資訊 | DTB（或 ACPI） | DTB | ACPI |
+| 早期主控台 | PL011 | NS16550（MMIO） | 16550（I/O port） |
+| 單步除錯 | MDSCR_EL1.SS | Debug 模組／軟體斷點 | RFLAGS.TF |
+
+介面要包含：
+- 執行緒上下文：PC、SP、IPC 暫存器窗口、單步旗標
+- 位址空間：map／unmap／activate、ASID
+- 中斷：ack／eoi／mask
+- 計時：deadline、now
+- 叫醒其他核
+- 第一次進入使用者空間
+- 重開機
+
+ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構並行設計〉。改寫成 C++ 時照同樣的分法。
+
+## 5. 模組與狀態機（SCXML）
+
+- 核心負責啟動所有模組；每個模組各有一份 statechart，從 `.scxml` 載入。修改 SCXML 後重新載入就能改變行為，不用重新編譯。
+- 開機程式也由 SCXML 組成（✅）：
+  - `os/boot/scxml/loader.scxml` 驅動 UEFI loader，ESP 上的 `\Wuji\loader.scxml` 優先。
+  - `bootmgr.scxml` 驅動開機管理程式。
+- 網路堆疊以 SCXML 建構與執行；進入核心後，各顯示卡驅動以微服務形式提供。
+- **除錯以 SCXML 為中心**：看 state、event、transition，而不是原始 PC。
+- 開機階段也用狀態圖觀察：模擬器的 StageObserver，見 §8。
+- 編輯狀態圖：網頁的 SCXML Studio（在模擬器裡），或桌面版 **SCXML Editor**（`tools/scxml-editor`，見 §14.2）。
+- 設計推演裡的流程圖、架構圖、循序圖、開機時序圖，都已轉成 SCXML：`docs/claude/diagrams/`（19 張，原圖 `.mmd` 一起保留）。
+- BootInfo magic：`WUJIBOOT`。
+
+## 6. AI 子系統
+
+- **太極／陽／陰（supervisor 層）**：
+  - 陽（群組 1）、陰（群組 2）同時運作，負責監控與訓練。
+  - 太極平衡兩者；陰陽必要時互換角色。taiji 的狀態是 `yang_monitors`／`yin_monitors`，事件是 `taiji.role.monitor`／`taiji.role.train`。
+- AI 模組可以熱抽換：故障時在執行期換上新的。
+- **自我修復**流程：
+  1. 偵測模組在哪裡、為什麼失敗（statemap＋debugd）
+  2. 自行修正
+  3. 重新載入
+- **訓練只在需要時做**（節省能源），分兩個時機：
+  1. 缺少需要的能力時自我訓練。
+  2. 外部有強烈需求時訓練。
+- **推論服務**：npud（NPU 排程）、agentd（決策沙盒）、Neural Translator（§3.3）。
+- **分層模型**（依 2026 年的開放模型規模）：
+
+| 層 | 模型規模 | 例子 | 放哪裡 |
+|---|---|---|---|
+| 反射層 | < 5 MB（TinyML、YOLO-n、MobileNet） | 避障、喚醒詞、異常震動 | 常駐 NPU，毫秒級 |
+| 路由器 | 135M–600M 參數（INT4 約 80–450 MB） | SmolLM2-135M、Gemma 3 270M、Qwen 0.5B | 常駐記憶體：意圖路由、分類、工具派發 |
+| 推理層 | 2B–4B 或雲端 | Gemma 4 E2B 等 | 複雜規劃時才按需載入，或經 netd 轉送 |
+
+- **目前實作**（✅，規則式第一版 supervisor）：
+  - `#_supervisor` 收到故障後，交給值班的陽或陰，`restore()` 回最後一份正常版本。
+  - 同一模組故障超過 3 次就送 `fix.unknown`，值班模型進入 training。
+  - 之後換成真正的 AI 模型，事件介面不變。
+
+## 7. 跨平台原生執行（⬜ 規劃）
+
+新系統初期沒有軟體可用（生態冷啟動）。這個問題靠使用者空間的「個性化伺服器（personality server）」解決，**核心一行都不改**：
+
+| 層 | 做法 | 對照 |
+|---|---|---|
+| Linux 相容（z-linux-shim） | 同指令集的 Linux ELF 直接以原生速度執行。它發出的系統呼叫（`svc #0`／`ecall`／`syscall`）由核心當成例外，轉給 shim 處理：`mmap` 改走 tensor-pool，`open("/dev/npu0")` 改走 `/ai/...`，`socket` 交給 netd | WSL1、L4Linux |
+| Windows 相容（z-win-compat） | 在使用者空間解析 PE，把 Win32／NT API 轉成 Zeton 的 IPC（精簡版 Wine） | Wine、ReactOS |
+| 跨指令集（選配） | 動態二進位轉譯，例如 x86-64 程式跑在 ARM64／RISC-V 上 | Box64、FEX、Rosetta 2 |
+
+- 每個相容環境各自是一個 Capability 沙盒，可以並行，共用 NPU 算力。
+- 只相容 64 位元程式（§11）。
+
+## 8. 開機
+
+### 8.1 開機鏈
+
+```
+UEFI 機器：韌體 → \EFI\BOOT\BOOT<ARCH>.EFI（Zeton loader，loader.scxml 驅動）→ kernel＋模組 → kernel.scxml
+           或 韌體 → \EFI\Wuji\bootmgr.efi（選單：Zeton／Windows／Linux）→ 選中的 EFI
+BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，自寫）→ 第三段（現在用 OpenDuet）
+           → DUET 建出 UEFI 環境 → \EFI\OC\OpenCore.efi（＝bootmgr.efi）→ 同上
+```
+
+- **loader**（✅ 0.2，`os/boot/uefi/README.md`）：
+  - 流程由 `loader.scxml` 驅動。事件有 `done`、`error.gop`、`error.kernel.*`、`error.mapkey`、`error.exit`。沒有動作的 state 直接 done；名字以 fail 開頭的 final 代表失敗。
+  - 圖形開機畫面：無極外圈生太極、「無極」字樣、流程列（每個 state 一個節點，失敗變紅）、日誌。有 GOP 時，日誌改寫到序列埠。
+  - 三架構：
+    - BOOTX64.EFI
+    - BOOTAA64.EFI：D-cache 寫回、關 MMU／cache 後交接，`x0 = BootInfo*`
+    - BOOTRISCV64.EFI：S-mode、`satp = 0`，`a0 = BootInfo*`
+  - BootInfo 和模組用自訂記憶體種類 0x80000057，交接後對應 `BootModules`。
+- **開機管理程式 `\EFI\Wuji\bootmgr.efi`**（✅）：
+  - 由 `bootmgr.scxml` 驅動：banner → graphics → scan → menu → start。
+  - 掃所有分割區，列出 Zeton、Windows、Linux。
+  - 選單：方向鍵、1–9、Enter；沒人按鍵 3 秒後自動開。
+  - 用 LoadImage＋StartImage 啟動；開失敗的項目標 [failed]，回選單。
+- **BIOS 機器**：
+  - Zeton DUET 第一、二段（`os/boot/duet` 的 boot0、boot1f32）✅，在 PC 平台測過。
+  - 第三段⬜：16 位元前段（檢查長模式、E820、A20、進長模式）＋64 位元韌體核心，之後再以 SCXML 驅動（計畫 C）。現在先用 OpenDuet。
+  - 硬碟映像：`mkdisk-duet`。
+- **開機階段觀察器**（✅）：
+  - 用 SCXML 狀態圖加 `<wuji:probe pc|serial|screen>` 探針，觀察 BIOS → boot0 → boot1f32 → 第三段開到哪一段。
+  - 狀態圖：`os/boot/duet/wuji-duet.scxml`、`openduet.scxml`。
+  - 命令列：`emulator/tools/observe-boot.mjs <img> <scxml>`。
+- 開機流程對照白板（Zeton、Linux、Windows、macOS、傳統 BIOS、DUET）：https://claude.ai/artifact/3JxsY33cY6ciWguRpGFfyh
+
+### 8.2 開機時序（設計目標，邊緣 SoC 約 50 ms 內第一幀推論）
+
+| 階段 | 誰在跑 | 做什麼 |
+|---|---|---|
+| T1 載入 | 韌體＋loader | 一次把 kernel 和所有基礎服務（打包成開機模組）載入記憶體，不必邊開機邊讀檔案系統（✅：loader 已經這樣載入模組） |
+| T2 核心 | Zeton 微核心 | 關中斷、建頁表、開 MMU；初始化中斷、計時器、權能；把 BootInfo 交出去後轉為被動 |
+| T3 總管 | init | 接管記憶體、建各服務的位址空間 |
+| T4-A | debugd → tensor-pool | **除錯網最先就位**：後面任何服務初始化時當掉都接得住 |
+| T4-B | actd → hald | 安全致動先進入鎖定待命，再初始化感測器 |
+| T4-C | npud → agentd、相容層；netd（低優先權） | AI 與外部通訊最後 |
+
+### 8.3 早期主控台
+
+- 在 MMU、中斷還沒建起來以前，各架構都用「輪詢式 early UART」直接寫暫存器印訊息：x86 用 16550，ARM64 用 PL011，RISC-V 用 16550。
+- 核心已經有序列埠日誌（✅）。
+
+## 9. 除錯
+
+| 層級 | 對象 | 機制 |
+|---|---|---|
+| 硬體／模擬器 | 核心早期（還沒進使用者空間） | 模擬器中斷點與單步（✅ Zeton 模擬器、vm-native）、QEMU `-s -S`＋GDB；實機用 JTAG／SWD；early UART |
+| 核心 | 例外、狀態 | 例外時印 ESR／ELR／FAR 等，statemap 把 PC 對回「模組.state」（✅）；SCXML trace 裝置（✅） |
+| 使用者空間服務 | 驅動、AI、相容層 | **debugd**（⬜） |
+| 整機 | VM 層 | 除錯中心 `/debug`＋wuji-mcp（AI 也能操控）（✅，§14） |
+
+**debugd 設計**：
+1. 服務觸發例外時，核心凍結那條執行緒，經 Fault Endpoint 把例外 IPC 送給 debugd。
+2. debugd 講 **GDB Remote Serial Protocol**（RSP），開發機直接用 `gdb`／`lldb` 經 UART 或網路連上。
+3. 核心只提供 4 類原語（受權能保護），不解析 ELF、不懂 GDB 協定：
+   - 凍結／恢復執行緒
+   - 讀寫暫存器（含單步旗標）
+   - 唯讀映射目標的記憶體頁（零拷貝檢視）
+   - 讀 PMU 效能計數器
+4. **飛行紀錄器**：環形緩衝記錄最近約 1,000 筆 IPC 描述符與時間戳，當機後可以「倒帶」看服務之間的通訊順序。也記錄 SCXML 的 state／event 軌跡。
+5. **AI 輔助驗屍**（選配）：把暫存器現場、呼叫堆疊、最後幾筆 IPC 和當時的 SCXML 狀態打包，交給診斷模型產生根因摘要，接上 §6 的自我修復。
+6. **安全**：出貨版可以不啟動 debugd，或用硬體熔絲鎖住寫入權能；安全金鑰區永遠不給。
+
+## 10. 目錄配置
+
+```
+J.A.R.V.I.S/
+├─ os/          Zeton 本體（boot/uefi、boot/scxml、boot/duet、kernel/arch|core、libs/scxml、services/gfx|net、ai/taiji|yang|yin）
+├─ emulator/    網頁模擬器（頂層，不在 os/ 裡）；開發文件放 emulator/Doc；ARM64 CPU 的 C 原始碼在 emulator/native/arm64
+├─ vm-native/   伺服器端原生 VM（C11）
+├─ tools/       主機端工具（statemap、elf2efi、mkdisk、scxml-editor）
+├─ docs/claude/ claude.ai 專案文件的 git 版本（本文件、各模擬器狀態、設計推演紀錄）
+├─ lib/         共用函式庫（預留）
+└─ iso/         測試用光碟映像與 Linux 映像（iso/arm64/：ARM64 kernel + initrd；不進 git）
+```
+
+- 規劃中的使用者空間服務放 `os/services/`；相容層放 `os/compat/`（⬜）。
+- ERP_VB 的 ASP 檔（GetPostedValue.asp 等）不屬於 J.A.R.V.I.S。
+
+## 11. 只支援 64 位元
+
+- 支援 x86_64、aarch64、riscv64（RV64）。不做 32 位元版（i386／IA32、ARMv7／AArch32、RV32），也不跑 32 位元程式。
+- **理由**：
+  - **AI 需要大位址空間**：模型權重、KV cache、影像緩衝放不進 32 位元的 4 GB。
+  - **IPC 頻寬**：同樣 8 個暫存器，64 位元一次傳 64 bytes，剛好一條 cache line。
+  - **硬體趨勢**：新 ARM 核心（A510／A710 起）在硬體上已經拿掉 32 位元模式；Apple Silicon 不支援；邊緣 NPU SoC 幾乎都是 64 位元。
+  - **核心更小更安全**：沒有 compat 系統呼叫轉換層（那是歷史上常出漏洞的地方），也沒有 2038 年問題。
+- **影響**：
+  - UEFI 只出 BOOTX64.EFI、BOOTAA64.EFI、BOOTRISCV64.EFI。32 位元 UEFI 韌體（BOOTIA32.EFI，例如早期 Intel Mac、部分 Atom 平板）不支援。
+  - kernel 是 ELF64；BootInfo、記憶體地圖、IPC 都不用考慮 32 位元相容。
+  - BIOS 機器的 boot0、boot1f32 一定是 16 位元（BIOS 的規定），只是過渡。DUET 第三段的前段要先用 CPUID 檢查長模式，沒有就在畫面上顯示「需要 64 位元 CPU」後停機。
+  - 只有沒有 MMU 的感測協處理器（32 位元 MCU 小核）可能跑別的韌體，那不是 Zeton。
+  - 模擬器（emulator、vm-native）照樣能跑 32 位元客體（DOS、Windows 9x、32 位元 Linux），那是模擬器的功能，不是 Zeton 的。
+
+## 12. 進度與路線圖
+
+### 12.1 Zeton 本體
+
+- ✅ UEFI loader：GOP、ACPI RSDP、ELF64、SCXML 模組、記憶體地圖、交接（`BootInfo`）。loader 0.2 的三架構、SCXML 驅動、圖形開機畫面見 §8。
+- ✅ 開機管理程式、開機階段觀察器、Zeton DUET 第一、二段（§8）。
+- ✅ kernel：序列埠日誌、開機畫面、IPC 端點表、模組登記。
+- ✅ state ↔ section 對映、wuji-statemap、位址查詢。
+- ✅ libs/scxml freestanding 直譯器（與模擬器 JS 版逐行一致）：kernel.scxml 驅動開機，6 個模組含跨模組 `<send>`。
+- ✅ SCXML trace 裝置、熱重載 `module::reload()`、主機命令信箱。
+- ✅ 規則式 AI supervisor。
+- ✅ riscv64、x86_64、aarch64 都能在模擬器開機（aarch64：PL011 主控台，例外向量印 ESR/ELR/FAR）。
+- 🔶 驗證範圍：
+  - 已測：主機端假 UEFI（三架構設定、41 個情境，含開機管理程式 13 個）；模擬器 ARM64／RISC-V 真 CPU 跑 EFI 檔到 kernel idle。
+  - **真的 QEMU 8.2.2＋EDK2**（2026-12-22，雲端）：x86_64（q35）、aarch64（virt、cortex-a72）、riscv64（virt）都從 UEFI loader 開到 kernel idle。
+  - 還沒做：kernel 位址固定，如果那段被韌體佔用，開機會失敗（階段一 S1 改成可搬移）。實機還沒試。
+- ⬜ 實體頁框配置器、分頁、higher-half、ASID。
+- ⬜ 中斷（GDT/IDT、向量表）、計時器、Deadline 排程器。
+- ⬜ 第一次進入使用者空間，init（Root Task）。
+- ⬜ Capability 權能樹、Fastpath IPC（1+7 暫存器）、Notification。
+- ⬜ 多核：Zeton 自己叫醒其他核（ARM 用 PSCI CPU_ON；模擬器兩版都已支援 1–4 顆）。
+- ⬜ 把模組從核心內移到使用者空間服務（§13）。
+- ⬜ 真正的 AI 模型 supervisor。
+- ⬜ 每個 state 頁對齊與頁保護、state 層級熱替換。
+- ⬜ Zeton DUET 第三段（計畫 C）。
+
+### 12.2 路線圖（合併 ZeroN 推演的四個階段）
+
+1. **微核心原型**：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。三架構同步，先在模擬器跑通。**詳細設計與步驟（S0–S7）見階段一設計文件。**
+2. **服務骨架與除錯網**：init → debugd（GDB RSP、飛行紀錄器、接上 statemap 與 SCXML）→ tensor-pool（零拷貝佇列）。
+3. **AI 層**：npud、agentd、Neural Translator 命名空間；太極／陽／陰換成真正的模型；自我修復閉環。
+4. **安全閉環與相容層**：actd 心跳熔斷、Deadline 排程；Linux shim → Windows 相容 → 跨指令集轉譯。
+
+## 13. 待定與差異
+
+| 項目 | ZeroN 推演 | Zeton 現況／決定 |
+|---|---|---|
+| 名稱 | ZeroN（撞名） | **Zeton（無極）**，定案 |
+| 語言 | Rust（no_std） | **C++20**，定案 |
+| 平台 | ARM64＋RISC-V 優先 | **三架構**（含 x86_64），定案 |
+| 模組在哪裡跑 | 全部是使用者空間服務 | 目前 6 個模組跑在核心裡（還沒有使用者模式）；目標是移到使用者空間，SCXML 直譯器留在核心還是每個服務各帶一份**待定**（階段一設計 §14 建議各帶一份） |
+| 服務名稱前綴 | `z-`（Zero） | **待定**（例如 `zeton-` 或其他） |
+| x86_64 的 IPC 暫存器 | 沒討論 | 階段一設計 §8.1 |
+| 核心規模 | ~1.5 萬行 | 目標相同 |
+
+## 14. 開發工具與模擬器
+
+### 14.0 建置
+
+| 元件 | 指令 | 產出 |
+|---|---|---|
+| Zeton x86_64 | `os/scripts/build.ps1 -Arch x86_64`（Mac：`build.sh x86_64`） | `os/build/x86_64/esp`（`EFI/BOOT/BOOTX64.EFI` + `Wuji/`）＋ `image/`（模擬器） |
+| Zeton aarch64 | `build.ps1 -Arch aarch64` | `esp`（`BOOTAA64.EFI`）＋ `image/`（模擬器 ARM64 virt） |
+| Zeton riscv64 | `build.ps1 -Arch riscv64` | `esp`（`BOOTRISCV64.EFI`，ld.lld → `tools/elf2efi`）＋ `image/`（kernel.elf、kernel.statemap、modules/、manifest.json） |
+| loader 測試 | `bash os/boot/uefi/test/host/run.sh`（主機端假 UEFI，41 個情境）；`cd emulator; node --test tests/wuji-uefi.test.mjs tests/wuji-bootmgr.test.mjs`（模擬器真 CPU） | 開機畫面 PNG |
+| BIOS 機器用的硬碟映像 | `os/scripts/mkdisk-duet.sh`／`.ps1`（自動下載 OpenCore 發行包，用其中的 OpenDuet；`tools/mkdisk` 做 GPT＋FAT32 ESP） | `os/build/x86_64/wuji-duet.img`：BIOS → boot0 → boot1f32 → DUET → BDS → `EFI/OC/OpenCore.efi`（＝bootmgr.efi）。映像結構有測試，真的 OpenDuet 還沒試；開機階段可用 `observe-boot.mjs` 觀察 |
+| ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
+| QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
+| 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
+| vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |
+| SCXML Editor | `cmake -S tools/scxml-editor -B tools/scxml-editor/build-mac -DCMAKE_BUILD_TYPE=Release && cmake --build …`（Windows 用 VS2022 開資料夾） | Mac：`Wuji SCXML Editor.app`；Windows：`scxml-editor.exe`；Linux：`scxml-editor`＋測試用 `scxml-editor-headless` |
+
+- CMake 選項：`-DWUJI_ARCH=x86_64|aarch64|riscv64`（只接受這三個）。
+- 建置主機：Intel Mac（目前主要平台）與 Windows PC，兩台經網路指向同一個 J.A.R.V.I.S 目錄。
+
+### 14.1 網頁模擬器（emulator/，Zeton Emulator）
+
+- 平台：RISC-V 64 virt ✅、PC x86/DOS ✅、PC x86_64（Zeton）✅（已併入完整 PC 平台，方便之後寫硬體驅動）、ARM64 virt ✅。
+- **ARM64 virt**：CPU 是 C 寫的 AArch64 直譯器，編成 WebAssembly（`emulator/native/arm64/`）。
+  - 支援 EL0＋EL1、MMU、generic timer、FP＋NEON；位址與 QEMU virt 相容。
+  - 速度：瀏覽器約 60–70 MIPS，WFI 時不空轉。
+  - **CPU 功能**：v8.0 加上 v8.1–v8.5 大部分功能：LSE 原子、CRC32、RDM、PAN／PAN2、UAO、HPD、PAC、LRCPC／LRCPC2、JSCVT、FCMA、DotProd、FlagM／FlagM2、FRINTTS、SB、SSBS、DIT、E0PD、RNDR、SPECRES；密碼學 AES、SHA1、SHA256、PMULL。
+  - 還沒有：EL2（VHE）、FP16、SHA512／SHA3、BTI 強制、MTE、SVE。
+  - **中斷控制器**：預設 GICv3（沒有 ITS／LPI），可改回 GICv2。
+  - **多核 1–4 顆**：
+    - 網頁版每顆一個 Web Worker；伺服器版每顆一條主機執行緒。
+    - CirrOS 4 顆實測過。
+    - 細節：`emulator/Doc/arm64-hardware-architecture.md`。
+  - **週邊**：
+    - PL011 ×2、PL031、framebuffer、SCXML trace。
+    - virtio-mmio：blk、net、input、gpu 2D、rng。
+    - PCIe＋UHCI／EHCI／xHCI。
+  - 可開 Zeton aarch64 與 Linux（CirrOS 0.6.2／Ubuntu 5.15 kernel → shell）。Linux 映像放 `iso/arm64/`。
+  - 長期目標：ARM 版 macOS 需要 Apple 的 vmapple 機器。下一步：速度（解碼快取／JIT）。
+- **伺服器路徑**：`/wuji/`（riscv64）、`/wuji-x64/`（x86_64）、`/wuji-arm64/`（aarch64）、`/arm64-linux/`、`/wuji-src/`（模組原始檔）。
+- **環境變數**：`WUJI_IMAGE`、`WUJI_X64_IMAGE`、`WUJI_ARM64_IMAGE`、`WUJI_ARM64_LINUX`、`WUJI_HOST`、`WUJI_NET_TOKEN`、`WUJI_DEBUG_TOKEN`。
+- **PC 平台**：
+  - 保護模式、長模式；JIT 到 WebAssembly；SSE～SSE4.2。
+  - 目標客體：DOS extender 遊戲、Windows 3.x/9x、32/64 位元 Linux、Zeton。
+  - 64 位元 Linux 的第一目標是 Tiny Core CorePure64，之後是 Linux Mint。
+- **SCXML 整合**：執行流程與每個 PC 裝置都有 SCXML 狀態圖；有 SCXML Studio 編輯器和 SCXML 中斷點。
+- **執行頁與 DEBUG 頁分開**：DEBUG 頁從伺服器列出 VM、點選除錯，訊息全走 WebSocket（`/debug`），區網其他電腦也能連。
+- **AI 控制層**：
+  - `wuji-mcp` 把 `/debug` 包成 MCP 工具。
+  - 支援快照／還原、每台 VM 的 AI 控制開關、客體內 agent 執行指令。
+- **測試用迷你 UEFI**（`emulator/tests/uefi-sim.mjs`）：
+  - 在 ARM64／RISC-V 核心上直接跑 Zeton 的 EFI 檔，含 LoadImage／StartImage。
+  - 只在測試裡用；模擬器本身還沒有 UEFI 韌體。
+- **開機階段觀察器**：`emulator/web/js/debug/stage-observer.js`（§8）。
+- 三台模擬器、兩個版本的硬體比較：`emulator/Doc/emulator-comparison.md`。
+
+### 14.2 SCXML Editor 桌面版（tools/scxml-editor）
+
+- **技術**：C++17、無第三方函式庫。
+  - 直譯器用 `os/libs/scxml`（和 kernel 同一份）。
+  - WebSocket／JSON 用 vm-native 的 `ws.c`、`json.c`、`plat.c`。
+- **平台**：macOS（Cocoa＋CoreText）、Windows（Win32＋GDI+）、Linux（X11＋cairo）；Linux 另有無視窗模式，給測試、截圖用。
+- **功能**：
+  - 拖拉畫圖
+  - 開存 `.scxml`（保留原文）
+  - 檢查器、XML 直接編輯
+  - 驗證（W3C＋kernel 限制）
+  - kernel 直譯器模擬
+  - 連 `/debug` 除錯中心：白板跟著 VM 的作用中狀態走、SCXML 中斷點、單步、送事件、熱重載
+- 排版存在 `emulator/statecharts/layouts/<名稱>.json`，和網頁共用。
+- **測試**：`ctest`（core、ui、vm-e2e）。Mac、Windows 版雲端沒有實機測過。
+- 說明：`tools/scxml-editor/README.md`。
+
+### 14.3 伺服器端原生 VM（vm-native/）
+
+- **技術**：純 C（C11）、無第三方函式庫。VM 和伺服器之間走 WebSocket，VM 可以放在別台機器。
+- **執行方式**：
+  - 硬體虛擬化：Windows WHPX、Intel Mac Hypervisor.framework。
+  - ARM64（`--arch aarch64`，`--cpus 1–4`）和 RISC-V（`--arch riscv64`）用直譯。
+- **平台規劃**：macOS、Windows、Linux 三版，macOS 先完成。
+- **里程碑**：
+  - ✅ M1 直接載入 Linux
+  - ✅ M2 virtio-blk 磁碟 → Mint 文字登入
+  - ✅ M3 virtio-net＋內建 NAT
+  - ✅ 第二顆可寫磁碟
+  - M4 顯示卡 → Cinnamon 桌面（virtio-gpu 3D 已在 Intel Mac 上通，見 `docs/claude/x86-接下來-多CPU與virtio-gpu.md`）
+  - M5 BIOS 開機、多 CPU、中斷點單步
+  - 之後：KVM
+- **狀態文件**：
+  - `docs/claude/ARM64-狀態.md`
+  - `docs/claude/RISC-V-原生VM-狀態.md`
+  - `docs/claude/x86-接下來-多CPU與virtio-gpu.md`
+- 新機器實作 `src/machine.h` 的 `machine_ops`；分工與介面見 `emulator/Doc/交接-ARM-RISC-V模擬器.md`。
+
+## 15. 版本控制流程
+
+- J.A.R.V.I.S 在 GitHub：`twneolee/JARVIS`，分支 `main`。每做完一步就 commit，訊息用繁體中文。
+- 雲端 Claude 直接 push 到 `main`（2026-12-21 起，取代以前的 `claude-main.bundle`）。Mac 和 Windows 11 用 `git pull` 同步。
+- **多個對話一起改 main**：push 前先 `git fetch`、`git rebase origin/main`，保持一直線；不要 force push。
+- **專案文件也進 git**：claude.ai 專案「J.A.R.V.I.S」的 `claude/*.md` 同步放在 `docs/claude/`（對照表見 `docs/claude/README.md`）。改專案文件時，同一步也 commit 進去。
+  - 其中 `Zeton-*.md` 另外同步一份到 `os/docs/`：改完正本執行 `os/scripts/sync-docs.sh`，一起 commit。
+- 分工：一個對話做 x86（DOS 遊戲、多 CPU、virtio-gpu、KVM），另一個做 ARM、RISC-V（網頁版與原生版），Zeton 本體另外一個。
+
+## 16. 相關專案
+
+- scxml-engine：跨平台 C++／CMake 的 W3C SCXML 直譯器。可以作為 Zeton 模組狀態機的基礎；kernel 目前用 `os/libs/scxml`。

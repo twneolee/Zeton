@@ -1,6 +1,6 @@
 # Zeton 架構摘要
 
-完整設計摘要見 claude.ai 專案文件「Zeton-設計摘要」。
+完整設計見同資料夾的 `Zeton-設計摘要.md`；階段一的詳細設計見 `Zeton-階段一-微核心原型設計.md`。
 
 ## 開機交接
 - loader 與 kernel 只透過 `include/wuji/boot_info.h` 的 `BootInfo` 交接

@@ -1,0 +1,540 @@
+# Zeton 階段一：微核心原型設計
+
+> 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 1 階段：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。三架構同步。
+>
+> - 寫於 2026-12-22，基準 commit `6e3f3e9`。這份是設計，程式還沒動。
+> - 程式裡的識別字目前仍是 `wuji`（命名空間、section、巨集、ESP 路徑），本文照程式現況寫。
+> - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14。
+
+## 1. 目標與範圍
+
+**做完的樣子**：三個架構開機後，kernel 建好自己的頁表、接管例外與計時器，把剩下的記憶體和硬體交給使用者空間的第一個程式 init。init 能建立執行緒和位址空間、用 IPC 互相呼叫、收硬體中斷；子程式當掉時只有它自己停，init 收得到故障訊息。
+
+| 這一階段做 | 這一階段不做（排在哪裡） |
+|---|---|
+| 高位址 kernel、W^X、直接對映區 | 每個 state 一頁的頁保護（階段二之後） |
+| 例外、計時器、中斷轉成通知 | 多核（階段二；資料結構先留每顆 CPU 一份） |
+| 權能：Untyped、CNode、撤銷 | 多層 CNode、權能雜湊（需要時） |
+| 固定優先權＋時間片 | Deadline 排程、優先權繼承（階段四） |
+| 同步 IPC、Notification、故障 IPC | tensor-pool（階段二） |
+| init（靜態 ELF、自我測試） | init 的狀態圖、debugd（階段二） |
+| 使用者程式只用整數 | FP／SIMD 狀態保存（階段三，NPU／AI 之前） |
+| | KPTI、KASLR（公開發佈前） |
+
+## 2. 現況：設計要面對的事實
+
+這些都是 2026-12-22 對照程式或實測得到的。
+
+| 事實 | 怎麼知道的 | 對設計的影響 |
+|---|---|---|
+| 三架構的 UEFI loader 和 kernel 在**真的 QEMU 8.2.2＋EDK2** 都開到 `init complete, idle` | 雲端實測（q35、ARM virt cortex-a72、RISC-V virt） | 設計摘要的「還沒在真 QEMU 跑過」可以結案；QEMU 可以當每一步的測試平台 |
+| x86_64 交接時還在用韌體的頁表、GDT；那塊記憶體是 `EfiBootServicesData`，loader 標成 `Usable` | `main.cpp` 的 `map_type` | kernel 換成自己的 CR3、GDT、IDT、堆疊**以前，不能配置任何 Usable 頁** |
+| 真韌體（QEMU＋EDK2 預設）在 ARM、RISC-V 只給 ACPI、沒有 DTB；ARM 加 `acpi=off` 則相反 | 實測 loader 日誌 | 兩種都要會讀 |
+| 自家模擬器的 ARM、RISC-V 開機協定兩種都沒給 | `boot-wuji.js`、`rvboard.c` | 需要統一的硬體資訊格式（§4.2） |
+| 網頁版 RISC-V 只有 M-mode：沒有 S-mode、分頁、中斷 | `rv64.js` | **階段一的 kernel 在它上面跑不起來**（§14 第 1 題） |
+| vm-native 的 RISC-V 有 S-mode、Sv39／48、PLIC、內建 SBI，但 `--wuji` 從 M-mode 進 kernel | `rvboard.c` | 要改成 S-mode＋內建 SBI 開機 |
+| vm-native RISC-V 的 `satp` 不留 ASID 位元，寫 `satp` 就清 TLB | `rv64.c` | ASID 寬度要在執行時探測，0 也要能跑 |
+| 網頁版 x86_64：沒有 1 GB 頁、PCID、SMEP、SMAP（設 CR4 會 #GP），實體位址 32 位元 | `long.js`、`cpu.js` | 一律先看 CPUID；直接對映區用 2 MB 頁 |
+| vm-native 的 HVF、WHPX 拿掉 TSC-deadline、x2APIC | `hvf.c`、`whpx.c` | 計時器用 Local APIC one-shot |
+| 模擬器的 statemap 用 JS Number 存位址，64 位元高位址會失準（實算：間隔約 2 KB 內的位址變成同一個數） | `statemap.js` | 搬到高位址前要改 BigInt，不然 state 對錯人 |
+| trace 裝置的 Register 紀錄要的是**實體**位址，kernel 現在直接把指標送出去 | `trace.h`、`trace.cpp` | 開分頁後要換算 |
+| 現有大小：RX 約 27–37 KB，RW 約 1.3 MB（SCXML arena 1 MB、IPC 佇列、64 KB 堆疊） | 三架構建置結果 | kernel 映像用一個 2 MB 區就夠 |
+
+## 3. 整體做法
+
+1. **核心不配置記憶體〔定〕**。開機時 kernel 只拿自己需要的，其餘 RAM 全部變成 Untyped 權能交給 init。之後每個核心物件的記憶體都由使用者空間出（seL4 的做法）。好處是沒有「核心記憶體用光」這種狀態，額度由 init 分配。
+2. **事件式核心〔定〕**。每顆 CPU 一個核心堆疊，進核心就關中斷，做完直接回使用者空間。核心裡沒有會睡著的程式。
+3. **現有的 6 個 SCXML 模組先留著〔定〕**。它們改跑在一條最低優先權的核心執行緒 `kmod`（就是現在的 idle 迴圈），可以被中斷、可以被搶。階段二再一個個搬到使用者空間，`kmod` 最後消失。
+4. **三架構同一套核心**。差異只在 `kernel/arch/<架構>/`，介面見 §11。
+
+```mermaid
+flowchart LR
+  L["loader<br/>BootInfo v2"] --> E["entry.S<br/>暫時頁表"] --> M["mm::early<br/>正式頁表"] --> C["kernel.scxml<br/>驅動其餘開機"]
+  C --> R["init<br/>使用者空間"]
+  C --> K["kmod<br/>現有 SCXML 模組"]
+```
+
+## 4. 開機交接
+
+### 4.1 高位址連結與可搬移
+
+- 三架構的 kernel 都連結在虛擬位址 **`0xFFFF_FFFF_8020_0000`**；實體載入位址（LMA）維持現在的 `0x20_0000`、`0x4020_0000`、`0x8020_0000`。
+- ELF 進入點維持**實體位址**：linker script 用 `_start_phys = _start - KVMA + KLMA; ENTRY(_start_phys)`。loader 和兩個模擬器都照 `p_paddr` 載入、跳到 `e_entry`，載入方式不用改。
+  - 已試連結：三架構都成功，`.wuji.text.*`／`.wuji.data.*` 這些 orphan section 的 LMA 正確，`wuji-statemap` 產出 7 筆、0 警告。x86_64 要改用 `-mcmodel=kernel`；aarch64、riscv64 的 code model 不用改。
+- **載入位址被占用時可以搬**：loader 先照 `p_paddr` 配置；失敗就配置任一塊 2 MB 對齊的記憶體，載入後進入點加上位移，並把實際位址寫進 `BootInfo.kernel_phys`。entry.S 開分頁前只用 PC 相對定址，所以不需要重定位表。
+
+### 4.2 BootInfo v2
+
+欄位加在 v1 的尾端，前 7232 bytes 不變。總長 7320 bytes。
+
+```cpp
+enum class ConsoleKind : uint32_t { None = 0, Pc16550 = 1, Mmio16550 = 2, Pl011 = 3 };
+enum class IrqChip : uint32_t { None = 0, Apic = 1, GicV2 = 2, GicV3 = 3, Plic = 4 };
+
+struct PlatformInfo {            // 64 bytes
+    ConsoleKind console;
+    IrqChip irqchip;
+    uint64_t console_base;       // 實體位址；Pc16550 是 I/O port
+    uint64_t irqchip_base[3];    // Apic：LAPIC、IOAPIC；GICv2：GICD、GICC；GICv3：GICD、GICR；Plic：PLIC
+    uint64_t clock_hz;           // TSC、CNTFRQ_EL0、timebase-frequency
+    uint32_t timer_irq;          // GIC 的 INTID；其他架構 0
+    uint32_t console_irq;
+    uint32_t irq_count;
+    uint32_t _pad;
+};
+// BootInfo 尾端：
+    uint64_t dtb;                // 實體位址，0 = 沒有
+    uint64_t kernel_phys;        // kernel 實際載入位址
+    uint32_t flags;
+    uint32_t _pad;
+    PlatformInfo platform;
+```
+
+- **ACPI／DTB 由 loader 解析成 `PlatformInfo`〔定〕**，kernel 不解析。模擬器知道自己的硬體，直接填。這樣解析器不在核心的信任範圍裡，三種開機方式的 kernel 程式也完全相同。
+  - ACPI：MADT（APIC、GIC、PLIC）、GTDT（ARM 計時器）、RHCT（RISC-V timebase）、SPCR（主控台）。
+  - x86 的 `clock_hz`：CPUID 15h；沒有就用 UEFI `Stall` 量 TSC。
+  - 要確認：QEMU 8.2.2 的 RISC-V ACPI 有沒有描述 PLIC。沒有的話，RISC-V 的外部中斷測試用 `acpi=off`（走 DTB）。
+- RSDP、DTB 原封不動再交給 init，PCI 列舉、裝置驅動是使用者空間的事。
+- 版本 2 和 1 不相容，kernel 只收 2。寫 BootInfo 的有四處，**同一個 commit 一起改**：`os/boot/uefi/main.cpp`、`emulator/web/js/core/boot-wuji.js`、`vm-native/src/rv/rvboard.c`、`vm-native/src/arm/armboard.c`（加上測試用的 `mock_uefi.cpp`）。
+
+### 4.3 進入 kernel 的順序
+
+| 順序 | 在哪裡 | 做什麼 | 失敗時 |
+|---|---|---|---|
+| 1 | entry.S（低位址） | 關中斷、降到 EL1（ARM）、用 PC 相對位址建**暫時頁表**（放 `.bss`）、開 MMU、跳到高位址 | 停機 |
+| 2 | entry.S（高位址） | 核心堆疊、例外向量、（x86）GDT／IDT／TSS | 停機 |
+| 3 | `kmain` | 檢查 BootInfo、早期主控台 | 印原因、停機 |
+| 4 | `mm::early` | 掃記憶體地圖，建**正式頁表**，切換，拿掉低位址的恆等對映 | 印原因、停機 |
+| 5 | `module::load_all` | 解析 SCXML | 沒有 kernel.scxml 就照內建順序 |
+| 6 | `kernel.scxml` | §4.4 | 看狀態圖 |
+
+第 1–4 步不由狀態圖驅動：狀態圖的原文放在 BootInfo 的模組記憶體裡，要有正式頁表才讀得到。這一段的觀察方式是早期主控台和模擬器的 StageObserver。
+
+**暫時頁表**：恆等對映＋高位址對映 kernel 映像（2 MB 頁）、BootInfo 所在的 2 MB 區、主控台一頁。不多對映，免得 ARM 把裝置位址當成 Normal 記憶體去推測讀取。
+
+**aarch64 要注意**：頁表是在 cache 關著的時候寫的，開 MMU 前要對那段範圍做 `dc ivac`。模擬器和 QEMU TCG 都沒有真的 cache，**漏了也測不出來**，只能靠程式審查和之後的實機。
+
+### 4.4 新的 kernel.scxml
+
+動作從「一律送 done」改成可以回報事件（和 loader 的 `kActions` 一樣），所以失敗的去向由狀態圖決定。
+
+```xml
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="console">
+  <state id="console"><transition event="done" target="memory"/></state>
+  <state id="memory">
+    <transition event="done" target="traps"/>
+    <transition event="error.*" target="panic"/>
+  </state>
+  <state id="traps">
+    <transition event="done" target="framebuffer"/>
+    <transition event="error.*" target="panic"/>
+  </state>
+  <state id="framebuffer"><transition event="done" target="ipc"/></state>
+  <state id="ipc"><transition event="done" target="modules"/></state>
+  <state id="modules"><transition event="done" target="statemap"/></state>
+  <state id="statemap"><transition event="done" target="root"/></state>
+  <state id="root">
+    <transition event="done" target="idle"/>
+    <transition event="error.*" target="degraded"/>
+  </state>
+  <state id="idle"><transition event="root.fault" target="degraded"/></state>
+  <state id="degraded"/>
+  <final id="panic"/>
+</scxml>
+```
+
+| state | 動作 |
+|---|---|
+| `memory` | 回報記憶體用量、檢查 W^X、把可回收的區塊收回 |
+| `traps` | 中斷控制器、計時器；等到第一次計時器中斷才送 `done`，1 秒沒來送 `error.timer` |
+| `ipc` | 物件表、現有的模組佇列 |
+| `root` | 載入 init.elf、建立它的權能，排入排程。沒有 init.elf 送 `error.root.missing` |
+| `idle` | `kmod` 執行緒的常態 |
+| `degraded` | init 起不來或死了：模組、除錯信箱還活著，方便查問題（出貨版改成重開機） |
+
+`emulator/tests/wuji.test.mjs` 檢查 state 順序，要跟著改。
+
+## 5. 位址空間
+
+### 5.1 虛擬位址配置
+
+| 範圍 | 用途 | 屬性 |
+|---|---|---|
+| `0x0` – `0xFFFF` | 永遠不對映（抓空指標） | — |
+| `0x1_0000` – `0x3F_FFFF_FFFF` | 使用者空間，上限 `kUserTop = 0x40_0000_0000`（256 GB） | 依 Frame 權能 |
+| x86_64、aarch64：`0xFFFF_8000_0000_0000` 起<br/>riscv64（Sv39）：`0xFFFF_FFC0_0000_0000` 起，最多 128 GB | **直接對映區**：全部 RAM | RW、不可執行；和 kernel 的唯讀段重疊的頁改成唯讀 |
+| `0xFFFF_FFF0_0000_0000` 起 4 GB | 裝置（MMIO）視窗 | Device／UC、RW、不可執行 |
+| `0xFFFF_FFF8_0000_0000` 起 | 核心堆疊，前後各留一頁不對映 | RW、不可執行 |
+| `0xFFFF_FFFF_8000_0000` 起 2 GB | kernel 映像 | .text RX、.rodata R、其餘 RW |
+
+- 只有直接對映區的起點因架構而異，其他三架構相同。用 Sv39 的大小當共同上限，QEMU 和 vm-native 都支援；Sv48 之後再開。
+- `kUserTop` 遠低於 x86 的非正規位址，`SYSRET` 不會遇到非正規 RIP。設定執行緒 PC 時仍然要檢查 `< kUserTop`。
+- **不留可寫又可執行的別名**：直接對映區裡，kernel .text／.rodata 那一段要拆成 4 KB 頁設唯讀。
+
+### 5.2 頁表
+
+- 4 KB 頁，葉節點支援 4 KB 和 2 MB。1 GB 頁不用（網頁版 x86 沒有）。
+- 核心半部的頂層項目開機時全部建好，之後不再增減，所以建立新位址空間時抄一份就好（x86、RISC-V）。ARM 用 TTBR1，不用抄。
+- 核心頁標 Global（x86 PGE、ARM nG=0、RISC-V G）。
+
+| | x86_64 | aarch64 | riscv64 |
+|---|---|---|---|
+| 核心不能執行使用者頁 | SMEP（有才開） | PXN | 硬體固定如此 |
+| 核心不能讀寫使用者頁 | SMAP（有才開） | PAN（有才開） | SUM = 0 |
+| 記憶體種類 | PAT：WB、UC、WC | MAIR：Normal WB、Device-nGnRE、Normal NC | 依平台 PMA |
+| A／D 位元 | 硬體 | 軟體：建立時就設好 AF | 建立時就設好 A、D |
+| 位址空間編號 | PCID（有才用） | ASID 8／16 位元 | ASID，寬度開機探測，可能是 0 |
+
+- **階段一的核心從不直接讀寫使用者記憶體〔定〕**：系統呼叫的參數全部走暫存器。這樣沒有「檢查完又被改掉」的問題，SMAP／PAN 可以一直開著。
+
+### 5.3 ASID 與 TLB
+
+- 每個 AddressSpace 有一個 ASID 和世代編號。用完就世代加一、整個清一次 TLB，重新發。
+- 探測到寬度 0（或 x86 沒有 PCID）時，切換位址空間就清非 Global 的項目。
+- unmap 以後要清 TLB 才能回報成功。多核時這裡要廣播，現在先把介面定成 `tlb_invalidate(asid, va)`。
+
+### 5.4 開機期的頁框
+
+`mm::early` 有一個只進不退的配置器，掃 `BootInfo.memory` 取頁，用途只有正式頁表和核心堆疊。規則：
+
+1. 正式頁表以外的東西，都等切換到正式頁表**以後**才配置。
+2. 正式頁表自己需要的頁，第一輪從 `.bss` 的固定區拿（64 頁，夠對映約 60 GB RAM）；更大的機器先對映前 32 GB，切換後再補。
+3. 低 1 MB（x86）永遠不用。
+4. `KernelImage`、`BootModules` 保留；`BootloaderReclaim`、`Usable` 在切換後可用。
+5. 記憶體地圖超過 256 筆時 loader 目前直接截斷、沒有訊息。改成印警告並設 `flags`，少用記憶體沒關係，但要看得到。
+
+剩下的 RAM 切成 2 的次方大小、對齊的區塊，變成 Untyped 交給 init。
+
+## 6. 例外、中斷、計時器
+
+### 6.1 進入核心
+
+| | x86_64 | aarch64 | riscv64 |
+|---|---|---|---|
+| 系統呼叫 | `SYSCALL` | `SVC #0` | `ecall` |
+| 每顆 CPU 的指標 | `swapgs` → GS | TPIDR_EL1 | sscratch（使用者模式時）→ tp |
+| 核心堆疊 | per-CPU 區／TSS.RSP0 | SP_EL1 | per-CPU 區 |
+| 特別處理 | #DF、NMI、#MC 用 IST；NMI 看 GS MSR 判斷要不要 `swapgs` | — | — |
+
+- 從使用者空間進來：暫存器存進目前執行緒的 TCB。
+- 從核心進來只有兩種合法情況：中斷了 `kmod`（存進 `kmod` 的 TCB），或核心自己出錯（panic）。
+
+### 6.2 故障怎麼處理
+
+| 來源 | 處理 |
+|---|---|
+| 使用者執行緒，有設故障端點 | 執行緒停在 `Faulted`，核心替它送一則故障 IPC（§8.5） |
+| 使用者執行緒，沒有故障端點 | 執行緒停住，核心日誌印原因 |
+| `kmod` 執行 SCXML 模組的動作時 | 用 `statemap` 查出模組與 state → `module::report_fault` → 現有的 AI supervisor 流程；丟棄那次動作、`kmod` 回到主迴圈 |
+| 核心本身 | panic：印暫存器、`模組.state`、最近的日誌，停機 |
+
+第三列讓現在的自我修復流程第一次能接住**真的**例外，不只是狀態圖自己送的 `supervisor.fault`。動作執行到一半被丟棄時，它改到一半的模組資料靠重新載入狀態圖復原；它若改了共用的核心資料就救不回來，所以動作只准碰自己的 `.wuji.data`／`.wuji.model`。
+
+### 6.3 計時器與中斷
+
+| | x86_64 | aarch64 | riscv64 |
+|---|---|---|---|
+| 時鐘 | TSC | CNTVCT_EL0 | `time` |
+| 鬧鐘 | Local APIC one-shot（用 TSC 校正） | CNTV_CVAL_EL0 | SBI TIME |
+| 外部中斷 | I/O APIC → LAPIC | GICv2／v3 | PLIC（S-mode context） |
+| 關掉 | 8259 全遮罩 | — | — |
+
+- **不用固定的 tick〔定〕**：鬧鐘設在「目前時間片結束」和「最近的執行緒計時器」裡較早的那個。idle 時沒事就真的睡（`hlt`／`wfi`），現在的忙碌輪詢改掉。
+- 主機命令信箱（trace 裝置）沒有中斷，`kmod` 在有這個裝置時每 10 ms 醒來看一次。
+- 裝置中斷：核心**遮住那條線、送 EOI、對綁定的 Notification 發訊號**。驅動處理完呼叫 `IrqHandler.Ack` 才解除遮罩。驅動當掉時，中斷線維持遮住，不會拖垮系統。
+
+## 7. 權能與核心物件
+
+### 7.1 物件
+
+| 物件 | 大小 | 用途 |
+|---|---|---|
+| Untyped | 2^n，n ≥ 6 | 還沒決定用途的記憶體。裝置位址是「裝置 Untyped」，只能變成 Frame，內容不清零 |
+| CNode | 64 B × 2^n 格 | 權能表 |
+| Thread | 1 KB | 執行緒（TCB）：暫存器、優先權、CNode、AddressSpace、故障端點、計時器 |
+| AddressSpace | 4 KB | 頂層頁表；ASID 記在核心的固定表（1024 個） |
+| PageTable | 4 KB | 中間層頁表，由使用者空間提供 |
+| Frame | 4 KB、2 MB | 可以對映的記憶體 |
+| Endpoint | 64 B | 同步 IPC 的會合點 |
+| Notification | 64 B | 64 個訊號位元 |
+| Reply | 權能，不占物件 | 回覆某個呼叫者，用一次就消失 |
+| IrqControl → IrqHandler | 核心固定表 | 前者能產生後者；後者代表一條中斷線 |
+| IoPort（x86） | 只在權能裡 | 一段 I/O port；讀寫由核心代做 |
+
+### 7.2 權能格
+
+```cpp
+struct CapSlot {            // 64 bytes，一條 cache line
+    uint64_t object;        // 物件的核心位址；Untyped／Frame 是實體位址
+    uint8_t  type, rights;  // rights：R W X G（G = 可以隨 IPC 轉送）
+    uint8_t  size_bits, flags;
+    uint32_t badge;         // Endpoint／Notification：收到的人用它認出是誰
+    uint64_t extra;         // Untyped：用到哪裡；Frame：對映在哪個位址
+    uint32_t aspace, depth; // Frame：對映在哪個位址空間；depth：衍生深度
+    CapSlot *prev, *next;   // 衍生串列
+    uint64_t _reserved[2];
+};
+```
+
+- **一個執行緒一張平的 CNode〔定〕**，權能編號就是索引。多層樹等真的需要再做。
+- **衍生關係用一條串列加深度表示**：某個權能的後代，就是串列上接在它後面、深度比它大的那些。複製、鑄造（加 badge、減權利）、Retype 出來的都是後代。
+- `Revoke` 刪掉所有後代。Untyped 的後代全部清掉後，用量歸零，整塊可以重用。
+- 刪到物件的最後一個權能時銷毀物件：執行緒停掉、端點上排隊的人拿到 `Aborted`、Frame 解除對映並清 TLB。
+
+**不變量**（host 測試每一步都檢查）：
+
+1. 同一塊 Untyped 切出來的物件互不重疊，都在範圍內。
+2. 後代的權利不會比祖先多。
+3. 型別不是裝置的 Frame 在交出去之前一定清過零。
+4. 核心正在用的記憶體（頁表、TCB、CNode）不會同時是可對映的 Frame。
+5. 沒有權能指著的物件，記憶體裡不會還有指標指著它（包含排程佇列、端點佇列、計時器）。
+
+### 7.3 方法
+
+對核心物件的權能做 `Call`，tag 的 label 是方法編號。
+
+| 物件 | 方法 |
+|---|---|
+| Untyped | `Retype(型別, 大小, 目的 CNode, 起始格, 個數)` |
+| CNode | `Copy`、`Mint`、`Move`、`Delete`、`Revoke` |
+| Thread | `Configure(CNode, AddressSpace, 故障端點)`、`SetRegs`、`GetRegs`、`SetPriority`、`Resume`、`Suspend`、`BindNotification`、`SetTimer(到期時間, 位元)`、`SetRecvSlot` |
+| AddressSpace | `MapTable(PageTable, va)`、`Map(Frame, va, 權限, 快取種類)`、`Unmap(va)` |
+| IrqControl／IrqHandler | `Get(irq, 目的格)`／`Bind(Notification)`、`Ack` |
+| IoPort | `In(port, 寬度)`、`Out(port, 寬度, 值)` |
+
+- 執行緒不能設定比自己高的優先權。
+- `Map` 拒絕同時可寫又可執行。
+- **核心裡最長的不可中斷時間**：`Revoke` 每刪 64 個就回 `Again`，由函式庫重複呼叫；其餘最長的是清零一個 2 MB Frame。階段四要求即時性時再切小。
+
+### 7.4 init 一開始拿到的
+
+| 格 | 權能 |
+|---|---|
+| 0 | 空（永遠無效） |
+| 1、2、3 | 自己的 CNode（4096 格，256 KB）、Thread、AddressSpace |
+| 4 | IrqControl |
+| 5 | IoPort 0–0xFFFF（只有 x86_64） |
+| 6 | InitInfo 頁（唯讀） |
+| 16 起 | 一般 Untyped，接著是裝置 Untyped |
+
+- InitInfo 對映在 init 的位址空間，內容是格子範圍、每塊 Untyped 的位址大小、framebuffer、RSDP、DTB、`clock_hz`。
+- 裝置 Untyped 涵蓋**所有不是 RAM 的實體位址**，因為 PCI 的 BAR 不會出現在 UEFI 記憶體地圖上。扣掉核心自己用的中斷控制器；開發版再扣掉主控台 UART。
+
+## 8. IPC
+
+### 8.1 暫存器
+
+設計摘要已定「1 個 tag＋7 個字」。這裡補上目標權能要放哪裡，並定案 x86_64 的對應〔定〕。`D` 是操作與權能編號。
+
+| | D | tag | MR1–MR7 | 會被破壞 |
+|---|---|---|---|---|
+| aarch64 | x8 | x0 | x1–x7 | — |
+| riscv64 | t0 | a0 | a1–a7 | — |
+| x86_64 | rax | rdi | rsi、rdx、r10、r8、r9、r12、r13 | rcx、r11（`SYSCALL` 自己用掉） |
+
+```
+D 進入：[7:0] 操作   [31:8] 0   [63:32] 權能編號
+D 回來：[7:0] 狀態   [31:8] 0   [63:32] 送來的人的 badge
+tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
+```
+
+- 核心固定抄滿 7 個 MR，不看長度（省分支）。沒用到的 MR 由使用者端的函式庫清零，避免漏出自己的暫存器內容。
+- label `0xFFFF_FFF0` 以上保留給核心（訊號、故障）。使用者送出這個範圍的 label 一律回 `BadArg`，不然任何人都能對故障端點假造故障訊息。
+- 帶權能時，MR7 放送出者的格號，權能要有 G 權利；接收者事先用 `SetRecvSlot` 指定放哪一格，收到時 MR7 是那一格的號碼，沒放成是 0。一次最多一個。
+
+### 8.2 操作
+
+| 編號 | 操作 | 對 Endpoint | 對 Notification | 對其他物件 |
+|---|---|---|---|---|
+| 0 | `Call` | 送出並等回覆 | — | 呼叫方法 |
+| 1 | `ReplyRecv` | 回覆上一個呼叫者，再等下一則 | — | — |
+| 2 | `Send` | 送出，等對方收 | 設定訊號位元，不等 | — |
+| 3 | `Recv` | 等訊息 | 等訊號，取走並清零 | — |
+| 4 | `TrySend` | 沒人在等就回 `WouldBlock` | — | — |
+| 5 | `TryRecv` | 沒訊息就回 `WouldBlock` | 沒訊號就回 `WouldBlock` | — |
+| 6 | `Reply` | 只回覆，不等 | — | 對 Reply 權能：回覆那個人 |
+| 7 | `SaveReply` | 把目前的呼叫者存成 Reply 權能，之後再回 | — | — |
+| 8 | `Yield` | （不看權能） | | |
+| 15 | `DebugPutc` | （不看權能；只有開發版） | | |
+
+狀態碼：`Ok`、`BadCap`、`BadRights`、`BadOp`、`BadArg`、`NoMemory`、`SlotBusy`、`WouldBlock`、`Aborted`、`Again`。
+
+### 8.3 Fastpath
+
+`Call` 和 `ReplyRecv` 在下面條件都成立時走快速路徑，否則走一般路徑，**結果必須相同**：
+
+1. 權能是 Endpoint 且權利足夠，或是有效的呼叫者。
+2. 對方已經在等（`Call`：有人在 `Recv`；`ReplyRecv`：端點上沒有人在排隊送，也沒有待處理的訊號）。
+3. 沒有帶權能。
+4. 對方的優先權不低於任何可以跑的執行緒。
+
+快速路徑直接切到對方：換位址空間、MR 留在暫存器裡、不進排程器。
+
+先用 C++ 寫，三架構共用，量過再決定要不要寫組語。目標：單程 200 條指令以內，用模擬器的指令計數量，每次 commit 都記錄。真正的週期數要等 HVF／實機。
+
+### 8.4 Notification 與等待兩種來源
+
+- 訊號的 badge 會被 OR 進 64 位元的字，所以 badge 用一個位元代表一個來源；`Recv` 一次取走全部。
+- 一個 Notification 可以綁到一條執行緒。綁定後，這條執行緒在 Endpoint 上 `Recv` 時，有訊號也會醒來（tag 的 label = 0xFFFFFFFF，MR1 = 訊號位元）。驅動就能只用一條執行緒同時等請求和中斷。
+
+### 8.5 故障訊息
+
+核心以故障執行緒的名義對它的故障端點做一次 `Call`，label 0xFFFFFFFE：
+
+| MR1 | MR2 | MR3 | MR4 | MR5 |
+|---|---|---|---|---|
+| 種類：1 頁故障、2 非法指令、3 斷點／單步、4 除法或對齊、5 用了 FP | PC | 存取位址 | 1 讀、2 寫、3 執行 | 架構原始代碼（ESR、scause、錯誤碼） |
+
+處理者可以補上對映後 `Reply`，執行緒從原指令重來；也可以用 `SaveReply` 先留著慢慢查。debugd（階段二）就建立在這上面。
+
+### 8.6 SCXML 的 `<send>` 怎麼對應〔定〕
+
+`<send>` 的語意是「丟進對方的外部佇列就走」，不能直接用同步 IPC：兩個服務互送會互等而卡死。所以：
+
+- **事件**（`<send>`）：兩個服務之間一塊共享記憶體的環形佇列＋對方的 Notification。
+- **要回答的請求**：同步 `Call`。原則是只能由上層呼叫下層（init → 服務 → 驅動），不能反向 `Call`。
+
+階段一模組還在核心裡，`<send>` 維持現有的佇列。目前的 `ipc::Message`、`create_endpoint` 沒有真正的使用者，改名搬進模組管理，把 `ipc` 這個名字讓給新的 IPC。
+
+## 9. 執行緒與排程
+
+```mermaid
+stateDiagram-v2
+  [*] --> Inactive
+  Inactive --> Ready: Resume
+  Ready --> Running: 排程器選中
+  Running --> Ready: 時間片用完／被搶／Yield
+  Running --> SendWait: Call／Send 沒人在等
+  Running --> RecvWait: Recv 沒訊息
+  Running --> ReplyWait: Call 對方收下了
+  SendWait --> Ready: Send 被收下
+  SendWait --> ReplyWait: Call 被收下
+  RecvWait --> Ready: 收到訊息／訊號
+  ReplyWait --> Ready: 收到回覆
+  Running --> Faulted: 例外
+  Faulted --> Ready: 處理者回覆
+  Running --> Inactive: Suspend
+```
+
+- 圖上省略：在任何等待狀態都可以被 `Suspend` 回到 `Inactive`；等待的端點被銷毀時回到 `Ready`，狀態碼 `Aborted`。
+- 64 級優先權，每級一條佇列，用 64 位元的點陣圖找最高級。同級輪流，時間片 10 ms。
+- 優先權 0 只有 `kmod`。使用者程式若一直忙碌，現有的 SCXML 模組會餓到；這是過渡期的取捨，init 平常要睡著等事件。
+- `kmod` 是核心裡唯一會被中斷的程式，所以它碰到核心共用的資料（日誌、排程佇列）時要先關中斷。
+- 狀態轉移在開發版送進 trace 裝置，模擬器的 SCXML 面板可以像看模組一樣看每條執行緒。做法是把上圖寫成 `thread.scxml` 當作規格，核心用 enum 實作，測試時用直譯器對答案。
+- 使用者碰 FP／SIMD 指令時產生種類 5 的故障：x86 設 CR0.TS、ARM 設 CPACR、RISC-V 設 FS = 0。
+- TCB 預留「外來」旗標：設了之後所有系統呼叫都轉成故障 IPC。階段四的 Linux 相容層靠它攔截 `svc #0`／`syscall`，現在只留位置。
+
+## 10. init
+
+- `os/services/init/`，靜態連結的 ELF64，放在 ESP 的 `\Wuji\init.elf`；模擬器映像的 `manifest.json` 加一個 `"init"` 欄位。loader 和 `kernel.statemap` 一樣把它當開機檔載入。
+- kernel 裡有一個小的 ELF 載入器，**只在開機用一次**，只收：靜態、頁對齊、沒有同時可寫又可執行的段、全部在 `kUserTop` 以下。其他程式之後由 init 自己載入。
+- 使用者端函式庫 `os/libs/sys/`：系統呼叫包裝、權能格管理、對映輔助。三架構各一個小標頭檔。
+- 階段一的 init 依序做完並各印一行結果：
+  1. 從 `DebugPutc` 說話。
+  2. 切 Untyped，建立端點、執行緒；兩條執行緒 `Call`／`ReplyRecv` 一萬次，量平均。
+  3. 建立第二個位址空間，載入內嵌的小程式，跨位址空間 IPC。
+  4. 小程式故意讀空指標 → init 收到故障 IPC，內容正確，其他執行緒照常。
+  5. 使用沒有的權能、超過的權利 → 拿到錯誤碼。
+  6. `Revoke` 後記憶體可以重用，重複 1000 次用量不變。
+  7. 計時器、一條裝置中斷（主控台 UART 收字）走到使用者空間。
+
+## 11. 架構介面
+
+`kernel/include/wuji/arch.h` 擴充成下面這組。`kernel/core/` 不准出現 `#if` 架構判斷。
+
+```cpp
+namespace wuji::arch {
+// 主控台（現有）
+void early_console_init(const PlatformInfo&);
+void early_console_putc(char);
+
+// 開機
+void cpu_init();                            // 向量、GDT/TSS、保護功能（SMEP/SMAP/PAN）
+struct Features { uint16_t asid_bits; bool pan, smep; };
+const Features& features();
+
+// 頁表
+using Pte = uint64_t;
+enum class MemKind : uint8_t { Normal, Device, WriteCombine };
+struct Prot { bool r, w, x, user, global; MemKind kind; };
+constexpr int kLevels = /* x86 4、ARM 4、RISC-V 3 */;
+Pte  make_leaf(uint64_t pa, int level, Prot);
+Pte  make_table(uint64_t pa);
+bool pte_present(Pte); bool pte_is_leaf(Pte, int level); uint64_t pte_pa(Pte);
+void init_user_root(Pte* root);             // x86、RISC-V：抄核心半部
+void activate(uint64_t root_pa, uint16_t asid);
+void tlb_invalidate(uint16_t asid, uint64_t va);
+void tlb_flush_all();
+
+// 執行緒
+struct Context;                             // 暫存器現場，放在 TCB 開頭
+void     ctx_init_user(Context&, uint64_t pc, uint64_t sp, uint64_t arg);
+uint64_t ctx_get_mr(const Context&, int i); // i = 0 是 tag
+void     ctx_set_mr(Context&, int i, uint64_t);
+[[noreturn]] void return_to(Context&);
+
+// 中斷與時間
+void     irq_init(const PlatformInfo&);
+void     irq_mask(uint32_t); void irq_unmask(uint32_t);
+uint64_t now();                             // 時鐘的原始值
+void     set_alarm(uint64_t deadline);
+void     wait_for_interrupt();
+[[noreturn]] void halt_forever();
+[[noreturn]] void reboot();
+}
+// 各架構的 entry.S 呼叫 core 的這三個：
+extern "C" void trap_syscall(arch::Context*);
+extern "C" void trap_irq(uint32_t irq);     // kTimerIrq 是特別值
+extern "C" void trap_fault(arch::Context*, const FaultInfo*);
+```
+
+**新增與改動的檔案**
+
+| 位置 | 內容 |
+|---|---|
+| `kernel/core/mm.cpp` | 開機頁框、正式頁表、map／unmap |
+| `kernel/core/{cap,untyped,cnode}.cpp` | 權能 |
+| `kernel/core/{thread,sched,endpoint,notification,fault}.cpp` | 執行緒、IPC |
+| `kernel/core/{syscall,irq,elf,root}.cpp` | 分派、中斷、init 載入 |
+| `kernel/arch/*/{mmu,trap,irq,timer}` | 各架構 |
+| 改：`trace.cpp` | Register 送實體位址；裝置位址改走 MMIO 視窗 |
+| 改：`framebuffer.cpp`、三個 `arch.cpp` | 位址不能再寫死成實體位址 |
+| 改：`kmain.cpp`、`kernel.scxml` | §4.3、§4.4；idle 迴圈變成 `kmod` |
+
+## 12. 測試
+
+| 層 | 做法 | 抓什麼 |
+|---|---|---|
+| 主機端 | 純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量 | 邏輯錯、記憶體錯 |
+| 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣 | 快速路徑的捷徑錯 |
+| 模擬器 | `node --test`：網頁版 x86_64、ARM64；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
+| QEMU＋EDK2 | 三架構無畫面開機，檢查序列埠；開 `-cpu max` 再跑一次 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
+| 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
+
+- init 的結果用固定格式印到序列埠（`ok 3 - cross-aspace call`），測試程式只認這個格式。
+- **測不到的**：cache 維護、記憶體排序、真正的速度。模擬器和 QEMU TCG 都不會暴露前兩項。要等 HVF、WHPX（x86）和 ARM 實機；在那之前相關程式要在註解寫明理由並單獨審查。
+
+## 13. 實作步驟
+
+每一步都是可以開機、測試全過的狀態，至少一個 commit。
+
+| 步 | 內容 | 完成的標準 |
+|---|---|---|
+| S0 | 前置：BootInfo v2（四個寫入端）、loader 解析 ACPI／DTB、statemap 改 BigInt、vm-native RISC-V 改 S-mode＋SBI 開機、QEMU 測試腳本 | 現有測試全過；三架構 `PlatformInfo` 在 QEMU 與模擬器都印得對 |
+| S1 | 高位址 kernel、暫時與正式頁表、loader 可搬移 | 原有畫面和模組照舊；寫 .text、執行 .data 會故障；載入位址被占用也能開 |
+| S2 | 例外、中斷控制器、計時器、`kmod` 可中斷、模組故障接 supervisor | 故意讓 gfx 的動作讀空指標，看到 `模組.state` 並自動重新載入；idle 時 CPU 真的睡 |
+| S3 | 權能、Untyped、CNode、Retype、Revoke | 主機端隨機測試一百萬步無錯 |
+| S4 | 執行緒、排程、使用者模式、init.elf | init 從使用者空間印出第一行；使用者程式碰不到核心位址 |
+| S5 | Endpoint、一般路徑、Fastpath、權能轉送 | init 第 2、3、5、6 項；開關 Fastpath 結果一樣 |
+| S6 | Notification、故障 IPC、執行緒計時器、中斷到使用者空間 | init 第 4、7 項 |
+| S7 | 驗收：三架構 × 全部平台、量指令數、更新文件 | §1 的「做完的樣子」逐項有測試 |
+
+順序的理由：S0 沒做，S1 之後除錯會看到錯的 state 名稱；S2 排在權能之前，因為後面每一步出錯都靠它印出位置。S3 幾乎不碰硬體，可以和 S2 平行做。
+
+## 14. 待確認
+
+| # | 問題 | 建議 | 不這樣做的代價 |
+|---|---|---|---|
+| 1 | 網頁版 RISC-V 只有 M-mode，S1 之後開不了新 kernel | 把 vm-native 的 `rv64.c` 編成 WebAssembly 取代 `rv64.js`，做法和 ARM64 一樣；由 RISC-V 那邊的對話做。完成前網頁版停在 S0 的 kernel，RISC-V 改用 vm-native 和 QEMU 測 | 不換核心：網頁版 RISC-V 從此只能跑舊 kernel |
+| 2 | 階段二起，SCXML 直譯器放哪裡（設計摘要 §13 的待定項） | 每個服務自己連結一份 `libs/scxml`（約 660 行）；核心只留跑 `kernel.scxml` 的那份 | 留在核心：每個事件都要進核心，解析器一直在信任範圍裡 |
+| 3 | 程式裡的 `wuji` 要不要也改成 `zeton` | 要改就在 S0 之前、單獨一個 commit。牽涉到命名空間、section、ESP 路徑、`WUJI_*` 環境變數、`wuji-mcp`，其他對話也要配合 | 越晚改，牽涉的檔案越多 |

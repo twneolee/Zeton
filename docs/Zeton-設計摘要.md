@@ -8,6 +8,7 @@
 >
 > 階段一（微核心原型）的詳細設計：`docs/Zeton-階段一-微核心原型設計.md`
 > 階段二（服務骨架與除錯網）的詳細設計（草稿）：`docs/Zeton-階段二-服務骨架與除錯網設計.md`
+> 系統熱更新（換 z-init、換核心、A/B 更新）的設計（草稿）：`docs/Zeton-系統熱更新設計.md`
 >
 > 最後整理：2026-12-23（進度到階段一 S6、服務名稱定案為 `z-` 前綴、修正前後不一致的地方）。之前：2026-12-22（英文名改為 Zeton、QEMU 實測、階段一設計）；2026-12-15（推演的流程圖已轉成 SCXML，見 §5）。12-15 的重整：併入 ZeroN 推演（微核心分層、服務拓撲、z-debugd、ArchHal、開機時序、跨平台執行、只支援 64 位元），並把「設計目標」與「目前做到哪」分開寫。
 >
@@ -104,7 +105,7 @@ flowchart TB
 | 5 | z-hald | 感測器與 DMA 驅動（攝影機、IMU、LiDAR…） | 只有感測器 MMIO 與 IRQ | 由 z-init 在毫秒內熱重啟，不中斷推論與控制 |
 | 6 | z-npud | NPU 推論排程，模型權重直讀（XIP／映射） | 只有 NPU MMIO、輸入張量唯讀；不能上網 | 單獨重置 NPU 再重啟 |
 | 7 | z-agentd | AI 決策大腦：規劃、情境記憶、工具呼叫 | **完全沒有硬體權**，只能透過 IPC 與 Neural Translator | 失控或幻覺就隔離重啟，不會波及硬體 |
-| 8 | z-netd | 網路、遙測、A/B 雙分區 OTA（可選） | 只有網卡 MMIO，與控制迴路隔離 | 斷網或被攻擊時，裝置仍能本地自主運作 |
+| 8 | z-netd | 網路、遙測、下載更新包（可選；A/B 更新由 z-init 主導，見 `Zeton-系統熱更新設計.md` §7） | 只有網卡 MMIO，與控制迴路隔離 | 斷網或被攻擊時，裝置仍能本地自主運作 |
 
 - 一般用途的服務（z-gfx、z-netd、z-fsd、z-shell）、裝置探測（z-devd）和驅動（z-blkd、z-inputd、z-nicd、顯示卡）也是這一層的微服務，見階段二設計。
 - 太極、陽、陰的程式名稱是 `z-taiji`、`z-yang`、`z-yin`。
@@ -396,7 +397,7 @@ J.A.R.V.I.S/
 ### 12.2 路線圖（合併 ZeroN 推演的四個階段）
 
 1. **微核心原型**：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（z-init）。每一步先做 x86_64，再 ARM64、RISC-V 64，三個都過才進下一步。含服務自帶 SCXML、當機報出 state、螢幕看板、主／備 z-init。**詳細設計與步驟（S0–S9）見階段一設計文件。**
-2. **服務骨架與除錯網**：z-init → z-debugd（GDB RSP、飛行紀錄器、接上 statemap 與 SCXML）→ z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool（零拷貝佇列）；現有模組搬出核心（`kernel.scxml` 留著跑開機），之後做核心熱更新。**詳細設計與步驟（P0–P10）見階段二設計文件（草稿）。**
+2. **服務骨架與除錯網**：z-init → z-debugd（GDB RSP、飛行紀錄器、接上 statemap 與 SCXML）→ z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool（零拷貝佇列）；現有模組搬出核心（`kernel.scxml` 留著跑開機），之後做核心熱更新和 A/B 更新（步驟 H0–H7 見 `Zeton-系統熱更新設計.md`）。**詳細設計與步驟（P0–P10）見階段二設計文件（草稿）。**
 3. **AI 層**：z-npud、z-agentd、Neural Translator 命名空間；太極／陽／陰換成真正的模型；自我修復閉環。
 4. **安全閉環與相容層**：z-actd 心跳熔斷、Deadline 排程；Linux shim → Windows 相容 → 跨指令集轉譯。
 

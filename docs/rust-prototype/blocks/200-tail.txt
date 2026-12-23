@@ -1,0 +1,252 @@
+panic!("ARM64 EL0 Synchronous Fault! EC={:#x}, ESR={:#x}, FAR_EL1={:#x}", ec, esr, far);
+}
+} 
+
+/// 執行 ARM64 特權降級 (EL1 -> EL0)，設定 SP_EL0、ELR_EL1 與 SPSR_EL1=0 後呼叫 `eret`！
+pub unsafe fn enter_el0_process(entry_addr: usize, user_stack_top: usize, boot_arg: usize) -> ! {
+asm!(
+"msr sp_el0, {stack}",
+"msr elr_el1, {entry}",
+"msr spsr_el1, xzr",     // SPSR_EL1 = 0x0 -> 目標 EL0t (64-bit User Mode, 開啟中斷)
+"mov x0, {arg}",         // 第一參數 X0
+"eret",
+stack = in(reg) user_stack_top,
+entry = in(reg) entry_addr,
+arg = in(reg) boot_arg,
+options(noreturn)
+);
+}
+''', 
+
+# 3. 更新 ARM64 模組匯出 exception 與 mmu
+"kernel/src/arch/aarch64/mod.rs": "pub mod exception;\npub mod mmu;\npub mod uart;\n", 
+
+# 4. 更新 libs/zeron-syscall/src/lib.rs：補齊 ARM64 原生 `svc #0` 系統呼叫內聯組語
+"libs/zeron-syscall/src/lib.rs": r'''#![no_std]
+use core::arch::asm; 
+
+#[inline(always)]
+pub unsafe fn sys_call3(id: usize, a0: usize, a1: usize, a2: usize) -> usize {
+#[cfg(target_arch = "x86_64")]
+{
+let ret: usize;
+asm!(
+"syscall",
+inlateout("rax") id => ret,
+in("rdi") a0,
+in("rsi") a1,
+in("rdx") a2,
+out("rcx") _,
+out("r11") _,
+options(nostack)
+);
+return ret;
+} 
+
+#[cfg(target_arch = "aarch64")]
+{
+let ret: usize;
+asm!(
+"svc #0",
+in("x8") id,
+inlateout("x0") a0 => ret,
+in("x1") a1,
+in("x2") a2,
+options(nostack)
+);
+return ret;
+} 
+
+#[cfg(not(any(target_arch = "x86_64", target_arch = "aarch64")))]
+{
+let _ = (id, a0, a1, a2);
+0
+}
+}
+''', 
+
+# 5. 更新 kernel/src/main.rs：讓 ARM64 啟動時初始化 TTBR0_EL1 MMU、VBAR_EL1 並降級進入 EL0 運行服務！
+"kernel/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::{asm, global_asm};
+use core::panic::PanicInfo;
+use core::ptr::write_bytes;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_syscall::sys_call3;
+use zeron_tiny_infer::TinyEdgeModel; 
+
+pub mod arch;
+pub mod initrd_elf; 
+
+#[cfg(target_arch = "x86_64")] global_asm!(include_str!("arch/x86_64/boot.S"));
+#[cfg(target_arch = "aarch64")] global_asm!(include_str!("arch/aarch64/boot.S"));
+#[cfg(target_arch = "riscv64")] global_asm!(include_str!("arch/riscv64/boot.S")); 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_state_names.rs")); 
+
+#[macro_export]
+macro_rules! kprint {
+($($arg:tt)*) => ({
+use core::fmt::Write;
+#[cfg(target_arch = "x86_64")] let _ = write!($crate::arch::x86_64::uart::EarlyCom1, $($arg)*);
+#[cfg(target_arch = "aarch64")] let _ = write!($crate::arch::aarch64::uart::EarlyPl011, $($arg)*);
+#[cfg(target_arch = "riscv64")] let _ = write!($crate::arch::riscv64::uart::EarlyUart, $($arg)*);
+});
+}
+#[macro_export]
+macro_rules! kprintln { () => ($crate::kprint!("\n")); ($($arg:tt)*) => ($crate::kprint!("{}\n", format_args!($($arg)*))); } 
+
+unsafe fn clear_bss() {
+extern "C" { static mut sbss: u8; static mut ebss: u8; }
+let (s, e) = (&raw mut sbss as usize, &raw mut ebss as usize);
+if e > s { write_bytes(s as *mut u8, 0, e - s); }
+} 
+
+#[repr(C, align(4096))]
+pub struct TelemetryPage {
+pub last_states: [AtomicU16; 8],
+pub fault_pending: AtomicU32,
+pub fault_tid: AtomicU32,
+pub fault_state: AtomicU32,
+pub active_primary_tid: AtomicU32,
+pub primary_heartbeat: AtomicU64,
+pub next_boot_role_is_watcher: AtomicU32,
+pub kernel_live_updated: AtomicU32,
+} 
+
+pub static TELEMETRY_PAGE: TelemetryPage = TelemetryPage {
+last_states: [
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+],
+fault_pending: AtomicU32::new(0), fault_tid: AtomicU32::new(0), fault_state: AtomicU32::new(0),
+active_primary_tid: AtomicU32::new(0), primary_heartbeat: AtomicU64::new(0),
+next_boot_role_is_watcher: AtomicU32::new(0), kernel_live_updated: AtomicU32::new(0),
+}; 
+
+#[repr(C, align(4096))] struct AlignedPage([u8; 4096]);
+static mut PRIVATE_STACKS: [AlignedPage; 4] = [AlignedPage([0; 4096]); 4];
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+/// ARM64 EL0 (User Mode) 演示服務入口：驗證 TTBR0_EL1 映射 + INT8 推論 + svc #0 系統呼叫
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn arm64_el0_user_entry(_arg: usize) -> ! {
+static W1: [i8; 16] = [64, 32, -16, 8, -32, 64, 16, -8, 16, 16, 64, 32, -64, -32, 16, 64];
+static W2: [i8; 8]  = [48, -32, 64, -16, -48, 64, -32, 64];
+let model = TinyEdgeModel { w1: &W1, w2: &W2, scale1_q16: 1024, scale2_q16: 1024 }; 
+
+let shm_ptr = arch::aarch64::mmu::SHARED_TENSOR_VA as *mut u32;
+let mut seq = 1usize;
+loop {
+let mut hidden = [0i8; 4];
+let mut logits = [0i8; 2];
+model.forward(&[40, -10, 50, -20], &mut hidden, &mut logits);
+let packed = u32::from_le_bytes([logits[0] as u8, logits[1] as u8, 0, 0]); 
+
+unsafe {
+core::ptr::write_volatile(shm_ptr, packed);
+let _ = sys_call3(0, 2, seq, packed as usize); // 發出 ARM64 `svc #0` 系統呼叫！
+}
+seq += 1;
+for _ in 0..8_000_000 { unsafe { asm!("yield"); } }
+}
+} 
+
+fn kernel_common_main(arch_name: &str, boot_arg: usize) -> ! {
+#[cfg(target_arch = "x86_64")]
+unsafe {
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+arch::x86_64::syscall::init_syscall_for_cpu(0);
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — Pure Microkernel (Ready for Hot-Swap)\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+let (initrd_pa, initrd_sz) = initrd_elf::find_mb2_initrd(boot_arg).expect("Missing -initrd");
+kprintln!("[InitRD] PA={:#x} ({} bytes)", initrd_pa, initrd_sz); 
+
+let (shm_pa, telem_pa) = (&raw const SHARED_TENSOR_PAGE as usize, &raw const TELEMETRY_PAGE as usize);
+let pml4_za = arch::x86_64::vspace::build_pure_isolated_pml4(&raw const PRIVATE_STACKS[0] as usize, shm_pa, telem_pa, true);
+let pml4_np = arch::x86_64::vspace::build_pure_isolated_pml4(&raw const PRIVATE_STACKS[1] as usize, shm_pa, telem_pa, true);
+let pml4_ag = arch::x86_64::vspace::build_pure_isolated_pml4(&raw const PRIVATE_STACKS[2] as usize, shm_pa, telem_pa, false);
+let pml4_zb = arch::x86_64::vspace::build_pure_isolated_pml4(&raw const PRIVATE_STACKS[3] as usize, shm_pa, telem_pa, true); 
+
+let mut alloc = initrd_elf::PhysBumpAlloc::new(0x0200_0000);
+let e_za = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-init", pml4_za, &mut alloc).unwrap();
+let e_np = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-npud", pml4_np, &mut alloc).unwrap();
+let e_ag = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-agentd", pml4_ag, &mut alloc).unwrap();
+let e_zb = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-init", pml4_zb, &mut alloc).unwrap(); 
+
+let entries = [e_za, e_np, e_ag, e_zb];
+let v_stack = arch::x86_64::vspace::PRIVATE_STACK_VA + 4096;
+arch::x86_64::sched::init_tcb_pool(entries, [v_stack; 4], [0, 1, 2, 3], [pml4_za, pml4_np, pml4_ag, pml4_zb], [0, 0, 0, 0]);
+if arch::x86_64::smp::boot_all_aps() >= 2 { arch::x86_64::sched::TCB_LIST[1].pinned_cpu = 1; } 
+
+arch::x86_64::sched::init_lapic_timer();
+arch::x86_64::vspace::switch_cr3(pml4_za);
+arch::x86_64::syscall::enter_ring3_process(entries[0], v_stack, 0);
+} 
+
+#[cfg(target_arch = "aarch64")]
+unsafe {
+// 1. 安裝 VBAR_EL1 例外向量表並初始化 MMU 系統暫存器
+arch::aarch64::exception::init_exceptions();
+arch::aarch64::mmu::init_mmu_registers(); 
+
+// 2. 建立獨立 TTBR0_EL1 4級頁表 (映射 0x6000_0000 共享張量頁與 0x7000_0000 私有堆疊)
+let stack_pa = &raw const PRIVATE_STACKS[0] as usize;
+let shm_pa   = &raw const SHARED_TENSOR_PAGE as usize;
+let ttbr0_pa = arch::aarch64::mmu::build_arm64_process_ttbr0(stack_pa, shm_pa, true); 
+
+kprintln!("[MMU  ] ARM64 TTBR0_EL1 頁表建立完成 (PA={:#x})，開啟 MMU 分頁...", ttbr0_pa);
+arch::aarch64::mmu::switch_ttbr0_and_enable_mmu(ttbr0_pa); 
+
+// 3. 執行 `eret` 從 EL1 特權降級進入 EL0 (User Mode) 啟動 AI 推論服務！
+let v_stack_top = arch::aarch64::mmu::PRIVATE_STACK_VA + 4096;
+kprintln!("[EL0  ] 執行 eret 降級進入 AArch64 EL0 User Space...");
+arch::aarch64::exception::enter_el0_process(arm64_el0_user_entry as usize, v_stack_top, 0);
+} 
+
+#[cfg(target_arch = "riscv64")]
+loop {
+unsafe { asm!("wfi"); }
+}
+} 
+
+#[cfg(target_arch = "x86_64")] #[no_mangle] pub extern "C" fn init_kernel(mb2: usize) -> ! { unsafe { clear_bss(); } kernel_common_main("x86_64", mb2); }
+#[cfg(target_arch = "aarch64")] #[no_mangle] pub extern "C" fn init_kernel(dtb: usize) -> ! { unsafe { clear_bss(); } kernel_common_main("ARM64 / AArch64 (EL1 -> EL0)", dtb); }
+#[cfg(target_arch = "riscv64")] #[no_mangle] pub extern "C" fn init_kernel(hid: usize, _: usize) -> ! { unsafe { clear_bss(); } kernel_common_main("RISC-V 64", hid); } 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! { kprintln!("[PANIC] {}", info); loop {} }
+''',
+} 
+
+def main():
+for rel, content in FILES_PART20.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[Part 20 完成] 已實作 ARM64 TTBR0_EL1 分頁、svc #0 與 eret 降級 EL0，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

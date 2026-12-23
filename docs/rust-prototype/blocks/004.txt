@@ -1,0 +1,27 @@
+zeron-os/
+├── README.md                   # 完整專案架構白皮書（見第三部分）
+├── Makefile                    # 一鍵編譯核心與啟動 QEMU 模擬器腳本
+├── kernel/                     # ZeroN 微核心本體 (Zero Layer, Rust no_std)
+│   ├── Cargo.toml
+│   ├── build.rs                # 連結腳本設定
+│   └── src/
+│       ├── linker.ld           # 64 位元高半部/實體記憶體配置腳本
+│       ├── main.rs             # 微核心主入口 init_kernel()
+│       ├── arch/
+│       │   ├── mod.rs          # 跨平台 ArchHal 統一抽象介面
+│       │   ├── riscv64/        # RISC-V 64 實作 (boot.S, sbi.rs, uart.rs, mmu.rs)
+│       │   └── aarch64/        # ARM64 預留實作目錄
+│       ├── cap/                # Capability 權能樹與 CNode 管理
+│       └── ipc/                # 暫存器級 Fastpath IPC 與 Notification
+├── servers/                    # User Space 核心服務群 (N Layer)
+│   ├── z-init/                 # Root Task 總管
+│   ├── z-debugd/               # GDB RSP 遠端除錯與黑盒子遙測服務
+│   ├── z-tensor-pool/          # 零拷貝共享記憶體與無鎖 Ring Buffer
+│   ├── z-hald/                 # 感測器與 DMA 驅動服務
+│   ├── z-npud/                 # NPU 推論排程服務
+│   ├── z-agentd/               # AI Agent 沙盒與 Neural Translator
+│   ├── z-actd/                 # 高即時安全致動器控制服務
+│   └── z-netd/                 # 輕量網路與 A/B OTA 服務
+└── compat/                     # 跨平台原生執行相容層
+    ├── z-linux-shim/           # Linux ELF Syscall 攔截與轉譯伺服器
+    └── z-win-compat/           # Windows PE / Win32 轉譯子系統

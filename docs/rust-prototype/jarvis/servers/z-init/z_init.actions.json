@@ -1,0 +1,15 @@
+{
+  "service": "z-init",
+  "scxml_version": "1.0",
+  "actions": {
+    "on_parse_boot_info": 0,
+    "on_spawn_debugd": 1,
+    "on_spawn_tensor_pool": 2,
+    "on_spawn_actd": 3,
+    "on_spawn_hal_and_npu": 4,
+    "on_spawn_agent_and_net": 5,
+    "on_enter_supervisor": 6,
+    "on_restart_faulted_service": 7,
+    "on_panic_halt": 8
+  }
+}

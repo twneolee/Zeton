@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org" version="1.0" initial="ParseBootInfo" name="ZInitTwinMachine">
+  <state id="ParseBootInfo">
+    <onentry><script>on_parse_boot_info()</script></onentry>
+    <transition event="EV_ROLE_PRIMARY" target="SupervisorLoop"/>
+    <transition event="EV_ROLE_WATCHER" target="WatchdogStandby"/>
+  </state>
+  <state id="SupervisorLoop">
+    <onentry><script>on_enter_supervisor()</script></onentry>
+    <transition event="EV_SERVICE_FAULT" target="RestartService"/>
+    <transition event="EV_TRIGGER_KERNEL_UPGRADE" target="LiveKernelUpgrade"/>
+  </state>
+  <state id="RestartService">
+    <onentry><script>on_restart_faulted_service()</script></onentry>
+    <transition event="EV_RESTART_SUCCESS" target="SupervisorLoop"/>
+  </state>
+  <state id="WatchdogStandby">
+    <onentry><script>on_enter_standby_watcher()</script></onentry>
+    <transition event="EV_PRIMARY_DEAD" target="PromoteAndRespawn"/>
+  </state>
+  <state id="PromoteAndRespawn">
+    <onentry><script>on_promote_and_respawn_peer()</script></onentry>
+    <transition event="EV_PROMOTED_OK" target="SupervisorLoop"/>
+  </state>
+  <state id="LiveKernelUpgrade">
+    <onentry><script>on_execute_live_kernel_swap()</script></onentry>
+    <transition event="EV_UPGRADE_COMPLETE" target="SupervisorLoop"/>
+  </state>
+</scxml>

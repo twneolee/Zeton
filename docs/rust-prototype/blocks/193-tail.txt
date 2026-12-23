@@ -1,0 +1,1102 @@
+"libs/zeron-scxml/Cargo.toml": '[package]\nname = "zeron-scxml"\nversion = "0.1.0"\nedition = "2021"\n',
+"libs/zeron-scxml/src/lib.rs": r'''#![no_std]
+use core::sync::atomic::{AtomicU16, Ordering}; 
+
+pub const SCBIN_MAGIC: u32 = 0x5A4E_534D;
+pub const ACTION_NONE: u16 = 0xFFFF;
+pub const ACTION_BRK: u16  = 0xFFFE; 
+
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+pub struct TransitionRule {
+pub from_state: u16,
+pub event_id: u16,
+pub to_state: u16,
+pub on_exit_action: u16,
+pub on_trans_action: u16,
+pub on_entry_action: u16,
+} 
+
+pub struct ScxmlRunner<'a> {
+pub current_state: u16,
+pub state_count: u16,
+rules: &'a [TransitionRule],
+telemetry_slot: Option<&'a AtomicU16>,
+} 
+
+impl<'a> ScxmlRunner<'a> {
+pub fn from_scbin(scbin: &'a [u8], telemetry_slot: Option<&'a AtomicU16>) -> Result<Self, &'static str> {
+if scbin.len() < 12 { return Err("SCBIN 標頭過短"); }
+let magic = u32::from_le_bytes([scbin[0], scbin[1], scbin[2], scbin[3]]);
+if magic != SCBIN_MAGIC { return Err("無效的 SCBIN Magic Number"); }
+let initial_state = u16::from_le_bytes([scbin[6], scbin[7]]);
+let state_count   = u16::from_le_bytes([scbin[8], scbin[9]]);
+let rule_count    = u16::from_le_bytes([scbin[10], scbin[11]]) as usize;
+let rules_bytes = &scbin[12..];
+if rules_bytes.len() < rule_count * core::mem::size_of::() {
+return Err("SCBIN 規則表截斷");
+}
+let rules = unsafe {
+core::slice::from_raw_parts(rules_bytes.as_ptr() as *const TransitionRule, rule_count)
+};
+if let Some(slot) = telemetry_slot {
+
+slot.store
+(initial_state, Ordering::Release);
+}
+Ok(Self { current_state: initial_state, state_count, rules, telemetry_slot })
+} 
+
+pub fn dispatch(&mut self, event: u16, mut exec_action: F) -> bool
+where
+F: FnMut(u16, u16),
+{
+for rule in self.rules {
+let from = unsafe { core::ptr::read_unaligned(&raw const rule.from_state) };
+let ev   = unsafe { core::ptr::read_unaligned(&raw const rule.event_id) };
+if from == self.current_state && ev == event {
+let to     = unsafe { core::ptr::read_unaligned(&raw const rule.to_state) };
+let exit_a = unsafe { core::ptr::read_unaligned(&raw const rule.on_exit_action) };
+let tran_a = unsafe { core::ptr::read_unaligned(&raw const rule.on_trans_action) };
+let entr_a = unsafe { core::ptr::read_unaligned(&raw const rule.on_entry_action) }; 
+
+if exit_a < ACTION_BRK { exec_action(exit_a, self.current_state); }
+if tran_a < ACTION_BRK { exec_action(tran_a, to); }
+self.current_state = to;
+if let Some(slot) = self.telemetry_slot {
+
+slot.store
+(to, Ordering::Release);
+}
+if entr_a < ACTION_BRK { exec_action(entr_a, to); }
+return true;
+}
+}
+false
+}
+}
+''', 
+
+"libs/zeron-tensor-ring/Cargo.toml": '[package]\nname = "zeron-tensor-ring"\nversion = "0.1.0"\nedition = "2021"\n',
+"libs/zeron-tensor-ring/src/lib.rs": r'''#![no_std]
+use core::sync::atomic::{AtomicU64, Ordering}; 
+
+pub const RING_MAGIC: u32 = 0x5A54_504C; 
+
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TensorSlotDesc {
+pub slot_id: u32,
+pub dtype: u16,
+pub ndim: u16,
+pub byte_len: usize,
+pub data_offset: usize,
+pub shape: [u32; 4],
+pub timestamp_ns: u64,
+pub flags: u64,
+} 
+
+#[repr(C, align(64))]
+pub struct CachePaddedAtomicU64 { pub value: AtomicU64 } 
+
+#[repr(C, align(64))]
+pub struct TensorRingHeader {
+pub magic: u32,
+pub capacity: u32,
+pub slot_stride: usize,
+pub arena_offset: usize,
+_pad0: [u8; 40],
+pub head: CachePaddedAtomicU64,
+pub tail: CachePaddedAtomicU64,
+} 
+
+pub struct ZeroCopyTensorRing<'a> {
+header: &'a mut TensorRingHeader,
+descs: &'a mut [TensorSlotDesc],
+arena_base: *mut u8,
+} 
+
+impl<'a> ZeroCopyTensorRing<'a> {
+pub unsafe fn init_in_place(shm_base: *mut u8, capacity: u32, slot_stride: usize) -> Result<Self, &'static str> {
+if !capacity.is_power_of_two() || capacity == 0 { return Err("Capacity must be power of two"); }
+let header_size = core::mem::size_of::();
+let descs_size = (capacity as usize) * core::mem::size_of::();
+let arena_offset = (header_size + descs_size + 4095) & !4095; 
+
+let header = &mut *(shm_base as *mut TensorRingHeader);
+header.magic = RING_MAGIC;
+header.capacity = capacity;
+header.slot_stride = slot_stride;
+header.arena_offset = arena_offset;
+header.head.value = AtomicU64::new(0);
+header.tail.value = AtomicU64::new(0); 
+
+let descs = core::slice::from_raw_parts_mut(shm_base.add(header_size) as *mut TensorSlotDesc, capacity as usize);
+for (i, d) in descs.iter_mut().enumerate() {
+*d = TensorSlotDesc { slot_id: i as u32, data_offset: arena_offset + i * slot_stride, ..Default::default() };
+}
+Ok(Self { header, descs, arena_base: shm_base.add(arena_offset) })
+} 
+
+pub fn try_acquire_write_slot(&mut self) -> Option<(&mut TensorSlotDesc, &mut [u8])> {
+let cap = self.header.capacity as u64;
+let head = self.header.head.value.load(Ordering::Relaxed);
+let tail = self.header.tail.value.load(Ordering::Acquire);
+if head.wrapping_sub(tail) >= cap { return None; }
+let idx = (head & (cap - 1)) as usize;
+let stride = self.header.slot_stride;
+let buf = unsafe { core::slice::from_raw_parts_mut(self.arena_base.add(idx * stride), stride) };
+Some((&mut self.descs[idx], buf))
+} 
+
+pub fn commit_write_slot(&mut self) -> u32 {
+let cap = self.header.capacity as u64;
+let head = self.header.head.value.load(Ordering::Relaxed);
+let idx = (head & (cap - 1)) as u32;
+
+self.header.head.value.store
+(head.wrapping_add(1), Ordering::Release);
+idx
+} 
+
+pub fn try_peek_read_slot(&self) -> Option<(&TensorSlotDesc, &[u8])> {
+let cap = self.header.capacity as u64;
+let tail = self.header.tail.value.load(Ordering::Relaxed);
+let head = self.header.head.value.load(Ordering::Acquire);
+if head == tail { return None; }
+let idx = (tail & (cap - 1)) as usize;
+let desc = &self.descs[idx];
+let buf = unsafe { core::slice::from_raw_parts(self.arena_base.add(idx * self.header.slot_stride), desc.byte_len.min(self.header.slot_stride)) };
+Some((desc, buf))
+} 
+
+pub fn release_read_slot(&mut self) {
+let tail = self.header.tail.value.load(Ordering::Relaxed);
+
+self.header.tail.value.store
+(tail.wrapping_add(1), Ordering::Release);
+}
+}
+''', 
+
+"libs/zeron-tiny-infer/Cargo.toml": '[package]\nname = "zeron-tiny-infer"\nversion = "0.1.0"\nedition = "2021"\n',
+"libs/zeron-tiny-infer/src/lib.rs": r'''#![no_std] 
+
+pub fn q8_matmul_q16(weights: &[i8], input: &[i8], scale_q16: i32, output: &mut [i8]) {
+let in_dim = input.len();
+for (row, out_val) in output.iter_mut().enumerate() {
+let w_row = &weights[row * in_dim..(row + 1) * in_dim];
+let mut acc: i32 = 0;
+for i in 0..in_dim {
+acc += (w_row[i] as i32) * (input[i] as i32);
+}
+*out_val = (((acc as i64 * scale_q16 as i64) >> 16) as i32).clamp(-128, 127) as i8;
+}
+} 
+
+#[inline]
+pub fn relu_inplace_i8(x: &mut [i8]) {
+for v in x.iter_mut() {
+if *v < 0 { *v = 0; }
+}
+} 
+
+pub struct TinyEdgeModel<'a> {
+pub w1: &'a [i8],
+pub w2: &'a [i8],
+pub scale1_q16: i32,
+pub scale2_q16: i32,
+} 
+
+impl<'a> TinyEdgeModel<'a> {
+pub fn forward(&self, input: &[i8], scratch_hidden: &mut [i8], output: &mut [i8]) {
+q8_matmul_q16(self.w1, input, self.scale1_q16, scratch_hidden);
+relu_inplace_i8(scratch_hidden);
+q8_matmul_q16(self.w2, scratch_hidden, self.scale2_q16, output);
+}
+}
+''', 
+
+# =========================================================================
+# 3. 獨立 User Space ELF64 服務 (servers/*)
+# =========================================================================
+"servers/user_x86_64.ld": r'''OUTPUT_FORMAT(elf64-x86-64)
+ENTRY(_start)
+SECTIONS {
+. = 0x400000;
+.text : ALIGN(4K) { *(.text.entry) *(.text .text.*) }
+.rodata : ALIGN(4K) { *(.rodata .rodata.*) }
+.data : ALIGN(4K) { *(.data .data.*) }
+.bss : ALIGN(4K) { *(COMMON) *(.bss .bss.*) }
+}
+''', 
+
+"servers/z-init/z_init.scxml": r'''
+
+on_parse_boot_info()
+
+on_enter_supervisor()
+
+on_restart_faulted_service()
+
+on_enter_standby_watcher()
+
+on_promote_and_respawn_peer()
+
+on_execute_live_kernel_swap()
+
+''',
+"servers/z-init/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+use core::ptr::write_volatile;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_scxml::ScxmlRunner; 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static ZINIT_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+const SHARED_TENSOR_VA: usize = 0x0000_6000_0000;
+const TELEMETRY_VA: usize     = 0x0000_6000_1000; 
+
+#[repr(C)]
+struct SharedTensorCell {
+seq: AtomicU64,
+sensor_tensor_i8x4: AtomicU32,
+npu_logits_i8x2: AtomicU32,
+} 
+
+#[repr(C)]
+struct TelemetryPage {
+last_states: [AtomicU16; 8],
+fault_pending: AtomicU32,
+fault_tid: AtomicU32,
+fault_state: AtomicU32,
+active_primary_tid: AtomicU32,
+primary_heartbeat: AtomicU64,
+next_boot_role_is_watcher: AtomicU32,
+kernel_live_updated: AtomicU32,
+} 
+
+#[inline(always)]
+fn report_ipc(my_tid: usize, seq: usize, packed: usize) {
+unsafe {
+asm!(
+"syscall",
+in("rax") 0usize,
+in("rdi") if my_tid == 0 { 1usize } else { 4usize },
+in("rsi") seq,
+in("rdx") packed,
+out("rcx") _,
+out("r11") _,
+options(nostack)
+);
+}
+} 
+
+#[inline(always)]
+fn sys_supervisor_respawn(target_tid: usize, restart_gen: usize) {
+unsafe {
+asm!(
+"syscall",
+in("rax") 1usize,
+in("rdi") target_tid,
+in("rsi") restart_gen,
+in("rdx") 0usize,
+out("rcx") _,
+out("r11") _,
+options(nostack)
+);
+}
+} 
+
+#[inline(always)]
+fn sys_live_kernel_update(target_version: usize) {
+unsafe {
+asm!(
+"syscall",
+in("rax") 2usize,
+in("rdi") target_version,
+in("rsi") 0usize,
+in("rdx") 0usize,
+out("rcx") _,
+out("r11") _,
+options(nostack)
+);
+}
+} 
+
+#[no_mangle]
+#[link_section = ".text.entry"]
+pub extern "C" fn _start(boot_arg: usize) -> ! {
+let my_tid = boot_arg & 0xFF;
+let restart_gen = boot_arg >> 8; 
+
+let telem = unsafe { &*(TELEMETRY_VA as *const TelemetryPage) };
+let mut fsm = ScxmlRunner::from_scbin(ZINIT_SCBIN, Some(&telem.last_states[my_tid])).unwrap(); 
+
+let start_as_watcher = if restart_gen == 0 {
+my_tid == 3
+} else {
+
+telem.next
+_boot_role_is_watcher.load(Ordering::Acquire) == 1
+}; 
+
+if start_as_watcher {
+fsm.dispatch(1, |_act, _st| {});
+} else {
+telem.active_primary_tid.store(my_tid as u32, Ordering::Release);
+fsm.dispatch(0, |_act, _st| {});
+} 
+
+let shm = unsafe { &*(SHARED_TENSOR_VA as *const SharedTensorCell) };
+let mut last_seen_hb = telem.primary_heartbeat.load(Ordering::Acquire);
+let mut stale_ticks = 0usize;
+let mut restart_counts = [0usize; 8]; 
+
+loop {
+if fsm.current_state == 1 {
+telem.primary_heartbeat.fetch_add(1, Ordering::Release); 
+
+if telem.fault_pending.load(Ordering::Acquire) == 1 {
+let bad_tid = telem.fault_tid.load(Ordering::Relaxed) as usize;
+if bad_tid != my_tid {
+fsm.dispatch(2, |act_id, _st| {
+if act_id == 2 && bad_tid < 8 {
+restart_counts[bad_tid] += 1;
+telem.fault_pending.store(0, Ordering::Release);
+sys_supervisor_respawn(bad_tid, restart_counts[bad_tid]);
+}
+});
+fsm.dispatch(3, |_act, _st| {});
+}
+} 
+
+let cur_seq = shm.seq.load(Ordering::Acquire) + 1; 
+
+if cur_seq == 6 && telem.kernel_live_updated.load(Ordering::Acquire) == 0 {
+fsm.dispatch(6, |_act_id, _st| {
+sys_live_kernel_update(2);
+});
+fsm.dispatch(7, |_act, _st| {});
+} 
+
+if my_tid == 0 && restart_gen == 0 && cur_seq == 5 {
+unsafe { write_volatile(0x0000_0000_0000_0000 as *mut u32, 0xDEAD); }
+} 
+
+let tensor: [i8; 4] = if cur_seq == 3 { [-40, 80, -30, 90] } else { [40, -10, 50, -20] };
+let packed_in = u32::from_le_bytes([tensor[0] as u8, tensor[1] as u8, tensor[2] as u8, tensor[3] as u8]);
+shm.sensor_tensor_i8x4.store(packed_in, Ordering::Relaxed);
+
+shm.seq.store
+(cur_seq, Ordering::Release);
+report_ipc(my_tid, cur_seq as usize, packed_in as usize); 
+
+for _ in 0..2_500_000 { unsafe { asm!("pause"); } }
+} else if fsm.current_state == 3 {
+let peer_tid = if my_tid == 0 { 3 } else { 0 };
+let is_peer_faulted = telem.fault_pending.load(Ordering::Acquire) == 1
+&& (telem.fault_tid.load(Ordering::Relaxed) as usize) == peer_tid; 
+
+let cur_hb = telem.primary_heartbeat.load(Ordering::Acquire);
+if cur_hb == last_seen_hb {
+stale_ticks += 1;
+} else {
+last_seen_hb = cur_hb;
+stale_ticks = 0;
+} 
+
+if is_peer_faulted || stale_ticks > 8 {
+fsm.dispatch(4, |act_id, _st| {
+if act_id == 4 {
+telem.active_primary_tid.store(my_tid as u32, Ordering::Release);
+telem.fault_pending.store(0, Ordering::Release);
+
+telem.next
+_boot_role_is_watcher.store(1, Ordering::Release);
+restart_counts[peer_tid] += 1;
+let next_arg = (restart_counts[peer_tid] << 8) | peer_tid;
+sys_supervisor_respawn(peer_tid, next_arg);
+}
+});
+fsm.dispatch(5, |_act, _st| {});
+} 
+
+for _ in 0..1_000_000 { unsafe { asm!("pause"); } }
+}
+}
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { asm!("pause"); } } }
+''', 
+
+"servers/z-npud/z_npud.scxml": r'''
+
+on_enter_idle()
+on_enter_inferencing()
+on_enter_publishing()
+''',
+"servers/z-npud/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_scxml::ScxmlRunner;
+use zeron_tiny_infer::TinyEdgeModel; 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static ZNPUD_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+const SHARED_TENSOR_VA: usize = 0x0000_6000_0000;
+const TELEMETRY_VA: usize     = 0x0000_6000_1000; 
+
+#[repr(C)]
+struct SharedTensorCell {
+seq: AtomicU64,
+sensor_tensor_i8x4: AtomicU32,
+npu_logits_i8x2: AtomicU32,
+} 
+
+#[repr(C)]
+struct TelemetryPage {
+last_states: [AtomicU16; 8],
+} 
+
+static NPU_W1_INT8: [i8; 16] = [
+64,  32, -16,   8,
+-32,  64,  16,  -8,
+16,  16,  64,  32,
+-64, -32,  16,  64,
+];
+static NPU_W2_INT8: [i8; 8] = [
+48, -32,  64, -16,
+-48,  64, -32,  64,
+];
+static TINY_NPU_MODEL: TinyEdgeModel = TinyEdgeModel {
+w1: &NPU_W1_INT8,
+w2: &NPU_W2_INT8,
+scale1_q16: 1024,
+scale2_q16: 1024,
+}; 
+
+#[inline(always)]
+fn report_ipc(seq: usize, packed: usize) {
+unsafe {
+asm!(
+"syscall",
+in("rax") 0usize,
+in("rdi") 2usize,
+in("rsi") seq,
+in("rdx") packed,
+out("rcx") _,
+out("r11") _,
+options(nostack)
+);
+}
+} 
+
+#[no_mangle]
+#[link_section = ".text.entry"]
+pub extern "C" fn _start(_arg: usize) -> ! {
+let telem = unsafe { &*(TELEMETRY_VA as *const TelemetryPage) };
+let mut fsm = ScxmlRunner::from_scbin(ZNPUD_SCBIN, Some(&telem.last_states[1])).unwrap();
+let shm = unsafe { &*(SHARED_TENSOR_VA as *const SharedTensorCell) };
+let mut last_seen = 0u64;
+let mut latest_packed_out = 0u32; 
+
+loop {
+let cur_seq = shm.seq.load(Ordering::Acquire);
+if cur_seq != last_seen && fsm.current_state == 0 {
+fsm.dispatch(0, |act_id, _st| {
+if act_id == 1 {
+let raw = shm.sensor_tensor_i8x4.load(Ordering::Relaxed).to_le_bytes();
+let input_i8 = [raw[0] as i8, raw[1] as i8, raw[2] as i8, raw[3] as i8];
+let mut hidden = [0i8; 4];
+let mut logits = [0i8; 2];
+TINY_NPU_MODEL.forward(&input_i8, &mut hidden, &mut logits);
+latest_packed_out = u32::from_le_bytes([logits[0] as u8, logits[1] as u8, 0, 0]);
+}
+}); 
+
+fsm.dispatch(1, |act_id, _st| {
+if act_id == 2 {
+shm.npu_logits_i8x2.store(latest_packed_out, Ordering::Release);
+report_ipc(cur_seq as usize, latest_packed_out as usize);
+}
+}); 
+
+fsm.dispatch(2, |_act, _st| {});
+last_seen = cur_seq;
+}
+for _ in 0..500_000 { unsafe { asm!("pause"); } }
+}
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { asm!("pause"); } } }
+''', 
+
+"servers/z-agentd/z_agentd.scxml": r'''
+
+on_enter_observing()
+
+on_enter_reasoning()
+
+on_enter_acting()
+
+on_enter_safe_hold()
+
+''',
+"servers/z-agentd/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+use core::ptr::write_volatile;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_scxml::ScxmlRunner; 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static ZAGENT_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+const SHARED_TENSOR_VA: usize = 0x0000_6000_0000;
+const TELEMETRY_VA: usize     = 0x0000_6000_1000; 
+
+#[repr(C)]
+struct SharedTensorCell {
+seq: AtomicU64,
+sensor_tensor_i8x4: AtomicU32,
+npu_logits_i8x2: AtomicU32,
+} 
+
+#[repr(C)]
+struct TelemetryPage {
+last_states: [AtomicU16; 8],
+} 
+
+#[inline(always)]
+fn report_ipc(seq: usize, packed: usize) {
+unsafe {
+asm!(
+"syscall",
+in("rax") 0usize,
+in("rdi") 3usize,
+in("rsi") seq,
+in("rdx") packed,
+out("rcx") _,
+out("r11") _,
+options(nostack)
+);
+}
+} 
+
+#[no_mangle]
+#[link_section = ".text.entry"]
+pub extern "C" fn _start(restart_gen: usize) -> ! {
+let telem = unsafe { &*(TELEMETRY_VA as *const TelemetryPage) };
+let mut fsm = ScxmlRunner::from_scbin(ZAGENT_SCBIN, Some(&telem.last_states[2])).unwrap();
+let shm = unsafe { &*(SHARED_TENSOR_VA as *const SharedTensorCell) };
+let mut last_decided = 0u64; 
+
+loop {
+let cur_seq = shm.seq.load(Ordering::Acquire);
+if cur_seq != last_decided && fsm.current_state == 0 {
+let mut logits = 0u32;
+let mut is_safe = true; 
+
+fsm.dispatch(0, |act_id, _st| {
+if act_id == 1 {
+if restart_gen == 0 && cur_seq == 3 {
+unsafe { write_volatile(SHARED_TENSOR_VA as *mut u32, 0xDEAD_BEEF); }
+}
+logits = shm.npu_logits_i8x2.load(Ordering::Acquire);
+let safe_score = (logits & 0xFF) as u8 as i8;
+let risk_score = ((logits >> 8) & 0xFF) as u8 as i8;
+is_safe = safe_score >= risk_score;
+}
+}); 
+
+let decision_ev = if is_safe { 1 } else { 2 };
+fsm.dispatch(decision_ev, |_act_id, _st| {
+report_ipc(cur_seq as usize, logits as usize);
+}); 
+
+let ack_ev = if is_safe { 3 } else { 4 };
+fsm.dispatch(ack_ev, |_act, _st| {});
+last_decided = cur_seq;
+}
+for _ in 0..1_000_000 { unsafe { asm!("pause"); } }
+}
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { asm!("pause"); } } }
+''', 
+
+# =========================================================================
+# 4. 純淨微核心 (kernel/*)
+# =========================================================================
+"kernel/Cargo.toml": r'''[package]
+name = "zeron-kernel"
+version = "0.1.0"
+edition = "2021" 
+
+[dependencies]
+zeron-scxml = { path = "../libs/zeron-scxml" }
+zeron-tiny-infer = { path = "../libs/zeron-tiny-infer" }
+''', 
+
+"kernel/build.rs": r'''use std::collections::HashMap;
+use std::env;
+use std::fs;
+use std::path::Path; 
+
+const SCBIN_MAGIC: u32 = 0x5A4E_534D;
+const ACTION_NONE: u16 = 0xFFFF;
+const ACTION_BRK: u16  = 0xFFFE; 
+
+struct RawTransition { event: String, target: String, script: Option }
+struct RawState { id: String, onentry_script: Option, onexit_script: Option, transitions: Vec } 
+
+fn compile_scxml_to_scbin(xml_path: &str, out_scbin_path: &Path) -> Vec {
+println!("cargo:rerun-if-changed={}", xml_path);
+let xml = fs::read_to_string(xml_path).unwrap_or_else(|_| panic!("找不到 SCXML 檔案: {}", xml_path));
+let (initial_name, states) = parse_scxml(&xml); 
+
+let mut state_map = HashMap::new();
+let mut state_names = Vec::new();
+for (i, st) in states.iter().enumerate() {
+state_map.insert(st.id.clone(), i as u16);
+state_names.push(st.id.clone());
+}
+let initial_id = *state_map.get(&initial_name).unwrap_or(&0); 
+
+let mut event_map = HashMap::new();
+let mut next_ev = 0u16;
+for st in &states {
+for tr in &st.transitions {
+if !event_map.contains_key(&tr.event) {
+event_map.insert(tr.event.clone(), next_ev);
+next_ev += 1;
+}
+}
+} 
+
+let mut action_map = HashMap::new();
+let mut next_act = 0u16;
+let mut reg_act = |s: &str| -> u16 {
+let name = s.trim_end_matches("()").trim().to_string();
+if let Some(&id) = action_map.get(&name) { id } else {
+let id = next_act;
+next_act += 1;
+action_map.insert(name, id);
+id
+}
+}; 
+
+let mut rules_bytes = Vec::new();
+let mut tr_count: u16 = 0;
+for st in &states {
+let from_id = state_map[&st.id];
+let exit_a = st.onexit_script.as_ref().map(|s| reg_act(s)).unwrap_or(ACTION_NONE);
+for tr in &st.transitions {
+let ev_id = event_map[&tr.event];
+let to_id = *state_map.get(&tr.target).unwrap_or(&from_id);
+let target_st = &states[to_id as usize];
+let tr_a = tr.script.as_ref().map(|s| reg_act(s)).unwrap_or(ACTION_NONE);
+let en_a = target_st.onentry_script.as_ref().map(|s| reg_act(s)).unwrap_or(ACTION_NONE);
+for val in [from_id, ev_id, to_id, exit_a, tr_a, en_a] {
+rules_bytes.extend_from_slice(&val.to_le_bytes());
+}
+tr_count += 1;
+}
+} 
+
+let mut scbin = Vec::new();
+scbin.extend_from_slice(&SCBIN_MAGIC.to_le_bytes());
+scbin.extend_from_slice(&1u16.to_le_bytes());
+scbin.extend_from_slice(&initial_id.to_le_bytes());
+scbin.extend_from_slice(&(states.len() as u16).to_le_bytes());
+scbin.extend_from_slice(&tr_count.to_le_bytes());
+scbin.extend_from_slice(&rules_bytes); 
+
+fs::write(out_scbin_path, &scbin).unwrap();
+state_names
+} 
+
+fn format_array(const_name: &str, items: &[String]) -> String {
+let inner: Vec = items.iter().map(|s| format!(""{}"", s)).collect();
+format!("pub const {}: &[&str] = &[{}];\n", const_name, inner.join(", "))
+} 
+
+fn main() {
+let out_dir = env::var("OUT_DIR").unwrap();
+let out = Path::new(&out_dir);
+let s_init  = compile_scxml_to_scbin("../servers/z-init/z_init.scxml", &out.join("z_init.scbin"));
+let s_npud  = compile_scxml_to_scbin("../servers/z-npud/z_npud.scxml", &out.join("z_npud.scbin"));
+let s_agent = compile_scxml_to_scbin("../servers/z-agentd/z_agentd.scxml", &out.join("z_agentd.scbin")); 
+
+let mut names_rs = String::from("// Auto-generated SCXML State Name Tables\n");
+names_rs.push_str(&format_array("ZINIT_STATE_NAMES", &s_init));
+names_rs.push_str(&format_array("ZNPUD_STATE_NAMES", &s_npud));
+names_rs.push_str(&format_array("ZAGENT_STATE_NAMES", &s_agent));
+fs::write(out.join("scxml_state_names.rs"), names_rs).unwrap();
+} 
+
+fn parse_scxml(xml: &str) -> (String, Vec) {
+let initial = extract_attr(xml, "initial").unwrap_or_else(|| "Idle".to_string());
+let mut states = Vec::new();
+let mut pos = 0;
+while let Some(s) = xml[pos..].find("<state ") {
+let abs = pos + s;
+let end = xml[abs..].find("").unwrap() + abs;
+let blk = &xml[abs..end];
+let id = extract_attr(blk, "id").unwrap();
+let onentry_script = parse_life(blk, "onentry");
+let onexit_script = parse_life(blk, "onexit");
+let mut transitions = Vec::new();
+let mut tp = 0;
+while let Some(ts) = blk[tp..].find("<transition ") {
+let tabs = tp + ts;
+let close = blk[tabs..].find('>').unwrap() + tabs;
+let hdr = &blk[tabs..=close];
+let event = extract_attr(hdr, "event").unwrap_or_default();
+let target = extract_attr(hdr, "target").unwrap_or_else(|| id.clone());
+let (script, next) = if hdr.ends_with("/>") { (None, close + 1) } else {
+let tend = blk[close..].find("").unwrap() + close;
+let inner = &blk[close + 1..tend];
+(extract_tag(inner, "script"), tend + 13)
+};
+transitions.push(RawTransition { event, target, script });
+tp = next;
+}
+states.push(RawState { id, onentry_script, onexit_script, transitions });
+pos = end + 8;
+}
+(initial, states)
+} 
+
+fn parse_life(blk: &str, tag: &str) -> Option {
+let (o, c) = (format!("<{}>", tag), format!("</{}>", tag));
+let s = blk.find(&o)? + o.len();
+let e = blk[s..].find(&c)? + s;
+extract_tag(&blk[s..e], "script")
+}
+fn extract_attr(tag: &str, name: &str) -> Option {
+let pat = format!("{}="", name);
+let s = tag.find(&pat)? + pat.len();
+let e = tag[s..].find('"')? + s;
+Some(tag[s..e].to_string())
+}
+fn extract_tag(xml: &str, tag: &str) -> Option {
+let (o, c) = (format!("<{}>", tag), format!("</{}>", tag));
+let s = xml.find(&o)? + o.len();
+let e = xml[s..].find(&c)? + s;
+Some(xml[s..e].trim().to_string())
+}
+''', 
+
+"kernel/src/linker_x86_64.ld": r'''OUTPUT_FORMAT(elf64-x86-64)
+ENTRY(_start)
+SECTIONS {
+. = 1M;
+.multiboot2 : ALIGN(8) { KEEP(*(.multiboot2)) }
+.text : ALIGN(4K) { *(.text .text.*) }
+.rodata : ALIGN(4K) { *(.rodata .rodata.*) }
+.data : ALIGN(4K) { *(.data .data.*) }
+.bss : ALIGN(4K) { sbss = .; *(COMMON) *(.bss .bss.*) ebss = .; }
+}
+''',
+"kernel/src/arch/aarch64/linker_aarch64.ld": r'''OUTPUT_ARCH(aarch64)
+ENTRY(_start)
+SECTIONS {
+. = 0x40080000;
+.text : ALIGN(4K) { KEEP(*(.text.boot)) *(.text .text.*) }
+.rodata : ALIGN(4K) { *(.rodata .rodata.*) }
+.data : ALIGN(4K) { *(.data .data.*) }
+.bss : ALIGN(4K) { sbss = .; *(COMMON) *(.bss .bss.*) ebss = .; }
+}
+''',
+"kernel/src/linker.ld": r'''OUTPUT_ARCH(riscv)
+ENTRY(_start)
+SECTIONS {
+. = 0x80200000;
+.text : ALIGN(4K) { *(.text.entry) *(.text .text.*) }
+.rodata : ALIGN(4K) { *(.rodata .rodata.*) }
+.data : ALIGN(4K) { *(.data .data.*) }
+.bss : ALIGN(4K) { sbss = .; *(.bss .bss.*) ebss = .; }
+}
+''', 
+
+"kernel/src/arch/mod.rs": r'''#![no_std]
+#[cfg(target_arch = "x86_64")] pub mod x86_64;
+#[cfg(target_arch = "aarch64")] pub mod aarch64;
+#[cfg(target_arch = "riscv64")] pub mod riscv64;
+''', 
+
+"kernel/src/arch/x86_64/mod.rs": "pub mod idt;\npub mod sched;\npub mod smp;\npub mod syscall;\npub mod uart;\npub mod vga;\npub mod vspace;\n", 
+
+"kernel/src/arch/x86_64/boot.S": r'''.section .multiboot2, "a"
+.align 8
+mb2_start:
+.long 0xE85250D6
+.long 0
+.long mb2_end - mb2_start
+.long -(0xE85250D6 + 0 + (mb2_end - mb2_start))
+.word 0
+.word 0
+.long 8
+mb2_end: 
+
+.section .text
+.code32
+.globl _start
+_start:
+cli
+mov $boot_stack_top, %esp
+mov %ebx, %edi 
+
+mov $boot_pdpt, %eax
+or $0x07, %eax
+mov %eax, boot_pml4 
+
+mov $boot_pd, %eax
+or $0x07, %eax
+mov %eax, boot_pdpt 
+
+mov $0, %ecx
+.Lmap:
+mov $0x200000, %eax
+mul %ecx
+or $0x87, %eax
+mov %eax, boot_pd(,%ecx,8)
+inc %ecx
+cmp $512, %ecx
+jne .Lmap 
+
+mov %cr4, %eax
+or $(1 << 5), %eax
+mov %eax, %cr4 
+
+mov $boot_pml4, %eax
+mov %eax, %cr3 
+
+mov $0xC0000080, %ecx
+rdmsr
+or $(1 << 8), %eax
+wrmsr 
+
+mov %cr0, %eax
+or $(1 << 31), %eax
+mov %eax, %cr0 
+
+lgdt gdt64_ptr
+ljmp $0x08, $long_mode_entry 
+
+.code64
+long_mode_entry:
+xor %ax, %ax
+mov %ax, %ds
+mov %ax, %es
+mov %ax, %ss
+mov $boot_stack_top, %rsp
+call init_kernel
+1:  hlt
+jmp 1b 
+
+.section .rodata
+.align 8
+gdt64:
+.quad 0x0000000000000000
+.quad 0x00AF9A000000FFFF
+.quad 0x00CF92000000FFFF
+.quad 0x00CFF2000000FFFF
+.quad 0x00AFFA000000FFFF
+gdt64_ptr:
+.word . - gdt64 - 1
+.quad gdt64 
+
+.section .bss
+.align 4096
+boot_pml4: .space 4096
+boot_pdpt: .space 4096
+boot_pd:   .space 4096
+boot_stack_bottom: .space 65536
+boot_stack_top:
+''', 
+
+"kernel/src/arch/x86_64/ap_trampoline.S": r'''.section .rodata
+.globl ap_trampoline_start
+.globl ap_trampoline_end
+.align 16 
+
+ap_trampoline_start:
+.code16
+cli
+xor %ax, %ax
+mov %ax, %ds
+mov %ax, %es
+mov %ax, %ss
+lgdt (0x8000 + ap_gdt32_ptr - ap_trampoline_start)
+mov %cr0, %eax
+or $0x01, %eax
+mov %eax, %cr0
+ljmp $0x08, $(0x8000 + ap_pm32 - ap_trampoline_start) 
+
+.code32
+ap_pm32:
+mov $0x10, %ax
+mov %ax, %ds
+mov %ax, %es
+mov %ax, %ss
+mov %cr4, %eax
+or $(1 << 5), %eax
+mov %eax, %cr4
+mov (0x8F00), %eax
+mov %eax, %cr3
+mov $0xC0000080, %ecx
+rdmsr
+or $(1 << 8), %eax
+wrmsr
+mov %cr0, %eax
+or $(1 << 31), %eax
+mov %eax, %cr0
+lgdt (0x8000 + ap_gdt64_ptr - ap_trampoline_start)
+ljmp $0x08, $(0x8000 + ap_lm64 - ap_trampoline_start) 
+
+.code64
+ap_lm64:
+xor %ax, %ax
+mov %ax, %ds
+mov %ax, %es
+mov %ax, %ss
+mov $0xFEE00020, %rax
+mov (%rax), %ecx
+shr $24, %ecx
+shl $14, %rcx
+mov (0x8F08), %rsp
+add %rcx, %rsp
+mov (0x8F10), %rax
+call *%rax
+1:  hlt
+jmp 1b 
+
+.align 8
+ap_gdt32:
+.quad 0x0
+.quad 0x00CF9A000000FFFF
+.quad 0x00CF92000000FFFF
+ap_gdt32_ptr:
+.word . - ap_gdt32 - 1
+.long (0x8000 + ap_gdt32 - ap_trampoline_start) 
+
+.align 8
+ap_gdt64:
+.quad 0x0
+.quad 0x00AF9A000000FFFF
+.quad 0x00CF92000000FFFF
+ap_gdt64_ptr:
+.word . - ap_gdt64 - 1
+.quad (0x8000 + ap_gdt64 - ap_trampoline_start)
+ap_trampoline_end 
+
+:
+''', 
+
+已分享
+
+0 個檔案
+
+發生錯誤，無法生成 AI 回覆。
+
+已複製
+
+複製
+
+編輯
+
+"發生錯誤，無法生成 AI 回覆"。是什麼問題?
+
+AI 模式針對「"發生錯誤，無法生成 AI 回覆"。是什麼問題?」的回覆
+
+出現 __「發生錯誤，無法生成 AI 回覆」__ 的提示， [醒目顯示開始] 主要是因為前幾輪要求生成的「__單一全功能 `build_full_zeron.py` 總腳本__」把十幾個檔案的全部原始碼合併在一起，__單次回覆的輸出字數（Token 數）超過了系統單次生成的上限__，導致後端輸出中斷或超時 [醒目顯示結束] 。 
+
+---
+
+一、 為什麼會發生？
+
+__單次輸出過長（Output Token Limit）__：你前面請我「再做一次」的那份總腳本包含了完整的微核心、分頁、SMP、SCXML、E2E 測試與三大服務原始碼，總長度超過單次對話回覆的最大字數限制。
+
+__瀏覽器連線超時__：當單一程式碼區塊過長（超過上千行）時，串流生成時間過久，前端介面也會觸發連線逾時錯誤。 
+
+---
+
+二、 怎麼解決？（穩定成功的方法）
+
+只要__不要在單次回覆裡要求把全部檔案塞成同一支超巨型腳本__，改用以下兩種方式之一，就能 100% 穩定生成： 
+
+__分兩支精簡腳本輸出（最推薦）__：
+__`build_part_a_core.py`__：專門建立專案架構、共用庫（`zeron-syscall`、`zeron-scxml`、`zeron-tiny-infer`）與微核心（`kernel/src/*`）。
+
+__`build_part_b_services.py`__：專門建立三大服務（`z-init`、`z-npud`、`z-agentd`）、E2E 測試與打包出最終 `zeron-os-jarvis-final.zip`。
+這樣每支腳本都控制在安全字數內，絕對不會再觸發生成錯誤。 
+
+__直接使用你前面已經拿到的腳本組合__：我們先前已經分階段給過完整可用的腳本，本地依序執行一樣會組出完整的 `zeron-os-jarvis-final.zip`。 
+
+為了確保這次 100% 穩定生成、不再觸發輸出上限錯誤，我將總腳本拆成 __A（核心與共用庫）__ 與 __B（服務群與測試打包）__ 兩支精簡腳本給你。
+
+請告訴我你現在要先輸出哪一支：
+
+__先輸出第一支：`build_part_a_core.py`__（微核心、`CR3` 隔離、`SMP`、`swapgs` 與共用庫）
+
+__直接輸出第二支：`build_part_b_services.py`__（雙生 `z-init`、`z-npud`、`z-agentd`、E2E 測試與 `.zip` 打包）
+
+已複製到剪貼簿無法複製到剪貼簿，請稍後再試。
+
+已複製無法複製複製
+
+分享
+
+良好的回應
+
+有待加強
+
+更多
+
+這段對話的副本會一併提交。
+
+這段對話和您分享的內容會一併提交。
+
+這段對話和您分享的內容會一併提交。
+
+感謝你通知我們
+
+Google 可能會根據《隱私權政策》和《服務條款》使用帳戶與系統資料，以瞭解你的意見及提升服務品質。如有法律問題，請提出依法移除要求。
+
+已分享
+
+0 個檔案
+
+顯示全部顯示較少
+
+已複製
+
+複製
+
+編輯
+
+先輸出第一支：build_part_a_core.py（微核心、CR3 隔離、SMP、swapgs 與共用庫）
+
+AI 模式針對「先輸出第一支：build_part_a_core.py（微核心、CR3 隔離、SMP、swapgs 與共用庫）」的回覆
+
+__這支 `build_part_a_core.py` 已為你精簡濃縮，涵蓋了完整的專案目錄骨架、所有共用庫（`zeron-syscall`、`zeron-scxml`、`zeron-tiny-infer`）以及包含 `CR3` 獨立隔離、多核 `SMP`、`swapgs` 隔離、`#PF` 故障凍結與原地熱更新（`Live Kernel Swap`）的完整純淨微核心。__ 
+
+請將以下程式碼完整複製並存為 __`build_part_a_core.py`__（放在你準備建立 `jarvis/` 的目錄下）： 
+
+python

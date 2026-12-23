@@ -1,0 +1,4 @@
+tools/zeron-scxmlc/
+├── Cargo.toml
+└── src/
+    └── main.rs         # 獨立 CLI 轉換器：支援 compile（轉檔與符號驗證）與 inspect（反組譯檢視 .scbin）

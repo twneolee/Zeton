@@ -1,0 +1,17 @@
+flowchart LR
+    subgraph HOST ["開發機端 (Host PC)"]
+        CLI["zeron-scdb (SCXML 除錯控制台)<br/>• break Inferencing onEntry<br/>• break-tr Idle -> Inferencing<br/>• step-phase / continue / state"]
+    end
+
+    subgraph TARGET_OS ["ZeroN OS 目標機器 (x86_64 / ARM64 / RISC-V)"]
+        DBGD["z-debugd (User Space 除錯守護進程)<br/>• 持有全域 Fault Endpoint 憑證<br/>• 載入符號表還原 State/Event 名稱"]
+        SHM["ScxmlDebugControlBlock<br/>(跨行程共享記憶體控制頁)"]
+        APP["被除錯服務 (如 z-npud)<br/>• DualModeStateMachine 引擎<br/>• 命中條件時觸發 int3 / ebreak"]
+        UCORE["ZeroN 微核心 (Kernel Space)<br/>• 攔截 #BP 斷點例外<br/>• 凍結 TCB 並通知 z-debugd"]
+
+        CLI <==>|"UART / TCP (GDB RSP 擴充封包)"| DBGD
+        DBGD <==>|"直接讀寫中斷點與即時狀態"| SHM
+        SHM <==>|"零系統呼叫位元比對"| APP
+        APP -->|"觸發硬體斷點 (int3)"| UCORE
+        UCORE -->|"Fault IPC 通知"| DBGD
+    end

@@ -1,0 +1,667 @@
+map_2m_block_arm(l0_pa, 0x0900_0000, 0x0900_0000, dev_flags); 
+
+let kern_flags = PTE_VALID | PTE_BLOCK | PTE_AF | PTE_SH_INNER | PTE_AP_RW_EL1 | PTE_ATTR_NORMAL;
+map_2m_block_arm(l0_pa, 0x4000_0000, 0x4000_0000, kern_flags);
+map_2m_block_arm(l0_pa, 0x4020_0000, 0x4020_0000, kern_flags); 
+
+Self::map_user_page(l0_pa, PRIVATE_STACK_VA, stack_pa, true);
+Self::map_user_page(l0_pa, SHARED_TENSOR_VA, shm_pa, shm_writable);
+Self::map_user_page(l0_pa, TELEMETRY_PAGE_VA, telem_pa, true);
+l0_pa
+} 
+
+unsafe fn map_user_page(root_pa: usize, va: usize, pa: usize, writable: bool) {
+let ap = if writable { PTE_AP_RW_EL0 } else { PTE_AP_RO_EL0 };
+let page_flags = PTE_VALID | PTE_PAGE | PTE_AF | PTE_SH_INNER | ap | PTE_ATTR_NORMAL;
+let l0 = &mut *(root_pa as *mut ArmPageTable4K);
+let l1 = get_or_create_table(&mut l0.entries[(va >> 39) & 0x1FF]);
+let l2 = get_or_create_table(&mut l1.entries[(va >> 30) & 0x1FF]);
+let l3 = get_or_create_table(&mut l2.entries[(va >> 21) & 0x1FF]);
+l3.entries[(va >> 12) & 0x1FF] = (pa as u64) | page_flags;
+asm!("dsb ishst", "tlbi vaae1is, {va}", "dsb ish", "isb", va = in(reg) va >> 12, options(nostack));
+} 
+
+unsafe fn unmap_user_page(root_pa: usize, va: usize) -> Option {
+let l0 = &mut *(root_pa as *mut ArmPageTable4K);
+let e0 = l0.entries[(va >> 39) & 0x1FF];
+if (e0 & PTE_VALID) == 0 { return None; }
+let l1 = &mut *((e0 & 0x0000_FFFF_FFFF_F000) as usize as *mut ArmPageTable4K);
+let e1 = l1.entries[(va >> 30) & 0x1FF];
+if (e1 & PTE_VALID) == 0 { return None; }
+let l2 = &mut *((e1 & 0x0000_FFFF_FFFF_F000) as usize as *mut ArmPageTable4K);
+let e2 = l2.entries[(va >> 21) & 0x1FF];
+if (e2 & PTE_VALID) == 0 { return None; }
+let l3 = &mut *((e2 & 0x0000_FFFF_FFFF_F000) as usize as *mut ArmPageTable4K);
+let pte = &mut l3.entries[(va >> 12) & 0x1FF];
+if (*pte & PTE_VALID) == 0 { return None; } 
+
+let old_pa = (*pte & 0x0000_FFFF_FFFF_F000) as usize;
+*pte = 0;
+asm!("dsb ishst", "tlbi vaae1is, {va}", "dsb ish", "isb", va = in(reg) va >> 12, options(nostack));
+Some(old_pa)
+} 
+
+unsafe fn switch_vspace(root_pa: usize) {
+asm!(
+"msr ttbr0_el1, {ttbr}", "isb", "tlbi vmalle1", "dsb ish", "isb",
+"mrs {sctlr}, sctlr_el1",
+"orr {sctlr}, {sctlr}, #1",
+"orr {sctlr}, {sctlr}, #(1 << 2)",
+"orr {sctlr}, {sctlr}, #(1 << 12)",
+"msr sctlr_el1, {sctlr}", "isb",
+ttbr = in(reg) root_pa, sctlr = out(reg) _, options(nostack)
+);
+}
+} 
+
+unsafe fn map_2m_block_arm(l0_pa: usize, va: usize, pa: usize, block_flags: u64) {
+let l0 = &mut *(l0_pa as *mut ArmPageTable4K);
+let l1 = get_or_create_table(&mut l0.entries[(va >> 39) & 0x1FF]);
+let l2 = get_or_create_table(&mut l1.entries[(va >> 30) & 0x1FF]);
+l2.entries[(va >> 21) & 0x1FF] = (pa as u64) | block_flags;
+} 
+
+unsafe fn get_or_create_table(entry: &mut u64) -> &'static mut ArmPageTable4K {
+if (*entry & PTE_VALID) == 0 {
+let next = alloc_pt();
+*entry = (next as *const _ as u64) | PTE_VALID | PTE_TABLE;
+next
+} else {
+&mut *((*entry & 0x0000_FFFF_FFFF_F000) as usize as *mut ArmPageTable4K)
+}
+}
+''', 
+
+"kernel/src/arch/riscv64/mmu.rs": r'''use core::arch::asm;
+use crate::hal::{ArchVSpace, CurrentArch}; 
+
+pub const PTE_V: u64 = 1 << 0;
+pub const PTE_R: u64 = 1 << 1;
+pub const PTE_W: u64 = 1 << 2;
+pub const PTE_X: u64 = 1 << 3;
+pub const PTE_U: u64 = 1 << 4;
+pub const PTE_A: u64 = 1 << 6;
+pub const PTE_D: u64 = 1 << 7; 
+
+pub const SHARED_TENSOR_VA: usize  = 0x0000_6000_0000;
+pub const TELEMETRY_PAGE_VA: usize = 0x0000_6000_1000;
+pub const PRIVATE_STACK_VA: usize  = 0x0000_7000_0000; 
+
+#[repr(C, align(4096))]
+#[derive(Clone, Copy)]
+pub struct RvPageTable4K { pub entries: [u64; 512] }
+impl RvPageTable4K { pub const fn empty() -> Self { Self { entries: [0; 512] } } } 
+
+static mut RV_PT_POOL: [RvPageTable4K; 128] = [RvPageTable4K::empty(); 128];
+static mut RV_PT_IDX: usize = 0; 
+
+unsafe fn alloc_rv_pt() -> &'static mut RvPageTable4K {
+let idx = RV_PT_IDX;
+assert!(idx < 128);
+RV_PT_IDX += 1;
+RV_PT_POOL[idx] = RvPageTable4K::empty();
+&mut RV_PT_POOL[idx]
+} 
+
+impl ArchVSpace for CurrentArch {
+unsafe fn create_process_vspace(stack_pa: usize, shm_pa: usize, telem_pa: usize, shm_writable: bool) -> usize {
+let l2 = alloc_rv_pt();
+let l2_pa = l2 as *const _ as usize; 
+
+let dev_flags = PTE_V | PTE_R | PTE_W | PTE_A | PTE_D;
+let l1_uart = get_or_create_rv_next(&mut l2.entries[(0x1000_0000usize >> 30) & 0x1FF]);
+let l0_uart = get_or_create_rv_next(&mut l1_uart.entries[(0x1000_0000usize >> 21) & 0x1FF]);
+l0_uart.entries[(0x1000_0000usize >> 12) & 0x1FF] = ((0x1000_0000u64 >> 12) << 10) | dev_flags; 
+
+let kern_flags = PTE_V | PTE_R | PTE_W | PTE_X | PTE_A | PTE_D;
+map_2m_megapage_sv39(l2_pa, 0x8000_0000, 0x8000_0000, kern_flags);
+map_2m_megapage_sv39(l2_pa, 0x8020_0000, 0x8020_0000, kern_flags); 
+
+Self::map_user_page(l2_pa, PRIVATE_STACK_VA, stack_pa, true);
+Self::map_user_page(l2_pa, SHARED_TENSOR_VA, shm_pa, shm_writable);
+Self::map_user_page(l2_pa, TELEMETRY_PAGE_VA, telem_pa, true);
+l2_pa
+} 
+
+unsafe fn map_user_page(root_pa: usize, va: usize, pa: usize, writable: bool) {
+let mut flags = PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D;
+if writable { flags |= PTE_W; }
+let l2 = &mut *(root_pa as *mut RvPageTable4K);
+let l1 = get_or_create_rv_next(&mut l2.entries[(va >> 30) & 0x1FF]);
+let l0 = get_or_create_rv_next(&mut l1.entries[(va >> 21) & 0x1FF]);
+l0.entries[(va >> 12) & 0x1FF] = ((pa as u64 >> 12) << 10) | flags;
+asm!("sfence.vma {}, zero", in(reg) va, options(nostack));
+} 
+
+unsafe fn unmap_user_page(root_pa: usize, va: usize) -> Option {
+let l2 = &mut *(root_pa as *mut RvPageTable4K);
+let e2 = l2.entries[(va >> 30) & 0x1FF];
+if (e2 & PTE_V) == 0 { return None; }
+let l1 = &mut *((((e2 >> 10) & 0x0FFF_FFFF_FFFF) << 12) as usize as *mut RvPageTable4K);
+let e1 = l1.entries[(va >> 21) & 0x1FF];
+if (e1 & PTE_V) == 0 { return None; }
+let l0 = &mut *((((e1 >> 10) & 0x0FFF_FFFF_FFFF) << 12) as usize as *mut RvPageTable4K);
+let pte = &mut l0.entries[(va >> 12) & 0x1FF];
+if (*pte & PTE_V) == 0 { return None; } 
+
+let old_pa = (((*pte >> 10) & 0x0FFF_FFFF_FFFF) << 12) as usize;
+*pte = 0;
+asm!("sfence.vma {}, zero", in(reg) va, options(nostack));
+Some(old_pa)
+} 
+
+unsafe fn switch_vspace(root_pa: usize) {
+let satp_val: usize = (8usize << 60) | (root_pa >> 12);
+asm!("csrw satp, {satp}", "sfence.vma zero, zero", satp = in(reg) satp_val, options(nostack));
+}
+} 
+
+unsafe fn map_2m_megapage_sv39(l2_pa: usize, va: usize, pa: usize, leaf_flags: u64) {
+let l2 = &mut *(l2_pa as *mut RvPageTable4K);
+let l1 = get_or_create_rv_next(&mut l2.entries[(va >> 30) & 0x1FF]);
+l1.entries[(va >> 21) & 0x1FF] = ((pa as u64 >> 12) << 10) | leaf_flags;
+} 
+
+unsafe fn get_or_create_rv_next(entry: &mut u64) -> &'static mut RvPageTable4K {
+if (*entry & PTE_V) == 0 {
+let next = alloc_rv_pt();
+*entry = (((next as *const _ as u64) >> 12) << 10) | PTE_V;
+next
+} else {
+let ppn = (*entry >> 10) & 0x0FFF_FFFF_FFFF;
+&mut *((ppn << 12) as usize as *mut RvPageTable4K)
+}
+}
+''', 
+
+# 4. 更新 UnifiedTcb 與 unified_syscall_handler：支援 Syscall 5 (brk), 6 (mmap), 7 (munmap), 8 (pmm_stat)
+"kernel/src/sched/mod.rs": r'''#![no_std] 
+
+pub const MAX_THREADS: usize = 5;
+pub const USER_HEAP_BASE: usize = 0x0000_1000_0000;
+pub const USER_HEAP_MAX: usize  = 0x0000_2000_0000;
+pub const USER_MMAP_BASE: usize = 0x0000_3000_0000; 
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum ThreadState {
+Ready,
+Faulted,
+} 
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct UnifiedTcb {
+pub pc: usize,
+pub sp: usize,
+pub arg0: usize,
+pub status_reg: usize,
+pub vspace_root: usize,
+pub heap_break: usize, // 當前堆積頂端位址 (brk)
+pub mmap_cursor: usize, // 當前匿名映射游標 (mmap)
+pub init_entry: usize,
+pub init_stack: usize,
+pub restart_count: usize,
+pub pinned_cpu: usize,
+pub state: ThreadState,
+} 
+
+impl UnifiedTcb {
+pub const fn empty() -> Self {
+Self {
+pc: 0, sp: 0, arg0: 0, status_reg: 0, vspace_root: 0,
+heap_break: USER_HEAP_BASE, mmap_cursor: USER_MMAP_BASE,
+init_entry: 0, init_stack: 0, restart_count: 0, pinned_cpu: 0,
+state: ThreadState::Ready,
+}
+} 
+
+pub fn new_user(entry: usize, stack_top: usize, arg0: usize, root_pa: usize, cpu: usize) -> Self {
+#[cfg(target_arch = "x86_64")]
+let default_status = 0x202;
+#[cfg(target_arch = "aarch64")]
+let default_status = 0x0;
+#[cfg(target_arch = "riscv64")]
+let default_status = 1 << 5; 
+
+Self {
+pc: entry, sp: stack_top, arg0, status_reg: default_status,
+vspace_root: root_pa, heap_break: USER_HEAP_BASE, mmap_cursor: USER_MMAP_BASE,
+init_entry: entry, init_stack: stack_top, restart_count: 0, pinned_cpu: cpu,
+state: ThreadState::Ready,
+}
+}
+} 
+
+#[no_mangle]
+pub static mut UNIFIED_TCB_POOL: [UnifiedTcb; MAX_THREADS] = [UnifiedTcb::empty(); MAX_THREADS]; 
+
+#[no_mangle]
+pub static mut CURRENT_TID: usize = 0; 
+
+pub unsafe fn init_unified_scheduler(
+entries: [usize; MAX_THREADS],
+stacks: [usize; MAX_THREADS],
+args: [usize; MAX_THREADS],
+roots: [usize; MAX_THREADS],
+cpus: [usize; MAX_THREADS],
+) {
+for i in 0..MAX_THREADS {
+UNIFIED_TCB_POOL[i] = UnifiedTcb::new_user(entries[i], stacks[i], args[i], roots[i], cpus[i]);
+}
+CURRENT_TID = 0;
+} 
+
+pub unsafe fn select_next_ready_tid(cpu_id: usize) -> usize {
+let cur = CURRENT_TID;
+for step in 1..=MAX_THREADS {
+let cand = (cur + step) % MAX_THREADS;
+if UNIFIED_TCB_POOL[cand].pinned_cpu == cpu_id && UNIFIED_TCB_POOL[cand].state == ThreadState::Ready {
+CURRENT_TID = cand;
+return cand;
+}
+}
+4
+} 
+
+pub unsafe fn freeze_current_and_switch(cpu_id: usize) -> (usize, UnifiedTcb) {
+let fault_tid = CURRENT_TID;
+UNIFIED_TCB_POOL[fault_tid].state = ThreadState::Faulted;
+let next_tid = select_next_ready_tid(cpu_id);
+(fault_tid, UNIFIED_TCB_POOL[next_tid])
+} 
+
+pub unsafe fn respawn_service_tcb(target_tid: usize, new_arg0: usize) {
+if target_tid < MAX_THREADS {
+let old = UNIFIED_TCB_POOL[target_tid];
+let mut fresh = UnifiedTcb::new_user(
+old.init_entry, old.init_stack, new_arg0, old.vspace_root, old.pinned_cpu,
+);
+fresh.restart_count = old.restart_count + 1;
+UNIFIED_TCB_POOL[target_tid] = fresh;
+}
+}
+''', 
+
+"kernel/src/syscall_dispatch.rs": r'''#![no_std] 
+
+use core::ptr::write_volatile;
+use core::sync::atomic::Ordering;
+use crate::hal::{ArchConsole, ArchVSpace, CurrentArch};
+use crate::mm::pmm::{alloc_frame_zeroed, free_frame, free_frame_count, PAGE_SIZE};
+use crate::sched::{
+respawn_service_tcb, ThreadState, CURRENT_TID, MAX_THREADS, UNIFIED_TCB_POOL, USER_HEAP_BASE, USER_HEAP_MAX,
+};
+use crate::{kprintln, TELEMETRY_PAGE, ZAGENT_STATE_NAMES, ZINIT_STATE_NAMES, ZNPUD_STATE_NAMES}; 
+
+pub unsafe fn push_key_to_ring(mut ch: u8) {
+if ch == b'\r' { ch = b'\n'; }
+if ch == 0x7F { ch = 0x08; }
+let head = TELEMETRY_PAGE.kbd_head.load(Ordering::Relaxed) as usize;
+let next = (head + 1) % 64;
+if next != (TELEMETRY_PAGE.kbd_tail.load(Ordering::Acquire) as usize) {
+let buf_ptr = &raw const TELEMETRY_PAGE.kbd_ring as *mut u8;
+write_volatile(buf_ptr.add(head), ch);
+TELEMETRY_PAGE.kbd_head.store(next as u32, Ordering::Release);
+}
+} 
+
+pub fn unified_syscall_handler(id: usize, a0: usize, a1: usize, a2: usize, cpu_id: usize) -> usize {
+match id {
+0 => {
+if unsafe { TELEMETRY_PAGE.quiet_logs.load(Ordering::Acquire) } == 0 {
+match a0 {
+1 | 4 => {
+let tag = if a0 == 1 { "z-init#A" } else { "z-init#B (接管主權)" };
+let b = (a2 as u32).to_le_bytes();
+kprintln!(
+"[Core #{} | ZeroCopy] {:<18} | Seq=#{:<3} | INT8 張量={:?}",
+cpu_id, tag, a1, [b[0] as i8, b[1] as i8, b[2] as i8, b[3] as i8]
+);
+}
+2 => kprintln!("[Core #{} | ZeroCopy] z-npud  (TinyML R/W)| Seq=#{:<3} | 推論: Safe={:4}, Risk={:4}", cpu_id, a1, (a2 & 0xFF) as u8 as i8, ((a2 >> 8) & 0xFF) as u8 as i8),
+3 => {
+let (s, r) = ((a2 & 0xFF) as u8 as i8, ((a2 >> 8) & 0xFF) as u8 as i8);
+kprintln!("[Core #{} | ZeroCopy] z-agentd(Policy R/O)| Seq=#{:<3} | 決策 (Safe={}, Risk={}) -> {}", cpu_id, a1, s, r, if s >= r { "CRUISE" } else { "SAFE_HOLD" });
+}
+_ => {}
+}
+}
+0
+}
+1 => {
+let caller = unsafe { CURRENT_TID };
+if caller == 0 || caller == 3 {
+kprintln!("[監督決策] 核准重啟 TID={}！完成主備無縫切換！", a0);
+unsafe {
+respawn_service_tcb(a0, a1);
+#[cfg(target_arch = "x86_64")]
+crate::arch::x86_64::sched::supervisor_respawn_tcb(a0, a1);
+#[cfg(target_arch = "aarch64")]
+crate::arch::aarch64::exception::reset_saved_frame(a0);
+#[cfg(target_arch = "riscv64")]
+crate::arch::riscv64::trap::reset_saved_frame(a0);
+}
+0
+} else { usize::MAX }
+}
+2 => {
+let caller = unsafe { CURRENT_TID };
+if caller == 0 || caller == 3 || caller == 4 {
+kprintln!("\n[舊核心 v0.1.0 交接] 正在執行跨架構靜默交棒至 v0.2.0-LiveUpdated...");
+unsafe {
+TELEMETRY_PAGE.kernel_live_updated.store(1, Ordering::Release);
+#[cfg(target_arch = "x86_64")]
+{
+let mut vga = crate::arch::x86_64::vga::VgaText::new(0x0B);
+vga.clear();
+vga.write_str("ZeroN OS v0.2.0-LiveUpdated — Hot-Swap Complete!\n");
+}
+}
+kprintln!("[新核心 v0.2.0 接管] 熱升級完成！保留 {} 隻運行中進程！\n", MAX_THREADS);
+0
+} else { usize::MAX }
+}
+3 => {
+if let Some(rx) = CurrentArch::try_getchar() { unsafe { push_key_to_ring(rx); } }
+if a0 != 0 { CurrentArch::putchar(a0 as u8); }
+0
+}
+4 => {
+let ver = if unsafe { TELEMETRY_PAGE.kernel_live_updated.load(Ordering::Acquire) } == 1 { "v0.2.0-LiveUpdated" } else { "v0.1.0" };
+kprintln!("\n=== ZeroN OS 跨平台系統進程表 (Kernel: {} | 空閒頁框: {}) ===", ver, free_frame_count());
+kprintln!("TID | 服務名稱   | 綁定核心 | 運行狀態 | 當前 SCXML State   | 重啟次數");
+kprintln!("----+------------+----------+----------+--------------------+---------");
+for tid in 0..MAX_THREADS {
+let tcb = unsafe { UNIFIED_TCB_POOL[tid] };
+let st_id = unsafe { TELEMETRY_PAGE.last_states[tid].load(Ordering::Acquire) as usize };
+let (name, tbl) = match tid {
+0 => ("z-init#A", ZINIT_STATE_NAMES), 1 => ("z-npud", ZNPUD_STATE_NAMES),
+2 => ("z-agentd", ZAGENT_STATE_NAMES), 3 => ("z-init#B", ZINIT_STATE_NAMES),
+4 => ("z-shell", &["InteractiveLoop"] as &[&str]), _ => ("Unknown", &[] as &[&str]),
+};
+let st_name = tbl.get(st_id).copied().unwrap_or("Active");
+let run_st = if tcb.state == ThreadState::Ready { "Ready" } else { "Faulted" };
+kprintln!(" {:<2} | {:<10} | Core #{:<2} | {:<8} | {:<18} | {}", tid, name, tcb.pinned_cpu, run_st, st_name, tcb.restart_count);
+}
+kprintln!("================================================================================\n");
+0
+}
+5 => {
+// Syscall 5: sys_brk(new_brk) -> 動態擴展或收縮進程堆積，自動配置/回收實體頁框！
+let tid = unsafe { CURRENT_TID };
+let tcb = unsafe { &mut UNIFIED_TCB_POOL[tid] };
+let req_brk = a0;
+if req_brk == 0 || req_brk < USER_HEAP_BASE || req_brk > USER_HEAP_MAX {
+return tcb.heap_break;
+}
+let old_page_end = (tcb.heap_break + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+let new_page_end = (req_brk + PAGE_SIZE - 1) & !(PAGE_SIZE - 1); 
+
+unsafe {
+if new_page_end > old_page_end {
+let mut va = old_page_end;
+while va < new_page_end {
+if let Some(pa) = alloc_frame_zeroed() {
+CurrentArch::map_user_page(tcb.vspace_root, va, pa, true);
+} else {
+return tcb.heap_break; // 實體記憶體不足
+}
+va += PAGE_SIZE;
+}
+} else if new_page_end < old_page_end {
+// 堆積收縮：解除多餘頁表映射並將實體頁框歸還 PMM 回收池！
+let mut va = new_page_end;
+while va < old_page_end {
+if let Some(old_pa) = CurrentArch::unmap_user_page(tcb.vspace_root, va) {
+free_frame(old_pa);
+}
+va += PAGE_SIZE;
+}
+}
+}
+tcb.heap_break = req_brk;
+tcb.heap_break
+}
+6 => {
+// Syscall 6: sys_mmap(hint_va, length_bytes) -> 動態配置匿名虛擬記憶體分頁！
+let tid = unsafe { CURRENT_TID };
+let tcb = unsafe { &mut UNIFIED_TCB_POOL[tid] };
+let len = (a1 + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+if len == 0 { return usize::MAX; } 
+
+let map_va = if a0 != 0 { a0 & !(PAGE_SIZE - 1) } else {
+let v = tcb.mmap_cursor;
+tcb.mmap_cursor += len;
+v
+}; 
+
+unsafe {
+let mut offset = 0;
+while offset < len {
+if let Some(pa) = alloc_frame_zeroed() {
+CurrentArch::map_user_page(tcb.vspace_root, map_va + offset, pa, true);
+} else {
+return usize::MAX;
+}
+offset += PAGE_SIZE;
+}
+}
+map_va
+}
+7 => {
+// Syscall 7: sys_munmap(va, length_bytes) -> 解除映射、刷新 TLB 並完整回收所有實體頁框！
+let tid = unsafe { CURRENT_TID };
+let tcb = unsafe { &mut UNIFIED_TCB_POOL[tid] };
+let start_va = a0 & !(PAGE_SIZE - 1);
+let len = (a1 + PAGE_SIZE - 1) & !(PAGE_SIZE - 1);
+let mut reclaimed = 0usize; 
+
+unsafe {
+let mut offset = 0;
+while offset < len {
+if let Some(old_pa) = CurrentArch::unmap_user_page(tcb.vspace_root, start_va + offset) {
+if free_frame(old_pa) {
+reclaimed += 1;
+}
+}
+offset += PAGE_SIZE;
+}
+}
+reclaimed
+}
+8 => {
+// Syscall 8: 查詢當前實體頁框回收池剩餘可用頁框數量
+free_frame_count()
+}
+_ => usize::MAX,
+}
+}
+''', 
+
+# 5. 更新 kernel/src/loader/mod.rs：改用 PMM 點陣圖實體頁框分配器載入 ELF，統一記憶體池管理
+"kernel/src/loader/mod.rs": r'''#![no_std] 
+
+use core::ptr::copy_nonoverlapping;
+use crate::hal::ArchVSpace;
+use crate::mm::pmm::alloc_frame_zeroed; 
+
+const ZIMG_MAGIC: u32 = 0x5A49_4D47;
+const ELF64_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F']; 
+
+#[repr(C)] #[derive(Clone, Copy)]
+struct ZimgHeader { magic: u32, version: u32, file_count: u32, total_size: u32 }
+#[repr(C)] #[derive(Clone, Copy)]
+struct ZimgEntry { name: [u8; 32], data_offset: u64, data_size: u64, flags: u64, _res: u64 }
+#[repr(C)] #[derive(Clone, Copy)]
+struct Elf64Header {
+e_ident: [u8; 16], e_type: u16, e_machine: u16, e_version: u32, e_entry: usize,
+e_phoff: usize, e_shoff: usize, e_flags: u32, e_ehsize: u16, e_phentsize: u16,
+e_phnum: u16, e_shentsize: u16, e_shnum: u16, e_shstrndx: u16,
+}
+#[repr(C)] #[derive(Clone, Copy)]
+struct Elf64Phdr {
+p_type: u32, p_flags: u32, p_offset: usize, p_vaddr: usize,
+p_paddr: usize, p_filesz: usize, p_memsz: usize, p_align: usize,
+} 
+
+pub unsafe fn load_elf_into_vspace<V: ArchVSpace>(
+initrd_pa: usize,
+service_name: &str,
+target_root_pa: usize,
+) -> Result<usize, &'static str> {
+let base = initrd_pa as *const u8;
+let hdr = &*(base as *const ZimgHeader);
+if hdr.magic != ZIMG_MAGIC { return Err("無效的 ZIMG Magic"); } 
+
+let entries = core::slice::from_raw_parts(base.add(16) as *const ZimgEntry, hdr.file_count as usize);
+let mut elf_bytes: Option<&[u8]> = None;
+for e in entries {
+let len = e.name.iter().position(|&b| b == 0).unwrap_or(32);
+if &e.name[..len] == service_name.as_bytes() {
+elf_bytes = Some(core::slice::from_raw_parts(base.add(e.data_offset as usize), e.data_size as usize));
+break;
+}
+} 
+
+let elf = elf_bytes.ok_or("InitRD 中找不到服務 ELF")?;
+let ehdr = &*(elf.as_ptr() as *const Elf64Header);
+if ehdr.e_ident[0..4] != ELF64_MAGIC { return Err("無效的 ELF64 檔頭"); } 
+
+let phdrs = core::slice::from_raw_parts(elf.as_ptr().add(ehdr.e_phoff) as *const Elf64Phdr, ehdr.e_phnum as usize);
+for ph in phdrs {
+if ph.p_type != 1 || ph.p_memsz == 0 { continue; }
+let mut va = ph.p_vaddr & !0xFFF;
+let end_va = (ph.p_vaddr + ph.p_memsz + 0xFFF) & !0xFFF;
+while va < end_va {
+let pa = alloc_frame_zeroed().ok_or("PMM 實體頁框耗盡")?;
+V::map_user_page(target_root_pa, va, pa, true); 
+
+let copy_start = va.max(ph.p_vaddr);
+let copy_end   = (va + 4096).min(ph.p_vaddr + ph.p_filesz);
+if copy_end > copy_start {
+copy_nonoverlapping(
+
+elf.as
+_ptr().add(ph.p_offset + (copy_start - ph.p_vaddr)),
+(pa + (copy_start - va)) as *mut u8,
+copy_end - copy_start,
+);
+}
+va += 4096;
+}
+}
+Ok(ehdr.e_entry)
+}
+''', 
+
+# 6. 更新 kernel/src/main.rs：開機時初始化 PMM 實體頁框回收器並掛載 mm 模組
+"kernel/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::global_asm;
+use core::panic::PanicInfo;
+use core::ptr::write_bytes;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64};
+use crate::hal::{ArchVSpace, CurrentArch}; 
+
+pub mod arch;
+pub mod hal;
+pub mod initrd_elf;
+pub mod loader;
+pub mod mm;
+pub mod sched;
+pub mod syscall_dispatch; 
+
+#[cfg(target_arch = "x86_64")] global_asm!(include_str!("arch/x86_64/boot.S"));
+#[cfg(target_arch = "aarch64")] global_asm!(include_str!("arch/aarch64/boot.S"));
+#[cfg(target_arch = "riscv64")] global_asm!(include_str!("arch/riscv64/boot.S")); 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_state_names.rs")); 
+
+已分享
+
+0 個檔案
+
+發生錯誤，無法生成 AI 回覆。
+
+已複製
+
+複製
+
+編輯
+
+"發生錯誤，無法生成 AI 回覆" 是和之前的問題一樣嗎?
+
+AI 模式針對「"發生錯誤，無法生成 AI 回覆" 是和之前的問題一樣嗎?」的回覆
+
+__是的，跟之前一模一樣，都是因為單次輸出的完整程式碼長度超過了系統上限（Output Token Limit），導致生成中途被截斷並報錯。__ 
+
+剛剛你請我實作「動態記憶體管理（`brk` / `mmap` 堆積擴展）＋ 完整實體頁框回收與釋放機制」，需要同時修改__位圖頁框分配器（Bitmap Frame Allocator）__、__跨平台 `ArchVSpace` 解除映射（`unmap_user_page`）__、__系統呼叫分派器（`Syscall 5: brk`、`Syscall 6: mmap`、`Syscall 7: munmap`）__ 以及 __`z-shell` 記憶體壓力與回收實測指令（`memtest`）__。當這 5 個檔案的完整原始碼全部塞在同一次回覆裡時，字數就超標了。 
+
+怎麼解決？（穩定分成兩步輸出，100% 不會再出錯）
+
+為了讓每次輸出都控制在安全長度內、一次成功，我們把 Part 26 拆成兩支精簡腳本： 
+
+__第一支：`pack_part26a_frame_allocator.py`__（實作__位圖實體頁框分配／回收器__ ＋ 跨架構 __`unmap_user_page` 解除頁表映射與 TLB 刷新__）。
+
+__第二支：`pack_part26b_brk_mmap.py`__（接通 __`sys_brk` / `sys_mmap` / `sys_munmap` 系統呼叫__ ＋ 在 `z-shell` 加入 __`memtest` 指令__實測動態擴展與回收）。 
+
+為了避免再次超過單次回覆字數上限，請告訴我你現在要先輸出哪一支：
+
+__先輸出第一支：`pack_part26a_frame_allocator.py`__（實作實體頁框配置／回收器與跨平台頁表解除映射）
+
+__直接輸出第二支：`pack_part26b_brk_mmap.py`__（實作 `brk` / `mmap` / `munmap` 系統呼叫與 `z-shell` `memtest` 實測指令）
+
+已複製到剪貼簿無法複製到剪貼簿，請稍後再試。
+
+已複製無法複製複製
+
+分享
+
+良好的回應
+
+有待加強
+
+更多
+
+這段對話的副本會一併提交。
+
+這段對話和您分享的內容會一併提交。
+
+這段對話和您分享的內容會一併提交。
+
+感謝你通知我們
+
+Google 可能會根據《隱私權政策》和《服務條款》使用帳戶與系統資料，以瞭解你的意見及提升服務品質。如有法律問題，請提出依法移除要求。
+
+已分享
+
+0 個檔案
+
+顯示全部顯示較少
+
+已複製
+
+複製
+
+編輯
+
+嗯!如果下次遇到可以直接分成兩步嗎?
+
+AI 模式針對「嗯!如果下次遇到可以直接分成兩步嗎?」的回覆
+
+__好的，沒問題！以後只要遇到修改檔案較多或程式碼長度較長的實作，我都會主動自動拆分成兩步（A 與 B 兩支精簡腳本）輸出__，確保每次都能穩定、快速、完整地生成，不再觸發單次輸出上限錯誤。 
+
+我們現在就先輸出第一支腳本 __`pack_part26a_frame_allocator.py`__，專門實作： 
+
+__跨平台位圖實體頁框分配／回收器（`BitmapFrameAllocator`）__：管理 `64 MB`（16,384 個 4KB 頁框）的實體記憶體池，支援 `alloc_frame()` 配置清零頁框、`free_frame()` 歸還頁框，以及即時查詢總頁框數／已用／剩餘記憶體統計。
+
+__跨架構頁表解除映射（`ArchVSpace::unmap_user_page`）__：讓 `x86_64`（`invlpg`）、`ARM64`（`tlbi vae1`）與 `RISC-V 64`（`sfence.vma`）同步支援安全移除虛擬位址映射並刷新 TLB，為第二步的 `munmap` 與進程資源回收鋪路。 
+
+---
+
+第一步腳本：`pack_part26a_frame_allocator.py`
+
+將以下程式碼存為 __`pack_part26a_frame_allocator.py`__（放在與 `jarvis/` 同一層目錄）： 
+
+python

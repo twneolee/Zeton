@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org" version="1.0" initial="Idle" name="ZnpudMachine">
+
+    <!-- 狀態 1：待機，等待 z-tensor-pool 張量就緒通知 -->
+    <state id="Idle">
+        <onentry>
+            <script>on_enter_idle()</script>
+        </onentry>
+        <transition event="EV_TENSOR_READY" target="Inferencing"/>
+        <transition event="EV_RELOAD_MODEL" target="LoadingModel"/>
+    </state>
+
+    <!-- 狀態 2：NPU 硬體推論中 -->
+    <state id="Inferencing">
+        <onentry>
+            <script>on_enter_inferencing()</script>
+        </onentry>
+        <transition event="EV_NPU_IRQ_DONE" target="Publishing"/>
+        <transition event="EV_NPU_TIMEOUT" target="FaultRecovery"/>
+    </state>
+
+    <!-- 狀態 3：推論完成，透過 Fastpath IPC 通知 z-agentd -->
+    <state id="Publishing">
+        <onentry>
+            <script>on_enter_publishing()</script>
+        </onentry>
+        <transition event="EV_PUBLISHED" target="Idle"/>
+    </state>
+
+    <!-- 狀態 4：硬體異常或超時，重置 NPU 暫存器並自癒 -->
+    <state id="FaultRecovery">
+        <onentry>
+            <script>on_enter_fault_recovery()</script>
+        </onentry>
+        <transition event="EV_RESET_OK" target="Idle"/>
+    </state>
+
+</scxml>

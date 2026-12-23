@@ -1,0 +1,16 @@
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[完成] 已整合 Ring 3 首隻行程跳轉與 syscall 實戰，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

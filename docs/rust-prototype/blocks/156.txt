@@ -1,0 +1,12 @@
+[Ring 3 User Space — 3 隻獨立 TCB 並發輪轉]
+  ┌─────────────────┐       ┌─────────────────┐       ┌─────────────────┐
+  │ TCB #0: z-init  │       │ TCB #1: z-npud  │       │ TCB #2: z-agentd│
+  │ (獨立 16KB 堆疊) │       │ (獨立 16KB 堆疊) │       │ (獨立 16KB 堆疊) │
+  └────────┬────────┘       └────────▲────────┘       └────────▲────────┘
+           │                         │                         │
+   1. APIC Timer 中斷 (Vector 32)    │ 3. 載入 TCB #1 現場      │ (下一輪中斷切至 TCB #2)
+      硬體自動保存 RIP/RSP/RFLAGS      │    執行 iretq 返回 Ring 3│
+           ▼                         │                         │
+  [Ring 0 Kernel Space — ZeroN 微核心排程器] ───────────────────┘
+    2. apic_timer_irq_entry 保存全部通用暫存器至 current_tcb
+       發送 APIC EOI 確認訊號 ➔ Round-Robin 切換 current_tcb = (idx + 1) % 3

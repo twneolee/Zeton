@@ -1,0 +1,123 @@
+#[repr(C, align(4096))]
+struct AlignedPage([u8; 4096]); 
+
+#[cfg(target_arch = "x86_64")]
+static mut PRIVATE_STACK_PAGES: [AlignedPage; 3] = [
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+]; 
+
+#[cfg(target_arch = "x86_64")]
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+#[cfg(target_arch = "x86_64")]
+static mut KERNEL_SYSCALL_STACK_BUF: [u8; 16384] = [0; 16384]; 
+
+fn kernel_common_main(arch_name: &str, arg0: usize) -> ! {
+#[cfg(target_arch = "x86_64")]
+unsafe {
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+let k_rsp = (&raw const KERNEL_SYSCALL_STACK_BUF as usize) + 16384;
+arch::x86_64::syscall::init_syscall(k_rsp); 
+
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — Ring-3 INT8 Quantized Neural Inference\n");
+vga.write_str("3 Isolated Processes + Cross-CR3 Zero-Copy + #PF Healing\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name);
+kprintln!("[Boot ] Boot Arg0  : {:#x}", arg0); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+let shm_pa = &raw const SHARED_TENSOR_PAGE as usize; 
+
+let pml4_zinit  = arch::x86_64::vspace::build_process_vspace_with_shm(
+&raw const PRIVATE_STACK_PAGES[0] as usize, shm_pa, true
+);
+let pml4_znpud  = arch::x86_64::vspace::build_process_vspace_with_shm(
+&raw const PRIVATE_STACK_PAGES[1] as usize, shm_pa, true
+);
+let pml4_zagent = arch::x86_64::vspace::build_process_vspace_with_shm(
+&raw const PRIVATE_STACK_PAGES[2] as usize, shm_pa, false
+); 
+
+let entries = [
+ring3_zinit_task as usize,
+ring3_znpud_task as usize,
+ring3_zagentd_task as usize,
+];
+let virtual_stack_top = arch::x86_64::vspace::PRIVATE_STACK_VA + 4096;
+let v_stacks = [virtual_stack_top, virtual_stack_top, virtual_stack_top];
+let pml4s = [pml4_zinit, pml4_znpud, pml4_zagent]; 
+
+arch::x86_64::sched::init_tcb_pool(entries, v_stacks, [0, 0, 0], pml4s);
+arch::x86_64::sched::init_lapic_timer(); 
+
+arch::x86_64::vspace::switch_cr3(pml4_zinit);
+kprintln!("[Sched] 啟動 3 隻隔離服務與真實 Ring-3 INT8 量化神經網路推論...");
+arch::x86_64::syscall::enter_ring3_process(entries[0], virtual_stack_top, 0);
+} 
+
+#[cfg(not(target_arch = "x86_64"))]
+loop {
+unsafe {
+#[cfg(target_arch = "aarch64")] asm!("wfe");
+#[cfg(target_arch = "riscv64")] asm!("wfi");
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("x86_64 (Long Mode + Ring-3 TinyML)", mb2_info);
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(dtb_addr: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("ARM64 / AArch64 (EL1)", dtb_addr);
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(hart_id: usize, _dtb: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("RISC-V 64 / RV64GC (S-Mode)", hart_id);
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+kprintln!("[KERNEL PANIC] {}", info);
+loop {}
+}
+''',
+} 
+
+def main():
+for rel, content in FILES_PART10.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[完成] 已將真實 INT8 量化神經網路推論接入 Ring 3 z-npud，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

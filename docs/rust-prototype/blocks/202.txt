@@ -1,0 +1,8 @@
+==========================================================
+  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)
+==========================================================
+[Arch ] Target ISA : ARM64 / AArch64 (EL1 -> EL0)
+[MMU  ] ARM64 TTBR0_EL1 頁表建立完成 (PA=0x40092000)，開啟 MMU 分頁...
+[EL0  ] 執行 eret 降級進入 AArch64 EL0 User Space...
+[ARM64 EL1 | svc #0] 收到 EL0 系統呼叫！ServiceID=2, Seq=#1, Payload=0xfa0c
+[ARM64 EL1 | svc #0] 收到 EL0 系統呼叫！ServiceID=2, Seq=#2, Payload=0xfa0c

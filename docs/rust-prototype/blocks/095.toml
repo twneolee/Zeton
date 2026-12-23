@@ -1,0 +1,30 @@
+[workspace]
+resolver = "2"
+members = [
+    # 1. 微核心本體 (支援 x86_64 / aarch64 / riscv64)
+    "kernel",
+
+    # 2. 跨平台 no_std 共用核心庫
+    "libs/zeron-syscall",
+    "libs/zeron-scxml",
+    "libs/zeron-tensor-ring",
+
+    # 3. User Space 原生系統服務群 (由 SCXML 狀態機驅動)
+    "servers/z-init",
+
+    # 4. 跨平台原生執行相容層 (Personality Servers)
+    "compat/z-linux-shim",
+
+    # 5. Host 開發機工具鏈 (CLI 轉換器與語意除錯器)
+    "tools/zeron-scxmlc",
+    "tools/zeron-scdb",
+]
+
+# 所有裸機目標預設採用 abort，消除堆疊展開依賴並縮小體積
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+lto = true

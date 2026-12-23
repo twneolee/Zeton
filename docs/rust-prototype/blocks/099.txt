@@ -1,0 +1,18 @@
+jarvis/                                 # ZeroN OS 專案根目錄
+├── Cargo.toml                          # 頂層 Cargo Workspace 定義檔
+├── Makefile                            # 三架構大一統與 Legacy BIOS 建置腳本
+├── bootstrap_and_test.sh               # 全自動環境初始化與整合測試腳本
+├── kernel/                             # [no_std] ZeroN 純 64 位元微核心
+│   └── src/arch/                       # x86_64 (含 bios_stage1.S), aarch64, riscv64
+├── libs/                               # [no_std] 跨平台共用核心庫
+│   ├── zeron-syscall/                  # 三架構極速系統呼叫內嵌組語封裝
+│   ├── zeron-scxml/                    # 雙模 SCXML 狀態機引擎與除錯控制塊
+│   └── zeron-tensor-ring/              # 統一 AI/2D/3D 零拷貝無鎖環形佇列
+├── servers/                            # [no_std] User Space 原生服務群
+│   └── z-init/                         # Root Task 總管 (含 8x8 字型、2D 看板與 3D 渲染器)
+├── compat/                             # 跨平台原生執行相容層
+│   └── z-linux-shim/                   # Linux ELF64 系統呼叫轉譯沙盒
+└── tools/                              # Host 開發機工具鏈
+    ├── zeron-scxmlc/                   # 獨立 SCXML-to-SCBIN 轉換與符號驗證 CLI
+    ├── zeron-scdb/                     # SCXML 語意級互動除錯控制台
+    └── zeron-scxml-editor/             # 零依賴瀏覽器視覺化狀態圖編輯器 (index.html)

@@ -1,0 +1,19 @@
+flowchart LR
+    subgraph DESIGN ["1. 設計期 (開發者 / 視覺化流程工具)"]
+        XML["service.scxml<br/>(定義 State / Event / Transition)"]
+        IMPL["service_impl.rs<br/>(開發者只需補上各 State 的業務 Code)"]
+    end
+
+    subgraph BUILD ["2. 編譯期 (ZeroN AOT SCXML Compiler)"]
+        GEN["build.rs 狀態機編譯器<br/>將 XML 轉為零配置 Rust 狀態機 Trait"]
+    end
+
+    subgraph RUNTIME ["3. 執行期 (ZeroN User Space 沙盒內)"]
+        IPC["ZeroN Fastpath IPC / IRQ 事件"] --> EVENT["Event Queue (無鎖事件佇列)"]
+        EVENT --> SM["AOT 狀態機引擎 (State Machine Runner)"]
+        SM <--> IMPL
+        SM -.->|"即時狀態遙測 (目前在哪個 State)"| DBG["z-debugd (黑盒子與視覺化追蹤)"]
+    end
+
+    XML --> GEN
+    GEN --> SM

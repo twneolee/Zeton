@@ -1,0 +1,54 @@
+flowchart TB
+    subgraph US ["User Space (EL0 / Ring 3) — 虛擬位址低半部 (0x0000_0000_0000_0000 ~ 0x0000_7FFF_FFFF_FFFF)"]
+        direction TB
+        subgraph US_APP ["應用程式與 AI 運行時層"]
+            direction LR
+            A1["一般應用程式<br/>(Shell / Python / 服務)"]
+            A2["AI 推論框架<br/>(ONNX / llama.cpp / PyTorch)"]
+            A3["系統管理守護進程<br/>(systemd / udevd / sshd)"]
+        end
+
+        subgraph US_LIB ["系統函式庫層 (標準介面封裝)"]
+            direction LR
+            L1["C 標準函式庫 (glibc / musl)"]
+            L2["加速與多媒體庫 (libdrm / OpenCL / Vulkan)"]
+            L3["非同步 I/O 庫 (liburing)"]
+        end
+
+        US_APP --> US_LIB
+    end
+
+    %% 跨越特權邊界的四大通道
+    US_LIB <==>|"1. System Call (svc #0 / syscall)"| SCI
+    US_LIB <==>|"2. 共享環形佇列 (io_uring / mmap)"| MM
+    US_LIB <==>|"3. 設備控制與 DMA 緩衝區 (ioctl / dma-buf)"| DRV
+    US_LIB <==>|"4. 核心事件通知 (Netlink Socket)"| NET
+
+    subgraph KS ["Kernel Space (EL1 / Ring 0) — 虛擬位址高半部 (0xFFFF_8000_0000_0000 ~ 0xFFFF_FFFF_FFFF_FFFF)"]
+        direction TB
+        SCI["系統呼叫介面 (System Call Interface / 數百個系統呼叫入口)"]
+
+        subgraph KS_CORE ["核心子系統層 (同住單一特權位址空間，直接指標互通)"]
+            direction LR
+            SCHED["行程與排程管理<br/>(EEVDF / CFS / 執行緒切換)"]
+            MM["記憶體管理<br/>(Buddy / Slab / 頁表 / Page Cache)"]
+            VFS["虛擬檔案系統<br/>(VFS / ext4 / OverlayFS / procfs)"]
+            NET["網路協定棧<br/>(Socket / TCP-IP / Netfilter)"]
+        end
+
+        subgraph KS_DRV ["裝置驅動層 (內建或 .ko 動態模組)"]
+            direction LR
+            D_BLK["儲存與塊設備驅動<br/>(NVMe / eMMC / SPI Flash)"]
+            D_ACC["加速器與圖形驅動<br/>(DRM / GPU / NPU 驅動)"]
+            D_BUS["匯流排與感測器驅動<br/>(PCIe / I2C / SPI / GPIO / IRQ)"]
+        end
+
+        ARCH["架構抽象層 (arch/arm64, arch/riscv, arch/x86) — 頁表切換 / 中斷向量 / Context Switch"]
+
+        SCI --> KS_CORE
+        KS_CORE <--> KS_DRV
+        KS_DRV --> ARCH
+        KS_CORE --> ARCH
+    end
+
+    ARCH <==>|"MMIO 暫存器讀寫 / 硬體 DMA / 中斷訊號 (IRQ)"| HW["實體硬體層 (CPU / MMU / RAM / NPU / 儲存與感測硬體)"]

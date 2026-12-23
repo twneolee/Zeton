@@ -1,0 +1,9 @@
+libs/zeron-scxml-compiler/     # 核心轉換引擎（解析 XML -> 驗證動作表 -> 輸出 .scbin）
+       ▲                ▲
+       │                │
+  (編譯期自動呼叫)   (開發者/CI 手動呼叫)
+       │                │
+   build.rs       tools/zeron-scxmlc (獨立 CLI 轉換器)
+       │                │
+       ▼                ▼
+ 內建進執行檔      輸出獨立的 override.scbin（供載入期熱替換！）

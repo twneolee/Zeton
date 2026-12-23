@@ -1,0 +1,5 @@
+kernel/src/arch/
+├── mod.rs              # 統一匯出 ArchHal Trait（依據 target_arch 自動分派）
+├── x86_64/             # 👈 【第一階段首發】UEFI / Multiboot2、COM1 16550 UART、4-Level Paging、iretq
+├── aarch64/            # 【第二階段】EL2->EL1、PL011 UART、TTBR0/TTBR1、PSCI
+└── riscv64/            # 【第三階段】OpenSBI、Sv39、sret（保留已寫好的程式碼）

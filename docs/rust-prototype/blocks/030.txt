@@ -1,0 +1,6 @@
+servers/z-npud/
+├── Cargo.toml
+├── build.rs            # 👈 本次實作的 AOT 狀態機編譯器
+├── npud.scxml          # 服務狀態流程圖（含 <z:brk/> 測試斷點）
+└── src/
+    └── main.rs         # 引入生成的 scxml_gen.rs 與 npud.scbin，只需補上業務邏輯

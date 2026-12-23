@@ -1,0 +1,21 @@
+flowchart LR
+    subgraph SENSORS ["感測與 AI 生產者 (User Space)"]
+        HAL["z-hald (攝影機 DMA)<br/>寫入影像幀至 Slot #0"]
+        NPU["z-npud (NPU 推論)<br/>讀取 Slot #0 -> 輸出偵測結果至 Slot #1"]
+        APP["其他服務 / z-init<br/>寫入 UI 狀態面板至 Slot #2"]
+    end
+
+    subgraph POOL ["z-tensor-pool (統一零拷貝共享記憶體池 — 零硬體權限)"]
+        RING_AI["AI 張量環形佇列 (Tensor Ring)<br/>[Slot #0] [Slot #1]"]
+        RING_FB["螢幕畫布雙/三緩衝佇列 (Display Ring)<br/>[Front Buffer] [Back Buffer]"]
+    end
+
+    subgraph DISPLAY ["顯示輸出端 (擁有 Framebuffer MMIO 權限)"]
+        DISP["z-init / 顯示合成服務<br/>零拷貝切換指標 / 輸出至實體螢幕"]
+    end
+
+    HAL -->|"DMA 直寫 (0 Copy)"| RING_AI
+    RING_AI <-->|"NPU 直讀/直寫 (0 Copy)"| NPU
+    APP -->|"直接繪製狀態卡片"| RING_FB
+    RING_AI -.->|"直接分享 Slot #0/#1 實現即時畫面預覽"| DISP
+    RING_FB -->|"無鎖翻頁 (Page Flip)"| DISP

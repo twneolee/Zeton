@@ -1,0 +1,2 @@
+[SMP  ] AP Core #1 已成功上線 (64-bit Long Mode Ready)！
+[SMP  ] 多核喚醒完成！目前系統在線核心總數: 2 Cores

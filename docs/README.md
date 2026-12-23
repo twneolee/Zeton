@@ -11,6 +11,7 @@
 | `Zeton-設計推演-GoogleAI對話.md` | 早期設計推演的對話紀錄（圖的 SCXML 版在 `docs/diagrams/`） |
 | `實機測試.md` | 用 USB 在真的 PC 上開機、把日誌收回來（只在這裡） |
 | `architecture.md` | 目前程式的架構摘要（只在這裡） |
+| `rust-prototype/` | Google AI 對話裡的 Rust 原型，照對話的檔案結構匯出；只供對照（只在這裡） |
 | `diagrams/` | 推演時的流程圖、架構圖（原圖 `.mmd`＋轉成的 `.scxml`） |
 
 這裡就是正本；claude.ai 專案文件 `claude/Zeton-*.md` 跟著這裡更新。

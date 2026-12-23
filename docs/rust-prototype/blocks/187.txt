@@ -1,0 +1,11 @@
+[1. 載入新核心映像] ──▶ z-init 將新版 zeron-kernel-v2.bin 載入預留實體記憶體 (例如 0x0400_0000)
+         │
+[2. 保存系統快照]   ──▶ z-init 透過 Syscall 通知舊微核心進入「靜默交接態 (Quiesce)」：
+         │               • 暫停 Local APIC Timer 與所有 AP 核心 (IPI Quiesce)
+         │               • 將目前 TCB_LIST、PML4 頁表與共享記憶體實體位址寫入 Handoff 結構體
+         ▼
+[3. 原子跳轉交棒]   ──▶ 舊微核心關閉中斷 (cli)，直接跳轉至新版微核心的 `live_update_entry(handoff_pa)`！
+         │               (完全跳過 BIOS / UEFI 硬體自檢與記憶體清零)
+         ▼
+[4. 新核心無縫接管] ──▶ 新微核心重建 GDT / IDT / syscall MSR ➔ 直接沿用舊有的 PML4 與 TCB_LIST
+                         ➔ 恢復 APIC Timer ➔ 4 隻 Ring 3 服務從斷點處繼續運行 (耗時 < 1 毫秒)！

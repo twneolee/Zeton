@@ -1,0 +1,7 @@
+[package]
+name = "z-shell"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+zeron-syscall = { path = "../../libs/zeron-syscall" }

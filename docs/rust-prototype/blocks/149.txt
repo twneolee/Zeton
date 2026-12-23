@@ -1,0 +1,19 @@
+=========================================================================
+  ZeroN OS — 端到端 AI 神經反射弧與 SCXML 語意除錯整合測試 (Host Sim)
+=========================================================================
+
+[測試 1] 正常感測輸入 (0x20) -> 預期 Acting (120 cm/s)
+  [TRAP | <z:brk/>] 服務='z-npud' | State='Inferencing' | Phase=OnEntry | Event='EV_TENSOR_READY'
+
+[測試 2] 障礙物輸入 (0xE5) -> 預期 SafeHold (0 cm/s) 並命中動態斷點
+  [TRAP | <z:brk/>] 服務='z-npud' | State='Inferencing' | Phase=OnEntry | Event='EV_TENSOR_READY'
+  [TRAP | z-debugd 動態斷點] 服務='z-agentd' | State='SafeHold' | Phase=OnEntry | Event='EV_SAFETY_VETO'
+
+=========================================================================
+  ZeroN OS 端到端整合測試驗證報告
+  1. 零拷貝記憶體指標一致性 : PASS
+  2. SCXML 雙場景狀態機流轉  : PASS
+  3. 語意斷點精準捕捉次數   : PASS (3 次)
+  4. 無鎖佇列 10,000 幀耗時  : ...
+  5. 測試總執行時間          : ...
+=========================================================================

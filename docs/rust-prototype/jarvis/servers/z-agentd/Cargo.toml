@@ -1,0 +1,9 @@
+[package]
+name = "z-agentd"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+zeron-syscall = { path = "../../libs/zeron-syscall" }
+zeron-scxml = { path = "../../libs/zeron-scxml" }
+zeron-tiny-infer = { path = "../../libs/zeron-tiny-infer" }

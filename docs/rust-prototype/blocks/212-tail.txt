@@ -1,0 +1,658 @@
+unsafe fn next_ready_bsp_tid(cur: usize) -> usize {
+for step in 1..=MAX_THREADS {
+let cand = (cur + step) % MAX_THREADS;
+if TCB_LIST[cand].pinned_cpu == 0 && TCB_LIST[cand].state == ThreadState::Ready { return cand; }
+}
+4
+} 
+
+pub unsafe fn freeze_faulted_and_yield(fault_frame: *mut InterruptFrame) -> usize {
+let fault_tid = CURRENT_TID;
+TCB_LIST[fault_tid].state = ThreadState::Faulted;
+CURRENT_TID = next_ready_bsp_tid(fault_tid);
+*fault_frame = TCB_LIST[CURRENT_TID].frame;
+switch_cr3(TCB_LIST[CURRENT_TID].cr3);
+fault_tid
+} 
+
+pub unsafe fn supervisor_respawn_tcb(target_tid: usize, new_arg0: usize) {
+if target_tid < MAX_THREADS {
+let old = TCB_LIST[target_tid];
+let mut fresh = ThreadControlBlock::new_ring3(old.init_entry, old.init_stack, new_arg0, old.cr3, old.pinned_cpu);
+fresh.restart_count = old.restart_count + 1;
+TCB_LIST[target_tid] = fresh;
+}
+} 
+
+pub unsafe fn init_lapic_timer() {
+let svr = read_volatile(LAPIC_SVR as *const u32);
+write_volatile(LAPIC_SVR as *mut u32, svr | 0x1FF);
+write_volatile(LAPIC_TDCR as *mut u32, 0x3);
+write_volatile(LAPIC_LVT_TIMER as *mut u32, (1 << 17) | (TIMER_VECTOR as u32));
+write_volatile(LAPIC_TICR as *mut u32, 0x0030_0000);
+} 
+
+pub unsafe fn quiesce_lapic_timer() {
+let lvt = read_volatile(LAPIC_LVT_TIMER as *const u32);
+write_volatile(LAPIC_LVT_TIMER as *mut u32, lvt | (1 << 16));
+} 
+
+#[inline(always)]
+unsafe fn lapic_send_eoi() { write_volatile(LAPIC_EOI as *mut u32, 0); } 
+
+extern "C" { pub fn apic_timer_irq_entry(); } 
+
+global_asm!(r#"
+.section .text
+.globl apic_timer_irq_entry
+apic_timer_irq_entry:
+push rax; push rbx; push rcx; push rdx; push rsi; push rdi; push rbp
+push r8;  push r9;  push r10; push r11; push r12; push r13; push r14; push r15
+mov rdi, rsp
+call rust_schedule_next_with_cr3
+pop r15; pop r14; pop r13; pop r12; pop r11; pop r10; pop r9; pop r8
+pop rbp; pop rdi; pop rsi; pop rdx; pop rcx; pop rbx; pop rax
+iretq
+"#); 
+
+#[no_mangle]
+extern "C" fn rust_schedule_next_with_cr3(frame_ptr: *mut InterruptFrame) {
+unsafe {
+if TCB_LIST[CURRENT_TID].state == ThreadState::Ready { TCB_LIST[CURRENT_TID].frame = *frame_ptr; }
+CURRENT_TID = next_ready_bsp_tid(CURRENT_TID);
+*frame_ptr = TCB_LIST[CURRENT_TID].frame;
+switch_cr3(TCB_LIST[CURRENT_TID].cr3);
+lapic_send_eoi();
+}
+}
+''', 
+
+# 5. 更新 syscall.rs：新增 Syscall 3 (控制台字元輸出) 與 Syscall 4 (查詢即時進程表 ps)
+"kernel/src/arch/x86_64/syscall.rs": r'''use core::arch::{asm, global_asm};
+use core::sync::atomic::Ordering;
+use crate::arch::x86_64::idt::init_idt;
+use crate::arch::x86_64::keyboard::push_key_to_ring;
+use crate::arch::x86_64::sched::{
+init_lapic_timer, quiesce_lapic_timer, supervisor_respawn_tcb, ThreadState, CURRENT_TID, MAX_THREADS, TCB_LIST,
+};
+use crate::arch::x86_64::uart::EarlyCom1;
+use crate::{kprint, kprintln, TELEMETRY_PAGE, ZAGENT_STATE_NAMES, ZINIT_STATE_NAMES, ZNPUD_STATE_NAMES}; 
+
+pub const LIVE_HANDOFF_MAGIC: u64 = 0x5A4C_4956_4555_5044; 
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LiveKernelHandoff {
+pub magic: u64,
+pub from_version: u32,
+pub to_version: u32,
+pub active_threads: usize,
+pub preserved_tid: usize,
+} 
+
+static mut LIVE_HANDOFF: LiveKernelHandoff = LiveKernelHandoff {
+magic: 0, from_version: 1, to_version: 1, active_threads: 0, preserved_tid: 0,
+}; 
+
+#[repr(C, align(64))]
+#[derive(Clone, Copy)]
+pub struct PerCpuSyscallBlock {
+pub kernel_rsp: usize,
+pub user_rsp_scratch: usize,
+pub cpu_id: usize,
+_pad: [usize; 5],
+} 
+
+#[repr(C, align(4096))]
+struct Stack16K([u8; 16384]); 
+
+static mut PER_CPU_BLOCKS: [PerCpuSyscallBlock; 16] = [PerCpuSyscallBlock { kernel_rsp: 0, user_rsp_scratch: 0, cpu_id: 0, _pad: [0; 5] }; 16];
+static mut PER_CPU_STACKS: [Stack16K; 16] = [Stack16K([0; 16384]); 16]; 
+
+unsafe fn rdmsr(m: u32) -> u64 { let (l, h): (u32, u32); asm!("rdmsr", in("ecx") m, out("eax") l, out("edx") h); ((h as u64) << 32) | (l as u64) }
+unsafe fn wrmsr(m: u32, v: u64) { asm!("wrmsr", in("ecx") m, in("eax") v as u32, in("edx") (v >> 32) as u32); } 
+
+pub unsafe fn init_syscall_for_cpu(cpu_id: usize) {
+let sp = (&raw const PER_CPU_STACKS[cpu_id] as usize) + 16384;
+PER_CPU_BLOCKS[cpu_id] = PerCpuSyscallBlock { kernel_rsp: sp, user_rsp_scratch: 0, cpu_id, _pad: [0; 5] };
+wrmsr(0xC000_0080, rdmsr(0xC000_0080) | 1);
+wrmsr(0xC000_0081, (0x0010u64 << 48) | (0x0008u64 << 32));
+wrmsr(0xC000_0082, syscall_entry as usize as u64);
+wrmsr(0xC000_0084, 1 << 9);
+wrmsr(0xC000_0102, &raw const PER_CPU_BLOCKS[cpu_id] as u64);
+} 
+
+extern "C" { fn syscall_entry(); } 
+
+global_asm!(r#"
+.section .text
+.globl syscall_entry
+syscall_entry:
+swapgs
+mov gs:[8], rsp
+mov rsp, gs:[0]
+push gs:[8]; push r11; push rcx; push rdi; push rsi; push rdx
+mov r8, gs:[16]
+mov rcx, rdx; mov rdx, rsi; mov rsi, rdi; mov rdi, rax
+call rust_on_syscall
+pop rdx; pop rsi; pop rdi; pop rcx; pop r11; pop rsp
+swapgs
+sysretq
+"#); 
+
+#[no_mangle]
+pub extern "C" fn live_kernel_v2_takeover(handoff: &LiveKernelHandoff) {
+assert_eq!(handoff.magic, LIVE_HANDOFF_MAGIC);
+unsafe {
+init_idt();
+init_syscall_for_cpu(0);
+TELEMETRY_PAGE.kernel_live_updated.store(1, Ordering::Release);
+let mut vga = crate::arch::x86_64::vga::VgaText::new(0x0B);
+vga.clear();
+vga.write_str("ZeroN OS v0.2.0-LiveUpdated — Interactive Shell Ready!\n");
+kprintln!("\n[新核心 v0.2.0 接管] 熱升級完成！保留 {} 隻運行中進程，恢復排程！", handoff.active_threads);
+init_lapic_timer();
+}
+} 
+
+/// 同時輪詢 COM1 串口接收緩衝區，讓 `-nographic` 終端機打字也能直接送入鍵盤環形緩衝區
+unsafe fn poll_uart_rx_to_ring() {
+let lsr: u8;
+asm!("in al, dx", out("al") lsr, in("dx") 0x3FDu16, options(nomem, nostack));
+if (lsr & 0x01) != 0 {
+let mut ch: u8;
+asm!("in al, dx", out("al") ch, in("dx") 0x3F8u16, options(nomem, nostack));
+if ch == b'\r' { ch = b'\n'; }
+if ch == 0x7F { ch = 0x08; } // Backspace
+push_key_to_ring(ch);
+}
+} 
+
+#[no_mangle]
+extern "C" fn rust_on_syscall(id: usize, a0: usize, a1: usize, a2: usize, cpu: usize) -> usize {
+match id {
+0 => {
+// 若開啟靜默模式 (quiet_logs == 1)，背景服務日誌暫停刷屏，方便使用者打字操作 z-shell
+if unsafe { TELEMETRY_PAGE.quiet_logs.load(Ordering::Acquire) } == 0 {
+match a0 {
+1 | 4 => {
+let tag = if a0 == 1 { "z-init#A" } else { "z-init#B (接管主權)" };
+let b = (a2 as u32).to_le_bytes();
+kprintln!("[Core #{} | ZeroCopy] {:<18} | Seq=#{:<3} | INT8 張量={:?}", cpu, tag, a1, [b[0] as i8, b[1] as i8, b[2] as i8, b[3] as i8]);
+}
+2 => kprintln!("[Core #{} | ZeroCopy] z-npud  (TinyML R/W)| Seq=#{:<3} | 推論: Safe={:4}, Risk={:4}", cpu, a1, (a2 & 0xFF) as u8 as i8, ((a2 >> 8) & 0xFF) as u8 as i8),
+3 => {
+let (s, r) = ((a2 & 0xFF) as u8 as i8, ((a2 >> 8) & 0xFF) as u8 as i8);
+kprintln!("[Core #{} | ZeroCopy] z-agentd(Policy R/O)| Seq=#{:<3} | 決策 (Safe={}, Risk={}) -> {}", cpu, a1, s, r, if s >= r { "CRUISE" } else { "SAFE_HOLD" });
+}
+_ => {}
+}
+}
+0
+}
+1 => {
+let caller = unsafe { CURRENT_TID };
+if caller == 0 || caller == 3 {
+kprintln!("[監督決策] 核准重啟 TID={}！完成主備無縫切換！", a0);
+unsafe { supervisor_respawn_tcb(a0, a1); }
+0
+} else { usize::MAX }
+}
+2 => {
+// 允許監督者 (TID 0/3) 或互動終端機 z-shell (TID 4) 觸發熱更新
+let caller = unsafe { CURRENT_TID };
+if caller == 0 || caller == 3 || caller == 4 {
+kprintln!("\n[舊核心 v0.1.0 交接] 靜默硬體時脈並封裝交棒快照...");
+unsafe {
+quiesce_lapic_timer();
+LIVE_HANDOFF = LiveKernelHandoff {
+magic: LIVE_HANDOFF_MAGIC, from_version: 1, to_version: a0 as u32,
+active_threads: MAX_THREADS, preserved_tid: caller,
+};
+live_kernel_v2_takeover(&*(&raw const LIVE_HANDOFF));
+}
+0
+} else { usize::MAX }
+}
+3 => {
+// Syscall 3: z-shell 終端機單字元輸出與串口輸入輪詢
+unsafe { poll_uart_rx_to_ring(); }
+if a0 != 0 {
+EarlyCom1.putchar(a0 as u8);
+}
+0
+}
+4 => {
+// Syscall 4: z-shell 執行 `ps` 指令，即時印出全系統進程與 SCXML State 表！
+let ver = if unsafe { TELEMETRY_PAGE.kernel_live_updated.load(Ordering::Acquire) } == 1 {
+"v0.2.0-LiveUpdated"
+} else {
+"v0.1.0"
+};
+kprintln!("\n=== ZeroN OS 系統進程表 (Kernel: {}) ===", ver);
+kprintln!("TID | 服務名稱   | 綁定核心 | 運行狀態 | 當前 SCXML State   | 重啟次數");
+kprintln!("----+------------+----------+----------+--------------------+---------");
+for tid in 0..MAX_THREADS {
+let tcb = unsafe { TCB_LIST[tid] };
+let st_id = unsafe { TELEMETRY_PAGE.last_states[tid].load(Ordering::Acquire) as usize };
+let (name, tbl) = match tid {
+0 => ("z-init#A", ZINIT_STATE_NAMES),
+1 => ("z-npud", ZNPUD_STATE_NAMES),
+2 => ("z-agentd", ZAGENT_STATE_NAMES),
+3 => ("z-init#B", ZINIT_STATE_NAMES),
+4 => ("z-shell", &["InteractiveLoop"] as &[&str]),
+_ => ("Unknown", &[] as &[&str]),
+};
+let st_name = tbl.get(st_id).copied().unwrap_or("Active");
+let run_st = if tcb.state == ThreadState::Ready { "Ready" } else { "Faulted" };
+kprintln!(
+" {:<2} | {:<10} | Core #{:<2} | {:<8} | {:<18} | {}",
+tid, name, tcb.pinned_cpu, run_st, st_name, tcb.restart_count
+);
+}
+kprintln!("==============================================================\n");
+0
+}
+_ => usize::MAX,
+}
+} 
+
+pub unsafe fn enter_ring3_process(entry: usize, stack: usize, arg: usize) -> ! {
+asm!(
+"cli", "mov ax, 0x1B", "mov ds, ax", "mov es, ax", "mov fs, ax", "mov gs, ax",
+"push 0x1B", "push {s}", "push 0x202", "push 0x23", "push {e}", "mov rdi, {a}", "iretq",
+s = in(reg) stack, e = in(reg) entry, a = in(reg) arg, options(noreturn)
+);
+}
+''', 
+
+# 6. 新增獨立 Ring 3 互動終端機服務 servers/z-shell/
+"servers/z-shell/Cargo.toml": r'''[package]
+name = "z-shell"
+version = "0.1.0"
+edition = "2021" 
+
+[dependencies]
+zeron-syscall = { path = "../../libs/zeron-syscall" }
+''', 
+
+"servers/z-shell/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+use core::ptr::read_volatile;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_syscall::sys_call3; 
+
+const TELEMETRY_VA: usize = 0x0000_6000_1000; 
+
+#[repr(C)]
+struct TelemetryPage {
+last_states: [AtomicU16; 8],
+fault_pending: AtomicU32,
+fault_tid: AtomicU32,
+fault_state: AtomicU32,
+active_primary_tid: AtomicU32,
+primary_heartbeat: AtomicU64,
+next_boot_role_is_watcher: AtomicU32,
+kernel_live_updated: AtomicU32,
+quiet_logs: AtomicU32,
+inject_agent_fault: AtomicU32,
+kbd_head: AtomicU32,
+kbd_tail: AtomicU32,
+kbd_ring: [u8; 64],
+} 
+
+fn print_str(s: &str) {
+for &b in s.as_bytes() {
+unsafe { let _ = sys_call3(3, b as usize, 0, 0); }
+}
+} 
+
+fn pop_key(telem: &TelemetryPage) -> Option {
+// 順便觸發一次串口 RX 輪詢
+unsafe { let _ = sys_call3(3, 0, 0, 0); } 
+
+let tail = telem.kbd_tail.load(Ordering::Relaxed) as usize;
+let head = telem.kbd_head.load(Ordering::Acquire) as usize;
+if tail == head {
+return None;
+}
+let ch = unsafe { read_volatile((&raw const telem.kbd_ring as *const u8).add(tail)) };
+telem.kbd_tail.store(((tail + 1) % 64) as u32, Ordering::Release);
+Some(ch)
+} 
+
+#[no_mangle]
+#[link_section = ".text.entry"]
+pub extern "C" fn _start(_arg: usize) -> ! {
+let telem = unsafe { &*(TELEMETRY_VA as *const TelemetryPage) };
+telem.last_states[4].store(0, Ordering::Release); 
+
+// 預設開啟安靜互動模式，避免背景日誌洗掉使用者打字提示符（輸入 logs 可切換顯示背景推論日誌）
+telem.quiet_logs.store(1, Ordering::Release); 
+
+print_str("\n==========================================================\n");
+print_str("  ZeroN OS Interactive Shell (z-shell @ Ring 3)\n");
+print_str("  輸入 'help' 查看所有可用操控指令\n");
+print_str("==========================================================\n");
+print_str("zeron> "); 
+
+let mut cmd_buf = [0u8; 32];
+let mut cmd_len = 0usize; 
+
+loop {
+if let Some(ch) = pop_key(telem) {
+if ch == b'\n' {
+print_str("\r\n");
+let cmd = &cmd_buf[..cmd_len];
+if cmd == b"help" {
+print_str("可用系統操控指令:\n");
+print_str("  ps       - 查看所有 Ring 3 進程狀態與當前 SCXML State\n");
+print_str("  fault    - 向 z-agentd 注入越界故障，實測 #PF 凍結與監督者重生\n");
+print_str("  upgrade  - 觸發微核心原地熱更新 (v0.1.0 -> v0.2.0-LiveUpdated)\n");
+print_str("  logs     - 切換開啟/關閉背景 AI 推論流水日誌\n");
+} else if cmd == b"ps" {
+unsafe { let _ = sys_call3(4, 0, 0, 0); }
+} else if cmd == b"fault" {
+print_str("[z-shell] 已排程向 z-agentd 注入唯讀頁越界故障...\n");
+telem.inject_agent_fault.store(1, Ordering::Release);
+} else if cmd == b"upgrade" {
+unsafe { let _ = sys_call3(2, 2, 0, 0); }
+} else if cmd == b"logs" {
+let prev = telem.quiet_logs.load(Ordering::Acquire);
+let next = if prev == 0 { 1 } else { 0 };
+telem.quiet_logs.store(next, Ordering::Release);
+if next == 0 {
+print_str("[z-shell] 已開啟背景 AI 推論日誌\n");
+} else {
+print_str("[z-shell] 已切回安靜互動模式\n");
+}
+} else if !cmd.is_empty() {
+print_str("未知指令 (請輸入 'help' 查看可用指令)\n");
+}
+cmd_len = 0;
+print_str("zeron> ");
+} else if ch == 0x08 {
+if cmd_len > 0 {
+cmd_len -= 1;
+print_str("\x08 \x08");
+}
+} else if ch >= 0x20 && ch <= 0x7E && cmd_len < cmd_buf.len() {
+cmd_buf[cmd_len] = ch;
+cmd_len += 1;
+unsafe { let _ = sys_call3(3, ch as usize, 0, 0); }
+}
+}
+for _ in 0..50_000 { unsafe { asm!("pause"); } }
+}
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { asm!("pause"); } } }
+''', 
+
+# 7. 更新 z-agentd：除了開機自動測試一次外，也支援透過 z-shell 的 `fault` 指令隨時手動觸發故障測試！
+"servers/z-agentd/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+use core::ptr::write_volatile;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_scxml::ScxmlRunner;
+use zeron_syscall::sys_call3; 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static ZAGENT_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+const SHARED_TENSOR_VA: usize = 0x0000_6000_0000;
+const TELEMETRY_VA: usize     = 0x0000_6000_1000; 
+
+#[repr(C)]
+struct SharedTensorCell {
+seq: AtomicU64,
+sensor_tensor_i8x4: AtomicU32,
+npu_logits_i8x2: AtomicU32,
+} 
+
+#[repr(C)]
+struct TelemetryPage {
+last_states: [AtomicU16; 8],
+fault_pending: AtomicU32,
+fault_tid: AtomicU32,
+fault_state: AtomicU32,
+active_primary_tid: AtomicU32,
+primary_heartbeat: AtomicU64,
+next_boot_role_is_watcher: AtomicU32,
+kernel_live_updated: AtomicU32,
+quiet_logs: AtomicU32,
+inject_agent_fault: AtomicU32,
+} 
+
+#[no_mangle]
+#[link_section = ".text.entry"]
+pub extern "C" fn _start(_restart_gen: usize) -> ! {
+let telem = unsafe { &*(TELEMETRY_VA as *const TelemetryPage) };
+let mut fsm = ScxmlRunner::from_scbin(ZAGENT_SCBIN, Some(&telem.last_states[2])).unwrap();
+let shm = unsafe { &*(SHARED_TENSOR_VA as *const SharedTensorCell) };
+let mut last_decided = 0u64; 
+
+loop {
+let cur_seq = shm.seq.load(Ordering::Acquire);
+if cur_seq != last_decided && fsm.current_state == 0 {
+let mut logits = 0u32;
+let mut is_safe = true; 
+
+fsm.dispatch(0, |act_id, _st| {
+if act_id == 1 {
+// 當使用者在 z-shell 輸入 `fault` 時，刻意寫入唯讀共享頁觸發 #PF 隔離！
+if telem.inject_agent_fault.swap(0, Ordering::AcqRel) == 1 {
+unsafe { write_volatile(SHARED_TENSOR_VA as *mut u32, 0xDEAD_BEEF); }
+}
+logits = shm.npu_logits_i8x2.load(Ordering::Acquire);
+let safe_score = (logits & 0xFF) as u8 as i8;
+let risk_score = ((logits >> 8) & 0xFF) as u8 as i8;
+is_safe = safe_score >= risk_score;
+}
+}); 
+
+let decision_ev = if is_safe { 1 } else { 2 };
+fsm.dispatch(decision_ev, |_act_id, _st| {
+unsafe { let _ = sys_call3(0, 3, cur_seq as usize, logits as usize); }
+}); 
+
+let ack_ev = if is_safe { 3 } else { 4 };
+fsm.dispatch(ack_ev, |_act, _st| {});
+last_decided = cur_seq;
+}
+for _ in 0..1_000_000 { unsafe { asm!("pause"); } }
+}
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { asm!("pause"); } } }
+''', 
+
+# 8. 更新 kernel/src/main.rs：載入第 5 支獨立服務 `z-shell` 並初始化 PS/2 鍵盤中斷驅動
+"kernel/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::global_asm;
+use core::panic::PanicInfo;
+use core::ptr::write_bytes;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64}; 
+
+pub mod arch;
+pub mod hal;
+pub mod initrd_elf;
+pub mod loader;
+pub mod sched; 
+
+#[cfg(target_arch = "x86_64")] global_asm!(include_str!("arch/x86_64/boot.S"));
+#[cfg(target_arch = "aarch64")] global_asm!(include_str!("arch/aarch64/boot.S"));
+#[cfg(target_arch = "riscv64")] global_asm!(include_str!("arch/riscv64/boot.S")); 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_state_names.rs")); 
+
+#[macro_export]
+macro_rules! kprint {
+($($arg:tt)*) => ({
+use core::fmt::Write;
+#[cfg(target_arch = "x86_64")] let _ = write!($crate::arch::x86_64::uart::EarlyCom1, $($arg)*);
+#[cfg(target_arch = "aarch64")] let _ = write!($crate::arch::aarch64::uart::EarlyPl011, $($arg)*);
+#[cfg(target_arch = "riscv64")] let _ = write!($crate::arch::riscv64::uart::EarlyUart, $($arg)*);
+});
+}
+#[macro_export]
+macro_rules! kprintln { () => ($crate::kprint!("\n")); ($($arg:tt)*) => ($crate::kprint!("{}\n", format_args!($($arg)*))); } 
+
+unsafe fn clear_bss() {
+extern "C" { static mut sbss: u8; static mut ebss: u8; }
+let (s, e) = (&raw mut sbss as usize, &raw mut ebss as usize);
+if e > s { write_bytes(s as *mut u8, 0, e - s); }
+} 
+
+#[repr(C, align(4096))]
+pub struct TelemetryPage {
+pub last_states: [AtomicU16; 8],
+pub fault_pending: AtomicU32,
+pub fault_tid: AtomicU32,
+pub fault_state: AtomicU32,
+pub active_primary_tid: AtomicU32,
+pub primary_heartbeat: AtomicU64,
+pub next_boot_role_is_watcher: AtomicU32,
+pub kernel_live_updated: AtomicU32,
+pub quiet_logs: AtomicU32,
+pub inject_agent_fault: AtomicU32,
+pub kbd_head: AtomicU32,
+pub kbd_tail: AtomicU32,
+pub kbd_ring: [u8; 64],
+} 
+
+pub static TELEMETRY_PAGE: TelemetryPage = TelemetryPage {
+last_states: [
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+],
+fault_pending: AtomicU32::new(0), fault_tid: AtomicU32::new(0), fault_state: AtomicU32::new(0),
+active_primary_tid: AtomicU32::new(0), primary_heartbeat: AtomicU64::new(0),
+next_boot_role_is_watcher: AtomicU32::new(0), kernel_live_updated: AtomicU32::new(0),
+quiet_logs: AtomicU32::new(0), inject_agent_fault: AtomicU32::new(0),
+kbd_head: AtomicU32::new(0), kbd_tail: AtomicU32::new(0), kbd_ring: [0; 64],
+}; 
+
+#[repr(C, align(4096))] struct AlignedPage([u8; 4096]);
+static mut PRIVATE_STACKS: [AlignedPage; 5] = [AlignedPage([0; 4096]); 5];
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+fn kernel_common_main(arch_name: &str, boot_arg: usize) -> ! {
+#[cfg(target_arch = "x86_64")]
+unsafe {
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+arch::x86_64::keyboard::init_ps2_keyboard();
+arch::x86_64::syscall::init_syscall_for_cpu(0);
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — PS/2 Keyboard + z-shell Active\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+let (initrd_pa, initrd_sz) = initrd_elf::find_mb2_initrd(boot_arg).expect("Missing -initrd");
+kprintln!("[InitRD] PA={:#x} ({} bytes)", initrd_pa, initrd_sz); 
+
+let (shm_pa, telem_pa) = (&raw const SHARED_TENSOR_PAGE as usize, &raw const TELEMETRY_PAGE as usize);
+let pml4_za = arch::x86_64::vspace::build_pure_isolated_pml4(&raw const PRIVATE_STACKS[0] as usize, shm_pa, telem_pa, true);
+let pml4_np = arch::x86_64::vspace::build_pure_isolated_pml4(&raw const PRIVATE_STACKS[1] as usize, shm_pa, telem_pa, true);
+let pml4_ag = arch::x86_64::vspace::build_pure_isolated_pml4(&raw const PRIVATE_STACKS[2] as usize, shm_pa, telem_pa, false);
+let pml4_zb = arch::x86_64::vspace::build_pure_isolated_pml4(&raw const PRIVATE_STACKS[3] as usize, shm_pa, telem_pa, true);
+let pml4_sh = arch::x86_64::vspace::build_pure_isolated_pml4(&raw const PRIVATE_STACKS[4] as usize, shm_pa, telem_pa, false); 
+
+let mut alloc = initrd_elf::PhysBumpAlloc::new(0x0200_0000);
+let e_za = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-init", pml4_za, &mut alloc).unwrap();
+let e_np = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-npud", pml4_np, &mut alloc).unwrap();
+let e_ag = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-agentd", pml4_ag, &mut alloc).unwrap();
+let e_zb = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-init", pml4_zb, &mut alloc).unwrap();
+let e_sh = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-shell", pml4_sh, &mut alloc).unwrap(); 
+
+let entries = [e_za, e_np, e_ag, e_zb, e_sh];
+let v_stack = arch::x86_64::vspace::PRIVATE_STACK_VA + 4096;
+arch::x86_64::sched::init_tcb_pool(
+entries,
+[v_stack; 5],
+,
+[pml4_za, pml4_np, pml4_ag, pml4_zb, pml4_sh],
+,
+);
+if arch::x86_64::smp::boot_all_aps() >= 2 { arch::x86_64::sched::TCB_LIST[1].pinned_cpu = 1; } 
+
+arch::x86_64::sched::init_lapic_timer();
+arch::x86_64::vspace::switch_cr3(pml4_za);
+arch::x86_64::syscall::enter_ring3_process(entries[0], v_stack, 0);
+} 
+
+#[cfg(not(target_arch = "x86_64"))]
+loop { unsafe { core::hint::spin_loop(); } }
+} 
+
+#[cfg(target_arch = "x86_64")] #[no_mangle] pub extern "C" fn init_kernel(mb2: usize) -> ! { unsafe { clear_bss(); } kernel_common_main("x86_64 (PS/2 + z-shell)", mb2); }
+#[cfg(target_arch = "aarch64")] #[no_mangle] pub extern "C" fn init_kernel(dtb: usize) -> ! { unsafe { clear_bss(); } kernel_common_main("ARM64", dtb); }
+#[cfg(target_arch = "riscv64")] #[no_mangle] pub extern "C" fn init_kernel(hid: usize, _: usize) -> ! { unsafe { clear_bss(); } kernel_common_main("RISC-V 64", hid); } 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! { kprintln!("[PANIC] {}", info); loop {} }
+''', 
+
+# 9. 更新 Makefile：在打包 InitRD 時納入第 5 支獨立服務 `z-shell`
+"Makefile": r'''TARGET_X86   = x86_64-unknown-none
+BUILD_DIR    = target 
+
+.PHONY: pack-initrd-x86 run-x86-smp run-x86-gui 
+
+pack-initrd-x86:
+RUSTFLAGS="-C link-arg=-Tkernel/src/linker_x86_64.ld" cargo build --release --target $(TARGET_X86) -p zeron-kernel
+RUSTFLAGS="-C link-arg=-Tservers/user_x86_64.ld" cargo build --release --target $(TARGET_X86) -p z-init -p z-npud -p z-agentd -p z-shell
+python3 tools/pack_initrd.py $(BUILD_DIR)/initrd-x86_64.zimg 
+z-init:$(BUILD_DIR)/$(TARGET_X86)/release/z-init 
+z-npud:$(BUILD_DIR)/$(TARGET_X86)/release/z-npud 
+z-agentd:$(BUILD_DIR)/$(TARGET_X86)/release/z-agentd 
+z-shell:$(BUILD_DIR)/$(TARGET_X86)/release/z-shell 
+
+run-x86-smp: pack-initrd-x86
+qemu-system-x86_64 -smp 2 -m 512M -nographic -serial mon:stdio 
+-kernel $(BUILD_DIR)/$(TARGET_X86)/release/zeron-kernel 
+-initrd $(BUILD_DIR)/initrd-x86_64.zimg 
+
+run-x86-gui: pack-initrd-x86
+qemu-system-x86_64 -smp 2 -m 512M -vga std -serial stdio 
+-kernel $(BUILD_DIR)/$(TARGET_X86)/release/zeron-kernel 
+-initrd $(BUILD_DIR)/initrd-x86_64.zimg
+''',
+} 
+
+def main():
+for rel, content in FILES_PART24.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[Part 24 完成] 已加入 PS/2 鍵盤中斷驅動與獨立 Ring 3 z-shell 服務，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)！") 
+
+if __name__ == "__main__":
+main() 

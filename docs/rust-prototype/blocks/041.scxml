@@ -1,0 +1,78 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org"
+       xmlns:z="https://zeron.os"
+       version="1.0" initial="ParseBootInfo" name="ZInitMachine">
+
+    <!-- 階段 1：解析微核心透過 RDI 傳入的 BootInfo 與初始 Untyped Memory 權能 -->
+    <state id="ParseBootInfo">
+        <onentry>
+            <script>on_parse_boot_info()</script>
+        </onentry>
+        <transition event="EV_BOOTINFO_OK" target="SpawnDebugd"/>
+        <transition event="EV_BOOT_FAIL" target="PanicHalt"/>
+    </state>
+
+    <!-- 階段 2：優先啟動 z-debugd，建立全域 Fault Endpoint 除錯防護網 -->
+    <state id="SpawnDebugd">
+        <onentry>
+            <script>on_spawn_debugd()</script>
+            <!-- 除錯時可在此暫停，確認除錯服務已就緒 -->
+            <z:brk id="bp_after_debugd"/>
+        </onentry>
+        <transition event="EV_SERVICE_READY" target="SpawnTensorPool"/>
+        <transition event="EV_SPAWN_FAIL" target="PanicHalt"/>
+    </state>
+
+    <!-- 階段 3：建立 z-tensor-pool 零拷貝共享記憶體與無鎖 Ring Buffer -->
+    <state id="SpawnTensorPool">
+        <onentry>
+            <script>on_spawn_tensor_pool()</script>
+        </onentry>
+        <transition event="EV_SERVICE_READY" target="SpawnActd"/>
+        <transition event="EV_SPAWN_FAIL" target="PanicHalt"/>
+    </state>
+
+    <!-- 階段 4：先於 AI 大腦啟動安全致動器 (z-actd)，開啟硬體看門狗 -->
+    <state id="SpawnActd">
+        <onentry>
+            <script>on_spawn_actd()</script>
+        </onentry>
+        <transition event="EV_SERVICE_READY" target="SpawnHalAndNpu"/>
+        <transition event="EV_SPAWN_FAIL" target="PanicHalt"/>
+    </state>
+
+    <!-- 階段 5：平行啟動感測器驅動 (z-hald) 與 NPU 推論服務 (z-npud) -->
+    <state id="SpawnHalAndNpu">
+        <onentry>
+            <script>on_spawn_hal_and_npu()</script>
+        </onentry>
+        <transition event="EV_ALL_DRIVERS_READY" target="SpawnAgentAndNet"/>
+        <transition event="EV_SPAWN_FAIL" target="PanicHalt"/>
+    </state>
+
+    <!-- 階段 6：最後拉起 AI 決策大腦 (z-agentd) 與網路服務 (z-netd)，並自身降權 -->
+    <state id="SpawnAgentAndNet">
+        <onentry>
+            <script>on_spawn_agent_and_net()</script>
+        </onentry>
+        <transition event="EV_SYSTEM_ONLINE" target="SupervisorLoop"/>
+    </state>
+
+    <!-- 階段 7：穩態監控迴圈（僅負責服務熱重啟與心跳巡檢，無多餘權限） -->
+    <state id="SupervisorLoop">
+        <onentry>
+            <script>on_enter_supervisor()</script>
+        </onentry>
+        <transition event="EV_CHILD_FAULT" target="SupervisorLoop">
+            <script>on_restart_faulted_service()</script>
+        </transition>
+    </state>
+
+    <!-- 異常保護狀態：早期核心服務啟動失敗時觸發安全停機 -->
+    <state id="PanicHalt">
+        <onentry>
+            <script>on_panic_halt()</script>
+        </onentry>
+    </state>
+
+</scxml>

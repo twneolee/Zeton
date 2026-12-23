@@ -1,0 +1,20 @@
+[workspace]
+resolver = "2"
+members = [
+    "kernel",
+    "libs/zeron-syscall",
+    "libs/zeron-scxml",
+    "libs/zeron-tensor-ring",
+    "servers/z-init",
+    "tools/zeron-scxmlc",
+    "tools/zeron-scdb",
+]
+
+# 統一所有裸機 Crate 的 Panic 策略，避免展開堆疊依賴
+[profile.dev]
+panic = "abort"
+
+[profile.release]
+panic = "abort"
+opt-level = 2
+lto = true

@@ -1,0 +1,20 @@
+jarvis/                                 # 專案根目錄
+├── Cargo.toml                          # 頂層 Cargo Workspace 定義檔
+├── Makefile                            # 一鍵建置工具鏈、核心、服務與 QEMU 測試指令
+├── bootstrap_and_test.sh               # 全自動專案骨架生成與端到端驗證腳本
+├── kernel/                             # [裸機 x86_64] ZeroN 微核心本體
+│   ├── Cargo.toml
+│   └── src/
+│       ├── linker_x86_64.ld
+│       ├── main.rs
+│       └── arch/x86_64/                # boot.S, uart.rs, syscall.rs, idt.rs
+├── libs/                               # [no_std 跨平台共用核心庫]
+│   ├── zeron-syscall/                  # Ring 3 極速 syscall 內嵌組語封裝
+│   ├── zeron-scxml/                    # 雙模狀態機引擎 (AOT 內建 + 載入期熱替換 + 除錯鉤子)
+│   └── zeron-tensor-ring/              # 64B 快取行對齊跨行程零拷貝無鎖環形佇列
+├── servers/                            # [裸機 x86_64 User Space 服務群]
+│   └── z-init/                         # Root Task 總管 (含 build.rs 與 z_init.scxml)
+└── tools/                              # [Host 開發機工具鏈]
+    ├── zeron-scxmlc/                   # 獨立 SCXML-to-SCBIN 轉換與符號驗證 CLI
+    ├── zeron-scdb/                     # SCXML 語意級互動除錯控制台
+    └── zeron-scxml-editor/             # 零依賴瀏覽器視覺化狀態圖編輯器 (index.html)

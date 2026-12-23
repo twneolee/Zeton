@@ -1,0 +1,646 @@
+cr3: 0, init_entry: 0, init_stack: 0, restart_count: 0, pinned_cpu: 0,
+state: ThreadState::Ready,
+}
+} 
+
+pub fn new_ring3(entry: usize, virtual_stack_top: usize, arg0: usize, pml4_pa: usize, cpu: usize) -> Self {
+let mut tcb = Self::empty();
+
+tcb.frame.rip
+ = entry;
+tcb.frame.cs = 0x23;
+tcb.frame.rflags = 0x202;
+tcb.frame.rsp = virtual_stack_top;
+
+tcb.frame.ss
+ = 0x1B;
+tcb.frame.rdi = arg0;
+tcb.cr3 = pml4_pa;
+tcb.init_entry = entry;
+tcb.init_stack = virtual_stack_top;
+tcb.pinned_cpu = cpu;
+tcb.state = ThreadState::Ready;
+tcb
+}
+} 
+
+#[no_mangle]
+pub static mut TCB_LIST: [ThreadControlBlock; MAX_THREADS] = [ThreadControlBlock::empty(); MAX_THREADS]; 
+
+#[no_mangle]
+pub static mut CURRENT_TID: usize = 0; 
+
+pub unsafe fn init_tcb_pool(
+entries: [usize; MAX_THREADS],
+virtual_stacks: [usize; MAX_THREADS],
+args: [usize; MAX_THREADS],
+pml4_addrs: [usize; MAX_THREADS],
+pinned_cpus: [usize; MAX_THREADS],
+) {
+for i in 0..MAX_THREADS {
+TCB_LIST[i] = ThreadControlBlock::new_ring3(entries[i], virtual_stacks[i], args[i], pml4_addrs[i], pinned_cpus[i]);
+}
+CURRENT_TID = 0;
+} 
+
+unsafe fn next_ready_bsp_tid(cur: usize) -> usize {
+for step in 1..=MAX_THREADS {
+let cand = (cur + step) % MAX_THREADS;
+if TCB_LIST[cand].pinned_cpu == 0 && TCB_LIST[cand].state == ThreadState::Ready {
+return cand;
+}
+}
+3
+} 
+
+pub unsafe fn freeze_faulted_and_yield(fault_frame: *mut InterruptFrame) -> usize {
+let fault_tid = CURRENT_TID;
+TCB_LIST[fault_tid].state = ThreadState::Faulted; 
+
+CURRENT_TID = next_ready_bsp_tid(fault_tid);
+*fault_frame = TCB_LIST[CURRENT_TID].frame;
+switch_cr3(TCB_LIST[CURRENT_TID].cr3); 
+
+fault_tid
+} 
+
+pub unsafe fn supervisor_respawn_tcb(target_tid: usize, new_arg0: usize) {
+if target_tid < MAX_THREADS {
+let old = TCB_LIST[target_tid];
+let mut fresh = ThreadControlBlock::new_ring3(
+old.init_entry,
+old.init_stack,
+new_arg0,
+old.cr3,
+old.pinned_cpu,
+);
+fresh.restart_count = old.restart_count + 1;
+TCB_LIST[target_tid] = fresh;
+}
+} 
+
+pub unsafe fn init_lapic_timer() {
+let svr = read_volatile(LAPIC_SVR as *const u32);
+write_volatile(LAPIC_SVR as *mut u32, svr | 0x1FF);
+write_volatile(LAPIC_TDCR as *mut u32, 0x3);
+write_volatile(LAPIC_LVT_TIMER as *mut u32, (1 << 17) | (TIMER_VECTOR as u32));
+write_volatile(LAPIC_TICR as *mut u32, 0x0040_0000);
+} 
+
+/// 靜默 Local APIC Timer (Mask bit 16 = 1)，確保熱更新交接期間絕無時脈中斷幹擾
+pub unsafe fn quiesce_lapic_timer() {
+let lvt = read_volatile(LAPIC_LVT_TIMER as *const u32);
+write_volatile(LAPIC_LVT_TIMER as *mut u32, lvt | (1 << 16));
+} 
+
+#[inline(always)]
+unsafe fn lapic_send_eoi() {
+write_volatile(LAPIC_EOI as *mut u32, 0);
+} 
+
+extern "C" {
+pub fn apic_timer_irq_entry();
+} 
+
+global_asm!(r#"
+.section .text
+.globl apic_timer_irq_entry
+apic_timer_irq_entry:
+push rax
+push rbx
+push rcx
+push rdx
+push rsi
+push rdi
+push rbp
+push r8
+push r9
+push r10
+push r11
+push r12
+push r13
+push r14
+push r15 
+
+mov rdi, rsp
+call rust_schedule_next_with_cr3 
+
+pop r15
+pop r14
+pop r13
+pop r12
+pop r11
+pop r10
+pop r9
+pop r8
+pop rbp
+pop rdi
+pop rsi
+pop rdx
+pop rcx
+pop rbx
+pop rax
+iretq
+"#); 
+
+#[no_mangle]
+extern "C" fn rust_schedule_next_with_cr3(frame_ptr: *mut InterruptFrame) {
+unsafe {
+if TCB_LIST[CURRENT_TID].state == ThreadState::Ready {
+TCB_LIST[CURRENT_TID].frame = *frame_ptr;
+}
+CURRENT_TID = next_ready_bsp_tid(CURRENT_TID);
+*frame_ptr = TCB_LIST[CURRENT_TID].frame;
+switch_cr3(TCB_LIST[CURRENT_TID].cr3);
+lapic_send_eoi();
+}
+}
+''', 
+
+# 4. 更新 syscall.rs：實作 Syscall 2 (Live Kernel Swap) 交棒快照與新版核心無縫接管入口！
+"kernel/src/arch/x86_64/syscall.rs": r'''use core::arch::{asm, global_asm};
+use core::sync::atomic::Ordering;
+use crate::arch::x86_64::idt::init_idt;
+use crate::arch::x86_64::sched::{
+init_lapic_timer, quiesce_lapic_timer, supervisor_respawn_tcb, CURRENT_TID, MAX_THREADS,
+};
+use crate::{kprintln, TELEMETRY_PAGE}; 
+
+const IA32_EFER: u32           = 0xC000_0080;
+const IA32_STAR: u32           = 0xC000_0081;
+const IA32_LSTAR: u32          = 0xC000_0082;
+const IA32_FMASK: u32          = 0xC000_0084;
+const IA32_KERNEL_GS_BASE: u32 = 0xC000_0102; 
+
+pub const MAX_CPUS: usize = 16;
+pub const LIVE_HANDOFF_MAGIC: u64 = 0x5A4C_4956_4555_5044; // "ZLIVEUPD" 
+
+/// 微核心原地熱更新交棒快照結構 (ABI 穩定契約)
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct LiveKernelHandoff {
+pub magic: u64,
+pub from_version: u32,
+pub to_version: u32,
+pub active_threads: usize,
+pub preserved_tid: usize,
+} 
+
+static mut LIVE_HANDOFF_SNAPSHOT: LiveKernelHandoff = LiveKernelHandoff {
+magic: 0,
+from_version: 1,
+to_version: 1,
+active_threads: 0,
+preserved_tid: 0,
+}; 
+
+#[repr(C, align(64))]
+#[derive(Clone, Copy)]
+pub struct PerCpuSyscallBlock {
+pub kernel_rsp: usize,
+pub user_rsp_scratch: usize,
+pub cpu_id: usize,
+_pad: [usize; 5],
+} 
+
+impl PerCpuSyscallBlock {
+pub const fn empty() -> Self {
+Self { kernel_rsp: 0, user_rsp_scratch: 0, cpu_id: 0, _pad: [0; 5] }
+}
+} 
+
+#[repr(C, align(4096))]
+struct SyscallStack16K([u8; 16384]); 
+
+static mut PER_CPU_BLOCKS: [PerCpuSyscallBlock; MAX_CPUS] = [PerCpuSyscallBlock::empty(); MAX_CPUS];
+static mut PER_CPU_STACKS: [SyscallStack16K; MAX_CPUS] = [SyscallStack16K([0; 16384]); MAX_CPUS]; 
+
+#[inline]
+unsafe fn rdmsr(msr: u32) -> u64 {
+let (lo, hi): (u32, u32);
+asm!("rdmsr", in("ecx") msr, out("eax") lo, out("edx") hi, options(nomem, nostack));
+((hi as u64) << 32) | (lo as u64)
+} 
+
+#[inline]
+unsafe fn wrmsr(msr: u32, val: u64) {
+asm!("wrmsr", in("ecx") msr, in("eax") val as u32, in("edx") (val >> 32) as u32, options(nomem, nostack));
+} 
+
+pub unsafe fn init_syscall_for_cpu(cpu_id: usize) {
+assert!(cpu_id < MAX_CPUS);
+let stack_top = (&raw const PER_CPU_STACKS[cpu_id] as usize) + 16384;
+PER_CPU_BLOCKS[cpu_id] = PerCpuSyscallBlock {
+kernel_rsp: stack_top,
+user_rsp_scratch: 0,
+cpu_id,
+_pad: [0; 5],
+}; 
+
+let efer = rdmsr(IA32_EFER);
+wrmsr(IA32_EFER, efer | 1);
+wrmsr(IA32_STAR, (0x0010u64 << 48) | (0x0008u64 << 32));
+wrmsr(IA32_LSTAR, syscall_entry as usize as u64);
+wrmsr(IA32_FMASK, 1 << 9);
+wrmsr(IA32_KERNEL_GS_BASE, &raw const PER_CPU_BLOCKS[cpu_id] as u64);
+} 
+
+extern "C" {
+fn syscall_entry();
+} 
+
+global_asm!(r#"
+.section .text
+.globl syscall_entry
+syscall_entry:
+swapgs
+mov gs:[8], rsp
+mov rsp, gs:[0] 
+
+push gs:[8]
+push r11
+push rcx
+push rdi
+push rsi
+push rdx 
+
+mov r8, gs:[16]
+mov rcx, rdx
+mov rdx, rsi
+mov rsi, rdi
+mov rdi, rax
+call rust_on_syscall 
+
+pop rdx
+pop rsi
+pop rdi
+pop rcx
+pop r11
+pop rsp 
+
+swapgs
+sysretq
+"#); 
+
+/// 新版微核心 (v0.2.0-LiveUpdated) 的熱更新交接入口：
+/// 完全跳過 BIOS 與記憶體清零，直接驗證交棒快照、重建中斷向量表並無縫恢復排程！
+#[no_mangle]
+pub extern "C" fn live_kernel_v2_takeover(handoff: &LiveKernelHandoff) {
+assert_eq!(handoff.magic, LIVE_HANDOFF_MAGIC, "熱更新交棒 Magic 驗證失敗");
+unsafe {
+// 1. 新版核心接管硬體中斷向量表 (IDT) 與系統呼叫通道 (MSR)
+init_idt();
+init_syscall_for_cpu(0); 
+
+// 2. 標記已完成熱升級，防止重複觸發
+TELEMETRY_PAGE.kernel_live_updated.store(1, Ordering::Release); 
+
+let mut vga = crate::arch::x86_64::vga::VgaText::new(0x0B); // 升級後切換為亮青色顯示新版橫幅！
+vga.clear();
+vga.write_str("ZeroN OS v0.2.0-LiveUpdated — Hot-Swap Complete!\n");
+vga.write_str("Zero-Downtime Kexec: All 4 Ring-3 Processes Preserved!\n"); 
+
+kprintln!(
+"[🚀 新核心 v0.2.0 接管] 已驗證交棒快照 (Magic=ZLIVEUPD)！保留 {} 隻運行中進程 (TID={})，恢復 APIC Timer！\n",
+handoff.active_threads, handoff.preserved_tid
+); 
+
+// 3. 重新開啟 APIC Timer 恢復搶佔式多工排程
+init_lapic_timer();
+}
+} 
+
+#[no_mangle]
+extern "C" fn rust_on_syscall(
+id: usize,
+arg0: usize,
+arg1: usize,
+arg2: usize,
+cpu_id: usize,
+) -> usize {
+match id {
+0 => {
+match arg0 {
+1 | 4 => {
+let role_tag = if arg0 == 1 { "z-init#A" } else { "z-init#B (接管主權)" };
+let b = (arg2 as u32).to_le_bytes();
+let t = [b[0] as i8, b[1] as i8, b[2] as i8, b[3] as i8];
+kprintln!(
+"[Core #{} | ZeroCopy] {:<18} | Seq=#{:<3} | 寫入 INT8 張量={:?}",
+cpu_id, role_tag, arg1, t
+);
+}
+2 => {
+let safe_score = (arg2 & 0xFF) as u8 as i8;
+let risk_score = ((arg2 >> 8) & 0xFF) as u8 as i8;
+kprintln!(
+"[Core #{} | ZeroCopy] z-npud  (TinyML R/W)| Seq=#{:<3} | INT8 矩陣推論: Safe={:4}, Risk={:4}",
+cpu_id, arg1, safe_score, risk_score
+);
+}
+3 => {
+let safe_score = (arg2 & 0xFF) as u8 as i8;
+let risk_score = ((arg2 >> 8) & 0xFF) as u8 as i8;
+let action = if safe_score >= risk_score { "CRUISE (120 cm/s)" } else { "SAFE_HOLD (0 cm/s)" };
+kprintln!(
+"[Core #{} | ZeroCopy] z-agentd(Policy R/O)| Seq=#{:<3} | 唯讀決策 (Safe={}, Risk={}) -> {}",
+cpu_id, arg1, safe_score, risk_score, action
+);
+}
+_ => {}
+}
+0
+}
+1 => {
+let caller_tid = unsafe { CURRENT_TID };
+if caller_tid == 0 || caller_tid == 3 {
+let target_tid = arg0;
+let new_arg0 = arg1;
+let caller_name = if caller_tid == 0 { "z-init#A" } else { "z-init#B" };
+let target_name = match target_tid {
+0 => "z-init#A (降級轉任 Watcher 守望者)",
+1 => "z-npud",
+2 => "z-agentd",
+3 => "z-init#B (降級轉任 Watcher 守望者)",
+_ => "Unknown",
+};
+kprintln!(
+"[👑 {} 監督決策] 核准重啟 '{}'！系統無縫完成主備切換！\n",
+caller_name, target_name
+);
+unsafe { supervisor_respawn_tcb(target_tid, new_arg0); }
+0
+} else {
+usize::MAX
+}
+}
+2 => {
+// Syscall 2: 微核心運行中原地熱更新 (Live Kernel Swap)！
+let caller_tid = unsafe { CURRENT_TID };
+if caller_tid == 0 || caller_tid == 3 {
+let target_ver = arg0;
+kprintln!(
+"\n[⚡ 舊核心 v0.1.0 交接] 收到監督者熱更新指令！正在靜默硬體時脈並封裝 TCB/CR3 狀態快照..."
+);
+unsafe {
+// 1. 靜默 APIC Timer 進入交接靜止狀態
+quiesce_lapic_timer(); 
+
+// 2. 填寫熱更新交棒快照
+LIVE_HANDOFF_SNAPSHOT = LiveKernelHandoff {
+magic: LIVE_HANDOFF_MAGIC,
+from_version: 1,
+to_version: target_ver as u32,
+active_threads: MAX_THREADS,
+preserved_tid: caller_tid,
+}; 
+
+// 3. 原地呼叫新版微核心接管入口 (實機部署時為跳轉至新核心實體載入位址)
+let takeover_fn: extern "C" fn(&LiveKernelHandoff) = live_kernel_v2_takeover;
+takeover_fn(&*(&raw const LIVE_HANDOFF_SNAPSHOT));
+}
+0
+} else {
+usize::MAX
+}
+}
+_ => usize::MAX,
+}
+} 
+
+pub unsafe fn enter_ring3_process(entry_addr: usize, user_stack_top: usize, boot_arg: usize) -> ! {
+asm!(
+"cli",
+"mov ax, 0x1B",
+"mov ds, ax",
+"mov es, ax",
+"mov fs, ax",
+"mov gs, ax",
+"push 0x1B",
+"push {stack}",
+"push 0x202",
+"push 0x23",
+"push {entry}",
+"mov rdi, {arg}",
+"iretq",
+stack = in(reg) user_stack_top,
+entry = in(reg) entry_addr,
+arg = in(reg) boot_arg,
+options(noreturn)
+);
+}
+''', 
+
+# 5. 更新 kernel/src/main.rs 的 TelemetryPage 結構定義加入 kernel_live_updated 欄位
+"kernel/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::{asm, global_asm};
+use core::panic::PanicInfo;
+use core::ptr::write_bytes;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64}; 
+
+pub mod arch;
+pub mod initrd_elf; 
+
+#[cfg(target_arch = "x86_64")]
+global_asm!(include_str!("arch/x86_64/boot.S")); 
+
+#[cfg(target_arch = "aarch64")]
+global_asm!(include_str!("arch/aarch64/boot.S")); 
+
+#[cfg(target_arch = "riscv64")]
+global_asm!(include_str!("arch/riscv64/boot.S")); 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_state_names.rs")); 
+
+#[macro_export]
+macro_rules! kprint {
+($($arg:tt)*) => ({
+use core::fmt::Write;
+#[cfg(target_arch = "x86_64")]
+let _ = write!($crate::arch::x86_64::uart::EarlyCom1, $($arg)*);
+#[cfg(target_arch = "aarch64")]
+let _ = write!($crate::arch::aarch64::uart::EarlyPl011, $($arg)*);
+#[cfg(target_arch = "riscv64")]
+let _ = write!($crate::arch::riscv64::uart::EarlyUart, $($arg)*);
+});
+} 
+
+#[macro_export]
+macro_rules! kprintln {
+() => ($crate::kprint!("\n"));
+($($arg:tt)*) => ($crate::kprint!("{}\n", format_args!($($arg)*)));
+} 
+
+unsafe fn clear_bss() {
+extern "C" {
+static mut sbss: u8;
+static mut ebss: u8;
+}
+let start = &raw mut sbss as usize;
+let end = &raw mut ebss as usize;
+if end > start {
+write_bytes(start as *mut u8, 0, end - start);
+}
+} 
+
+#[repr(C, align(4096))]
+pub struct TelemetryPage {
+pub last_states: [AtomicU16; 8],
+pub fault_pending: AtomicU32,
+pub fault_tid: AtomicU32,
+pub fault_state: AtomicU32,
+pub active_primary_tid: AtomicU32,
+pub primary_heartbeat: AtomicU64,
+pub next_boot_role_is_watcher: AtomicU32,
+pub kernel_live_updated: AtomicU32,
+} 
+
+pub static TELEMETRY_PAGE: TelemetryPage = TelemetryPage {
+last_states: [
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+],
+fault_pending: AtomicU32::new(0),
+fault_tid: AtomicU32::new(0),
+fault_state: AtomicU32::new(0),
+active_primary_tid: AtomicU32::new(0),
+primary_heartbeat: AtomicU64::new(0),
+next_boot_role_is_watcher: AtomicU32::new(0),
+kernel_live_updated: AtomicU32::new(0),
+}; 
+
+#[repr(C, align(4096))]
+struct AlignedPage([u8; 4096]); 
+
+#[cfg(target_arch = "x86_64")]
+static mut PRIVATE_STACK_PAGES: [AlignedPage; 4] = [
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+]; 
+
+#[cfg(target_arch = "x86_64")]
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+fn kernel_common_main(arch_name: &str, mb2_info: usize) -> ! {
+#[cfg(target_arch = "x86_64")]
+unsafe {
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+arch::x86_64::syscall::init_syscall_for_cpu(0); 
+
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — Twin z-init HA + Live Kernel Swap\n");
+vga.write_str("4 Isolated ELF64 Processes Ready for Hot-Upgrade...\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+let (initrd_pa, initrd_sz) = initrd_elf::find_mb2_initrd(mb2_info)
+.expect("找不到 InitRD 映像！請附帶 -initrd 參數啟動 QEMU");
+kprintln!("[InitRD] 掛載歸檔映像 PA={:#x} (Size={} bytes)", initrd_pa, initrd_sz); 
+
+let shm_pa   = &raw const SHARED_TENSOR_PAGE as usize;
+let telem_pa = &raw const TELEMETRY_PAGE as usize; 
+
+let pml4_zinit_a = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[0] as usize, shm_pa, telem_pa, true
+);
+let pml4_znpud   = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[1] as usize, shm_pa, telem_pa, true
+);
+let pml4_zagent  = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[2] as usize, shm_pa, telem_pa, false
+);
+let pml4_zinit_b = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[3] as usize, shm_pa, telem_pa, true
+); 
+
+let mut phys_alloc = initrd_elf::PhysBumpAlloc::new(0x0200_0000);
+let entry_zinit_a = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-init", pml4_zinit_a, &mut phys_alloc).unwrap();
+let entry_znpud   = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-npud", pml4_znpud, &mut phys_alloc).unwrap();
+let entry_zagent  = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-agentd", pml4_zagent, &mut phys_alloc).unwrap();
+let entry_zinit_b = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-init", pml4_zinit_b, &mut phys_alloc).unwrap(); 
+
+let entries = [entry_zinit_a, entry_znpud, entry_zagent, entry_zinit_b];
+let virtual_stack_top = arch::x86_64::vspace::PRIVATE_STACK_VA + 4096;
+let v_stacks = [virtual_stack_top; 4];
+let pml4s = [pml4_zinit_a, pml4_znpud, pml4_zagent, pml4_zinit_b]; 
+
+arch::x86_64::sched::init_tcb_pool(entries, v_stacks, [0, 1, 2, 3], pml4s, [0, 0, 0, 0]);
+let cpus = arch::x86_64::smp::boot_all_aps();
+if cpus >= 2 {
+arch::x86_64::sched::TCB_LIST[1].pinned_cpu = 1;
+} 
+
+arch::x86_64::sched::init_lapic_timer();
+arch::x86_64::vspace::switch_cr3(pml4_zinit_a);
+kprintln!("[Sched ] 雙生互備 z-init 與微核心熱更新測試管線已啟動！");
+arch::x86_64::syscall::enter_ring3_process(entries[0], virtual_stack_top, 0);
+} 
+
+#[cfg(not(target_arch = "x86_64"))]
+loop {
+unsafe {
+#[cfg(target_arch = "aarch64")] asm!("wfe");
+#[cfg(target_arch = "riscv64")] asm!("wfi");
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("x86_64 (Pure Microkernel + Live Kernel Swap)", mb2_info);
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(dtb_addr: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("ARM64 / AArch64 (EL1)", dtb_addr);
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(hart_id: usize, _dtb: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("RISC-V 64 / RV64GC (S-Mode)", hart_id);
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+kprintln!("[KERNEL PANIC] {}", info);
+loop {}
+}
+''',
+} 
+
+def main():
+for rel, content in FILES_PART19.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[完成] 已實作微核心原地熱更新 (Live Kernel Swap) 並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

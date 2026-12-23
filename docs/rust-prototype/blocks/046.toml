@@ -1,0 +1,9 @@
+[package]
+name = "zeron-scxmlc"
+version = "0.1.0"
+edition = "2021"
+description = "ZeroN OS Standalone SCXML-to-SCBIN Compiler & Verifier"
+
+[[bin]]
+name = "zeron-scxmlc"
+path = "src/main.rs"

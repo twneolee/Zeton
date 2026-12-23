@@ -1,0 +1,7 @@
+compat/z-linux-shim/
+├── Cargo.toml
+├── build.rs                # 編譯期將 linux_shim.scxml 轉為內建狀態表
+├── linux_shim.scxml        # Linux 執行檔生命週期狀態機 (LoadElf -> Running -> TrapSyscall -> Exit)
+└── src/
+    ├── main.rs             # SCXML 狀態機填碼與跨架構暫存器解包
+    └── syscall_table.rs    # Linux x86_64/ARM64/RISC-V 系統呼叫轉譯引擎 (mmap/write/openat/ioctl)

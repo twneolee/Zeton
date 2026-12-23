@@ -1,0 +1,213 @@
+pub npu_result: AtomicU32,
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn ring3_report(service_id: usize, seq: usize, val: usize) {
+unsafe {
+asm!(
+"syscall",
+in("rax") 0usize,
+in("rdi") service_id,
+in("rsi") seq,
+in("rdx") val,
+out("rcx") _,
+out("r11") _,
+options(nostack)
+);
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+fn busy_delay(loops: usize) {
+for _ in 0..loops {
+unsafe { asm!("pause"); }
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn ring3_zinit_task(_arg: usize) -> ! {
+let shm = unsafe { &*(arch::x86_64::vspace::SHARED_TENSOR_POOL_VA as *const SharedTensorCell) };
+let mut counter = 1u64;
+loop {
+let raw_sensor = (0x1000 + counter as u32) & 0xFFFF;
+shm.sensor_payload.store(raw_sensor, Ordering::Relaxed);
+
+shm.seq.store
+(counter, Ordering::Release);
+ring3_report(1, counter as usize, raw_sensor as usize);
+counter += 1;
+busy_delay(2_500_000);
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn ring3_znpud_task(_arg: usize) -> ! {
+let shm = unsafe { &*(arch::x86_64::vspace::SHARED_TENSOR_POOL_VA as *const SharedTensorCell) };
+let mut last_seen = 0u64;
+loop {
+let cur_seq = shm.seq.load(Ordering::Acquire);
+if cur_seq != last_seen {
+let sensor = shm.sensor_payload.load(Ordering::Relaxed);
+let inferred = (sensor.wrapping_mul(2)) ^ 0x42;
+shm.npu_result.store(inferred, Ordering::Release);
+ring3_report(2, cur_seq as usize, inferred as usize);
+last_seen = cur_seq;
+}
+busy_delay(1_000_000);
+}
+} 
+
+/// [CR3 #2: z-agentd] 首次啟動時故意在 Seq == 3 嘗試寫入唯讀頁 (0x6000_0000) 觸發 #PF；
+/// 被微核心熱重啟後 (restart_gen > 0) 恢復正常運作！
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn ring3_zagentd_task(restart_gen: usize) -> ! {
+let shm_va = arch::x86_64::vspace::SHARED_TENSOR_POOL_VA;
+let shm = unsafe { &*(shm_va as *const SharedTensorCell) };
+let mut last_decided = 0u64; 
+
+loop {
+let cur_seq = shm.seq.load(Ordering::Acquire);
+if cur_seq != last_decided {
+// 模擬故障注入：第一次啟動 (restart_gen == 0) 且執行到第 3 幀時，違規寫入唯讀共享記憶體！
+if restart_gen == 0 && cur_seq == 3 {
+unsafe {
+write_volatile(shm_va as *mut u32, 0xDEAD_BEEF); // 瞬間觸發 IDT Vector 14 (#PF)！
+}
+} 
+
+let score = shm.npu_result.load(Ordering::Acquire);
+ring3_report(3, cur_seq as usize, score as usize);
+last_decided = cur_seq;
+}
+busy_delay(1_000_000);
+}
+} 
+
+#[repr(C, align(4096))]
+struct AlignedPage([u8; 4096]); 
+
+#[cfg(target_arch = "x86_64")]
+static mut PRIVATE_STACK_PAGES: [AlignedPage; 3] = [
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+]; 
+
+#[cfg(target_arch = "x86_64")]
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+#[cfg(target_arch = "x86_64")]
+static mut KERNEL_SYSCALL_STACK_BUF: [u8; 16384] = [0; 16384]; 
+
+fn kernel_common_main(arch_name: &str, arg0: usize) -> ! {
+#[cfg(target_arch = "x86_64")]
+unsafe {
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+let k_rsp = (&raw const KERNEL_SYSCALL_STACK_BUF as usize) + 16384;
+arch::x86_64::syscall::init_syscall(k_rsp); 
+
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — #PF Hardware Fault Isolation Active\n");
+vga.write_str("Testing Auto-Respawn on Read-Only Violation...\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name);
+kprintln!("[Boot ] Boot Arg0  : {:#x}", arg0); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+let shm_pa = &raw const SHARED_TENSOR_PAGE as usize; 
+
+let pml4_zinit  = arch::x86_64::vspace::build_process_vspace_with_shm(
+&raw const PRIVATE_STACK_PAGES[0] as usize, shm_pa, true
+);
+let pml4_znpud  = arch::x86_64::vspace::build_process_vspace_with_shm(
+&raw const PRIVATE_STACK_PAGES[1] as usize, shm_pa, true
+);
+let pml4_zagent = arch::x86_64::vspace::build_process_vspace_with_shm(
+&raw const PRIVATE_STACK_PAGES[2] as usize, shm_pa, false
+); 
+
+let entries = [
+ring3_zinit_task as usize,
+ring3_znpud_task as usize,
+ring3_zagentd_task as usize,
+];
+let virtual_stack_top = arch::x86_64::vspace::PRIVATE_STACK_VA + 4096;
+let v_stacks = [virtual_stack_top, virtual_stack_top, virtual_stack_top];
+let pml4s = [pml4_zinit, pml4_znpud, pml4_zagent]; 
+
+// 初始啟動時傳入 arg0 = 0 (代表第 0 代實例)
+arch::x86_64::sched::init_tcb_pool(entries, v_stacks, [0, 0, 0], pml4s);
+arch::x86_64::sched::init_lapic_timer(); 
+
+arch::x86_64::vspace::switch_cr3(pml4_zinit);
+kprintln!("[Sched] 硬體故障隔離與自癒重啟測試啟動 (z-agentd 將於 Seq=#3 模擬越界寫入)...");
+arch::x86_64::syscall::enter_ring3_process(entries[0], virtual_stack_top, 0);
+} 
+
+#[cfg(not(target_arch = "x86_64"))]
+loop {
+unsafe {
+#[cfg(target_arch = "aarch64")] asm!("wfe");
+#[cfg(target_arch = "riscv64")] asm!("wfi");
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("x86_64 (Long Mode + #PF Self-Healing)", mb2_info);
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(dtb_addr: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("ARM64 / AArch64 (EL1)", dtb_addr);
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(hart_id: usize, _dtb: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("RISC-V 64 / RV64GC (S-Mode)", hart_id);
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+kprintln!("[KERNEL PANIC] {}", info);
+loop {}
+}
+''',
+} 
+
+def main():
+for rel, content in FILES_PART9.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[完成] 已實作 #PF 硬體故障隔離與毫秒級熱重啟，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

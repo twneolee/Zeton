@@ -1,0 +1,8 @@
+==========================================================
+  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)
+==========================================================
+[Arch ] Target ISA : RISC-V 64 / RV64GC (S-Mode -> U-Mode)
+[MMU  ] RISC-V Sv39 頁表建立完成 (Root PA=0x80212000)，寫入 satp 啟用分頁...
+[U-Mode] 執行 sret 降級進入 RV64GC U-Mode User Space...
+[RISC-V S-Mode | ecall] 收到 U-Mode 系統呼叫！ServiceID=2, Seq=#1, Payload=0xfa0c
+[RISC-V S-Mode | ecall] 收到 U-Mode 系統呼叫！ServiceID=2, Seq=#2, Payload=0xfa0c

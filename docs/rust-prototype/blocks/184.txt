@@ -1,0 +1,13 @@
+[啟動初始態]
+  • TCB #0 (z-init Instance A) ── Role = PRIMARY (Active)  ──▶ 負責監督 z-agentd + 產生張量 + 發送心跳
+  • TCB #3 (z-init Instance B) ── Role = WATCHER (Standby) ──▶ 專職監看 Instance A 的活體心跳
+
+[故障發生瞬間：Instance A 發生 #PF 崩潰被微核心凍結！]
+  1. 微核心凍結 TCB #0，寫入 fault_tid = 0
+  2. TCB #3 (Instance B) 在 WatchdogStandby 狀態偵測到主節點掛點：
+       ├─ 原子搶佔主權 (active_primary_tid: 0 -> 3)，無縫接手生產與監督工作！
+       └─ 呼叫 Syscall 1 命令微核心重啟 TCB #0，並指派 TCB #0 轉任為新的 WATCHER (Standby)！
+
+[故障恢復後：角色完美互換，系統維持 1 主 + 1 備零單點故障！]
+  • TCB #3 (z-init Instance B) ── Role = PRIMARY (Active)
+  • TCB #0 (z-init Instance A) ── Role = WATCHER (Standby)

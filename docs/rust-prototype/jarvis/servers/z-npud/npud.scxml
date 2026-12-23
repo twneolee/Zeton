@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org"
+       xmlns:z="https://zeron.os"
+       version="1.0" initial="Idle" name="ZnpudMachine">
+
+    <!-- 狀態 1：待機，等待 z-hald 發送張量就緒 Fastpath IPC -->
+    <state id="Idle">
+        <onentry>
+            <script>on_enter_idle()</script>
+        </onentry>
+        <transition event="EV_TENSOR_READY" target="Inferencing"/>
+    </state>
+
+    <!-- 狀態 2：零拷貝讀取 z-tensor-pool 並啟動 NPU 硬體推論 -->
+    <state id="Inferencing">
+        <onentry>
+            <z:brk id="bp_npu_before_kick"/>
+            <script>on_enter_inferencing()</script>
+        </onentry>
+        <transition event="EV_NPU_IRQ_DONE" target="Publishing"/>
+        <transition event="EV_NPU_TIMEOUT" target="FaultRecovery"/>
+    </state>
+
+    <!-- 狀態 3：推論完成，發布輸出槽位並通知 z-agentd -->
+    <state id="Publishing">
+        <onentry>
+            <script>on_enter_publishing()</script>
+        </onentry>
+        <transition event="EV_PUBLISHED" target="Idle"/>
+    </state>
+
+    <!-- 狀態 4：NPU 硬體異常自癒，重置暫存器後無縫恢復 -->
+    <state id="FaultRecovery">
+        <onentry>
+            <script>on_enter_fault_recovery()</script>
+        </onentry>
+        <transition event="EV_RESET_OK" target="Idle"/>
+    </state>
+
+</scxml>

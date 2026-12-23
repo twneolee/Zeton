@@ -1,0 +1,6 @@
+kernel/src/arch/aarch64/
+├── linker_aarch64.ld   # ARM64 實體記憶體配置 (QEMU virt 預設載入位址 0x40080000)
+├── boot.S              # 早期開機：收斂多核、EL2 降級至 EL1、關閉 MMU、設定堆疊跳入 Rust
+├── uart.rs             # ARM PrimeCell PL011 輪詢式 Early UART 驅動 (0x0900_0000)
+├── mmu.rs              # 4KB 顆粒 4 級分頁與硬體雙頁表 (TTBR0_EL1 User / TTBR1_EL1 Kernel)
+└── exception.rs        # VBAR_EL1 例外向量表：接管 svc #0 系統呼叫與 brk #0 SCXML 斷點

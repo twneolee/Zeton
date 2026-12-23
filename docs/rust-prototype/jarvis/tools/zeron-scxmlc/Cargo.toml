@@ -1,0 +1,10 @@
+[package]
+name = "zeron-scxmlc"
+version = "0.1.0"
+edition = "2021"
+
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"

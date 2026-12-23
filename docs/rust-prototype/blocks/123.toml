@@ -1,0 +1,12 @@
+[package]
+name = "zeron-e2e-sim"
+version = "0.1.0"
+edition = "2021"
+description = "ZeroN OS Host-Side End-to-End Integration Test Suite"
+
+# 覆寫頂層裸機的 abort 設定，讓本機測試能正常使用標準庫印出報告
+[profile.dev]
+panic = "unwind"
+
+[profile.release]
+panic = "unwind"

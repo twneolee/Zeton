@@ -1,0 +1,74 @@
+name: ZeroN OS Tri-Arch & E2E CI
+
+on:
+  push:
+    branches: [ main, master, dev ]
+  pull_request:
+    branches: [ main, master ]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  e2e-and-scxml-tools:
+    name: 1. Host E2E Simulation & SCXML Toolchain
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust Toolchain
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo Dependencies
+        uses: actions/cache@v4
+        with:
+          path: |
+            ~/.cargo/bin/
+            ~/.cargo/registry/index/
+            ~/.cargo/registry/cache/
+            target/
+          key: ${{ runner.os }}-cargo-host-${{ hashFiles('**/Cargo.toml') }}
+
+      - name: Run End-to-End AI & SCXML Breakpoint Integration Test
+        run: make test-e2e
+
+      - name: Build & Verify Standalone SCXML Compiler (zeron-scxmlc)
+        run: make test-scxml
+
+  tri-arch-baremetal-build:
+    name: 2. Tri-Architecture Build (x86_64 / ARM64 / RISC-V 64 + BIOS)
+    needs: e2e-and-scxml-tools
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust & Tri-Arch Bare-Metal Targets
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-unknown-none,aarch64-unknown-none,riscv64gc-unknown-none-elf
+          components: llvm-tools-preview
+
+      - name: Install cargo-binutils & GNU Binutils (for MBR & objcopy)
+        run: |
+          sudo apt-get update && sudo apt-get install -y binutils
+          cargo install cargo-binutils
+
+      - name: Build & Pack All 3 Architectures + Legacy BIOS Image
+        run: |
+          make build-all-arch
+          make bios-img
+
+      - name: Upload Bootable OS Images (Artifacts)
+        uses: actions/upload-artifact@v4
+        with:
+          name: zeron-os-bootable-images
+          path: |
+            target/x86_64-unknown-none/release/zeron-kernel
+            target/aarch64-unknown-none/release/zeron-kernel
+            target/zeron-kernel-riscv64.bin
+            target/initrd-x86_64.zimg
+            target/initrd-aarch64.zimg
+            target/initrd-riscv64.zimg
+            target/zeron-bios.img

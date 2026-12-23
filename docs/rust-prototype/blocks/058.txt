@@ -1,0 +1,10 @@
+[User Space — Ring 3 (z-init / z-npud / z-agentd)]
+  ├─ 路徑 A：呼叫微核心 Fastpath IPC
+  │    把 64 Bytes 訊息放入 (RDI, RSI, RDX, R10, R8, R9, R12, R13)
+  │    執行 `syscall` ──(CPU 自動查 IA32_LSTAR 跳入 Ring 0，零堆疊查表開銷)──┐
+  │                                                                         ▼
+  └─ 路徑 B：SCXML 命中 <z:brk/> 或動態斷點                     [Kernel Space — Ring 0]
+       執行 `int3` (0xCC) ──(CPU 查 IDT Vector 3 #BP 入口)──▶ 1. syscall_entry / bp_handler
+                                                             2. 保存暫存器至 TrapFrame
+                                                             3. 執行 Fastpath IPC 或轉發 Fault 至 z-debugd
+                                                             4. 執行 `sysretq` / `iretq` 返回 Ring 3

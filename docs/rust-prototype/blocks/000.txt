@@ -1,0 +1,16 @@
+kernel/src/arch/
+├── mod.rs              # 統一匯出 ArchHal Trait、共用型別與條件編譯分派
+├── aarch64/
+│   ├── mod.rs          # 實作 ArchHal for AArch64 (EL1)
+│   ├── boot.S          # 早期開機：關中斷、建早期頁表、開 MMU、跳入 Rust
+│   ├── trap.S          # 例外/中斷向量表 (VBAR_EL1) 與暫存器保存/還原
+│   ├── mmu.rs          # 4KB 顆粒 4 級頁表 (TTBR0 / TTBR1) 與 TLB 失效指令
+│   ├── irq.rs          # GICv2 / GICv3 中斷控制器與 CNTVCT 計時器
+│   └── psci.rs         # PSCI (SMC/HVC) 多核啟動與系統重啟/關機
+└── riscv64/
+    ├── mod.rs          # 實作 ArchHal for RISC-V 64 (S-Mode)
+    ├── boot.S          # 早期開機：收斂 Hart、建早期頁表、寫 satp 開 SV39/SV48
+    ├── trap.S          # stvec 例外/中斷入口與 sscratch / sepc / scause 處理
+    ├── mmu.rs          # Sv39 / Sv48 頁表與 sfence.vma
+    ├── irq.rs          # PLIC 外部中斷與 SBI Timer 介面
+    └── sbi.rs          # OpenSBI ecall 封裝 (Hart 啟動、計時器、關機)

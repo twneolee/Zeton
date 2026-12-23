@@ -1,0 +1,41 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org"
+       xmlns:z="https://zeron.os"
+       version="1.0" initial="InitHardware" name="ZHaldMachine">
+
+    <!-- 狀態 1：初始化攝影機 / LiDAR / IMU 感測器 MMIO 暫存器與 DMA 環 -->
+    <state id="InitHardware">
+        <onentry>
+            <script>on_init_sensors()</script>
+        </onentry>
+        <transition event="EV_HW_READY" target="StreamingDma"/>
+        <transition event="EV_HW_ERROR" target="SensorReset"/>
+    </state>
+
+    <!-- 狀態 2：DMA 零拷貝採集中，等待硬體幀完成中斷 (IRQ) -->
+    <state id="StreamingDma">
+        <onentry>
+            <script>on_start_dma_capture()</script>
+        </onentry>
+        <transition event="EV_FRAME_IRQ" target="CommitTensor"/>
+        <transition event="EV_DMA_TIMEOUT" target="SensorReset"/>
+    </state>
+
+    <!-- 狀態 3：提交槽位至 z-tensor-pool 並透過 Fastpath IPC 喚醒 z-npud -->
+    <state id="CommitTensor">
+        <onentry>
+            <z:brk id="bp_hal_commit_frame"/>
+            <script>on_commit_and_notify()</script>
+        </onentry>
+        <transition event="EV_NEXT_FRAME" target="StreamingDma"/>
+    </state>
+
+    <!-- 狀態 4：感測器匯流排超時自癒重置 -->
+    <state id="SensorReset">
+        <onentry>
+            <script>on_reset_sensor_bus()</script>
+        </onentry>
+        <transition event="EV_RESET_DONE" target="InitHardware"/>
+    </state>
+
+</scxml>

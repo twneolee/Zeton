@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org"
+       xmlns:z="https://zeron.os"
+       version="1.0" initial="Observing" name="ZAgentdMachine">
+
+    <!-- 狀態 1：觀察模式，等待 z-npud 發布推論表徵向量 -->
+    <state id="Observing">
+        <onentry>
+            <script>on_enter_observing()</script>
+        </onentry>
+        <transition event="EV_INFERENCE_DONE" target="Reasoning"/>
+    </state>
+
+    <!-- 狀態 2：推理與安全護欄檢查 (零拷貝讀取 Embedding 並生成控制指令) -->
+    <state id="Reasoning">
+        <onentry>
+            <z:brk id="bp_agent_reasoning"/>
+            <script>on_enter_reasoning()</script>
+        </onentry>
+        <transition event="EV_ACTION_APPROVED" target="Acting"/>
+        <transition event="EV_SAFETY_VETO" target="SafeHold"/>
+    </state>
+
+    <!-- 狀態 3：發送結構化動作指令至 z-actd 安全致動器 -->
+    <state id="Acting">
+        <onentry>
+            <script>on_enter_acting()</script>
+        </onentry>
+        <transition event="EV_ACT_COMPLETE" target="Observing"/>
+    </state>
+
+    <!-- 狀態 4：安全護欄否決異常指令，觸發減速懸停 -->
+    <state id="SafeHold">
+        <onentry>
+            <script>on_enter_safe_hold()</script>
+        </onentry>
+        <transition event="EV_HOLD_ACK" target="Observing"/>
+    </state>
+
+</scxml>

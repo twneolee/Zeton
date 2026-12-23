@@ -1,0 +1,11 @@
+【Legacy BIOS 純裸機開機路線】
+  1. 主機板 BIOS 韌體自檢 (POST)
+  2. 讀取硬碟第 0 磁區 (512 Bytes, 結尾必須為 0x55AA) 載入實體位址 0x7C00
+  3. CPU 處於 16-bit Real Mode (最大只能定址 1MB 記憶體)
+  4. [Stage 1 Bootloader (16-bit 組語)]：
+       ├─ 呼叫 BIOS `INT 0x13` (擴充磁碟讀取) 把後面的 Stage 2 與 ZeroN 核心讀進 RAM
+       ├─ 呼叫 BIOS `INT 0x10` (VBE / VESA 0x4F02) 切換顯示卡到 1024x768x32 圖形模式並取得顯存位址
+       ├─ 開啟 A20 位址線 (解除 1MB 記憶體限制)
+       └─ 載入臨時 32-bit GDT，設定 CR0.PE = 1 跳轉進入 32-bit Protected Mode
+  5. [Stage 2 / boot.S (32-bit -> 64-bit)]：
+       └─ 建立 PML4 頁表 ➔ 開啟 PAE & LME ➔ 跳轉進入 64-bit Long Mode (`init_kernel`)！

@@ -1,0 +1,19 @@
+sequenceDiagram
+    autonumber
+    participant IDE as 開發機視覺化 SCXML 除錯器<br/>(VS Code / Web 圖形介面)
+    participant DBGD as z-debugd (User Space 除錯守護進程)
+    participant SM as 目標服務狀態機引擎 (DualModeStateMachine)
+    participant uCore as ZeroN 微核心 (Kernel Space)
+
+    IDE->>DBGD: 1. 設定 SCXML 中斷點：<br/>Break on State="Inferencing" Phase="onEntry"
+    DBGD->>SM: 2. 寫入共享遙測/中斷點控制頁 (無系統呼叫開銷)
+
+    Note over SM: 服務收到 EV_TENSOR_READY 事件，準備進入 Inferencing
+    SM->>SM: 3. 命中中斷點條件 (State == Inferencing && Phase == onEntry)
+    SM->>uCore: 4. 觸發除錯陷阱 (sys_debug_break / ebreak) 凍結自身執行緒
+    uCore->>DBGD: 5. 透過 Fault Endpoint 通知 z-debugd「目標已停在 Inferencing::onEntry」
+    DBGD->>IDE: 6. 回報當前狀態快照 (State, Event, Transition, Ctx 變數) & 圖形介面高亮該節點
+
+    IDE->>DBGD: 7. 開發者點擊「單步執行到下一個 Transition (Step Transition)」
+    DBGD->>uCore: 8. 放行目標執行緒 (sys_tcb_resume)
+    SM->>SM: 9. 執行完 onEntry 業務程式碼，停在下一個事件轉移邊界

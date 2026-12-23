@@ -1,0 +1,6 @@
+==========================================================
+  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)
+==========================================================
+[Arch] Target ISA : x86_64 (Long Mode)
+[Boot] Boot Arg0  : 0x...
+[Ready] Microkernel passive arbitration mode active.

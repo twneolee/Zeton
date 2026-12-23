@@ -1,0 +1,526 @@
+q8_matmul_q16(self.w2, scratch_hidden, self.scale2_q16, output);
+}
+}
+''',
+"libs/zeron-tensor-ring/src/lib.rs": '''#![no_std]
+use core::sync::atomic::{AtomicU64, Ordering}; 
+
+pub const RING_MAGIC: u32 = 0x5A54_504C; 
+
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, Default)]
+pub struct TensorSlotDesc {
+pub slot_id: u32,
+pub dtype: u16,
+pub ndim: u16,
+pub byte_len: usize,
+pub data_offset: usize,
+pub shape: [u32; 4],
+pub timestamp_ns: u64,
+pub flags: u64,
+} 
+
+#[repr(C, align(64))]
+pub struct CachePaddedAtomicU64 {
+pub value: AtomicU64,
+} 
+
+#[repr(C, align(64))]
+pub struct TensorRingHeader {
+pub magic: u32,
+pub capacity: u32,
+pub slot_stride: usize,
+pub arena_offset: usize,
+_pad0: [u8; 40],
+pub head: CachePaddedAtomicU64,
+pub tail: CachePaddedAtomicU64,
+} 
+
+pub struct ZeroCopyTensorRing<'a> {
+header: &'a mut TensorRingHeader,
+descs: &'a mut [TensorSlotDesc],
+arena_base: *mut u8,
+} 
+
+impl<'a> ZeroCopyTensorRing<'a> {
+pub unsafe fn init_in_place(shm_base: *mut u8, capacity: u32, slot_stride: usize) -> Result<Self, &'static str> {
+if !capacity.is_power_of_two() || capacity == 0 { return Err("Capacity must be power of two"); }
+let header_size = core::mem::size_of::();
+let descs_size = (capacity as usize) * core::mem::size_of::();
+let arena_offset = (header_size + descs_size + 4095) & !4095; 
+
+let header = &mut *(shm_base as *mut TensorRingHeader);
+header.magic = RING_MAGIC;
+header.capacity = capacity;
+header.slot_stride = slot_stride;
+header.arena_offset = arena_offset;
+header.head.value = AtomicU64::new(0);
+header.tail.value = AtomicU64::new(0); 
+
+let descs = core::slice::from_raw_parts_mut(shm_base.add(header_size) as *mut TensorSlotDesc, capacity as usize);
+for (i, d) in descs.iter_mut().enumerate() {
+*d = TensorSlotDesc { slot_id: i as u32, data_offset: arena_offset + i * slot_stride, ..Default::default() };
+}
+Ok(Self { header, descs, arena_base: shm_base.add(arena_offset) })
+} 
+
+pub fn try_acquire_write_slot(&mut self) -> Option<(&mut TensorSlotDesc, &mut [u8])> {
+let cap = self.header.capacity as u64;
+let head = self.header.head.value.load(Ordering::Relaxed);
+let tail = self.header.tail.value.load(Ordering::Acquire);
+if head.wrapping_sub(tail) >= cap { return None; }
+let idx = (head & (cap - 1)) as usize;
+let stride = self.header.slot_stride;
+let buf = unsafe { core::slice::from_raw_parts_mut(self.arena_base.add(idx * stride), stride) };
+Some((&mut self.descs[idx], buf))
+} 
+
+pub fn commit_write_slot(&mut self) -> u32 {
+let cap = self.header.capacity as u64;
+let head = self.header.head.value.load(Ordering::Relaxed);
+let idx = (head & (cap - 1)) as u32;
+
+self.header.head.value.store
+(head.wrapping_add(1), Ordering::Release);
+idx
+} 
+
+pub fn try_peek_read_slot(&self) -> Option<(&TensorSlotDesc, &[u8])> {
+let cap = self.header.capacity as u64;
+let tail = self.header.tail.value.load(Ordering::Relaxed);
+let head = self.header.head.value.load(Ordering::Acquire);
+if head == tail { return None; }
+let idx = (tail & (cap - 1)) as usize;
+let desc = &self.descs[idx];
+let buf = unsafe { core::slice::from_raw_parts(self.arena_base.add(idx * self.header.slot_stride), desc.byte_len.min(self.header.slot_stride)) };
+Some((desc, buf))
+} 
+
+pub fn release_read_slot(&mut self) {
+let tail = self.header.tail.value.load(Ordering::Relaxed);
+
+self.header.tail.value.store
+(tail.wrapping_add(1), Ordering::Release);
+}
+}
+''',
+# --- servers/z-init ---
+"servers/z-init/z_init.scxml": '''
+
+on_parse_boot_info()
+on_enter_supervisor()
+''',
+"servers/z-init/src/main.rs": '''#![no_std]
+#![no_main]
+use core::panic::PanicInfo;
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static BUILTIN_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+pub struct ZInitCtx { pub ready: bool }
+impl ScxmlActions for ZInitCtx {
+fn on_parse_boot_info(&mut self) { self.ready = true; }
+fn on_enter_supervisor(&mut self) {}
+} 
+
+#[no_mangle]
+pub extern "C" fn _start(_boot_info_va: usize) -> ! {
+let mut ctx = ZInitCtx { ready: false };
+ctx.on_parse_boot_info();
+let _ = BUILTIN_SCBIN.len();
+loop { unsafe { core::arch::asm!("pause"); } }
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { core::arch::asm!("pause"); } } }
+''',
+# --- servers/z-hald ---
+"servers/z-hald/z_hald.scxml": '''
+
+on_init_sensors()
+on_start_dma_capture()
+<z:brk id="bp_hal_commit"/>on_commit_and_notify()
+''',
+"servers/z-hald/src/main.rs": '''#![no_std]
+#![no_main]
+use core::panic::PanicInfo;
+use zeron_syscall::sys_ipc_send;
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static BUILTIN_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+pub struct HalCtx { pub npud_cap: usize, pub slot: u32 }
+impl ScxmlActions for HalCtx {
+fn on_init_sensors(&mut self) {}
+fn on_start_dma_capture(&mut self) { self.slot = 0; }
+fn on_commit_and_notify(&mut self) {
+unsafe { let _ = sys_ipc_send(self.npud_cap, &[self.slot as usize, 0, 0, 0, 0, 0, 0]); }
+}
+} 
+
+#[no_mangle]
+pub extern "C" fn _start() -> ! {
+let _ = BUILTIN_SCBIN.len();
+loop { unsafe { core::arch::asm!("pause"); } }
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { core::arch::asm!("pause"); } } }
+''',
+# --- servers/z-npud ---
+"servers/z-npud/z_npud.scxml": '''
+
+on_enter_idle()
+<z:brk id="bp_npu_before_kick"/>on_enter_inferencing()
+on_enter_publishing()
+''',
+"servers/z-npud/src/main.rs": '''#![no_std]
+#![no_main]
+use core::panic::PanicInfo;
+use zeron_syscall::sys_ipc_send;
+use zeron_tiny_infer::TinyEdgeModel;
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static BUILTIN_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+static W1: [i8; 16] = [64, 32, -16, 8, -32, 64, 16, -8, 16, 16, 64, 32, -64, -32, 16, 64];
+static W2: [i8; 8] = [48, -32, 64, -16, -48, 64, -32, 64];
+static MODEL: TinyEdgeModel = TinyEdgeModel { w1: &W1, w2: &W2, scale1_q16: 1024, scale2_q16: 1024 }; 
+
+pub struct NpuCtx { pub agentd_cap: usize, pub out_score: i8 }
+impl ScxmlActions for NpuCtx {
+fn on_enter_idle(&mut self) {}
+fn on_enter_inferencing(&mut self) {
+let input = [32i8, 16, 8, 4];
+let mut hidden = [0i8; 4];
+let mut output = [0i8; 2];
+MODEL.forward(&input, &mut hidden, &mut output);
+self.out_score = output[0];
+}
+fn on_enter_publishing(&mut self) {
+unsafe { let _ = sys_ipc_send(self.agentd_cap, &[self.out_score as usize, 0, 0, 0, 0, 0, 0]); }
+}
+} 
+
+#[no_mangle]
+pub extern "C" fn _start() -> ! {
+let _ = BUILTIN_SCBIN.len();
+loop { unsafe { core::arch::asm!("pause"); } }
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { core::arch::asm!("pause"); } } }
+''',
+# --- servers/z-agentd ---
+"servers/z-agentd/z_agentd.scxml": '''
+
+on_enter_observing()
+<z:brk id="bp_agent_reasoning"/>on_enter_reasoning()
+on_enter_acting()
+''',
+"servers/z-agentd/src/main.rs": '''#![no_std]
+#![no_main]
+use core::panic::PanicInfo;
+use zeron_syscall::sys_ipc_send;
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static BUILTIN_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+pub struct AgentCtx { pub actd_cap: usize, pub velocity: i32 }
+impl ScxmlActions for AgentCtx {
+fn on_enter_observing(&mut self) {}
+fn on_enter_reasoning(&mut self) { self.velocity = 120; }
+fn on_enter_acting(&mut self) {
+unsafe { let _ = sys_ipc_send(self.actd_cap, &[1, self.velocity as usize, 0, 0xCAFE_BABE, 0, 0, 0]); }
+}
+} 
+
+#[no_mangle]
+pub extern "C" fn _start() -> ! {
+let _ = BUILTIN_SCBIN.len();
+loop { unsafe { core::arch::asm!("pause"); } }
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { core::arch::asm!("pause"); } } }
+''',
+# --- servers/z-actd ---
+"servers/z-actd/z_actd.scxml": '''
+
+on_arm_watchdog()
+<z:brk id="bp_actd_pwm"/>on_execute_actuation()
+''',
+"servers/z-actd/src/main.rs": '''#![no_std]
+#![no_main]
+use core::panic::PanicInfo;
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static BUILTIN_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+pub struct ActdCtx { pub pwm_duty: u32 }
+impl ScxmlActions for ActdCtx {
+fn on_arm_watchdog(&mut self) {}
+fn on_execute_actuation(&mut self) { self.pwm_duty = 120; }
+} 
+
+#[no_mangle]
+pub extern "C" fn _start() -> ! {
+let _ = BUILTIN_SCBIN.len();
+loop { unsafe { core::arch::asm!("pause"); } }
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { core::arch::asm!("pause"); } } }
+''',
+# --- tests/e2e_simulation/src/main.rs ---
+"tests/e2e_simulation/src/main.rs": '''use std::sync::atomic::{AtomicU64, Ordering};
+use std::time::Instant; 
+
+const RING_MAGIC: u32 = 0x5A54_504C; 
+
+#[repr(C, align(64))]
+#[derive(Clone, Copy, Debug, Default)]
+struct TensorSlotDesc {
+slot_id: u32,
+dtype: u16,
+ndim: u16,
+byte_len: usize,
+data_offset: usize,
+shape: [u32; 4],
+timestamp_ns: u64,
+flags: u64,
+} 
+
+#[repr(C, align(64))]
+struct CachePaddedAtomicU64 { value: AtomicU64 } 
+
+#[repr(C, align(64))]
+struct TensorRingHeader {
+magic: u32,
+capacity: u32,
+slot_stride: usize,
+arena_offset: usize,
+_pad0: [u8; 40],
+head: CachePaddedAtomicU64,
+tail: CachePaddedAtomicU64,
+} 
+
+struct ZeroCopyTensorRing<'a> {
+header: &'a mut TensorRingHeader,
+descs: &'a mut [TensorSlotDesc],
+arena_base: *mut u8,
+} 
+
+impl<'a> ZeroCopyTensorRing<'a> {
+unsafe fn init_in_place(shm_base: *mut u8, capacity: u32, slot_stride: usize) -> Self {
+let header_size = std::mem::size_of::();
+let descs_size = (capacity as usize) * std::mem::size_of::();
+let arena_offset = (header_size + descs_size + 4095) & !4095; 
+
+let header = &mut *(shm_base as *mut TensorRingHeader);
+header.magic = RING_MAGIC;
+header.capacity = capacity;
+header.slot_stride = slot_stride;
+header.arena_offset = arena_offset;
+header.head.value = AtomicU64::new(0);
+header.tail.value = AtomicU64::new(0); 
+
+let descs = std::slice::from_raw_parts_mut(shm_base.add(header_size) as *mut TensorSlotDesc, capacity as usize);
+for (i, d) in descs.iter_mut().enumerate() {
+*d = TensorSlotDesc { slot_id: i as u32, data_offset: arena_offset + i * slot_stride, ..Default::default() };
+}
+Self { header, descs, arena_base: shm_base.add(arena_offset) }
+} 
+
+fn try_acquire_write(&mut self) -> Option<(&mut TensorSlotDesc, &mut [u8])> {
+let cap = self.header.capacity as u64;
+let head = self.header.head.value.load(Ordering::Relaxed);
+let tail = self.header.tail.value.load(Ordering::Acquire);
+if head.wrapping_sub(tail) >= cap { return None; }
+let idx = (head & (cap - 1)) as usize;
+let stride = self.header.slot_stride;
+let buf = unsafe { std::slice::from_raw_parts_mut(self.arena_base.add(idx * stride), stride) };
+Some((&mut self.descs[idx], buf))
+} 
+
+fn commit_write(&mut self) -> u32 {
+let cap = self.header.capacity as u64;
+let head = self.header.head.value.load(Ordering::Relaxed);
+let slot = (head & (cap - 1)) as u32;
+
+self.header.head.value.store
+(head.wrapping_add(1), Ordering::Release);
+slot
+} 
+
+fn try_peek_read(&self) -> Option<(&TensorSlotDesc, &[u8])> {
+let cap = self.header.capacity as u64;
+let tail = self.header.tail.value.load(Ordering::Relaxed);
+let head = self.header.head.value.load(Ordering::Acquire);
+if head == tail { return None; }
+let idx = (tail & (cap - 1)) as usize;
+let desc = &self.descs[idx];
+let buf = unsafe { std::slice::from_raw_parts(self.arena_base.add(idx * self.header.slot_stride), desc.byte_len.min(self.header.slot_stride)) };
+Some((desc, buf))
+} 
+
+fn release_read(&mut self) {
+let tail = self.header.tail.value.load(Ordering::Relaxed);
+
+self.header.tail.value.store
+(tail.wrapping_add(1), Ordering::Release);
+}
+} 
+
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+enum ScxmlPhase { OnEntry } 
+
+struct DebugHook {
+break_on_state: Option<&'static str>,
+trap_logs: Vec,
+} 
+
+impl DebugHook {
+fn check(&mut self, service: &str, state: &str, phase: ScxmlPhase, event: &str, has_xml_brk: bool) {
+if has_xml_brk || self.break_on_state == Some(state) {
+let tag = if has_xml_brk { "<z:brk/>" } else { "z-debugd 動態斷點" };
+let msg = format!("  [TRAP | {}] 服務='{}' | State='{}' | Phase={:?} | Event='{}'", tag, service, state, phase, event);
+println!("{}", msg);
+self.trap_logs.push(msg);
+}
+}
+} 
+
+fn run_pipeline_frame(
+frame_idx: u64,
+sensor_val: u8,
+hal_to_npu: &mut ZeroCopyTensorRing,
+npu_to_agent: &mut ZeroCopyTensorRing,
+dbg: &mut DebugHook,
+) -> (String, i32) {
+let (in_desc, in_buf) = hal_to_npu.try_acquire_write().unwrap();
+in_desc.byte_len = 1024;
+in_desc.timestamp_ns = frame_idx * 16_666_666;
+in_buf[0] = sensor_val;
+let in_slot = hal_to_npu.commit_write();
+let in_ptr = in_buf.as_ptr() as usize; 
+
+dbg.check("z-npud", "Inferencing", ScxmlPhase::OnEntry, "EV_TENSOR_READY", true);
+let (peek_desc, peek_buf) = hal_to_npu.try_peek_read().unwrap();
+assert_eq!(peek_desc.slot_id, in_slot);
+assert_eq!(peek_buf.as_ptr() as usize, in_ptr); 
+
+let (out_desc, out_buf) = npu_to_agent.try_acquire_write().unwrap();
+out_desc.byte_len = 64;
+out_buf[0] = if peek_buf[0] < 0x80 { 0x42 } else { 0xFF };
+let out_slot = npu_to_agent.commit_write();
+hal_to_npu.release_read(); 
+
+let (emb_desc, emb_buf) = npu_to_agent.try_peek_read().unwrap();
+assert_eq!(emb_desc.slot_id, out_slot); 
+
+let res = if emb_buf[0] == 0x42 {
+dbg.check("z-agentd", "Acting", ScxmlPhase::OnEntry, "EV_ACTION_APPROVED", false);
+("Acting".to_string(), 120)
+} else {
+dbg.check("z-agentd", "SafeHold", ScxmlPhase::OnEntry, "EV_SAFETY_VETO", false);
+("SafeHold".to_string(), 0)
+};
+npu_to_agent.release_read();
+res
+} 
+
+fn main() {
+println!("=========================================================================");
+println!("  ZeroN OS — 端到端 AI 神經反射弧與 SCXML 語意除錯整合測試 (Host Sim)");
+println!("========================================================================="); 
+
+let mut arena1 = vec![0u8; 512 * 1024];
+let mut arena2 = vec![0u8; 512 * 1024];
+let mut hal_to_npu = unsafe { ZeroCopyTensorRing::init_in_place(arena1.as_mut_ptr(), 8, 4096).unwrap() };
+let mut npu_to_agent = unsafe { ZeroCopyTensorRing::init_in_place(arena2.as_mut_ptr(), 8, 4096).unwrap() }; 
+
+let mut dbg = DebugHook { break_on_state: Some("SafeHold"), trap_logs: Vec::new() };
+let t0 = Instant::now(); 
+
+println!("\n[測試 1] 正常感測輸入 (0x20) -> 預期 Acting (120 cm/s)");
+let (st1, vel1) = run_pipeline_frame(1, 0x20, &mut hal_to_npu, &mut npu_to_agent, &mut dbg);
+assert_eq!((st1.as_str(), vel1), ("Acting", 120)); 
+
+println!("\n[測試 2] 障礙物輸入 (0xE5) -> 預期 SafeHold (0 cm/s) 並命中動態斷點");
+let (st2, vel2) = run_pipeline_frame(2, 0xE5, &mut hal_to_npu, &mut npu_to_agent, &mut dbg);
+assert_eq!((st2.as_str(), vel2), ("SafeHold", 0)); 
+
+let bench_t0 = Instant::now();
+for f in 0..10_000u64 {
+let (d, b) = hal_to_npu.try_acquire_write().unwrap();
+d.byte_len = 64;
+b[0] = (f & 0x7F) as u8;
+hal_to_npu.commit_write();
+let _ = hal_to_npu.try_peek_read().unwrap();
+hal_to_npu.release_read();
+}
+let bench_dt = bench_t0.elapsed(); 
+
+println!("\n=========================================================================");
+println!("  ZeroN OS 端到端整合測試驗證報告");
+println!("  1. 零拷貝記憶體指標一致性 : PASS");
+println!("  2. SCXML 雙場景狀態機流轉  : PASS");
+println!("  3. 語意斷點精準捕捉次數   : PASS ({} 次)", dbg.trap_logs.len());
+println!("  4. 無鎖佇列 10,000 幀耗時  : {:?} (平均 {:.1} ns/幀)", bench_dt, bench_dt.as_nanos() as f64 / 10000.0);
+println!("  5. 測試總執行時間          : {:?}", t0.elapsed());
+println!("=========================================================================");
+}
+''',
+} 
+
+for srv in ["z-init", "z-hald", "z-npud", "z-agentd", "z-actd"]:
+FILES[f"servers/{srv}/Cargo.toml"] = f'''[package]
+name = "{srv}"
+version = "0.1.0"
+edition = "2021" 
+
+[dependencies]
+zeron-syscall = {{ path = "../../libs/zeron-syscall" }}
+zeron-scxml = {{ path = "../../libs/zeron-scxml" }}
+zeron-tensor-ring = {{ path = "../../libs/zeron-tensor-ring" }}
+zeron-tiny-infer = {{ path = "../../libs/zeron-tiny-infer" }}
+'''
+FILES[f"servers/{srv}/build.rs"] = COMMON_BUILD_RS 
+
+FILES["compat/z-linux-shim/Cargo.toml"] = '''[package]
+name = "z-linux-shim"
+version = "0.1.0"
+edition = "2021" 
+
+[dependencies]
+zeron-syscall = { path = "../../libs/zeron-syscall" }
+zeron-scxml = { path = "../../libs/zeron-scxml" }
+zeron-tensor-ring = { path = "../../libs/zeron-tensor-ring" }
+''' 
+
+for tool in ["zeron-scxmlc", "zeron-scdb"]:
+FILES[f"tools/{tool}/Cargo.toml"] = f'''[package]
+name = "{tool}"
+version = "0.1.0"
+edition = "2021" 
+
+[profile.dev]
+panic = "unwind" 
+
+[profile.release]
+panic = "unwind"
+''' 
+
+def main():
+for d in DIRS:
+(ROOT / d).mkdir(parents=True, exist_ok=True)
+for rel, content in FILES.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+print(f"[成功] 已展開完整專案目錄 '{ROOT}/' 並打包為 '{ZIP_NAME}'") 
+
+if __name__ == "__main__":
+main() 

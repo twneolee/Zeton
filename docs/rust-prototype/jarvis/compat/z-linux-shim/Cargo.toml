@@ -1,0 +1,9 @@
+[package]
+name = "z-linux-shim"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+zeron-syscall = { path = "../../libs/zeron-syscall" }
+zeron-scxml = { path = "../../libs/zeron-scxml" }
+zeron-tensor-ring = { path = "../../libs/zeron-tensor-ring" }

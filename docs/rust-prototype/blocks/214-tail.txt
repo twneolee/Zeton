@@ -1,0 +1,1038 @@
+pub struct EarlyCom1;
+impl EarlyCom1 {
+pub fn init() {
+unsafe {
+outb(COM1 + 1, 0x00); outb(COM1 + 3, 0x80); outb(COM1 + 0, 0x01);
+outb(COM1 + 1, 0x00); outb(COM1 + 3, 0x03); outb(COM1 + 2, 0xC7);
+}
+}
+pub fn putchar(&self, c: u8) {
+unsafe { while (inb(COM1 + 5) & 0x20) == 0 {} outb(COM1, c); }
+}
+}
+impl Write for EarlyCom1 {
+fn write_str(&mut self, s: &str) -> fmt::Result {
+for b in s.bytes() { if b == b'\n' { self.putchar(b'\r'); } self.putchar(b); }
+Ok(())
+}
+}
+impl ArchConsole for CurrentArch {
+fn putchar(ch: u8) { EarlyCom1.putchar(ch); }
+fn try_getchar() -> Option {
+unsafe { if (inb(COM1 + 5) & 0x01) != 0 { Some(inb(COM1)) } else { None } }
+}
+}
+''', 
+
+"kernel/src/arch/aarch64/uart.rs": r'''use core::fmt::{self, Write};
+use core::ptr::{read_volatile, write_volatile};
+use crate::hal::{ArchConsole, CurrentArch}; 
+
+const PL011: usize = 0x0900_0000;
+pub struct EarlyPl011;
+impl Write for EarlyPl011 {
+fn write_str(&mut self, s: &str) -> fmt::Result {
+for b in s.bytes() {
+if b == b'\n' { CurrentArch::putchar(b'\r'); }
+CurrentArch::putchar(b);
+}
+Ok(())
+}
+}
+impl ArchConsole for CurrentArch {
+fn putchar(ch: u8) {
+unsafe {
+while (read_volatile((PL011 + 0x18) as *const u32) & (1 << 5)) != 0 {}
+write_volatile(PL011 as *mut u32, ch as u32);
+}
+}
+fn try_getchar() -> Option {
+unsafe {
+if (read_volatile((PL011 + 0x18) as *const u32) & (1 << 4)) == 0 {
+Some((read_volatile(PL011 as *const u32) & 0xFF) as u8)
+} else {
+None
+}
+}
+}
+}
+''', 
+
+"kernel/src/arch/riscv64/uart.rs": r'''use core::fmt::{self, Write};
+use core::ptr::{read_volatile, write_volatile};
+use crate::hal::{ArchConsole, CurrentArch}; 
+
+const UART0: usize = 0x1000_0000;
+pub struct EarlyUart;
+impl Write for EarlyUart {
+fn write_str(&mut self, s: &str) -> fmt::Result {
+for b in s.bytes() {
+if b == b'\n' { CurrentArch::putchar(b'\r'); }
+CurrentArch::putchar(b);
+}
+Ok(())
+}
+}
+impl ArchConsole for CurrentArch {
+fn putchar(ch: u8) {
+unsafe {
+while (read_volatile((UART0 + 5) as *const u8) & (1 << 5)) == 0 {}
+write_volatile(UART0 as *mut u8, ch);
+}
+}
+fn try_getchar() -> Option {
+unsafe {
+if (read_volatile((UART0 + 5) as *const u8) & 0x01) != 0 {
+Some(read_volatile(UART0 as *const u8))
+} else {
+None
+}
+}
+}
+}
+''', 
+
+# 5. 更新 x86_64 vspace.rs 實作 CurrentArch 的 ArchVSpace Trait
+"kernel/src/arch/x86_64/vspace.rs": r'''use core::arch::asm;
+use crate::hal::{ArchVSpace, CurrentArch}; 
+
+pub const PTE_P: u64  = 1 << 0;
+pub const PTE_W: u64  = 1 << 1;
+pub const PTE_U: u64  = 1 << 2;
+pub const PTE_PS: u64 = 1 << 7; 
+
+pub const SHARED_TENSOR_POOL_VA: usize = 0x0000_6000_0000;
+pub const TELEMETRY_PAGE_VA: usize     = 0x0000_6000_1000;
+pub const PRIVATE_STACK_VA: usize      = 0x0000_7000_0000; 
+
+#[repr(C, align(4096))]
+#[derive(Clone, Copy)]
+pub struct PageTable4K { pub entries: [u64; 512] }
+impl PageTable4K { pub const fn empty() -> Self { Self { entries: [0; 512] } } } 
+
+static mut PT_POOL: [PageTable4K; 128] = [PageTable4K::empty(); 128];
+static mut PT_NEXT_IDX: usize = 0; 
+
+unsafe fn alloc_zeroed_pt() -> &'static mut PageTable4K {
+let idx = PT_NEXT_IDX;
+assert!(idx < 128);
+PT_NEXT_IDX += 1;
+PT_POOL[idx] = PageTable4K::empty();
+&mut PT_POOL[idx]
+} 
+
+impl ArchVSpace for CurrentArch {
+unsafe fn create_process_vspace(stack_pa: usize, shm_pa: usize, telem_pa: usize, shm_writable: bool) -> usize {
+let pml4 = alloc_zeroed_pt();
+map_2m_huge(pml4, 0x0000_0000, 0x0000_0000, PTE_P | PTE_W);
+map_2m_huge(pml4, 0x0020_0000, 0x0020_0000, PTE_P | PTE_W);
+map_2m_huge(pml4, 0xFEE0_0000, 0xFEE0_0000, PTE_P | PTE_W); 
+
+let pml4_pa = pml4 as *const _ as usize;
+Self::map_user_page(pml4_pa, PRIVATE_STACK_VA, stack_pa, true);
+Self::map_user_page(pml4_pa, SHARED_TENSOR_POOL_VA, shm_pa, shm_writable);
+Self::map_user_page(pml4_pa, TELEMETRY_PAGE_VA, telem_pa, true);
+pml4_pa
+} 
+
+unsafe fn map_user_page(root_pa: usize, va: usize, pa: usize, writable: bool) {
+let mut flags = PTE_P | PTE_U;
+if writable { flags |= PTE_W; }
+let pml4 = &mut *(root_pa as *mut PageTable4K);
+let pdpt = get_or_create_next(&mut pml4.entries[(va >> 39) & 0x1FF], flags);
+let pd   = get_or_create_next(&mut pdpt.entries[(va >> 30) & 0x1FF], flags);
+let pt   = get_or_create_next(&mut pd.entries[(va >> 21) & 0x1FF], flags);
+pt.entries[(va >> 12) & 0x1FF] = (pa as u64) | flags;
+} 
+
+unsafe fn switch_vspace(root_pa: usize) {
+switch_cr3(root_pa);
+}
+} 
+
+#[inline(always)]
+pub unsafe fn switch_cr3(new_pml4_pa: usize) {
+let cur: usize;
+asm!("mov {}, cr3", out(reg) cur, options(nomem, nostack));
+if cur != new_pml4_pa { asm!("mov cr3, {}", in(reg) new_pml4_pa, options(nostack)); }
+} 
+
+unsafe fn map_2m_huge(pml4: &mut PageTable4K, va: usize, pa: usize, flags: u64) {
+let pdpt = get_or_create_next(&mut pml4.entries[(va >> 39) & 0x1FF], flags);
+let pd   = get_or_create_next(&mut pdpt.entries[(va >> 30) & 0x1FF], flags);
+pd.entries[(va >> 21) & 0x1FF] = (pa as u64) | flags | PTE_PS;
+} 
+
+unsafe fn get_or_create_next(entry: &mut u64, flags: u64) -> &'static mut PageTable4K {
+if (*entry & PTE_P) == 0 {
+let next_pt = alloc_zeroed_pt();
+*entry = (next_pt as *const _ as u64) | PTE_P | PTE_W | (flags & PTE_U);
+next_pt
+} else {
+if (flags & PTE_U) != 0 { *entry |= PTE_U; }
+&mut *((*entry & 0x000F_FFFF_FFFF_F000) as usize as *mut PageTable4K)
+}
+}
+''', 
+
+# 6. 更新 x86_64 syscall.rs：直接委派給跨平台 unified_syscall_handler
+"kernel/src/arch/x86_64/syscall.rs": r'''use core::arch::{asm, global_asm};
+use crate::syscall_dispatch::unified_syscall_handler; 
+
+#[repr(C, align(64))]
+#[derive(Clone, Copy)]
+pub struct PerCpuSyscallBlock {
+pub kernel_rsp: usize,
+pub user_rsp_scratch: usize,
+pub cpu_id: usize,
+_pad: [usize; 5],
+} 
+
+#[repr(C, align(4096))]
+struct Stack16K([u8; 16384]); 
+
+static mut PER_CPU_BLOCKS: [PerCpuSyscallBlock; 16] = [PerCpuSyscallBlock { kernel_rsp: 0, user_rsp_scratch: 0, cpu_id: 0, _pad: [0; 5] }; 16];
+static mut PER_CPU_STACKS: [Stack16K; 16] = [Stack16K([0; 16384]); 16]; 
+
+unsafe fn rdmsr(m: u32) -> u64 { let (l, h): (u32, u32); asm!("rdmsr", in("ecx") m, out("eax") l, out("edx") h); ((h as u64) << 32) | (l as u64) }
+unsafe fn wrmsr(m: u32, v: u64) { asm!("wrmsr", in("ecx") m, in("eax") v as u32, in("edx") (v >> 32) as u32); } 
+
+pub unsafe fn init_syscall_for_cpu(cpu_id: usize) {
+let sp = (&raw const PER_CPU_STACKS[cpu_id] as usize) + 16384;
+PER_CPU_BLOCKS[cpu_id] = PerCpuSyscallBlock { kernel_rsp: sp, user_rsp_scratch: 0, cpu_id, _pad: [0; 5] };
+wrmsr(0xC000_0080, rdmsr(0xC000_0080) | 1);
+wrmsr(0xC000_0081, (0x0010u64 << 48) | (0x0008u64 << 32));
+wrmsr(0xC000_0082, syscall_entry as usize as u64);
+wrmsr(0xC000_0084, 1 << 9);
+wrmsr(0xC000_0102, &raw const PER_CPU_BLOCKS[cpu_id] as u64);
+} 
+
+extern "C" { fn syscall_entry(); } 
+
+global_asm!(r#"
+.section .text
+.globl syscall_entry
+syscall_entry:
+swapgs
+mov gs:[8], rsp
+mov rsp, gs:[0]
+push gs:[8]; push r11; push rcx; push rdi; push rsi; push rdx
+mov r8, gs:[16]
+mov rcx, rdx; mov rdx, rsi; mov rsi, rdi; mov rdi, rax
+call rust_on_syscall
+pop rdx; pop rsi; pop rdi; pop rcx; pop r11; pop rsp
+swapgs
+sysretq
+"#); 
+
+#[no_mangle]
+extern "C" fn rust_on_syscall(id: usize, a0: usize, a1: usize, a2: usize, cpu: usize) -> usize {
+unified_syscall_handler(id, a0, a1, a2, cpu)
+} 
+
+pub unsafe fn enter_ring3_process(entry: usize, stack: usize, arg: usize) -> ! {
+asm!(
+"cli", "mov ax, 0x1B", "mov ds, ax", "mov es, ax", "mov fs, ax", "mov gs, ax",
+"push 0x1B", "push {s}", "push 0x202", "push 0x23", "push {e}", "mov rdi, {a}", "iretq",
+s = in(reg) stack, e = in(reg) entry, a = in(reg) arg, options(noreturn)
+);
+}
+''', 
+
+# 7. 更新 ARM64 mmu.rs 與 exception.rs：實作 CurrentArch 的 ArchVSpace，支援 5 進程與 unified_syscall_handler
+"kernel/src/arch/aarch64/mmu.rs": r'''use core::arch::asm;
+use crate::hal::{ArchVSpace, CurrentArch}; 
+
+pub const PTE_VALID: u64    = 1 << 0;
+pub const PTE_TABLE: u64    = 1 << 1;
+pub const PTE_PAGE: u64     = 1 << 1;
+pub const PTE_BLOCK: u64    = 0 << 1;
+pub const PTE_AF: u64       = 1 << 10;
+pub const PTE_SH_INNER: u64 = 3 << 8; 
+
+pub const PTE_AP_RW_EL1: u64 = 0 << 6;
+pub const PTE_AP_RW_EL0: u64 = 1 << 6;
+pub const PTE_AP_RO_EL0: u64 = 3 << 6; 
+
+pub const PTE_ATTR_DEVICE: u64 = 0 << 2;
+pub const PTE_ATTR_NORMAL: u64 = 1 << 2; 
+
+pub const SHARED_TENSOR_VA: usize  = 0x0000_6000_0000;
+pub const TELEMETRY_PAGE_VA: usize = 0x0000_6000_1000;
+pub const PRIVATE_STACK_VA: usize  = 0x0000_7000_0000; 
+
+#[repr(C, align(4096))]
+#[derive(Clone, Copy)]
+pub struct ArmPageTable4K { pub entries: [u64; 512] }
+impl ArmPageTable4K { pub const fn empty() -> Self { Self { entries: [0; 512] } } } 
+
+static mut ARM_PT_POOL: [ArmPageTable4K; 128] = [ArmPageTable4K::empty(); 128];
+static mut ARM_PT_IDX: usize = 0; 
+
+unsafe fn alloc_pt() -> &'static mut ArmPageTable4K {
+let idx = ARM_PT_IDX;
+assert!(idx < 128);
+ARM_PT_IDX += 1;
+ARM_PT_POOL[idx] = ArmPageTable4K::empty();
+&mut ARM_PT_POOL[idx]
+} 
+
+pub unsafe fn init_mmu_registers() {
+let mair: u64 = 0x0000_0000_0000_FF00;
+let tcr: u64 = (16 << 0) | (1 << 8) | (1 << 10) | (3 << 12) | (0 << 14) | (2 << 32);
+asm!("msr mair_el1, {mair}", "msr tcr_el1, {tcr}", "isb", mair = in(reg) mair, tcr = in(reg) tcr, options(nostack));
+} 
+
+impl ArchVSpace for CurrentArch {
+unsafe fn create_process_vspace(stack_pa: usize, shm_pa: usize, telem_pa: usize, shm_writable: bool) -> usize {
+let l0 = alloc_pt();
+let l0_pa = l0 as *const _ as usize; 
+
+let dev_flags = PTE_VALID | PTE_BLOCK | PTE_AF | PTE_AP_RW_EL1 | PTE_ATTR_DEVICE;
+map_2m_block_arm(l0_pa, 0x0800_0000, 0x0800_0000, dev_flags);
+map_2m_block_arm(l0_pa, 0x0900_0000, 0x0900_0000, dev_flags); 
+
+let kern_flags = PTE_VALID | PTE_BLOCK | PTE_AF | PTE_SH_INNER | PTE_AP_RW_EL1 | PTE_ATTR_NORMAL;
+map_2m_block_arm(l0_pa, 0x4000_0000, 0x4000_0000, kern_flags);
+map_2m_block_arm(l0_pa, 0x4020_0000, 0x4020_0000, kern_flags); 
+
+Self::map_user_page(l0_pa, PRIVATE_STACK_VA, stack_pa, true);
+Self::map_user_page(l0_pa, SHARED_TENSOR_VA, shm_pa, shm_writable);
+Self::map_user_page(l0_pa, TELEMETRY_PAGE_VA, telem_pa, true);
+l0_pa
+} 
+
+unsafe fn map_user_page(root_pa: usize, va: usize, pa: usize, writable: bool) {
+let ap = if writable { PTE_AP_RW_EL0 } else { PTE_AP_RO_EL0 };
+let page_flags = PTE_VALID | PTE_PAGE | PTE_AF | PTE_SH_INNER | ap | PTE_ATTR_NORMAL;
+let l0 = &mut *(root_pa as *mut ArmPageTable4K);
+let l1 = get_or_create_table(&mut l0.entries[(va >> 39) & 0x1FF]);
+let l2 = get_or_create_table(&mut l1.entries[(va >> 30) & 0x1FF]);
+let l3 = get_or_create_table(&mut l2.entries[(va >> 21) & 0x1FF]);
+l3.entries[(va >> 12) & 0x1FF] = (pa as u64) | page_flags;
+} 
+
+unsafe fn switch_vspace(root_pa: usize) {
+asm!(
+"msr ttbr0_el1, {ttbr}", "isb", "tlbi vmalle1", "dsb ish", "isb",
+"mrs {sctlr}, sctlr_el1",
+"orr {sctlr}, {sctlr}, #1",
+"orr {sctlr}, {sctlr}, #(1 << 2)",
+"orr {sctlr}, {sctlr}, #(1 << 12)",
+"msr sctlr_el1, {sctlr}", "isb",
+ttbr = in(reg) root_pa, sctlr = out(reg) _, options(nostack)
+);
+}
+} 
+
+unsafe fn map_2m_block_arm(l0_pa: usize, va: usize, pa: usize, block_flags: u64) {
+let l0 = &mut *(l0_pa as *mut ArmPageTable4K);
+let l1 = get_or_create_table(&mut l0.entries[(va >> 39) & 0x1FF]);
+let l2 = get_or_create_table(&mut l1.entries[(va >> 30) & 0x1FF]);
+l2.entries[(va >> 21) & 0x1FF] = (pa as u64) | block_flags;
+} 
+
+unsafe fn get_or_create_table(entry: &mut u64) -> &'static mut ArmPageTable4K {
+if (*entry & PTE_VALID) == 0 {
+let next = alloc_pt();
+*entry = (next as *const _ as u64) | PTE_VALID | PTE_TABLE;
+next
+} else {
+&mut *((*entry & 0x0000_FFFF_FFFF_F000) as usize as *mut ArmPageTable4K)
+}
+}
+''', 
+
+"kernel/src/arch/aarch64/exception.rs": r'''use core::arch::{asm, global_asm};
+use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::Ordering;
+use crate::arch::aarch64::timer::{init_arm64_generic_timer, reload_arm64_timer};
+use crate::hal::{ArchVSpace, CurrentArch};
+use crate::sched::{freeze_current_and_switch, select_next_ready_tid, CURRENT_TID, MAX_THREADS, UNIFIED_TCB_POOL};
+use crate::syscall_dispatch::unified_syscall_handler;
+use crate::{kprintln, TELEMETRY_PAGE, ZAGENT_STATE_NAMES, ZINIT_STATE_NAMES, ZNPUD_STATE_NAMES}; 
+
+const GICD_BASE: usize = 0x0800_0000;
+const GICC_BASE: usize = 0x0801_0000; 
+
+extern "C" { static arm64_exception_vectors: u8; } 
+
+pub unsafe fn init_exceptions_and_gic() {
+let vec_addr = &arm64_exception_vectors as *const u8 as usize;
+asm!("msr vbar_el1, {vbar}", "isb", vbar = in(reg) vec_addr, options(nostack)); 
+
+write_volatile(GICD_BASE as *mut u32, 1);
+write_volatile((GICD_BASE + 0x100) as *mut u32, 1 << 30);
+write_volatile((GICC_BASE + 0x004) as *mut u32, 0xFF);
+write_volatile(GICC_BASE as *mut u32, 1);
+init_arm64_generic_timer();
+} 
+
+global_asm!(r#"
+.section .text
+.align 11
+.globl arm64_exception_vectors
+arm64_exception_vectors:
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b el0_sync_entry
+.balign 128; b el0_irq_entry
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc
+.balign 128; b unhandled_arm_exc 
+
+unhandled_arm_exc:
+wfe
+b unhandled_arm_exc 
+
+.macro SAVE_EL0_CONTEXT
+sub sp, sp, #288
+stp x0,  x1,  [sp, #16 * 0];  stp x2,  x3,  [sp, #16 * 1]
+stp x4,  x5,  [sp, #16 * 2];  stp x6,  x7,  [sp, #16 * 3]
+stp x8,  x9,  [sp, #16 * 4];  stp x10, x11, [sp, #16 * 5]
+stp x12, x13, [sp, #16 * 6];  stp x14, x15, [sp, #16 * 7]
+stp x16, x17, [sp, #16 * 8];  stp x18, x19, [sp, #16 * 9]
+stp x20, x21, [sp, #16 * 10]; stp x22, x23, [sp, #16 * 11]
+stp x24, x25, [sp, #16 * 12]; stp x26, x27, [sp, #16 * 13]
+stp x28, x29, [sp, #16 * 14]
+mrs x10, elr_el1; mrs x11, spsr_el1; stp x30, x10, [sp, #16 * 15]
+mrs x12, sp_el0; stp x11, x12, [sp, #16 * 16]
+.endm 
+
+.macro RESTORE_EL0_CONTEXT
+ldp x11, x12, [sp, #16 * 16]; ldp x30, x10, [sp, #16 * 15]
+msr sp_el0, x12; msr spsr_el1, x11; msr elr_el1, x10
+ldp x28, x29, [sp, #16 * 14]; ldp x26, x27, [sp, #16 * 13]
+ldp x24, x25, [sp, #16 * 12]; ldp x22, x23, [sp, #16 * 11]
+ldp x20, x21, [sp, #16 * 10]; ldp x18, x19, [sp, #16 * 9]
+ldp x16, x17, [sp, #16 * 8];  ldp x14, x15, [sp, #16 * 7]
+ldp x12, x13, [sp, #16 * 6];  ldp x10, x11, [sp, #16 * 5]
+ldp x8,  x9,  [sp, #16 * 4];  ldp x6,  x7,  [sp, #16 * 3]
+ldp x4,  x5,  [sp, #16 * 2];  ldp x2,  x3,  [sp, #16 * 1]
+ldp x0,  x1,  [sp, #16 * 0]
+add sp, sp, #288
+eret
+.endm 
+
+el0_sync_entry:
+SAVE_EL0_CONTEXT
+mov x0, sp
+bl rust_arm64_sync_handler
+RESTORE_EL0_CONTEXT 
+
+el0_irq_entry:
+SAVE_EL0_CONTEXT
+mov x0, sp
+bl rust_arm64_irq_handler
+RESTORE_EL0_CONTEXT
+"#); 
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Arm64FullFrame {
+pub regs: [usize; 31],
+pub elr: usize,
+pub spsr: usize,
+pub sp_el0: usize,
+} 
+
+static mut ARM64_SAVED_FRAMES: [Arm64FullFrame; MAX_THREADS] = [Arm64FullFrame {
+regs: [0; 31], elr: 0, spsr: 0, sp_el0: 0,
+}; MAX_THREADS]; 
+
+pub unsafe fn reset_saved_frame(tid: usize) {
+if tid < MAX_THREADS { ARM64_SAVED_FRAMES[tid].elr = 0; }
+} 
+
+unsafe fn load_fresh_tcb_to_frame(tf: &mut Arm64FullFrame, tid: usize) {
+let tcb = UNIFIED_TCB_POOL[tid];
+tf.regs = [0; 31];
+tf.regs[0] = tcb.arg0;
+tf.elr = tcb.pc;
+tf.spsr = tcb.status_reg;
+tf.sp_el0 = tcb.sp;
+} 
+
+#[no_mangle]
+extern "C" fn rust_arm64_irq_handler(frame: *mut Arm64FullFrame) {
+unsafe {
+let iar = read_volatile((GICC_BASE + 0x00C) as *const u32);
+if (iar & 0x3FF) == 30 {
+let tf = &mut *frame;
+ARM64_SAVED_FRAMES[CURRENT_TID] = *tf;
+let next_tid = select_next_ready_tid(0);
+if ARM64_SAVED_FRAMES[next_tid].elr == 0 {
+load_fresh_tcb_to_frame(tf, next_tid);
+} else {
+*tf = ARM64_SAVED_FRAMES[next_tid];
+}
+CurrentArch::switch_vspace(UNIFIED_TCB_POOL[next_tid].vspace_root);
+reload_arm64_timer();
+}
+write_volatile((GICC_BASE + 0x010) as *mut u32, iar);
+}
+} 
+
+#[no_mangle]
+extern "C" fn rust_arm64_sync_handler(frame: *mut Arm64FullFrame) {
+let esr: u64;
+let far: u64;
+unsafe {
+asm!("mrs {}, esr_el1", out(reg) esr, options(nomem, nostack));
+asm!("mrs {}, far_el1", out(reg) far, options(nomem, nostack));
+}
+let ec = (esr >> 26) & 0x3F;
+let tf = unsafe { &mut *frame }; 
+
+if ec == 0x15 {
+tf.regs[0] = unified_syscall_handler(tf.regs[8], tf.regs[0], tf.regs[1], tf.regs[2], 0);
+} else if ec == 0x24 {
+unsafe {
+let (tid, next_tcb) = freeze_current_and_switch(0);
+let st_id = TELEMETRY_PAGE.last_states[tid].load(Ordering::Acquire) as usize;
+let (name, tbl) = match tid {
+0 => ("z-init#A", ZINIT_STATE_NAMES), 1 => ("z-npud", ZNPUD_STATE_NAMES),
+2 => ("z-agentd", ZAGENT_STATE_NAMES), 3 => ("z-init#B", ZINIT_STATE_NAMES),
+4 => ("z-shell", &["InteractiveLoop"] as &[&str]),
+_ => ("Unknown", &[] as &[&str]),
+};
+kprintln!("\n[ARM64 DataAbort 凍結] 服務 '{}' 違規存取！當機位置: State='{}' (ID={}) | FAR={:#x}", name, tbl.get(st_id).copied().unwrap_or("Unknown"), st_id, far);
+TELEMETRY_PAGE.fault_tid.store(tid as u32, Ordering::Relaxed);
+TELEMETRY_PAGE.fault_state.store(st_id as u32, Ordering::Relaxed);
+TELEMETRY_PAGE.fault_pending.store(1, Ordering::Release); 
+
+let next_tid = CURRENT_TID;
+if ARM64_SAVED_FRAMES[next_tid].elr == 0 {
+load_fresh_tcb_to_frame(tf, next_tid);
+} else {
+*tf = ARM64_SAVED_FRAMES[next_tid];
+}
+CurrentArch::switch_vspace(next_tcb.vspace_root);
+}
+} else {
+panic!("ARM64 Unhandled Sync Fault EC={:#x} FAR={:#x}", ec, far);
+}
+} 
+
+pub unsafe fn enter_el0_process(entry_addr: usize, user_stack_top: usize, boot_arg: usize) -> ! {
+asm!(
+"msr sp_el0, {stack}", "msr elr_el1, {entry}", "msr spsr_el1, xzr", "mov x0, {arg}", "eret",
+stack = in(reg) user_stack_top, entry = in(reg) entry_addr, arg = in(reg) boot_arg, options(noreturn)
+);
+}
+''', 
+
+# 8. 更新 RISC-V 64 mmu.rs 與 trap.rs：實作 CurrentArch 的 ArchVSpace，支援 5 進程與 unified_syscall_handler
+"kernel/src/arch/riscv64/mmu.rs": r'''use core::arch::asm;
+use crate::hal::{ArchVSpace, CurrentArch}; 
+
+pub const PTE_V: u64 = 1 << 0;
+pub const PTE_R: u64 = 1 << 1;
+pub const PTE_W: u64 = 1 << 2;
+pub const PTE_X: u64 = 1 << 3;
+pub const PTE_U: u64 = 1 << 4;
+pub const PTE_A: u64 = 1 << 6;
+pub const PTE_D: u64 = 1 << 7; 
+
+pub const SHARED_TENSOR_VA: usize  = 0x0000_6000_0000;
+pub const TELEMETRY_PAGE_VA: usize = 0x0000_6000_1000;
+pub const PRIVATE_STACK_VA: usize  = 0x0000_7000_0000; 
+
+#[repr(C, align(4096))]
+#[derive(Clone, Copy)]
+pub struct RvPageTable4K { pub entries: [u64; 512] }
+impl RvPageTable4K { pub const fn empty() -> Self { Self { entries: [0; 512] } } } 
+
+static mut RV_PT_POOL: [RvPageTable4K; 128] = [RvPageTable4K::empty(); 128];
+static mut RV_PT_IDX: usize = 0; 
+
+unsafe fn alloc_rv_pt() -> &'static mut RvPageTable4K {
+let idx = RV_PT_IDX;
+assert!(idx < 128);
+RV_PT_IDX += 1;
+RV_PT_POOL[idx] = RvPageTable4K::empty();
+&mut RV_PT_POOL[idx]
+} 
+
+impl ArchVSpace for CurrentArch {
+unsafe fn create_process_vspace(stack_pa: usize, shm_pa: usize, telem_pa: usize, shm_writable: bool) -> usize {
+let l2 = alloc_rv_pt();
+let l2_pa = l2 as *const _ as usize; 
+
+let dev_flags = PTE_V | PTE_R | PTE_W | PTE_A | PTE_D;
+let l1_uart = get_or_create_rv_next(&mut l2.entries[(0x1000_0000usize >> 30) & 0x1FF]);
+let l0_uart = get_or_create_rv_next(&mut l1_uart.entries[(0x1000_0000usize >> 21) & 0x1FF]);
+l0_uart.entries[(0x1000_0000usize >> 12) & 0x1FF] = ((0x1000_0000u64 >> 12) << 10) | dev_flags; 
+
+let kern_flags = PTE_V | PTE_R | PTE_W | PTE_X | PTE_A | PTE_D;
+map_2m_megapage_sv39(l2_pa, 0x8000_0000, 0x8000_0000, kern_flags);
+map_2m_megapage_sv39(l2_pa, 0x8020_0000, 0x8020_0000, kern_flags); 
+
+Self::map_user_page(l2_pa, PRIVATE_STACK_VA, stack_pa, true);
+Self::map_user_page(l2_pa, SHARED_TENSOR_VA, shm_pa, shm_writable);
+Self::map_user_page(l2_pa, TELEMETRY_PAGE_VA, telem_pa, true);
+l2_pa
+} 
+
+unsafe fn map_user_page(root_pa: usize, va: usize, pa: usize, writable: bool) {
+let mut flags = PTE_V | PTE_R | PTE_X | PTE_U | PTE_A | PTE_D;
+if writable { flags |= PTE_W; }
+let l2 = &mut *(root_pa as *mut RvPageTable4K);
+let l1 = get_or_create_rv_next(&mut l2.entries[(va >> 30) & 0x1FF]);
+let l0 = get_or_create_rv_next(&mut l1.entries[(va >> 21) & 0x1FF]);
+l0.entries[(va >> 12) & 0x1FF] = ((pa as u64 >> 12) << 10) | flags;
+} 
+
+unsafe fn switch_vspace(root_pa: usize) {
+let satp_val: usize = (8usize << 60) | (root_pa >> 12);
+asm!("csrw satp, {satp}", "sfence.vma zero, zero", satp = in(reg) satp_val, options(nostack));
+}
+} 
+
+unsafe fn map_2m_megapage_sv39(l2_pa: usize, va: usize, pa: usize, leaf_flags: u64) {
+let l2 = &mut *(l2_pa as *mut RvPageTable4K);
+let l1 = get_or_create_rv_next(&mut l2.entries[(va >> 30) & 0x1FF]);
+l1.entries[(va >> 21) & 0x1FF] = ((pa as u64 >> 12) << 10) | leaf_flags;
+} 
+
+unsafe fn get_or_create_rv_next(entry: &mut u64) -> &'static mut RvPageTable4K {
+if (*entry & PTE_V) == 0 {
+let next = alloc_rv_pt();
+*entry = (((next as *const _ as u64) >> 12) << 10) | PTE_V;
+next
+} else {
+let ppn = (*entry >> 10) & 0x0FFF_FFFF_FFFF;
+&mut *((ppn << 12) as usize as *mut RvPageTable4K)
+}
+}
+''', 
+
+"kernel/src/arch/riscv64/trap.rs": r'''use core::arch::{asm, global_asm};
+use core::sync::atomic::Ordering;
+use crate::arch::riscv64::timer::set_sbi_next_timer;
+use crate::hal::{ArchVSpace, CurrentArch};
+use crate::sched::{freeze_current_and_switch, select_next_ready_tid, CURRENT_TID, MAX_THREADS, UNIFIED_TCB_POOL};
+use crate::syscall_dispatch::unified_syscall_handler;
+use crate::{kprintln, TELEMETRY_PAGE, ZAGENT_STATE_NAMES, ZINIT_STATE_NAMES, ZNPUD_STATE_NAMES}; 
+
+extern "C" { fn riscv64_trap_entry(); } 
+
+pub unsafe fn init_traps_and_timer(kernel_trap_stack_top: usize) {
+let entry_addr = riscv64_trap_entry as usize;
+asm!(
+"csrw stvec, {vec}", "csrw sscratch, {ksp}", "li {sum}, (1 << 18)", "csrs sstatus, {sum}",
+vec = in(reg) entry_addr, ksp = in(reg) kernel_trap_stack_top, sum = out(reg) _, options(nostack)
+);
+set_sbi_next_timer(100_000);
+} 
+
+global_asm!(r#"
+.section .text
+.align 4
+.globl riscv64_trap_entry
+riscv64_trap_entry:
+csrrw sp, sscratch, sp
+addi sp, sp, -264
+sd x1,  0*8(sp);  sd x3,  2*8(sp);  sd x4,  3*8(sp);  sd x5,  4*8(sp)
+sd x6,  5*8(sp);  sd x7,  6*8(sp);  sd x8,  7*8(sp);  sd x9,  8*8(sp)
+sd x10, 9*8(sp);  sd x11, 10*8(sp); sd x12, 11*8(sp); sd x13, 12*8(sp)
+sd x14, 13*8(sp); sd x15, 14*8(sp); sd x16, 15*8(sp); sd x17, 16*8(sp)
+sd x18, 17*8(sp); sd x19, 18*8(sp); sd x20, 19*8(sp); sd x21, 20*8(sp)
+sd x22, 21*8(sp); sd x23, 22*8(sp); sd x24, 23*8(sp); sd x25, 24*8(sp)
+sd x26, 25*8(sp); sd x27, 26*8(sp); sd x28, 27*8(sp); sd x29, 28*8(sp)
+sd x30, 29*8(sp); sd x31, 30*8(sp) 
+
+csrr t0, sscratch; sd t0, 1*8(sp)
+csrr t1, sepc;     sd t1, 31*8(sp) 
+
+mv a0, sp
+call rust_riscv64_trap_handler 
+
+ld t1, 31*8(sp); csrw sepc, t1
+ld t0, 1*8(sp) 
+
+ld x1,  0*8(sp);  ld x3,  2*8(sp);  ld x4,  3*8(sp);  ld x5,  4*8(sp)
+ld x6,  5*8(sp);  ld x7,  6*8(sp);  ld x8,  7*8(sp);  ld x9,  8*8(sp)
+ld x10, 9*8(sp);  ld x11, 10*8(sp); ld x12, 11*8(sp); ld x13, 12*8(sp)
+ld x14, 13*8(sp); ld x15, 14*8(sp); ld x16, 15*8(sp); ld x17, 16*8(sp)
+ld x18, 17*8(sp); ld x19, 18*8(sp); ld x20, 19*8(sp); ld x21, 20*8(sp)
+ld x22, 21*8(sp); ld x23, 22*8(sp); ld x24, 23*8(sp); ld x25, 24*8(sp)
+ld x26, 25*8(sp); ld x27, 26*8(sp); ld x28, 27*8(sp); ld x29, 28*8(sp)
+ld x30, 29*8(sp); ld x31, 30*8(sp) 
+
+addi sp, sp, 264
+csrw sscratch, sp
+mv sp, t0
+sret
+"#); 
+
+#[repr(C)]
+#[derive(Clone, Copy)]
+pub struct Rv64TrapFrame {
+pub regs: [usize; 31],
+pub sepc: usize,
+} 
+
+static mut RV64_SAVED_FRAMES: [Rv64TrapFrame; MAX_THREADS] = [Rv64TrapFrame { regs: [0; 31], sepc: 0 }; MAX_THREADS]; 
+
+pub unsafe fn reset_saved_frame(tid: usize) {
+if tid < MAX_THREADS { RV64_SAVED_FRAMES[tid].sepc = 0; }
+} 
+
+unsafe fn load_fresh_rv_tcb(tf: &mut Rv64TrapFrame, tid: usize) {
+let tcb = UNIFIED_TCB_POOL[tid];
+tf.regs = [0; 31];
+tf.regs[1] = tcb.sp;
+tf.regs[9] = tcb.arg0;
+tf.sepc = tcb.pc;
+} 
+
+#[no_mangle]
+extern "C" fn rust_riscv64_trap_handler(frame: *mut Rv64TrapFrame) {
+let scause: usize;
+let stval: usize;
+unsafe {
+asm!("csrr {}, scause", out(reg) scause, options(nomem, nostack));
+asm!("csrr {}, stval", out(reg) stval, options(nomem, nostack));
+}
+let tf = unsafe { &mut *frame }; 
+
+if scause == ((1usize << 63) | 5) {
+unsafe {
+RV64_SAVED_FRAMES[CURRENT_TID] = *tf;
+let next_tid = select_next_ready_tid(0);
+if RV64_SAVED_FRAMES[next_tid].sepc == 0 {
+load_fresh_rv_tcb(tf, next_tid);
+} else {
+*tf = RV64_SAVED_FRAMES[next_tid];
+}
+CurrentArch::switch_vspace(UNIFIED_TCB_POOL[next_tid].vspace_root);
+set_sbi_next_timer(100_000);
+}
+} else if scause == 8 {
+tf.sepc += 4;
+tf.regs[9] = unified_syscall_handler(tf.regs[16], tf.regs[9], tf.regs[10], tf.regs[11], 0);
+} else if scause == 13 || scause == 15 {
+unsafe {
+let (tid, next_tcb) = freeze_current_and_switch(0);
+let st_id = TELEMETRY_PAGE.last_states[tid].load(Ordering::Acquire) as usize;
+let (name, tbl) = match tid {
+0 => ("z-init#A", ZINIT_STATE_NAMES), 1 => ("z-npud", ZNPUD_STATE_NAMES),
+2 => ("z-agentd", ZAGENT_STATE_NAMES), 3 => ("z-init#B", ZINIT_STATE_NAMES),
+4 => ("z-shell", &["InteractiveLoop"] as &[&str]),
+_ => ("Unknown", &[] as &[&str]),
+};
+kprintln!("\n[RV64 PageFault 凍結] 服務 '{}' 違規存取！當機位置: State='{}' (ID={}) | stval={:#x}", name, tbl.get(st_id).copied().unwrap_or("Unknown"), st_id, stval);
+TELEMETRY_PAGE.fault_tid.store(tid as u32, Ordering::Relaxed);
+TELEMETRY_PAGE.fault_state.store(st_id as u32, Ordering::Relaxed);
+TELEMETRY_PAGE.fault_pending.store(1, Ordering::Release); 
+
+let next_tid = CURRENT_TID;
+if RV64_SAVED_FRAMES[next_tid].sepc == 0 {
+load_fresh_rv_tcb(tf, next_tid);
+} else {
+*tf = RV64_SAVED_FRAMES[next_tid];
+}
+CurrentArch::switch_vspace(next_tcb.vspace_root);
+}
+} else {
+panic!("RISC-V 64 Unhandled Trap scause={:#x} stval={:#x}", scause, stval);
+}
+} 
+
+pub unsafe fn enter_umode_process(entry_addr: usize, user_stack_top: usize, boot_arg: usize) -> ! {
+asm!(
+"csrw sepc, {entry}", "li {spp}, (1 << 8)", "csrc sstatus, {spp}",
+"li {spie}, (1 << 5)", "csrs sstatus, {spie}", "mv a0, {arg}", "mv sp, {stack}", "sret",
+entry = in(reg) entry_addr, stack = in(reg) user_stack_top, arg = in(reg) boot_arg,
+spp = out(reg) _, spie = out(reg) _, options(noreturn)
+);
+}
+''', 
+
+# 9. 徹底統一後的 kernel/src/main.rs：三大平台共用同一套 5 進程開機與互動 z-shell 主流程！
+"kernel/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::global_asm;
+use core::panic::PanicInfo;
+use core::ptr::write_bytes;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64};
+use crate::hal::{ArchVSpace, CurrentArch}; 
+
+pub mod arch;
+pub mod hal;
+pub mod initrd_elf;
+pub mod loader;
+pub mod sched;
+pub mod syscall_dispatch; 
+
+#[cfg(target_arch = "x86_64")] global_asm!(include_str!("arch/x86_64/boot.S"));
+#[cfg(target_arch = "aarch64")] global_asm!(include_str!("arch/aarch64/boot.S"));
+#[cfg(target_arch = "riscv64")] global_asm!(include_str!("arch/riscv6 
+
+4/boot.S")); 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_state_names.rs")); 
+
+#[macro_export]
+macro_rules! kprint {
+((arg:tt)*) => ({
+use core::fmt::Write;
+#[cfg(target_arch = "x86_64")] let _ = write!($crate::arch::x86_64::uart::EarlyCom1, (arg)*);
+#[cfg(target_arch = "aarch64")] let _ = write!($crate::arch::aarch64::uart::EarlyPl011, (arg)*);
+#[cfg(target_arch = "riscv64")] let _ = write!($crate::arch::riscv64::uart::EarlyUart, (arg)*);
+});
+}
+#[macro_export]
+macro_rules! kprintln { () => (crate::kprint!("\n")); ((arg:tt)*) => (crate::kprint!("{}\n", format_args!((arg)*))); } 
+
+unsafe fn clear_bss() {
+extern "C" { static mut sbss: u8; static mut ebss: u8; }
+let (s, e) = (&raw mut sbss as usize, &raw mut ebss as usize);
+if e > s { write_bytes(s as *mut u8, 0, e - s); }
+} 
+
+#[repr(C, align(4096))]
+pub struct TelemetryPage {
+pub last_states: [AtomicU16; 8],
+pub fault_pending: AtomicU32,
+pub fault_tid: AtomicU32,
+pub fault_state: AtomicU32,
+pub active_primary_tid: AtomicU32,
+pub primary_heartbeat: AtomicU64,
+pub next_boot_role_is_watcher: AtomicU32,
+pub kernel_live_updated: AtomicU32,
+pub quiet_logs: AtomicU32,
+pub inject_agent_fault: AtomicU32,
+pub kbd_head: AtomicU32,
+pub kbd_tail: AtomicU32,
+pub kbd_ring: [u8; 64],
+} 
+
+pub static TELEMETRY_PAGE: TelemetryPage = TelemetryPage {
+last_states: [
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+],
+fault_pending: AtomicU32::new(0), fault_tid: AtomicU32::new(0), fault_state: AtomicU32::new(0),
+active_primary_tid: AtomicU32::new(0), primary_heartbeat: AtomicU64::new(0),
+next_boot_role_is_watcher: AtomicU32::new(0), kernel_live_updated: AtomicU32::new(0),
+quiet_logs: AtomicU32::new(0), inject_agent_fault: AtomicU32::new(0),
+kbd_head: AtomicU32::new(0), kbd_tail: AtomicU32::new(0), kbd_ring: [0; 64],
+}; 
+
+#[repr(C, align(4096))] struct AlignedPage([u8; 4096]);
+static mut PRIVATE_STACKS: [AlignedPage; 5] = [AlignedPage([0; 4096]); 5];
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+#[cfg(target_arch = "riscv64")]
+static mut RV64_TRAP_STACK: [u8; 16384] = [0; 16384]; 
+
+fn kernel_common_main(arch_name: &str, initrd_pa: usize, dyn_alloc_pa: usize) -> ! {
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Unified Cross-Arch Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch  ] Target ISA : {}", arch_name);
+kprintln!("[InitRD] Archive PA : {:#x}", initrd_pa); 
+
+unsafe {
+let (shm_pa, telem_pa) = (&raw const SHARED_TENSOR_PAGE as usize, &raw const TELEMETRY_PAGE as usize); 
+
+let vs_za = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[0] as usize, shm_pa, telem_pa, true);
+let vs_np = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[1] as usize, shm_pa, telem_pa, true);
+let vs_ag = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[2] as usize, shm_pa, telem_pa, false);
+let vs_zb = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[3] as usize, shm_pa, telem_pa, true);
+let vs_sh = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[4] as usize, shm_pa, telem_pa, false); 
+
+let mut alloc = loader::CrossArchPhysAlloc::new(dyn_alloc_pa);
+let e_za = loader::load_elf_into_vspace::(initrd_pa, "z-init", vs_za, &mut alloc).unwrap();
+let e_np = loader::load_elf_into_vspace::(initrd_pa, "z-npud", vs_np, &mut alloc).unwrap();
+let e_ag = loader::load_elf_into_vspace::(initrd_pa, "z-agentd", vs_ag, &mut alloc).unwrap();
+let e_zb = loader::load_elf_into_vspace::(initrd_pa, "z-init", vs_zb, &mut alloc).unwrap();
+let e_sh = loader::load_elf_into_vspace::(initrd_pa, "z-shell", vs_sh, &mut alloc).unwrap(); 
+
+let entries = [e_za, e_np, e_ag, e_zb, e_sh];
+let v_stack = 0x0000_7000_0000 + 4096;
+let roots   = [vs_za, vs_np, vs_ag, vs_zb, vs_sh]; 
+
+sched::init_unified_scheduler(entries, [v_stack; 5], [0, 1, 2, 3, 4], roots, [0, 0, 0, 0, 0]); 
+
+#[cfg(target_arch = "x86_64")]
+{
+arch::x86_64::sched::init_tcb_pool(entries, [v_stack; 5], [0, 1, 2, 3, 4], roots, [0, 0, 0, 0, 0]);
+if arch::x86_64::smp::boot_all_aps() >= 2 {
+arch::x86_64::sched::TCB_LIST[1].pinned_cpu = 1;
+sched::UNIFIED_TCB_POOL[1].pinned_cpu = 1;
+}
+arch::x86_64::sched::init_lapic_timer();
+CurrentArch::switch_vspace(vs_za);
+arch::x86_64::syscall::enter_ring3_process(entries[0], v_stack, 0);
+} 
+
+#[cfg(target_arch = "aarch64")]
+{
+CurrentArch::switch_vspace(vs_za);
+arch::aarch64::exception::enter_el0_process(entries[0], v_stack, 0);
+} 
+
+#[cfg(target_arch = "riscv64")]
+{
+CurrentArch::switch_vspace(vs_za);
+arch::riscv64::trap::enter_umode_process(entries[0], v_stack, 0);
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe {
+clear_bss();
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+arch::x86_64::keyboard::init_ps2_keyboard();
+arch::x86_64::syscall::init_syscall_for_cpu(0);
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — Unified 3-Arch Interactive Shell\n");
+let (initrd_pa, _) = initrd_elf::find_mb2_initrd(mb2_info).expect("Missing -initrd");
+kernel_common_main("x86_64 (Unified 5-Process HAL)", initrd_pa, 0x0200_0000);
+}
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(_dtb: usize) -> ! {
+unsafe {
+clear_bss();
+arch::aarch64::exception::init_exceptions_and_gic();
+arch::aarch64::mmu::init_mmu_registers();
+kernel_common_main("ARM64 / AArch64 (Unified 5-Process HAL)", 0x4800_0000, 0x4A00_0000);
+}
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(_hart_id: usize, _dtb: usize) -> ! {
+unsafe {
+clear_bss();
+let trap_sp = (&raw const RV64_TRAP_STACK as usize) + 16384;
+arch::riscv64::trap::init_traps_and_timer(trap_sp);
+kernel_common_main("RISC-V 64 / RV64GC (Unified 5-Process HAL)", 0x8800_0000, 0x8A00_0000);
+}
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! { kprintln!("[PANIC] {}", info); loop {} }
+''', 
+
+# 10. 更新 Makefile：三大平台同步納入 5 支服務與一鍵啟動指令
+"Makefile": r'''TARGET_X86   = x86_64-unknown-none
+TARGET_ARM   = aarch64-unknown-none
+TARGET_RISCV = riscv64gc-unknown-none-elf
+BUILD_DIR    = target 
+
+.PHONY: pack-initrd-x86 run-x86-smp pack-initrd-arm64 run-arm64 pack-initrd-riscv64 run-riscv64 
+
+pack-initrd-x86:
+RUSTFLAGS="-C link-arg=-Tkernel/src/linker_x86_64.ld" cargo build --release --target $(TARGET_X86) -p zeron-kernel
+RUSTFLAGS="-C link-arg=-Tservers/user_x86_64.ld" cargo build --release --target $(TARGET_X86) -p z-init -p z-npud -p z-agentd -p z-shell
+python3 tools/pack_initrd.py $(BUILD_DIR)/initrd-x86_64.zimg 
+z-init:
+
+⁠(TARGET_X86)/release/z-init 
+z-npud:
+
+⁠(TARGET_X86)/release/z-npud 
+z-agentd:
+
+⁠(TARGET_X86)/release/z-agentd 
+z-shell:
+
+⁠(TARGET_X86)/release/z-shell 
+
+run-x86-smp: pack-initrd-x86
+qemu-system-x86_64 -smp 2 -m 512M -nographic -serial mon:stdio 
+-kernel 
+
+⁠(TARGET_X86)/release/zeron-kernel 
+-initrd $(BUILD_DIR)/initrd-x86_64.zimg 
+
+pack-initrd-arm64:
+RUSTFLAGS="-C link-arg=-Tkernel/src/arch/aarch64/linker_aarch64.ld" cargo build --release --target $(TARGET_ARM) -p zeron-kernel
+RUSTFLAGS="-C link-arg=-Tservers/user_aarch64.ld" cargo build --release --target $(TARGET_ARM) -p z-init -p z-npud -p z-agentd -p z-shell
+python3 tools/pack_initrd.py $(BUILD_DIR)/initrd-arm64.zimg 
+z-init:
+
+⁠(TARGET_ARM)/release/z-init 
+z-npud:
+
+⁠(TARGET_ARM)/release/z-npud 
+z-agentd:
+
+⁠(TARGET_ARM)/release/z-agentd 
+z-shell:
+
+⁠(TARGET_ARM)/release/z-shell 
+
+run-arm64: pack-initrd-arm64
+qemu-system-aarch64 -machine virt -cpu cortex-a72 -m 512M -nographic 
+-kernel 
+
+⁠(TARGET_ARM)/release/zeron-kernel 
+-device loader,file=$(BUILD_DIR)/initrd-arm64.zimg,addr=0x48000000 
+
+pack-initrd-riscv64:
+RUSTFLAGS="-C link-arg=-Tkernel/src/linker.ld" cargo build --release --target $(TARGET_RISCV) -p zeron-kernel
+RUSTFLAGS="-C link-arg=-Tservers/user_riscv64.ld" cargo build --release --target $(TARGET_RISCV) -p z-init -p z-npud -p z-agentd -p z-shell
+python3 tools/pack_initrd.py $(BUILD_DIR)/initrd-riscv64.zimg 
+z-init:
+
+⁠(TARGET_RISCV)/release/z-init 
+z-npud:
+
+⁠(TARGET_RISCV)/release/z-npud 
+z-agentd:
+
+⁠(TARGET_RISCV)/release/z-agentd 
+z-shell:
+
+⁠(TARGET_RISCV)/release/z-shell 
+
+run-riscv64: pack-initrd-riscv64
+qemu-system-riscv64 -machine virt -m 512M -nographic -bios default 
+-kernel 
+
+⁠(TARGET_RISCV)/release/zeron-kernel 
+-device loader,file=$(BUILD_DIR)/initrd-riscv64.zimg,addr=0x88000000
+''',
+} 
+
+def main():
+for rel, content in FILES_PART25.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[Part 25 完成] 三大平台已完成 HAL 收斂與 5 進程統一，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)！") 
+
+if __name__ == "__main__":
+main() 

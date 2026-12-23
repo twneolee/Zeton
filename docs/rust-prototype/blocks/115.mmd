@@ -1,0 +1,18 @@
+sequenceDiagram
+    autonumber
+    participant HAL as z-hald (感測器驅動)
+    participant POOL as z-tensor-pool (CMA 共享記憶體池)
+    participant NPU as z-npud (NPU 推論服務 — SCXML 驅動)
+    participant AGT as z-agentd (AI 決策大腦 — 純沙盒 SCXML)
+    participant ACT as z-actd (高即時安全致動器)
+
+    HAL->>POOL: 1. DMA 直寫攝影機/LiDAR 張量至 Input Slot #0
+    HAL->>NPU: 2. Fastpath IPC (64B 暫存器): EV_TENSOR_READY(slot=0)
+    Note over NPU: SCXML: Idle ➔ Inferencing
+    NPU->>POOL: 3. 零拷貝讀取 Slot #0，啟動 NPU 硬體 DMA 運算
+    NPU->>POOL: 4. NPU 運算結果直寫 Output Slot #4，釋放 Slot #0
+    NPU->>AGT: 5. Fastpath IPC: EV_INFERENCE_DONE(out_slot=4)
+    Note over AGT: SCXML: Observing ➔ Reasoning ➔ Acting
+    AGT->>POOL: 6. 零拷貝讀取潛在表徵向量 (Latent Embedding)，執行安全護欄與決策
+    AGT->>ACT: 7. Fastpath IPC: 發送結構化控制向量 (速度 / 轉向角 / 心跳憑證)
+    Note over ACT: 驗證安全邊界後驅動馬達，並刷新看門狗

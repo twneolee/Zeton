@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org"
+       xmlns:z="https://zeron.os"
+       version="1.0" initial="Inferencing" name="ZnpudMachine">
+
+    <state id="Inferencing">
+        <onentry>
+            <script>prepare_npu_tensors()</script>
+            <!-- 👇 宣告式中斷點：支援無條件暫停，或帶條件暫停 -->
+            <z:brk id="bp_before_dma" cond="ctx.retry_count > 0"/>
+            <script>kick_npu_hardware()</script>
+        </onentry>
+
+        <transition event="EV_NPU_TIMEOUT" target="FaultRecovery">
+            <!-- 👇 也可以精準插在某條 Transition 執行的瞬間 -->
+            <z:brk id="bp_on_timeout"/>
+            <script>log_timeout_metrics()</script>
+        </transition>
+    </state>
+
+</scxml>

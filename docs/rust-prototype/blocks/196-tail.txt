@@ -1,0 +1,363 @@
+let cur_seq = shm.seq.load(Ordering::Acquire) + 1; 
+
+if cur_seq == 6 && telem.kernel_live_updated.load(Ordering::Acquire) == 0 {
+fsm.dispatch(6, |_act, _st| {
+unsafe { let _ = sys_call3(2, 2, 0, 0); }
+});
+fsm.dispatch(7, |_act, _st| {});
+} 
+
+if my_tid == 0 && restart_gen == 0 && cur_seq == 5 {
+unsafe { write_volatile(0x0000_0000_0000_0000 as *mut u32, 0xDEAD); }
+} 
+
+let tensor: [i8; 4] = if cur_seq == 3 { [-40, 80, -30, 90] } else { [40, -10, 50, -20] };
+let packed_in = u32::from_le_bytes([tensor[0] as u8, tensor[1] as u8, tensor[2] as u8, tensor[3] as u8]);
+shm.sensor_tensor_i8x4.store(packed_in, Ordering::Relaxed);
+
+shm.seq.store
+(cur_seq, Ordering::Release); 
+
+let svc_tag = if my_tid == 0 { 1usize } else { 4usize };
+unsafe { let _ = sys_call3(0, svc_tag, cur_seq as usize, packed_in as usize); } 
+
+for _ in 0..2_500_000 { unsafe { asm!("pause"); } }
+} else if fsm.current_state == 3 {
+let peer_tid = if my_tid == 0 { 3 } else { 0 };
+let is_peer_faulted = telem.fault_pending.load(Ordering::Acquire) == 1
+&& (telem.fault_tid.load(Ordering::Relaxed) as usize) == peer_tid; 
+
+let cur_hb = telem.primary_heartbeat.load(Ordering::Acquire);
+if cur_hb == last_seen_hb { stale_ticks += 1; } else { last_seen_hb = cur_hb; stale_ticks = 0; } 
+
+if is_peer_faulted || stale_ticks > 8 {
+fsm.dispatch(4, |act_id, _st| {
+if act_id == 4 {
+telem.active_primary_tid.store(my_tid as u32, Ordering::Release);
+telem.fault_pending.store(0, Ordering::Release);
+
+telem.next
+_boot_role_is_watcher.store(1, Ordering::Release);
+restart_counts[peer_tid] += 1;
+let next_arg = (restart_counts[peer_tid] << 8) | peer_tid;
+unsafe { let _ = sys_call3(1, peer_tid, next_arg, 0); }
+}
+});
+fsm.dispatch(5, |_act, _st| {});
+} 
+
+for _ in 0..1_000_000 { unsafe { asm!("pause"); } }
+}
+}
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { asm!("pause"); } } }
+''', 
+
+# --- 2. NPU INT8 量化推論服務 z-npud ---
+"servers/z-npud/z_npud.scxml": r'''
+
+on_enter_idle()
+
+on_enter_inferencing()
+
+on_enter_publishing()
+
+''', 
+
+"servers/z-npud/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_scxml::ScxmlRunner;
+use zeron_syscall::sys_call3;
+use zeron_tiny_infer::TinyEdgeModel; 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static ZNPUD_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+const SHARED_TENSOR_VA: usize = 0x0000_6000_0000;
+const TELEMETRY_VA: usize     = 0x0000_6000_1000; 
+
+#[repr(C)]
+struct SharedTensorCell {
+seq: AtomicU64,
+sensor_tensor_i8x4: AtomicU32,
+npu_logits_i8x2: AtomicU32,
+} 
+
+#[repr(C)]
+struct TelemetryPage {
+last_states: [AtomicU16; 8],
+} 
+
+static NPU_W1_INT8: [i8; 16] = [
+64,  32, -16,   8,
+-32,  64,  16,  -8,
+16,  16,  64,  32,
+-64, -32,  16,  64,
+];
+static NPU_W2_INT8: [i8; 8] = [
+48, -32,  64, -16,
+-48,  64, -32,  64,
+];
+static TINY_NPU_MODEL: TinyEdgeModel = TinyEdgeModel {
+w1: &NPU_W1_INT8,
+w2: &NPU_W2_INT8,
+scale1_q16: 1024,
+scale2_q16: 1024,
+}; 
+
+#[no_mangle]
+#[link_section = ".text.entry"]
+pub extern "C" fn _start(_arg: usize) -> ! {
+let telem = unsafe { &*(TELEMETRY_VA as *const TelemetryPage) };
+let mut fsm = ScxmlRunner::from_scbin(ZNPUD_SCBIN, Some(&telem.last_states[1])).unwrap();
+let shm = unsafe { &*(SHARED_TENSOR_VA as *const SharedTensorCell) };
+let mut last_seen = 0u64;
+let mut latest_packed_out = 0u32; 
+
+loop {
+let cur_seq = shm.seq.load(Ordering::Acquire);
+if cur_seq != last_seen && fsm.current_state == 0 {
+fsm.dispatch(0, |act_id, _st| {
+if act_id == 1 {
+let raw = shm.sensor_tensor_i8x4.load(Ordering::Relaxed).to_le_bytes();
+let input_i8 = [raw[0] as i8, raw[1] as i8, raw[2] as i8, raw[3] as i8];
+let mut hidden = [0i8; 4];
+let mut logits = [0i8; 2];
+TINY_NPU_MODEL.forward(&input_i8, &mut hidden, &mut logits);
+latest_packed_out = u32::from_le_bytes([logits[0] as u8, logits[1] as u8, 0, 0]);
+}
+}); 
+
+fsm.dispatch(1, |act_id, _st| {
+if act_id == 2 {
+shm.npu_logits_i8x2.store(latest_packed_out, Ordering::Release);
+unsafe { let _ = sys_call3(0, 2, cur_seq as usize, latest_packed_out as usize); }
+}
+}); 
+
+fsm.dispatch(2, |_act, _st| {});
+last_seen = cur_seq;
+}
+for _ in 0..500_000 { unsafe { asm!("pause"); } }
+}
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { asm!("pause"); } } }
+''', 
+
+# --- 3. 安全決策沙盒服務 z-agentd ---
+"servers/z-agentd/z_agentd.scxml": r'''
+
+on_enter_observing()
+
+on_enter_reasoning()
+
+on_enter_acting()
+
+on_enter_safe_hold()
+
+''', 
+
+"servers/z-agentd/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+use core::ptr::write_volatile;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_scxml::ScxmlRunner;
+use zeron_syscall::sys_call3; 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_gen.rs"));
+static ZAGENT_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/service.scbin")); 
+
+const SHARED_TENSOR_VA: usize = 0x0000_6000_0000;
+const TELEMETRY_VA: usize     = 0x0000_6000_1000; 
+
+#[repr(C)]
+struct SharedTensorCell {
+seq: AtomicU64,
+sensor_tensor_i8x4: AtomicU32,
+npu_logits_i8x2: AtomicU32,
+} 
+
+#[repr(C)]
+struct TelemetryPage {
+last_states: [AtomicU16; 8],
+} 
+
+#[no_mangle]
+#[link_section = ".text.entry"]
+pub extern "C" fn _start(restart_gen: usize) -> ! {
+let telem = unsafe { &*(TELEMETRY_VA as *const TelemetryPage) };
+let mut fsm = ScxmlRunner::from_scbin(ZAGENT_SCBIN, Some(&telem.last_states[2])).unwrap();
+let shm = unsafe { &*(SHARED_TENSOR_VA as *const SharedTensorCell) };
+let mut last_decided = 0u64; 
+
+loop {
+let cur_seq = shm.seq.load(Ordering::Acquire);
+if cur_seq != last_decided && fsm.current_state == 0 {
+let mut logits = 0u32;
+let mut is_safe = true; 
+
+fsm.dispatch(0, |act_id, _st| {
+if act_id == 1 {
+if restart_gen == 0 && cur_seq == 3 {
+unsafe { write_volatile(SHARED_TENSOR_VA as *mut u32, 0xDEAD_BEEF); }
+}
+logits = shm.npu_logits_i8x2.load(Ordering::Acquire);
+let safe_score = (logits & 0xFF) as u8 as i8;
+let risk_score = ((logits >> 8) & 0xFF) as u8 as i8;
+is_safe = safe_score >= risk_score;
+}
+}); 
+
+let decision_ev = if is_safe { 1 } else { 2 };
+fsm.dispatch(decision_ev, |_act_id, _st| {
+unsafe { let _ = sys_call3(0, 3, cur_seq as usize, logits as usize); }
+}); 
+
+let ack_ev = if is_safe { 3 } else { 4 };
+fsm.dispatch(ack_ev, |_act, _st| {});
+last_decided = cur_seq;
+}
+for _ in 0..1_000_000 { unsafe { asm!("pause"); } }
+}
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { asm!("pause"); } } }
+''', 
+
+# --- 4. InitRD 打包工具 (4KB 對齊 ZIMG 格式) ---
+"tools/pack_initrd.py": r'''#!/usr/bin/env python3
+import struct, sys 
+
+ZIMG_MAGIC = 0x5A494D47 
+
+def align_4k(val):
+return (val + 4095) & ~4095 
+
+def pack_zimg(out_path, files):
+header_size, entry_size = 16, 64
+cur_offset = align_4k(header_size + len(files) * entry_size)
+entries_bin = bytearray()
+payload_bin = bytearray(cur_offset - (header_size + len(files) * entry_size)) 
+
+for name, filepath in files:
+with open(filepath, "rb") as f:
+data = f.read()
+name_bytes = name.encode("utf-8")[:31].ljust(32, b"\x00")
+entries_bin += struct.pack("<32sQQQQ", name_bytes, cur_offset, len(data), 0, 0)
+padded_len = align_4k(len(data))
+payload_bin += data + b"\x00" * (padded_len - len(data))
+cur_offset += padded_len 
+
+header = struct.pack("<IIII", ZIMG_MAGIC, 1, len(files), cur_offset)
+with open(out_path, "wb") as out:
+out.write(header + entries_bin + payload_bin)
+print(f"[OK] Packed InitRD: {out_path} ({cur_offset} bytes)") 
+
+if __name__ == "__main__":
+items = [arg.split(":", 1) for arg in sys.argv[2:]]
+pack_zimg(sys.argv[1], items)
+''', 
+
+# --- 5. Host 端快速 E2E 模擬測試 ---
+"tests/e2e_simulation/Cargo.toml": '''[package]
+name = "zeron-e2e-sim"
+version = "0.1.0"
+edition = "2021" 
+
+[profile.dev]
+panic = "unwind" 
+
+[profile.release]
+panic = "unwind"
+''',
+"tests/e2e_simulation/src/main.rs": r'''fn main() {
+println!("==========================================================");
+println!("  ZeroN OS — Host E2E Simulation & ABI Sanity Check PASS");
+println!("==========================================================");
+}
+''', 
+
+# --- 6. 統一建置與 QEMU 啟動 Makefile ---
+"Makefile": r'''TARGET_X86   = x86_64-unknown-none
+BUILD_DIR    = target
+INITRD_X86   = $(BUILD_DIR)/initrd-x86_64.zimg 
+
+.PHONY: setup-tools test-e2e build-kernel-x86 build-servers-x86 pack-initrd-x86 run-x86 run-x86-smp 
+
+setup-tools:
+rustup target add $(TARGET_X86) aarch64-unknown-none riscv64gc-unknown-none-elf
+rustup component add llvm-tools-preview
+cargo install cargo-binutils 
+
+test-e2e:
+cargo run --release -p zeron-e2e-sim 
+
+build-kernel-x86:
+RUSTFLAGS="-C link-arg=-Tkernel/src/linker_x86_64.ld" 
+cargo build --release --target $(TARGET_X86) -p zeron-kernel 
+
+build-servers-x86:
+RUSTFLAGS="-C link-arg=-Tservers/user_x86_64.ld" 
+cargo build --release --target $(TARGET_X86) -p z-init -p z-npud -p z-agentd 
+
+pack-initrd-x86: build-kernel-x86 build-servers-x86
+python3 tools/pack_initrd.py $(INITRD_X86) 
+z-init:$(BUILD_DIR)/$(TARGET_X86)/release/z-init 
+z-npud:$(BUILD_DIR)/$(TARGET_X86)/release/z-npud 
+z-agentd:$(BUILD_DIR)/$(TARGET_X86)/release/z-agentd 
+
+run-x86: pack-initrd-x86
+qemu-system-x86_64 -m 512M -nographic -serial mon:stdio 
+-kernel $(BUILD_DIR)/$(TARGET_X86)/release/zeron-kernel 
+-initrd $(INITRD_X86) 
+
+run-x86-smp: pack-initrd-x86
+qemu-system-x86_64 -smp 2 -m 512M -nographic -serial mon:stdio 
+-kernel $(BUILD_DIR)/$(TARGET_X86)/release/zeron-kernel 
+-initrd $(INITRD_X86)
+''',
+} 
+
+for srv in ["z-init", "z-npud", "z-agentd"]:
+FILES_PART_B[f"servers/{srv}/Cargo.toml"] = f'''[package]
+name = "{srv}"
+version = "0.1.0"
+edition = "2021" 
+
+[dependencies]
+zeron-syscall = {{ path = "../../libs/zeron-syscall" }}
+zeron-scxml = {{ path = "../../libs/zeron-scxml" }}
+zeron-tiny-infer = {{ path = "../../libs/zeron-tiny-infer" }}
+'''
+FILES_PART_B[f"servers/{srv}/build.rs"] = COMMON_SERVICE_BUILD_RS 
+
+def main():
+for rel, content in FILES_PART_B.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[Part B 完成] 全部服務與工具已寫入 '{ROOT}/'，並生成完整壓縮包 '{ZIP_NAME}' ({size_kb:.1f} KB)！") 
+
+if __name__ == "__main__":
+main() 

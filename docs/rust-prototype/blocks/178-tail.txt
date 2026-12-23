@@ -1,0 +1,585 @@
+#[repr(C, align(4096))]
+#[derive(Clone, Copy)]
+pub struct PageTable4K {
+pub entries: [u64; 512],
+} 
+
+impl PageTable4K {
+pub const fn empty() -> Self {
+Self { entries: [0; 512] }
+}
+} 
+
+static mut PT_POOL: [PageTable4K; 64] = [PageTable4K::empty(); 64];
+static mut PT_NEXT_IDX: usize = 0; 
+
+unsafe fn alloc_zeroed_pt() -> &'static mut PageTable4K {
+let idx = PT_NEXT_IDX;
+assert!(idx < 64, "靜態頁表池已耗盡");
+PT_NEXT_IDX += 1;
+PT_POOL[idx] = PageTable4K::empty();
+&mut PT_POOL[idx]
+} 
+
+pub unsafe fn build_process_vspace_with_shm(
+private_stack_pa: usize,
+shared_tensor_pa: usize,
+telemetry_pa: usize,
+shm_writable: bool,
+) -> usize {
+let pml4 = alloc_zeroed_pt(); 
+
+map_2m_huge(pml4, 0x0000_0000, 0x0000_0000, PTE_P | PTE_W | PTE_U);
+map_2m_huge(pml4, 0x0020_0000, 0x0020_0000, PTE_P | PTE_W | PTE_U);
+map_2m_huge(pml4, 0xFEE0_0000, 0xFEE0_0000, PTE_P | PTE_W); 
+
+map_4k_page(pml4, PRIVATE_STACK_VA, private_stack_pa, PTE_P | PTE_W | PTE_U); 
+
+let mut shm_flags = PTE_P | PTE_U;
+if shm_writable {
+shm_flags |= PTE_W;
+}
+map_4k_page(pml4, SHARED_TENSOR_POOL_VA, shared_tensor_pa, shm_flags); 
+
+// 映射可寫的黑盒子狀態遙測頁 (0x6000_1000)，供各服務原子回報目前 SCXML State ID
+map_4k_page(pml4, TELEMETRY_PAGE_VA, telemetry_pa, PTE_P | PTE_W | PTE_U); 
+
+pml4 as *const _ as usize
+} 
+
+unsafe fn map_2m_huge(pml4: &mut PageTable4K, va: usize, pa: usize, flags: u64) {
+let pml4_idx = (va >> 39) & 0x1FF;
+let pdpt_idx = (va >> 30) & 0x1FF;
+let pd_idx   = (va >> 21) & 0x1FF; 
+
+let pdpt = get_or_create_next_table(&mut pml4.entries[pml4_idx], flags);
+let pd   = get_or_create_next_table(&mut pdpt.entries[pdpt_idx], flags);
+pd.entries[pd_idx] = (pa as u64) | flags | PTE_PS;
+} 
+
+unsafe fn map_4k_page(pml4: &mut PageTable4K, va: usize, pa: usize, flags: u64) {
+let pml4_idx = (va >> 39) & 0x1FF;
+let pdpt_idx = (va >> 30) & 0x1FF;
+let pd_idx   = (va >> 21) & 0x1FF;
+let pt_idx   = (va >> 12) & 0x1FF; 
+
+let pdpt = get_or_create_next_table(&mut pml4.entries[pml4_idx], flags);
+let pd   = get_or_create_next_table(&mut pdpt.entries[pdpt_idx], flags);
+let pt   = get_or_create_next_table(&mut pd.entries[pd_idx], flags);
+pt.entries[pt_idx] = (pa as u64) | flags;
+} 
+
+unsafe fn get_or_create_next_table(entry: &mut u64, flags: u64) -> &'static mut PageTable4K {
+if (*entry & PTE_P) == 0 {
+let next_pt = alloc_zeroed_pt();
+let next_pa = next_pt as *const _ as u64;
+*entry = next_pa | PTE_P | PTE_W | (flags & PTE_U);
+next_pt
+} else {
+let pa = (*entry & 0x000F_FFFF_FFFF_F000) as usize;
+&mut *(pa as *mut PageTable4K)
+}
+} 
+
+#[inline(always)]
+pub unsafe fn switch_cr3(new_pml4_pa: usize) {
+let current_cr3: usize;
+asm!("mov {}, cr3", out(reg) current_cr3, options(nomem, nostack));
+if current_cr3 != new_pml4_pa {
+asm!("mov cr3, {}", in(reg) new_pml4_pa, options(nostack));
+}
+}
+''', 
+
+# 4. 更新 idt.rs：當 #PF 發生時，讀取黑盒子遙測頁並查表印出精準的 SCXML State 名稱！
+"kernel/src/arch/x86_64/idt.rs": r'''use core::arch::{asm, global_asm};
+use core::sync::atomic::Ordering;
+use crate::arch::x86_64::sched::{apic_timer_irq_entry, respawn_faulted_and_yield, InterruptFrame, TIMER_VECTOR};
+use crate::{kprintln, TELEMETRY_PAGE, ZAGENT_STATE_NAMES, ZINIT_STATE_NAMES, ZNPUD_STATE_NAMES}; 
+
+const PAGE_FAULT_VECTOR: usize = 14; 
+
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+struct IdtEntry {
+offset_low: u16,
+selector: u16,
+ist: u8,
+type_attr: u8,
+offset_mid: u16,
+offset_high: u32,
+zero: u32,
+} 
+
+impl IdtEntry {
+const fn missing() -> Self {
+Self { offset_low: 0, selector: 0, ist: 0, type_attr: 0, offset_mid: 0, offset_high: 0, zero: 0 }
+} 
+
+fn new_interrupt_gate(handler: usize) -> Self {
+Self {
+offset_low: handler as u16,
+selector: 0x08,
+ist: 0,
+type_attr: 0x8E,
+offset_mid: (handler >> 16) as u16,
+offset_high: (handler >> 32) as u32,
+zero: 0,
+}
+}
+} 
+
+#[repr(C, packed)]
+struct IdtPtr {
+limit: u16,
+base: u64,
+} 
+
+static mut IDT: [IdtEntry; 256] = [IdtEntry::missing(); 256]; 
+
+extern "C" {
+fn page_fault_entry();
+} 
+
+pub unsafe fn init_idt() {
+IDT[PAGE_FAULT_VECTOR] = IdtEntry::new_interrupt_gate(page_fault_entry as usize);
+IDT[TIMER_VECTOR as usize] = IdtEntry::new_interrupt_gate(apic_timer_irq_entry as usize); 
+
+let ptr = IdtPtr {
+limit: (core::mem::size_of::<[IdtEntry; 256]>() - 1) as u16,
+base: IDT.as_ptr() as u64,
+};
+asm!("lidt [{}]", in(reg) &ptr, options(readonly, nostack, preserves_flags));
+} 
+
+global_asm!(r#"
+.section .text
+.globl page_fault_entry
+page_fault_entry:
+xchg r15, [rsp]
+push r14
+push r13
+push r12
+push r11
+push r10
+push r9
+push r8
+push rbp
+push rdi
+push rsi
+push rdx
+push rcx
+push rbx
+push rax 
+
+mov rdi, rsp
+mov rsi, r15
+call rust_page_fault_handler 
+
+pop rax
+pop rbx
+pop rcx
+pop rdx
+pop rsi
+pop rdi
+pop rbp
+pop r8
+pop r9
+pop r10
+pop r11
+pop r12
+pop r13
+pop r14
+pop r15
+iretq
+"#); 
+
+#[no_mangle]
+extern "C" fn rust_page_fault_handler(frame: *mut InterruptFrame, error_code: usize) {
+let fault_va: usize;
+let fault_rip: usize;
+unsafe {
+asm!("mov {}, cr2", out(reg) fault_va, options(nomem, nostack));
+fault_rip = (*frame).rip;
+} 
+
+if (error_code & 0x4) != 0 {
+let (tid, respawn_cnt) = unsafe { respawn_faulted_and_yield(frame) }; 
+
+// 1. 從黑盒子遙測頁讀取該服務當機瞬間最後停留的 SCXML State ID！
+let crashed_state_id = unsafe {
+TELEMETRY_PAGE.last_states[tid].load(Ordering::Acquire) as usize
+}; 
+
+// 2. 查表還原為人類可讀的 SCXML State 名稱
+let (svc_name, state_table) = match tid {
+0 => ("z-init", ZINIT_STATE_NAMES),
+1 => ("z-npud", ZNPUD_STATE_NAMES),
+2 => ("z-agentd", ZAGENT_STATE_NAMES),
+_ => ("Unknown", &[] as &[&str]),
+};
+let state_name = state_table.get(crashed_state_id).copied().unwrap_or("UnknownState"); 
+
+kprintln!(
+"\n[🛡️ Kernel #PF 故障隔離] 攔截服務 '{}' 違規寫入！當機位置: State='{}' (ID={}) | FaultVA={:#x}, RIP={:#x}",
+svc_name, state_name, crashed_state_id, fault_va, fault_rip
+);
+kprintln!(
+"[♻️  z-debugd/Microkernel] 已隔離並熱重啟 '{}' (第 {} 次重生)，其他服務毫髮無傷！\n",
+svc_name, respawn_cnt
+);
+} else {
+panic!("Kernel Mode Page Fault at VA={:#x}, RIP={:#x}, Err={:#x}", fault_va, fault_rip, error_code);
+}
+}
+''', 
+
+# 5. 更新 kernel/src/main.rs：將 TelemetryPage 掛載進每個服務的 ScxmlRunner 並模擬在 Reasoning 狀態下發生越界！
+"kernel/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::{asm, global_asm};
+use core::panic::PanicInfo;
+use core::ptr::{write_bytes, write_volatile};
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_scxml::ScxmlRunner;
+use zeron_tiny_infer::TinyEdgeModel; 
+
+pub mod arch; 
+
+#[cfg(target_arch = "x86_64")]
+global_asm!(include_str!("arch/x86_64/boot.S")); 
+
+#[cfg(target_arch = "aarch64")]
+global_asm!(include_str!("arch/aarch64/boot.S")); 
+
+#[cfg(target_arch = "riscv64")]
+global_asm!(include_str!("arch/riscv64/boot.S")); 
+
+static ZINIT_SCBIN: &[u8]  = include_bytes!(concat!(env!("OUT_DIR"), "/z_init.scbin"));
+static ZNPUD_SCBIN: &[u8]  = include_bytes!(concat!(env!("OUT_DIR"), "/z_npud.scbin"));
+static ZAGENT_SCBIN: &[u8] = include_bytes!(concat!(env!("OUT_DIR"), "/z_agentd.scbin")); 
+
+// 載入由 build.rs 自動生成的 SCXML State ID -> 名稱對照表
+include!(concat!(env!("OUT_DIR"), "/scxml_state_names.rs")); 
+
+#[macro_export]
+macro_rules! kprint {
+($($arg:tt)*) => ({
+use core::fmt::Write;
+#[cfg(target_arch = "x86_64")]
+let _ = write!($crate::arch::x86_64::uart::EarlyCom1, $($arg)*);
+#[cfg(target_arch = "aarch64")]
+let _ = write!($crate::arch::aarch64::uart::EarlyPl011, $($arg)*);
+#[cfg(target_arch = "riscv64")]
+let _ = write!($crate::arch::riscv64::uart::EarlyUart, $($arg)*);
+});
+} 
+
+#[macro_export]
+macro_rules! kprintln {
+() => ($crate::kprint!("\n"));
+($($arg:tt)*) => ($crate::kprint!("{}\n", format_args!($($arg)*)));
+} 
+
+unsafe fn clear_bss() {
+extern "C" {
+static mut sbss: u8;
+static mut ebss: u8;
+}
+let start = &raw mut sbss as usize;
+let end = &raw mut ebss as usize;
+if end > start {
+write_bytes(start as *mut u8, 0, end - start);
+}
+} 
+
+#[repr(C)]
+pub struct SharedTensorCell {
+pub seq: AtomicU64,
+pub sensor_tensor_i8x4: AtomicU32,
+pub npu_logits_i8x2: AtomicU32,
+} 
+
+/// 4KB 對齊的黑盒子狀態遙測頁 (映射於 0x6000_1000)，記錄每隻服務最後停留的 SCXML State ID
+#[repr(C, align(4096))]
+pub struct TelemetryPage {
+pub last_states: [AtomicU16; 8],
+} 
+
+pub static TELEMETRY_PAGE: TelemetryPage = TelemetryPage {
+last_states: [
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+],
+}; 
+
+static NPU_W1_INT8: [i8; 16] = [
+64,  32, -16,   8,
+-32,  64,  16,  -8,
+16,  16,  64,  32,
+-64, -32,  16,  64,
+];
+static NPU_W2_INT8: [i8; 8] = [
+48, -32,  64, -16,
+-48,  64, -32,  64,
+];
+static TINY_NPU_MODEL: TinyEdgeModel = TinyEdgeModel {
+w1: &NPU_W1_INT8,
+w2: &NPU_W2_INT8,
+scale1_q16: 1024,
+scale2_q16: 1024,
+}; 
+
+#[cfg(target_arch = "x86_64")]
+#[inline(always)]
+fn ring3_report(service_id: usize, seq: usize, packed: usize) {
+unsafe {
+asm!(
+"syscall",
+in("rax") 0usize,
+in("rdi") service_id,
+in("rsi") seq,
+in("rdx") packed,
+out("rcx") _,
+out("r11") _,
+options(nostack)
+);
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+fn busy_delay(loops: usize) {
+for _ in 0..loops {
+unsafe { asm!("pause"); }
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn ring3_zinit_task(_arg: usize) -> ! {
+let telem = unsafe { &*(arch::x86_64::vspace::TELEMETRY_PAGE_VA as *const TelemetryPage) };
+let mut fsm = ScxmlRunner::from_scbin(ZINIT_SCBIN, Some(&telem.last_states[0])).unwrap();
+fsm.dispatch(0, |_act, _st| {}); 
+
+let shm = unsafe { &*(arch::x86_64::vspace::SHARED_TENSOR_POOL_VA as *const SharedTensorCell) };
+let mut counter = 1u64;
+loop {
+if fsm.current_state == 1 {
+let tensor: [i8; 4] = if counter == 3 { [-40, 80, -30, 90] } else { [40, -10, 50, -20] };
+let packed_in = u32::from_le_bytes([tensor[0] as u8, tensor[1] as u8, tensor[2] as u8, tensor[3] as u8]);
+shm.sensor_tensor_i8x4.store(packed_in, Ordering::Relaxed);
+
+shm.seq.store
+(counter, Ordering::Release);
+ring3_report(1, counter as usize, packed_in as usize);
+counter += 1;
+}
+busy_delay(2_500_000);
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn ring3_znpud_task(_arg: usize) -> ! {
+let telem = unsafe { &*(arch::x86_64::vspace::TELEMETRY_PAGE_VA as *const TelemetryPage) };
+let mut fsm = ScxmlRunner::from_scbin(ZNPUD_SCBIN, Some(&telem.last_states[1])).unwrap();
+let shm = unsafe { &*(arch::x86_64::vspace::SHARED_TENSOR_POOL_VA as *const SharedTensorCell) };
+let mut last_seen = 0u64;
+let mut latest_packed_out = 0u32; 
+
+loop {
+let cur_seq = shm.seq.load(Ordering::Acquire);
+if cur_seq != last_seen && fsm.current_state == 0 {
+fsm.dispatch(0, |act_id, _st| {
+if act_id == 1 {
+let raw_bytes = shm.sensor_tensor_i8x4.load(Ordering::Relaxed).to_le_bytes();
+let input_i8 = [raw_bytes[0] as i8, raw_bytes[1] as i8, raw_bytes[2] as i8, raw_bytes[3] as i8];
+let mut hidden = [0i8; 4];
+let mut logits = [0i8; 2];
+TINY_NPU_MODEL.forward(&input_i8, &mut hidden, &mut logits);
+latest_packed_out = u32::from_le_bytes([logits[0] as u8, logits[1] as u8, 0, 0]);
+}
+}); 
+
+fsm.dispatch(1, |act_id, _st| {
+if act_id == 2 {
+shm.npu_logits_i8x2.store(latest_packed_out, Ordering::Release);
+ring3_report(2, cur_seq as usize, latest_packed_out as usize);
+}
+}); 
+
+fsm.dispatch(2, |_act, _st| {});
+last_seen = cur_seq;
+}
+busy_delay(500_000);
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn ring3_zagentd_task(restart_gen: usize) -> ! {
+let telem = unsafe { &*(arch::x86_64::vspace::TELEMETRY_PAGE_VA as *const TelemetryPage) };
+let mut fsm = ScxmlRunner::from_scbin(ZAGENT_SCBIN, Some(&telem.last_states[2])).unwrap();
+let shm_va = arch::x86_64::vspace::SHARED_TENSOR_POOL_VA;
+let shm = unsafe { &*(shm_va as *const SharedTensorCell) };
+let mut last_decided = 0u64; 
+
+loop {
+let cur_seq = shm.seq.load(Ordering::Acquire);
+if cur_seq != last_decided && fsm.current_state == 0 {
+let mut logits = 0u32;
+let mut is_safe = true; 
+
+// Event 0 (EV_INFERENCE_DONE) -> 狀態機跳入 Reasoning(1)！
+// 此刻 telem.last_states[2] 已自動更新為 1 ("Reasoning")！
+fsm.dispatch(0, |act_id, _st| {
+if act_id == 1 {
+// 模擬在 Reasoning 狀態評估邏輯中發生越界寫入唯讀共享記憶體 (Seq == 3)！
+if restart_gen == 0 && cur_seq == 3 {
+unsafe { write_volatile(shm_va as *mut u32, 0xDEAD_BEEF); }
+}
+logits = shm.npu_logits_i8x2.load(Ordering::Acquire);
+let safe_score = (logits & 0xFF) as u8 as i8;
+let risk_score = ((logits >> 8) & 0xFF) as u8 as i8;
+is_safe = safe_score >= risk_score;
+}
+}); 
+
+let decision_ev = if is_safe { 1 } else { 2 };
+fsm.dispatch(decision_ev, |_act_id, _st| {
+ring3_report(3, cur_seq as usize, logits as usize);
+}); 
+
+let ack_ev = if is_safe { 3 } else { 4 };
+fsm.dispatch(ack_ev, |_act, _st| {});
+last_decided = cur_seq;
+}
+busy_delay(1_000_000);
+}
+} 
+
+#[repr(C, align(4096))]
+struct AlignedPage([u8; 4096]); 
+
+#[cfg(target_arch = "x86_64")]
+static mut PRIVATE_STACK_PAGES: [AlignedPage; 3] = [
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+]; 
+
+#[cfg(target_arch = "x86_64")]
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+fn kernel_common_main(arch_name: &str, arg0: usize) -> ! {
+#[cfg(target_arch = "x86_64")]
+unsafe {
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+arch::x86_64::syscall::init_syscall_for_cpu(0); 
+
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — SCXML Crash State Telemetry Active\n");
+vga.write_str("Exact SCXML State Reporting on #PF Isolation...\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name);
+kprintln!("[Boot ] Boot Arg0  : {:#x}", arg0); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+let shm_pa   = &raw const SHARED_TENSOR_PAGE as usize;
+let telem_pa = &raw const TELEMETRY_PAGE as usize; 
+
+let pml4_zinit  = arch::x86_64::vspace::build_process_vspace_with_shm(
+&raw const PRIVATE_STACK_PAGES[0] as usize, shm_pa, telem_pa, true
+);
+let pml4_znpud  = arch::x86_64::vspace::build_process_vspace_with_shm(
+&raw const PRIVATE_STACK_PAGES[1] as usize, shm_pa, telem_pa, true
+);
+let pml4_zagent = arch::x86_64::vspace::build_process_vspace_with_shm(
+&raw const PRIVATE_STACK_PAGES[2] as usize, shm_pa, telem_pa, false
+); 
+
+let entries = [
+ring3_zinit_task as usize,
+ring3_znpud_task as usize,
+ring3_zagentd_task as usize,
+];
+let virtual_stack_top = arch::x86_64::vspace::PRIVATE_STACK_VA + 4096;
+let v_stacks = [virtual_stack_top, virtual_stack_top, virtual_stack_top];
+let pml4s = [pml4_zinit, pml4_znpud, pml4_zagent]; 
+
+arch::x86_64::sched::init_tcb_pool(entries, v_stacks, [0, 0, 0], pml4s, [0, 0, 0]);
+let cpus = arch::x86_64::smp::boot_all_aps();
+if cpus >= 2 {
+arch::x86_64::sched::TCB_LIST[1].pinned_cpu = 1;
+} 
+
+arch::x86_64::sched::init_lapic_timer();
+arch::x86_64::vspace::switch_cr3(pml4_zinit);
+kprintln!("[Sched] 三隻 SCXML 狀態機服務啟動 (含當機瞬間 State 精準回溯)...");
+arch::x86_64::syscall::enter_ring3_process(entries[0], virtual_stack_top, 0);
+} 
+
+#[cfg(not(target_arch = "x86_64"))]
+loop {
+unsafe {
+#[cfg(target_arch = "aarch64")] asm!("wfe");
+#[cfg(target_arch = "riscv64")] asm!("wfi");
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("x86_64 (Long Mode + SCXML Crash Telemetry)", mb2_info);
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(dtb_addr: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("ARM64 / AArch64 (EL1)", dtb_addr);
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(hart_id: usize, _dtb: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("RISC-V 64 / RV64GC (S-Mode)", hart_id);
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+kprintln!("[KERNEL PANIC] {}", info);
+loop {}
+}
+''',
+} 
+
+def main():
+for rel, content in FILES_PART15.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[完成] 已實作當機精準回報 SCXML State 名稱功能，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

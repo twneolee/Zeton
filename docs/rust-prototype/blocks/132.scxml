@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org"
+       xmlns:z="https://zeron.os"
+       version="1.0" initial="ArmedIdle" name="ZActdMachine">
+
+    <!-- 狀態 1：安全解鎖待命，開啟硬體看門狗計時器 -->
+    <state id="ArmedIdle">
+        <onentry>
+            <script>on_arm_watchdog()</script>
+        </onentry>
+        <transition event="EV_ACT_CMD" target="ExecutingSafe"/>
+        <transition event="EV_WATCHDOG_EXPIRED" target="FailSafeStop"/>
+    </state>
+
+    <!-- 狀態 2：驗證物理邊界護欄 (速度/轉向限幅) 並輸出 PWM 至致動器暫存器 -->
+    <state id="ExecutingSafe">
+        <onentry>
+            <z:brk id="bp_actd_pwm_out"/>
+            <script>on_execute_actuation()</script>
+        </onentry>
+        <transition event="EV_CMD_APPLIED" target="ArmedIdle"/>
+        <transition event="EV_OUT_OF_BOUNDS" target="FailSafeStop"/>
+    </state>
+
+    <!-- 狀態 3：緊急安全停機 (Fail-Safe)：切斷動力輸出，直到收到人工/系統重置憑證 -->
+    <state id="FailSafeStop">
+        <onentry>
+            <script>on_enter_failsafe()</script>
+        </onentry>
+        <transition event="EV_MANUAL_CLEAR" target="ArmedIdle"/>
+    </state>
+
+</scxml>

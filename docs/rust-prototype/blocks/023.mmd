@@ -1,0 +1,21 @@
+flowchart TB
+    subgraph BUILD_TIME ["1. 編譯期 (Compile Time — build.rs)"]
+        XML_SRC["service.scxml<br/>(預設狀態流程圖)"]
+        COMPILER["ZeroN SCXML-to-Bytecode 編譯器"]
+        SCBIN["default_sm.scbin<br/>(緊湊二進位狀態轉換表，僅 ~256 Bytes)"]
+        ELF["最終執行檔 (.elf)<br/>• .text: 各 State 的 Rust 業務函式<br/>• .rodata: 內建 default_sm.scbin"]
+
+        XML_SRC --> COMPILER --> SCBIN --> ELF
+    end
+
+    subgraph LOAD_TIME ["2. 載入與啟動期 (Load Time — ZeroN User Space)"]
+        ZINIT["z-init / 啟動器"]
+        CHECK{"載入時是否有傳入<br/>外部覆寫的 SCXML 憑證?"}
+        USE_BUILTIN["指標指向 .rodata 內建 default_sm.scbin<br/>(零拷貝、零解析、極速啟動)"]
+        USE_OVERRIDE["驗證外部 .scbin 合法性 (Magic/CRC/ActionID 邊界)<br/>指標切換指向共享記憶體中的新狀態表"]
+        RUNNER["ZeroN 通用狀態機引擎 (StateMachineRunner)"]
+
+        ELF --> ZINIT --> CHECK
+        CHECK -->|"否 (預設開機)"| USE_BUILTIN --> RUNNER
+        CHECK -->|"是 (熱更新 / AI 動態重編排流程)"| USE_OVERRIDE --> RUNNER
+    end

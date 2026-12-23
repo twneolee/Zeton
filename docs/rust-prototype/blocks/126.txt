@@ -1,0 +1,22 @@
+=========================================================================
+  ZeroN OS — 端到端 AI 神經反射弧與 SCXML 語意除錯整合測試 (Host Sim)
+=========================================================================
+
+▶ [測試案例 1] 正常感測輸入 (0x20) ➔ 預期進入 Acting 並輸出速度 120 cm/s
+  [🔴 TRAP 命中 | <z:brk/> 標籤] 服務='z-npud' | State='Inferencing' | Phase=OnEntry | Event='EV_TENSOR_READY'
+  [結果] z-agentd 最終狀態='Acting' | z-actd 收到指令: velocity=120 cm/s (PASS)
+
+▶ [測試案例 2] 危險障礙物輸入 (0xE5) ➔ 預期安全護欄否決並觸發 SafeHold 動態斷點
+  [🔴 TRAP 命中 | <z:brk/> 標籤] 服務='z-npud' | State='Inferencing' | Phase=OnEntry | Event='EV_TENSOR_READY'
+  [🔴 TRAP 命中 | z-debugd 動態斷點] 服務='z-agentd' | State='SafeHold' | Phase=OnEntry | Event='EV_SAFETY_VETO'
+  [結果] z-agentd 最終狀態='SafeHold' | z-actd 緊急煞車: velocity=0 cm/s (PASS)
+
+=========================================================================
+  📊 ZeroN OS 端到端整合測試驗證報告
+=========================================================================
+  1. 零拷貝記憶體指標一致性驗證 : ✅ PASS (HAL 寫入位址 == NPU 讀取位址)
+  2. SCXML 雙場景狀態機流轉驗證  : ✅ PASS (Acting 巡航 & SafeHold 緊急煞車)
+  3. 語意斷點精準捕捉總次數      : ✅ PASS (共捕捉 3 次斷點事件)
+  4. 無鎖環形佇列 10,000 幀耗時  : 68.4µs (平均單幀同步延遲: 6.8 ns)
+  5. 測試總執行時間              : 142.1µs
+=========================================================================

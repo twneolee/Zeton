@@ -1,0 +1,567 @@
+pop r15
+pop r14
+pop r13
+pop r12
+pop r11
+pop r10
+pop r9
+pop r8
+pop rbp
+pop rdi
+pop rsi
+pop rdx
+pop rcx
+pop rbx
+pop rax
+iretq
+"#); 
+
+#[no_mangle]
+extern "C" fn rust_schedule_next_with_cr3(frame_ptr: *mut InterruptFrame) {
+unsafe {
+if TCB_LIST[CURRENT_TID].state == ThreadState::Ready {
+TCB_LIST[CURRENT_TID].frame = *frame_ptr;
+}
+CURRENT_TID = next_ready_bsp_tid(CURRENT_TID);
+*frame_ptr = TCB_LIST[CURRENT_TID].frame;
+switch_cr3(TCB_LIST[CURRENT_TID].cr3);
+lapic_send_eoi();
+}
+}
+''', 
+
+# 4. 更新 idt.rs：#PF 發生時只凍結違規服務，並向 z-init 投遞故障警報！
+"kernel/src/arch/x86_64/idt.rs": r'''use core::arch::{asm, global_asm};
+use core::sync::atomic::Ordering;
+use crate::arch::x86_64::sched::{apic_timer_irq_entry, freeze_faulted_and_yield, InterruptFrame, TIMER_VECTOR};
+use crate::{kprintln, TELEMETRY_PAGE, ZAGENT_STATE_NAMES, ZINIT_STATE_NAMES, ZNPUD_STATE_NAMES}; 
+
+const PAGE_FAULT_VECTOR: usize = 14; 
+
+#[repr(C, packed)]
+#[derive(Clone, Copy)]
+struct IdtEntry {
+offset_low: u16,
+selector: u16,
+ist: u8,
+type_attr: u8,
+offset_mid: u16,
+offset_high: u32,
+zero: u32,
+} 
+
+impl IdtEntry {
+const fn missing() -> Self {
+Self { offset_low: 0, selector: 0, ist: 0, type_attr: 0, offset_mid: 0, offset_high: 0, zero: 0 }
+} 
+
+fn new_interrupt_gate(handler: usize) -> Self {
+Self {
+offset_low: handler as u16,
+selector: 0x08,
+ist: 0,
+type_attr: 0x8E,
+offset_mid: (handler >> 16) as u16,
+offset_high: (handler >> 32) as u32,
+zero: 0,
+}
+}
+} 
+
+#[repr(C, packed)]
+struct IdtPtr {
+limit: u16,
+base: u64,
+} 
+
+static mut IDT: [IdtEntry; 256] = [IdtEntry::missing(); 256]; 
+
+extern "C" {
+fn page_fault_entry();
+} 
+
+pub unsafe fn init_idt() {
+IDT[PAGE_FAULT_VECTOR] = IdtEntry::new_interrupt_gate(page_fault_entry as usize);
+IDT[TIMER_VECTOR as usize] = IdtEntry::new_interrupt_gate(apic_timer_irq_entry as usize); 
+
+let ptr = IdtPtr {
+limit: (core::mem::size_of::<[IdtEntry; 256]>() - 1) as u16,
+base: IDT.as_ptr() as u64,
+};
+asm!("lidt [{}]", in(reg) &ptr, options(readonly, nostack, preserves_flags));
+} 
+
+global_asm!(r#"
+.section .text
+.globl page_fault_entry
+page_fault_entry:
+xchg r15, [rsp]
+push r14
+push r13
+push r12
+push r11
+push r10
+push r9
+push r8
+push rbp
+push rdi
+push rsi
+push rdx
+push rcx
+push rbx
+push rax 
+
+mov rdi, rsp
+mov rsi, r15
+call rust_page_fault_handler 
+
+pop rax
+pop rbx
+pop rcx
+pop rdx
+pop rsi
+pop rdi
+pop rbp
+pop r8
+pop r9
+pop r10
+pop r11
+pop r12
+pop r13
+pop r14
+pop r15
+iretq
+"#); 
+
+#[no_mangle]
+extern "C" fn rust_page_fault_handler(frame: *mut InterruptFrame, error_code: usize) {
+let fault_va: usize;
+let fault_rip: usize;
+unsafe {
+asm!("mov {}, cr2", out(reg) fault_va, options(nomem, nostack));
+fault_rip = (*frame).rip;
+} 
+
+if (error_code & 0x4) != 0 {
+// 1. 微核心執行純粹機制：凍結違規服務並讓出 CPU，絕不擅自決定重啟策略
+let tid = unsafe { freeze_faulted_and_yield(frame) };
+let crashed_state_id = unsafe {
+TELEMETRY_PAGE.last_states[tid].load(Ordering::Acquire) as usize
+}; 
+
+let (svc_name, state_table) = match tid {
+0 => ("z-init", ZINIT_STATE_NAMES),
+1 => ("z-npud", ZNPUD_STATE_NAMES),
+2 => ("z-agentd", ZAGENT_STATE_NAMES),
+_ => ("Unknown", &[] as &[&str]),
+};
+let state_name = state_table.get(crashed_state_id).copied().unwrap_or("UnknownState"); 
+
+kprintln!(
+"\n[🛡️ Kernel #PF 機制凍結] 服務 '{}' 違規寫入！當機位置: State='{}' (ID={}) | FaultVA={:#x}, RIP={:#x}",
+svc_name, state_name, crashed_state_id, fault_va, fault_rip
+);
+kprintln!("[📨 Kernel -> z-init] 已凍結 '{}' 並投遞 EV_SERVICE_FAULT 警報交由監督者裁決...", svc_name); 
+
+// 2. 寫入故障信箱通知 User Space 監督者 z-init
+unsafe {
+TELEMETRY_PAGE.fault_tid.store(tid as u32, Ordering::Relaxed);
+TELEMETRY_PAGE.fault_state.store(crashed_state_id as u32, Ordering::Relaxed);
+TELEMETRY_PAGE.fault_pending.store(1, Ordering::Release);
+}
+} else {
+panic!("Kernel Mode Page Fault at VA={:#x}, RIP={:#x}, Err={:#x}", fault_va, fault_rip, error_code);
+}
+}
+''', 
+
+# 5. 更新 syscall.rs：新增 Syscall ID = 1，僅允許 z-init (CURRENT_TID == 0) 呼叫重啟其他服務！
+"kernel/src/arch/x86_64/syscall.rs": r'''use core::arch::{asm, global_asm};
+use crate::arch::x86_64::sched::{supervisor_respawn_tcb, CURRENT_TID};
+use crate::kprintln; 
+
+const IA32_EFER: u32           = 0xC000_0080;
+const IA32_STAR: u32           = 0xC000_0081;
+const IA32_LSTAR: u32          = 0xC000_0082;
+const IA32_FMASK: u32          = 0xC000_0084;
+const IA32_KERNEL_GS_BASE: u32 = 0xC000_0102; 
+
+pub const MAX_CPUS: usize = 16; 
+
+#[repr(C, align(64))]
+#[derive(Clone, Copy)]
+pub struct PerCpuSyscallBlock {
+pub kernel_rsp: usize,
+pub user_rsp_scratch: usize,
+pub cpu_id: usize,
+_pad: [usize; 5],
+} 
+
+impl PerCpuSyscallBlock {
+pub const fn empty() -> Self {
+Self { kernel_rsp: 0, user_rsp_scratch: 0, cpu_id: 0, _pad: [0; 5] }
+}
+} 
+
+#[repr(C, align(4096))]
+struct SyscallStack16K([u8; 16384]); 
+
+static mut PER_CPU_BLOCKS: [PerCpuSyscallBlock; MAX_CPUS] = [PerCpuSyscallBlock::empty(); MAX_CPUS];
+static mut PER_CPU_STACKS: [SyscallStack16K; MAX_CPUS] = [SyscallStack16K([0; 16384]); MAX_CPUS]; 
+
+#[inline]
+unsafe fn rdmsr(msr: u32) -> u64 {
+let (lo, hi): (u32, u32);
+asm!("rdmsr", in("ecx") msr, out("eax") lo, out("edx") hi, options(nomem, nostack));
+((hi as u64) << 32) | (lo as u64)
+} 
+
+#[inline]
+unsafe fn wrmsr(msr: u32, val: u64) {
+asm!("wrmsr", in("ecx") msr, in("eax") val as u32, in("edx") (val >> 32) as u32, options(nomem, nostack));
+} 
+
+pub unsafe fn init_syscall_for_cpu(cpu_id: usize) {
+assert!(cpu_id < MAX_CPUS);
+let stack_top = (&raw const PER_CPU_STACKS[cpu_id] as usize) + 16384;
+PER_CPU_BLOCKS[cpu_id] = PerCpuSyscallBlock {
+kernel_rsp: stack_top,
+user_rsp_scratch: 0,
+cpu_id,
+_pad: [0; 5],
+}; 
+
+let efer = rdmsr(IA32_EFER);
+wrmsr(IA32_EFER, efer | 1);
+wrmsr(IA32_STAR, (0x0010u64 << 48) | (0x0008u64 << 32));
+wrmsr(IA32_LSTAR, syscall_entry as usize as u64);
+wrmsr(IA32_FMASK, 1 << 9);
+wrmsr(IA32_KERNEL_GS_BASE, &raw const PER_CPU_BLOCKS[cpu_id] as u64);
+} 
+
+extern "C" {
+fn syscall_entry();
+} 
+
+global_asm!(r#"
+.section .text
+.globl syscall_entry
+syscall_entry:
+swapgs
+mov gs:[8], rsp
+mov rsp, gs:[0] 
+
+push gs:[8]
+push r11
+push rcx
+push rdi
+push rsi
+push rdx 
+
+mov r8, gs:[16]
+mov rcx, rdx
+mov rdx, rsi
+mov rsi, rdi
+mov rdi, rax
+call rust_on_syscall 
+
+pop rdx
+pop rsi
+pop rdi
+pop rcx
+pop r11
+pop rsp 
+
+swapgs
+sysretq
+"#); 
+
+#[no_mangle]
+extern "C" fn rust_on_syscall(
+id: usize,
+arg0: usize,
+arg1: usize,
+arg2: usize,
+cpu_id: usize,
+) -> usize {
+match id {
+0 => {
+match arg0 {
+1 => {
+let b = (arg2 as u32).to_le_bytes();
+let t = [b[0] as i8, b[1] as i8, b[2] as i8, b[3] as i8];
+kprintln!(
+"[Core #{} | ZeroCopy] z-init  (Sensor R/W) | Seq=#{:<3} | 寫入 INT8 張量={:?}",
+cpu_id, arg1, t
+);
+}
+2 => {
+let safe_score = (arg2 & 0xFF) as u8 as i8;
+let risk_score = ((arg2 >> 8) & 0xFF) as u8 as i8;
+kprintln!(
+"[Core #{} | ZeroCopy] z-npud  (TinyML R/W)| Seq=#{:<3} | INT8 矩陣推論: Safe={:4}, Risk={:4}",
+cpu_id, arg1, safe_score, risk_score
+);
+}
+3 => {
+let safe_score = (arg2 & 0xFF) as u8 as i8;
+let risk_score = ((arg2 >> 8) & 0xFF) as u8 as i8;
+let action = if safe_score >= risk_score { "CRUISE (120 cm/s)" } else { "SAFE_HOLD (0 cm/s)" };
+kprintln!(
+"[Core #{} | ZeroCopy] z-agentd(Policy R/O)| Seq=#{:<3} | 唯讀決策 (Safe={}, Risk={}) -> {}",
+cpu_id, arg1, safe_score, risk_score, action
+);
+}
+_ => {}
+}
+0
+}
+1 => {
+// Syscall 1: 監督者服務重啟授權指令 (僅允許 z-init 呼叫！)
+let caller_tid = unsafe { CURRENT_TID };
+if cpu_id == 0 && caller_tid == 0 {
+let target_tid = arg0;
+let restart_gen = arg1;
+let target_name = match target_tid {
+1 => "z-npud",
+2 => "z-agentd",
+_ => "Unknown",
+};
+kprintln!(
+"[♻️  z-init 監督者決策] 已透過 SCXML RestartService 核准重啟 '{}' (第 {} 次重生)！\n",
+target_name, restart_gen
+);
+unsafe { supervisor_respawn_tcb(target_tid, restart_gen); }
+0
+} else {
+// 非 z-init 服務越權呼叫重啟指令，直接拒絕 (EPERM)
+usize::MAX
+}
+}
+_ => usize::MAX,
+}
+} 
+
+pub unsafe fn enter_ring3_process(entry_addr: usize, user_stack_top: usize, boot_arg: usize) -> ! {
+asm!(
+"cli",
+"mov ax, 0x1B",
+"mov ds, ax",
+"mov es, ax",
+"mov fs, ax",
+"mov gs, ax",
+"push 0x1B",
+"push {stack}",
+"push 0x202",
+"push 0x23",
+"push {entry}",
+"mov rdi, {arg}",
+"iretq",
+stack = in(reg) user_stack_top,
+entry = in(reg) entry_addr,
+arg = in(reg) boot_arg,
+options(noreturn)
+);
+}
+''', 
+
+# 6. 更新 kernel/src/main.rs 中的 TelemetryPage 結構定義以對齊故障信箱欄位
+"kernel/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::{asm, global_asm};
+use core::panic::PanicInfo;
+use core::ptr::write_bytes;
+use core::sync::atomic::{AtomicU16, AtomicU32}; 
+
+pub mod arch;
+pub mod initrd_elf; 
+
+#[cfg(target_arch = "x86_64")]
+global_asm!(include_str!("arch/x86_64/boot.S")); 
+
+#[cfg(target_arch = "aarch64")]
+global_asm!(include_str!("arch/aarch64/boot.S")); 
+
+#[cfg(target_arch = "riscv64")]
+global_asm!(include_str!("arch/riscv64/boot.S")); 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_state_names.rs")); 
+
+#[macro_export]
+macro_rules! kprint {
+($($arg:tt)*) => ({
+use core::fmt::Write;
+#[cfg(target_arch = "x86_64")]
+let _ = write!($crate::arch::x86_64::uart::EarlyCom1, $($arg)*);
+#[cfg(target_arch = "aarch64")]
+let _ = write!($crate::arch::aarch64::uart::EarlyPl011, $($arg)*);
+#[cfg(target_arch = "riscv64")]
+let _ = write!($crate::arch::riscv64::uart::EarlyUart, $($arg)*);
+});
+} 
+
+#[macro_export]
+macro_rules! kprintln {
+() => ($crate::kprint!("\n"));
+($($arg:tt)*) => ($crate::kprint!("{}\n", format_args!($($arg)*)));
+} 
+
+unsafe fn clear_bss() {
+extern "C" {
+static mut sbss: u8;
+static mut ebss: u8;
+}
+let start = &raw mut sbss as usize;
+let end = &raw mut ebss as usize;
+if end > start {
+write_bytes(start as *mut u8, 0, end - start);
+}
+} 
+
+#[repr(C, align(4096))]
+pub struct TelemetryPage {
+pub last_states: [AtomicU16; 8],
+pub fault_pending: AtomicU32,
+pub fault_tid: AtomicU32,
+pub fault_state: AtomicU32,
+} 
+
+pub static TELEMETRY_PAGE: TelemetryPage = TelemetryPage {
+last_states: [
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+],
+fault_pending: AtomicU32::new(0),
+fault_tid: AtomicU32::new(0),
+fault_state: AtomicU32::new(0),
+}; 
+
+#[repr(C, align(4096))]
+struct AlignedPage([u8; 4096]); 
+
+#[cfg(target_arch = "x86_64")]
+static mut PRIVATE_STACK_PAGES: [AlignedPage; 3] = [
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+]; 
+
+#[cfg(target_arch = "x86_64")]
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+fn kernel_common_main(arch_name: &str, mb2_info: usize) -> ! {
+#[cfg(target_arch = "x86_64")]
+unsafe {
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+arch::x86_64::syscall::init_syscall_for_cpu(0); 
+
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — User-Space Supervisor Recovery Active\n");
+vga.write_str("z-init governs service restarts via SCXML RestartService\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+let (initrd_pa, initrd_sz) = initrd_elf::find_mb2_initrd(mb2_info)
+.expect("找不到 InitRD 映像！請附帶 -initrd 參數啟動 QEMU");
+kprintln!("[InitRD] 掛載歸檔映像 PA={:#x} (Size={} bytes)", initrd_pa, initrd_sz); 
+
+let shm_pa   = &raw const SHARED_TENSOR_PAGE as usize;
+let telem_pa = &raw const TELEMETRY_PAGE as usize; 
+
+let pml4_zinit  = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[0] as usize, shm_pa, telem_pa, true
+);
+let pml4_znpud  = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[1] as usize, shm_pa, telem_pa, true
+);
+let pml4_zagent = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[2] as usize, shm_pa, telem_pa, false
+); 
+
+let mut phys_alloc = initrd_elf::PhysBumpAlloc::new(0x0200_0000);
+let entry_zinit  = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-init", pml4_zinit, &mut phys_alloc).unwrap();
+let entry_znpud  = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-npud", pml4_znpud, &mut phys_alloc).unwrap();
+let entry_zagent = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-agentd", pml4_zagent, &mut phys_alloc).unwrap(); 
+
+let entries = [entry_zinit, entry_znpud, entry_zagent];
+let virtual_stack_top = arch::x86_64::vspace::PRIVATE_STACK_VA + 4096;
+let v_stacks = [virtual_stack_top, virtual_stack_top, virtual_stack_top];
+let pml4s = [pml4_zinit, pml4_znpud, pml4_zagent]; 
+
+arch::x86_64::sched::init_tcb_pool(entries, v_stacks, [0, 0, 0], pml4s, [0, 0, 0]);
+let cpus = arch::x86_64::smp::boot_all_aps();
+if cpus >= 2 {
+arch::x86_64::sched::TCB_LIST[1].pinned_cpu = 1;
+} 
+
+arch::x86_64::sched::init_lapic_timer();
+arch::x86_64::vspace::switch_cr3(pml4_zinit);
+kprintln!("[Sched ] 三支獨立 ELF64 服務與 z-init 監督者自癒機制已啟動！");
+arch::x86_64::syscall::enter_ring3_process(entries[0], virtual_stack_top, 0);
+} 
+
+#[cfg(not(target_arch = "x86_64"))]
+loop {
+unsafe {
+#[cfg(target_arch = "aarch64")] asm!("wfe");
+#[cfg(target_arch = "riscv64")] asm!("wfi");
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("x86_64 (Pure Microkernel + Supervisor Policy)", mb2_info);
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(dtb_addr: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("ARM64 / AArch64 (EL1)", dtb_addr);
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(hart_id: usize, _dtb: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("RISC-V 64 / RV64GC (S-Mode)", hart_id);
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+kprintln!("[KERNEL PANIC] {}", info);
+loop {}
+}
+''',
+} 
+
+def main():
+for rel, content in FILES_PART17.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[完成] 已實作 z-init 監督者故障恢復機制並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org" xmlns:z="https://zeron.os" version="1.0" initial="Observing" name="ZAgentdMachine">
+  <state id="Observing">
+    <onentry><script>on_enter_observing()</script></onentry>
+    <transition event="EV_INFERENCE_DONE" target="Reasoning"/>
+  </state>
+  <state id="Reasoning">
+    <onentry><script>on_enter_reasoning()</script></onentry>
+    <transition event="EV_ACTION_APPROVED" target="Acting"/>
+    <transition event="EV_SAFETY_VETO" target="SafeHold"/>
+  </state>
+  <state id="Acting">
+    <onentry><script>on_enter_acting()</script></onentry>
+    <transition event="EV_ACT_COMPLETE" target="Observing"/>
+  </state>
+  <state id="SafeHold">
+    <onentry><script>on_enter_safe_hold()</script></onentry>
+    <transition event="EV_HOLD_ACK" target="Observing"/>
+  </state>
+</scxml>

@@ -1,0 +1,34 @@
+flowchart TB
+    subgraph US_FOREIGN ["User Space — 外部平台相容層 (運行於 ZeroN 沙盒內)"]
+        direction LR
+        subgraph LINUX_BOX ["Linux 原生相容層"]
+            L_ELF["Linux ELF 執行檔<br/>(如 Python / llama.cpp / ROS2)"]
+            L_SHIM["z-linux-shim (Syscall 攔截與轉譯)<br/>將 Linux Syscall 轉為 ZeroN IPC"]
+            L_ELF <--> L_SHIM
+        end
+
+        subgraph WIN_BOX ["Windows 原生相容層"]
+            W_PE["Windows PE (.exe / .dll)"]
+            W_WINE["z-win-compat (精簡版 Wine / Win32 API 轉譯)"]
+            W_PE <--> W_WINE
+        end
+
+        subgraph CROSS_ISA ["跨指令集轉譯層 (選配)"]
+            X86_BIN["x86-64 執行檔 (跑在 ARM64/RISC-V 上)"]
+            DBT["動態二進位轉譯器 (如 Box64 / FEX)"]
+            X86_BIN <--> DBT
+        end
+    end
+
+    LINUX_BOX <==>|"Fastpath IPC & Zero-Copy 共享記憶體"| US_NATIVE
+    WIN_BOX <==>|"Fastpath IPC & Zero-Copy 共享記憶體"| US_NATIVE
+    CROSS_ISA <==>|"轉譯後呼叫本地 Syscall"| L_SHIM
+
+    subgraph US_NATIVE ["User Space — ZeroN 原生服務群"]
+        direction LR
+        N1["z-npud<br/>(NPU 推論服務)"]
+        N2["z-tensor-pool<br/>(零拷貝張量池)"]
+        N3["z-hald / z-netd<br/>(硬體與網路服務)"]
+    end
+
+    US_NATIVE <==>|"Capability 權能與 Fastpath IPC"| KS["Kernel Space — ZeroN 微核心 (完全不需修改核心程式碼！)"]

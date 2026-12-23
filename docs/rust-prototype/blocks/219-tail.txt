@@ -1,0 +1,410 @@
+let new_page_end = (new_brk + PAGE_SIZE - 1) & !(PAGE_SIZE - 1); 
+
+if new_page_end > old_page_end {
+let mut va = old_page_end;
+while va < new_page_end {
+let Some(pa) = alloc_phys_frame() else {
+return tcb.heap_brk; // 實體記憶體不足，維持原 brk
+};
+unsafe { CurrentArch::map_user_page(tcb.vspace_root, va, pa, true); }
+va += PAGE_SIZE;
+}
+} else if new_page_end < old_page_end {
+let mut va = new_page_end;
+while va < old_page_end {
+if let Some(old_pa) = unsafe { CurrentArch::unmap_user_page(tcb.vspace_root, va) } {
+free_phys_frame(old_pa);
+}
+va += PAGE_SIZE;
+}
+} 
+
+tcb.heap_brk = new_brk;
+new_brk
+}
+6 => {
+// Syscall 6: sys_mmap(va_hint, len, writable) — 動態匿名分頁映射
+let tid = unsafe { CURRENT_TID };
+let root = unsafe { UNIFIED_TCB_POOL[tid].vspace_root };
+let start_va = if a0 == 0 { USER_MMAP_BASE } else { a0 & !(PAGE_SIZE - 1) };
+let pages = (a1 + PAGE_SIZE - 1) / PAGE_SIZE;
+let writable = a2 != 0; 
+
+for i in 0..pages {
+let Some(pa) = alloc_phys_frame() else { return usize::MAX; };
+unsafe { CurrentArch::map_user_page(root, start_va + i * PAGE_SIZE, pa, writable); }
+}
+start_va
+}
+7 => {
+// Syscall 7: sys_munmap(va, len) — 解除映射並將實體頁框歸還全域位圖池
+let tid = unsafe { CURRENT_TID };
+let root = unsafe { UNIFIED_TCB_POOL[tid].vspace_root };
+let start_va = a0 & !(PAGE_SIZE - 1);
+let pages = (a1 + PAGE_SIZE - 1) / PAGE_SIZE;
+let mut freed = 0usize; 
+
+for i in 0..pages {
+if let Some(pa) = unsafe { CurrentArch::unmap_user_page(root, start_va + i * PAGE_SIZE) } {
+if free_phys_frame(pa) {
+freed += 1;
+}
+}
+}
+freed
+}
+8 => {
+// Syscall 8: 查詢全域實體頁框分配與回收統計
+let (total, used, free) = frame_allocator_stats();
+kprintln!(
+"\n[實體記憶體統計] 總容量: {} MB ({} 頁) | 已配置: {} 頁 ({} KB) | 可用: {} 頁 ({} KB)\n",
+(total * 4) / 1024, total, used, used * 4, free, free * 4
+);
+0
+}
+_ => usize::MAX,
+}
+}
+''', 
+
+# 3. 更新 kernel/src/main.rs：引入 mod mm 並在啟動時初始化全域位圖頁框分配器
+"kernel/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::global_asm;
+use core::panic::PanicInfo;
+use core::ptr::write_bytes;
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64};
+use crate::hal::{ArchVSpace, CurrentArch}; 
+
+pub mod arch;
+pub mod hal;
+pub mod initrd_elf;
+pub mod loader;
+pub mod mm;
+pub mod sched;
+pub mod syscall_dispatch; 
+
+#[cfg(target_arch = "x86_64")] global_asm!(include_str!("arch/x86_64/boot.S"));
+#[cfg(target_arch = "aarch64")] global_asm!(include_str!("arch/aarch64/boot.S"));
+#[cfg(target_arch = "riscv64")] global_asm!(include_str!("arch/riscv64/boot.S")); 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_state_names.rs")); 
+
+#[macro_export]
+macro_rules! kprint {
+($($arg:tt)*) => ({
+use core::fmt::Write;
+#[cfg(target_arch = "x86_64")] let _ = write!($crate::arch::x86_64::uart::EarlyCom1, $($arg)*);
+#[cfg(target_arch = "aarch64")] let _ = write!($crate::arch::aarch64::uart::EarlyPl011, $($arg)*);
+#[cfg(target_arch = "riscv64")] let _ = write!($crate::arch::riscv64::uart::EarlyUart, $($arg)*);
+});
+}
+#[macro_export]
+macro_rules! kprintln { () => ($crate::kprint!("\n")); ($($arg:tt)*) => ($crate::kprint!("{}\n", format_args!($($arg)*))); } 
+
+unsafe fn clear_bss() {
+extern "C" { static mut sbss: u8; static mut ebss: u8; }
+let (s, e) = (&raw mut sbss as usize, &raw mut ebss as usize);
+if e > s { write_bytes(s as *mut u8, 0, e - s); }
+} 
+
+#[repr(C, align(4096))]
+pub struct TelemetryPage {
+pub last_states: [AtomicU16; 8],
+pub fault_pending: AtomicU32,
+pub fault_tid: AtomicU32,
+pub fault_state: AtomicU32,
+pub active_primary_tid: AtomicU32,
+pub primary_heartbeat: AtomicU64,
+pub next_boot_role_is_watcher: AtomicU32,
+pub kernel_live_updated: AtomicU32,
+pub quiet_logs: AtomicU32,
+pub inject_agent_fault: AtomicU32,
+pub kbd_head: AtomicU32,
+pub kbd_tail: AtomicU32,
+pub kbd_ring: [u8; 64],
+} 
+
+pub static TELEMETRY_PAGE: TelemetryPage = TelemetryPage {
+last_states: [
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+],
+fault_pending: AtomicU32::new(0), fault_tid: AtomicU32::new(0), fault_state: AtomicU32::new(0),
+active_primary_tid: AtomicU32::new(0), primary_heartbeat: AtomicU64::new(0),
+next_boot_role_is_watcher: AtomicU32::new(0), kernel_live_updated: AtomicU32::new(0),
+quiet_logs: AtomicU32::new(0), inject_agent_fault: AtomicU32::new(0),
+kbd_head: AtomicU32::new(0), kbd_tail: AtomicU32::new(0), kbd_ring: [0; 64],
+}; 
+
+#[repr(C, align(4096))] struct AlignedPage([u8; 4096]);
+static mut PRIVATE_STACKS: [AlignedPage; 5] = [AlignedPage([0; 4096]); 5];
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+#[cfg(target_arch = "riscv64")]
+static mut RV64_TRAP_STACK: [u8; 16384] = [0; 16384]; 
+
+fn kernel_common_main(arch_name: &str, initrd_pa: usize, elf_alloc_pa: usize, heap_pool_pa: usize) -> ! {
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Dynamic VMM (brk/mmap) Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch  ] Target ISA : {}", arch_name); 
+
+// 初始化 64MB 位圖實體頁框分配與回收器
+mm::init_global_frame_allocator(heap_pool_pa);
+kprintln!("[MM    ] 位圖實體頁框回收器就緒 (Pool Base={:#x}, 64MB)", heap_pool_pa); 
+
+unsafe {
+let (shm_pa, telem_pa) = (&raw const SHARED_TENSOR_PAGE as usize, &raw const TELEMETRY_PAGE as usize); 
+
+let vs_za = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[0] as usize, shm_pa, telem_pa, true);
+let vs_np = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[1] as usize, shm_pa, telem_pa, true);
+let vs_ag = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[2] as usize, shm_pa, telem_pa, false);
+let vs_zb = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[3] as usize, shm_pa, telem_pa, true);
+let vs_sh = CurrentArch::create_process_vspace(&raw const PRIVATE_STACKS[4] as usize, shm_pa, telem_pa, false); 
+
+let mut alloc = loader::CrossArchPhysAlloc::new(elf_alloc_pa);
+let e_za = loader::load_elf_into_vspace::(initrd_pa, "z-init", vs_za, &mut alloc).unwrap();
+let e_np = loader::load_elf_into_vspace::(initrd_pa, "z-npud", vs_np, &mut alloc).unwrap();
+let e_ag = loader::load_elf_into_vspace::(initrd_pa, "z-agentd", vs_ag, &mut alloc).unwrap();
+let e_zb = loader::load_elf_into_vspace::(initrd_pa, "z-init", vs_zb, &mut alloc).unwrap();
+let e_sh = loader::load_elf_into_vspace::(initrd_pa, "z-shell", vs_sh, &mut alloc).unwrap(); 
+
+let entries = [e_za, e_np, e_ag, e_zb, e_sh];
+let v_stack = 0x0000_7000_0000 + 4096;
+let roots   = [vs_za, vs_np, vs_ag, vs_zb, vs_sh]; 
+
+sched::init_unified_scheduler(entries, [v_stack; 5], [0, 1, 2, 3, 4], roots, [0, 0, 0, 0, 0]); 
+
+#[cfg(target_arch = "x86_64")]
+{
+arch::x86_64::sched::init_tcb_pool(entries, [v_stack; 5], [0, 1, 2, 3, 4], roots, [0, 0, 0, 0, 0]);
+if arch::x86_64::smp::boot_all_aps() >= 2 {
+arch::x86_64::sched::TCB_LIST[1].pinned_cpu = 1;
+sched::UNIFIED_TCB_POOL[1].pinned_cpu = 1;
+}
+arch::x86_64::sched::init_lapic_timer();
+CurrentArch::switch_vspace(vs_za);
+arch::x86_64::syscall::enter_ring3_process(entries[0], v_stack, 0);
+} 
+
+#[cfg(target_arch = "aarch64")]
+{
+CurrentArch::switch_vspace(vs_za);
+arch::aarch64::exception::enter_el0_process(entries[0], v_stack, 0);
+} 
+
+#[cfg(target_arch = "riscv64")]
+{
+CurrentArch::switch_vspace(vs_za);
+arch::riscv64::trap::enter_umode_process(entries[0], v_stack, 0);
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe {
+clear_bss();
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+arch::x86_64::keyboard::init_ps2_keyboard();
+arch::x86_64::syscall::init_syscall_for_cpu(0);
+let (initrd_pa, _) = initrd_elf::find_mb2_initrd(mb2_info).expect("Missing -initrd");
+kernel_common_main("x86_64 (Dynamic brk/mmap + Frame GC)", initrd_pa, 0x0200_0000, 0x0400_0000);
+}
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(_dtb: usize) -> ! {
+unsafe {
+clear_bss();
+arch::aarch64::exception::init_exceptions_and_gic();
+arch::aarch64::mmu::init_mmu_registers();
+kernel_common_main("ARM64 (Dynamic brk/mmap + Frame GC)", 0x4800_0000, 0x4A00_0000, 0x4C00_0000);
+}
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(_hart_id: usize, _dtb: usize) -> ! {
+unsafe {
+clear_bss();
+let trap_sp = (&raw const RV64_TRAP_STACK as usize) + 16384;
+arch::riscv64::trap::init_traps_and_timer(trap_sp);
+kernel_common_main("RISC-V 64 (Dynamic brk/mmap + Frame GC)", 0x8800_0000, 0x8A00_0000, 0x8C00_0000);
+}
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! { kprintln!("[PANIC] {}", info); loop {} }
+''', 
+
+# 4. 更新 servers/z-shell/src/main.rs：加入 `free` 與 `memtest` 指令實測動態配置、讀寫與頁框回收！
+"servers/z-shell/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::asm;
+use core::panic::PanicInfo;
+use core::ptr::{read_volatile, write_volatile};
+use core::sync::atomic::{AtomicU16, AtomicU32, AtomicU64, Ordering};
+use zeron_syscall::sys_call3; 
+
+const TELEMETRY_VA: usize   = 0x0000_6000_1000;
+const USER_HEAP_BASE: usize = 0x0000_1000_0000; 
+
+#[repr(C)]
+struct TelemetryPage {
+last_states: [AtomicU16; 8],
+fault_pending: AtomicU32,
+fault_tid: AtomicU32,
+fault_state: AtomicU32,
+active_primary_tid: AtomicU32,
+primary_heartbeat: AtomicU64,
+next_boot_role_is_watcher: AtomicU32,
+kernel_live_updated: AtomicU32,
+quiet_logs: AtomicU32,
+inject_agent_fault: AtomicU32,
+kbd_head: AtomicU32,
+kbd_tail: AtomicU32,
+kbd_ring: [u8; 64],
+} 
+
+fn print_str(s: &str) {
+for &b in s.as_bytes() {
+unsafe { let _ = sys_call3(3, b as usize, 0, 0); }
+}
+} 
+
+fn pop_key(telem: &TelemetryPage) -> Option {
+unsafe { let _ = sys_call3(3, 0, 0, 0); }
+let tail = telem.kbd_tail.load(Ordering::Relaxed) as usize;
+let head = telem.kbd_head.load(Ordering::Acquire) as usize;
+if tail == head { return None; }
+let ch = unsafe { read_volatile((&raw const telem.kbd_ring as *const u8).add(tail)) };
+telem.kbd_tail.store(((tail + 1) % 64) as u32, Ordering::Release);
+Some(ch)
+} 
+
+/// 執行完整動態記憶體配置 (sys_brk + sys_mmap)、跨頁寫入驗證與頁框回收 (sys_munmap + brk 收縮) 實測
+fn run_dynamic_memory_test() {
+print_str("[memtest] 1. 測試透過 sys_brk 擴展 64KB (16 個 4KB 頁框) 動態堆積...\n");
+let target_brk = USER_HEAP_BASE + 64 * 1024;
+let new_brk = unsafe { sys_call3(5, target_brk, 0, 0) };
+if new_brk != target_brk {
+print_str("[memtest] 失敗: sys_brk 擴展未達預期位址！\n");
+return;
+} 
+
+// 在新擴展的第 1 頁與第 16 頁寫入資料並讀回驗證 MMU 映射已生效
+unsafe {
+write_volatile(USER_HEAP_BASE as *mut u64, 0x1122_3344_5566_7788);
+write_volatile((target_brk - 8) as *mut u64, 0xCAFE_BABE_DEAD_BEEF);
+let v1 = read_volatile(USER_HEAP_BASE as *const u64);
+let v2 = read_volatile((target_brk - 8) as *const u64);
+if v1 != 0x1122_3344_5566_7788 || v2 != 0xCAFE_BABE_DEAD_BEEF {
+print_str("[memtest] 失敗: 動態堆積讀寫校驗錯誤！\n");
+return;
+}
+}
+print_str("[memtest] 2. 64KB 動態堆積寫入/讀回驗證通過！配置 32KB 匿名 mmap 區...\n");
+let map_va = unsafe { sys_call3(6, 0x0000_2000_0000, 32 * 1024, 1) };
+unsafe { write_volatile(map_va as *mut u32, 0xABCD_1234); }
+unsafe { let _ = sys_call3(8, 0, 0, 0); } // 印出配置高峰期記憶體統計 
+
+print_str("[memtest] 3. 執行 sys_munmap 與 sys_brk 收縮，將全部 24 個實體頁框歸還回收池...\n");
+let freed_mmap = unsafe { sys_call3(7, map_va, 32 * 1024, 0) };
+let shrunk_brk = unsafe { sys_call3(5, USER_HEAP_BASE, 0, 0) };
+if freed_mmap == 8 && shrunk_brk == USER_HEAP_BASE {
+print_str("[memtest] ✅ 全部 96KB (24 頁) 實體記憶體已成功解除映射並零洩漏回收！\n");
+}
+unsafe { let _ = sys_call3(8, 0, 0, 0); } // 印出回收後記憶體統計
+} 
+
+#[no_mangle]
+#[link_section = ".text.entry"]
+pub extern "C" fn _start(_arg: usize) -> ! {
+let telem = unsafe { &*(TELEMETRY_VA as *const TelemetryPage) };
+telem.last_states[4].store(0, Ordering::Release);
+telem.quiet_logs.store(1, Ordering::Release); 
+
+print_str("\n==========================================================\n");
+print_str("  ZeroN OS Interactive Shell (Dynamic VMM + Frame GC)\n");
+print_str("  輸入 'help' 查看指令 (新增: free, memtest)\n");
+print_str("==========================================================\n");
+print_str("zeron> "); 
+
+let mut cmd_buf = [0u8; 32];
+let mut cmd_len = 0usize; 
+
+loop {
+if let Some(ch) = pop_key(telem) {
+if ch == b'\n' {
+print_str("\r\n");
+let cmd = &cmd_buf[..cmd_len];
+if cmd == b"help" {
+print_str("可用系統操控指令:\n");
+print_str("  ps       - 查看所有進程狀態與各自動態堆積大小 (KB)\n");
+print_str("  free     - 查看全域 64MB 位圖實體頁框配置與回收統計\n");
+print_str("  memtest  - 實測 sys_brk / sys_mmap 動態擴展與實體頁框零洩漏回收\n");
+print_str("  fault    - 向 z-agentd 注入越界故障，實測隔離與熱重啟\n");
+print_str("  upgrade  - 觸發微核心原地熱更新 (v0.1.0 -> v0.2.0-LiveUpdated)\n");
+print_str("  logs     - 切換開啟/關閉背景 AI 推論流水日誌\n");
+} else if cmd == b"ps" {
+unsafe { let _ = sys_call3(4, 0, 0, 0); }
+} else if cmd == b"free" {
+unsafe { let _ = sys_call3(8, 0, 0, 0); }
+} else if cmd == b"memtest" {
+run_dynamic_memory_test();
+} else if cmd == b"fault" {
+print_str("[z-shell] 已排程向 z-agentd 注入唯讀頁越界故障...\n");
+telem.inject_agent_fault.store(1, Ordering::Release);
+} else if cmd == b"upgrade" {
+unsafe { let _ = sys_call3(2, 2, 0, 0); }
+} else if cmd == b"logs" {
+let next = if telem.quiet_logs.load(Ordering::Acquire) == 0 { 1 } else { 0 };
+telem.quiet_logs.store(next, Ordering::Release);
+print_str(if next == 0 { "[z-shell] 已開啟背景日誌\n" } else { "[z-shell] 已切回安靜模式\n" });
+} else if !cmd.is_empty() {
+print_str("未知指令 (請輸入 'help' 查看可用指令)\n");
+}
+cmd_len = 0;
+print_str("zeron> ");
+} else if ch == 0x08 {
+if cmd_len > 0 { cmd_len -= 1; print_str("\x08 \x08"); }
+} else if ch >= 0x20 && ch <= 0x7E && cmd_len < cmd_buf.len() {
+cmd_buf[cmd_len] = ch;
+cmd_len += 1;
+unsafe { let _ = sys_call3(3, ch as usize, 0, 0); }
+}
+}
+for _ in 0..50_000 { unsafe { asm!("pause"); } }
+}
+} 
+
+#[panic_handler]
+fn panic(_info: &PanicInfo) -> ! { loop { unsafe { asm!("pause"); } } }
+''',
+} 
+
+def main():
+for rel, content in FILES_PART26B.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[Part 26B 完成] 已打通跨平台 sys_brk / sys_mmap / sys_munmap 與實體頁框回收，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)！") 
+
+if __name__ == "__main__":
+main() 

@@ -1,0 +1,6 @@
+[kernel/src/sched/mod.rs]  ──▶ 跨平台統一 TCB_LIST、Round-Robin 輪轉、freeze_faulted() 與 respawn()
+[kernel/src/loader/mod.rs] ──▶ 跨平台統一 ZIMG 解析器與 ELF64 載入器 (透過 ArchVSpace Trait 映射頁表)
+       │
+       ├──▶ [arch/x86_64]  : 實作 ArchVSpace (CR3) + APIC Timer (Vector 32) + #PF 攔截
+       ├──▶ [arch/aarch64] : 實作 ArchVSpace (TTBR0_EL1) + Generic Timer (CNTP_TVAL_EL0) + Data Abort 攔截
+       └──▶ [arch/riscv64] : 實作 ArchVSpace (satp Sv39) + SBI Timer (stimer) + Page Fault 攔截

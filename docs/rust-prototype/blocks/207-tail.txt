@@ -1,0 +1,7 @@
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[Part 22 完成] 已將 TCB 排程器、InitRD 載入器與頁表介面抽離為跨平台共用層，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

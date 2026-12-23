@@ -1,0 +1,143 @@
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn ring3_znpud_task(_arg: usize) -> ! {
+let mut frame = 0usize;
+loop {
+ring3_report_scxml_state(2, frame % 3, frame);
+frame += 1;
+busy_delay(2_000_000);
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn ring3_zagentd_task(_arg: usize) -> ! {
+let mut decision = 0usize;
+loop {
+ring3_report_scxml_state(3, decision % 3, decision);
+decision += 1;
+busy_delay(2_000_000);
+}
+} 
+
+/// 4KB 頁面精確對齊的三份實體私有堆疊頁框（彼此實體隔離）
+#[repr(C, align(4096))]
+struct AlignedPage([u8; 4096]); 
+
+#[cfg(target_arch = "x86_64")]
+static mut PRIVATE_STACK_PAGES: [AlignedPage; 3] = [
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+];
+#[cfg(target_arch = "x86_64")]
+static mut KERNEL_SYSCALL_STACK_BUF: [u8; 16384] = [0; 16384]; 
+
+fn kernel_common_main(arch_name: &str, arg0: usize) -> ! {
+#[cfg(target_arch = "x86_64")]
+unsafe {
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+let k_rsp = (&raw const KERNEL_SYSCALL_STACK_BUF as usize) + 16384;
+arch::x86_64::syscall::init_syscall(k_rsp); 
+
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — Per-Process CR3 Isolation Active\n");
+vga.write_str("3 Isolated VSpaces: z-init | z-npud | z-agentd\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name);
+kprintln!("[Boot ] Boot Arg0  : {:#x}", arg0); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+// 1. 為 3 隻服務各自建立獨立 PML4 頁表，將相同的虛擬堆疊位址 `0x7000_0000`
+//    分別映射到 3 塊互不重疊的實體 RAM 頁框！
+let pml4_zinit  = arch::x86_64::vspace::build_isolated_process_pml4(&raw const PRIVATE_STACK_PAGES as usize);
+let pml4_znpud  = arch::x86_64::vspace::build_isolated_process_pml4(&raw const PRIVATE_STACK_PAGES as usize);
+let pml4_zagent = arch::x86_64::vspace::build_isolated_process_pml4(&raw const PRIVATE_STACK_PAGES as usize); 
+
+kprintln!(
+"[MMU  ] 獨立 CR3 頁表建立完成: z-init={:#x}, z-npud={:#x}, z-agentd={:#x}",
+pml4_zinit, pml4_znpud, pml4_zagent
+); 
+
+let entries = [
+ring3_zinit_task as usize,
+ring3_znpud_task as usize,
+ring3_zagentd_task as usize,
+];
+// 三隻服務全部使用相同的虛擬堆疊頂端位址 (0x7000_1000)，由硬體 CR3 頁表實現完全隔離！
+const VIRTUAL_STACK_TOP: usize = 0x0000_7000_1000;
+let v_stacks = [VIRTUAL_STACK_TOP, VIRTUAL_STACK_TOP, VIRTUAL_STACK_TOP];
+let pml4s = [pml4_zinit, pml4_znpud, pml4_zagent]; 
+
+arch::x86_64::sched::init_tcb_pool(entries, v_stacks,, pml4s);
+arch::x86_64::sched::init_lapic_timer(); 
+
+// 2. 載入第 0 號服務 (z-init) 的專屬 CR3 並執行 iretq 降級進入 Ring 3！
+arch::x86_64::vspace::switch_cr3(pml4_zinit);
+kprintln!("[Sched] 硬體級 CR3 空間隔離已啟動！正式切入 3 服務並發搶佔排程...");
+arch::x86_64::syscall::enter_ring3_process(entries, VIRTUAL_STACK_TOP, 1);
+} 
+
+#[cfg(not(target_arch = "x86_64"))]
+loop {
+unsafe {
+#[cfg(target_arch = "aarch64")] asm!("wfe");
+#[cfg(target_arch = "riscv64")] asm!("wfi");
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("x86_64 (Long Mode + Per-Process CR3)", mb2_info);
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(dtb_addr: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("ARM64 / AArch64 (EL1)", dtb_addr);
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(hart_id: usize, _dtb: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("RISC-V 64 / RV64GC (S-Mode)", hart_id);
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+kprintln!("[KERNEL PANIC] {}", info);
+loop {}
+}
+''',
+} 
+
+def main():
+for rel, content in FILES_PART7.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[完成] 已整合 Per-Process CR3 獨立虛擬記憶體隔離，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

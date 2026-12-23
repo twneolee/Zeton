@@ -1,0 +1,13 @@
+[韌體與開機階段: Multiboot2 / UEFI GOP]
+  1. 韌體在進入核心前已把螢幕切換為圖形模式 (例如 1024x768, 32-bit BGRA)
+  2. 將實體顯存位址 (fb_paddr) 與解析度寫入 BootInfo 結構
+       │
+       ▼
+[Kernel Space: ZeroN 微核心 — 不寫任何繪圖邏輯！]
+  3. 僅將 fb_paddr 映射進 z-init 的低半部虛擬空間 (fb_vaddr, 設定 U=1 與 Write-Combining 快取屬性)
+  4. 透過 iretq 交棒給 z-init
+       │
+       ▼
+[User Space: z-init (Ring 3) — 內建極簡 Boot Console 繪圖器]
+  5. z-init 啟動 SCXML 狀態機，每進入一個狀態 (onEntry) 就直接在螢幕上畫出狀態卡片與進度條！
+  6. 後續啟動的其他服務只要透過 Fastpath IPC 送出短訊息，z-init 就會即時更新對應服務的動態欄位！

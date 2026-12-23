@@ -1,0 +1,7 @@
+flowchart LR
+    DESIGN["1. Visual SCXML Studio<br/>(瀏覽器單檔視覺化編輯器)<br/>拖拉 State/Transition & 點設 &lt;z:brk/&gt;"] --> XML["service.scxml"]
+    XML -->|"編譯期 (build.rs)"| AOT["內建 .scbin 狀態表 (.rodata)<br/>零解析開銷、Release 自動剔除斷點"]
+    XML -->|"獨立 CLI (zeron-scxmlc)"| OTA["外部 override.scbin (含 CRC32)<br/>支援載入期熱替換與符號安全驗證"]
+    AOT --> RUNNER["DualModeStateMachine 引擎<br/>(運行於 ZeroN User Space)"]
+    OTA -.->|"Load-Time Override"| RUNNER
+    RUNNER <==>|"共享控制頁 + int3/brk/ebreak"| DBG["z-debugd & zeron-scdb<br/>精準停在 onEntry / onExit / Transition"]

@@ -1,0 +1,10 @@
+[Kernel Space: ZeroN 微核心 — 純 Rust 裸機硬體層，無 SCXML]
+  1. 建立 Sv39 3 級頁表（映射核心區 U=0 與 z-init 使用者區 U=1）
+  2. 寫入 satp 暫存器並執行 sfence.vma 開啟虛擬記憶體
+  3. 設定 sstatus (SPP = 0 代表目標為 U-Mode) 與 sepc (z-init 入口位址)
+  4. 執行 `sret` 指令 ──(硬體特權降級：S-Mode -> U-Mode)──┐
+                                                         ▼
+[User Space: z-init (Root Task) — 第一隻由 SCXML 驅動的執行檔！]
+  5. 進入 z-init 的 main()，載入內建的 z_init.scbin
+  6. SCXML 進入初始狀態 <state id="Bootstrapping">
+  7. 依狀態機順序啟動 z-debugd -> z-tensor-pool -> z-actd -> z-npud ...

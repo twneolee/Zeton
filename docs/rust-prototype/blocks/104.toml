@@ -1,0 +1,4 @@
+[package]
+name = "zeron-tensor-ring" # 依各自資料夾名稱填入對應 package name
+version = "0.1.0"
+edition = "2021"

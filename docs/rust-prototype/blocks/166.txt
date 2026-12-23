@@ -1,0 +1,9 @@
+[CR3 #0: z-init (R/W)]  ──寫入 4 維 INT8 感測張量 [f0, f1, f2, f3]──▶  [0x6000_0000 共享頁框]
+                                                                               │
+[CR3 #1: z-npud (R/W)]  ◀──零拷貝讀取 4 維 INT8 張量───────────────────────────┘
+  └─ 在 Ring 3 堆疊執行 TinyEdgeModel::forward():
+       Hidden[4] = ReLU( (W1_int8[4x4] * Input[4]) >> 10 )
+       Output[2] = (W2_int8[2x4] * Hidden[4]) >> 10  --> [safe_score, risk_score]
+  └─ 將 [safe_score, risk_score] 寫回 0x6000_0000 ────────────────────────────┐
+                                                                               ▼
+[CR3 #2: z-agentd (R/O)] ◀──唯讀讀取推理分數 (Seq=3 故意越界觸發 #PF 自癒重生)─┘

@@ -1,0 +1,7 @@
+jarvis/
+├── Cargo.toml                  # 在 members 中加入 "tests/e2e_simulation"
+└── tests/
+    └── e2e_simulation/
+        ├── Cargo.toml
+        └── src/
+            └── main.rs         # 一鍵執行的本機端到端整合測試與報告生成器

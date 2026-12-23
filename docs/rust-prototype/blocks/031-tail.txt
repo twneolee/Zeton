@@ -1,0 +1,18 @@
+out.push_str("pub fn dispatch_action<T: ScxmlActions>(ctx: &mut T, action_id: u16) {\n");
+out.push_str("    match action_id {\n");
+out.push_str("        ACTION_NONE => {}\n");
+out.push_str("        ACTION_BRK => unsafe {\n");
+out.push_str("            #[cfg(target_arch = "riscv64")]\n");
+out.push_str("            core::arch::asm!("ebreak");\n");
+out.push_str("            #[cfg(target_arch = "aarch64")]\n");
+out.push_str("            core::arch::asm!("brk #0");\n");
+out.push_str("        }\n");
+for (i, act) in actions.iter().enumerate() {
+out.push_str(&format!("        {} => ctx.{}(),\n", i, act));
+}
+out.push_str("        _ => {}\n");
+out.push_str("    }\n");
+out.push_str("}\n"); 
+
+out
+} 

@@ -1,0 +1,14 @@
+[運行中：v0.1.0 微核心] ──▶ Seq=#6 時，主力 z-init#B 透過 `z_init.scxml` 觸發熱更新指令 (Syscall 2)
+         │
+         ▼
+[1. 靜默交接態 (Quiesce)] ──▶ 舊核心立即關閉本地中斷 (`cli`)、停止 APIC Timer，凍結所有 TCB 暫存器現場
+         │
+         ▼
+[2. 封裝交棒快照]       ──▶ 填入 `LiveKernelHandoff` (Magic="ZLIVEUPD", target_ver=2, TCB_LIST, CR3 頁表池, 共享記憶體位址)
+         │
+         ▼
+[3. 原子跳轉交棒]       ──▶ 直接跳轉至新版微核心入口 `live_update_kernel_v2_entry(&handoff)` (完全跳過 BIOS / Clear BSS)
+         │
+         ▼
+[4. 新核心無縫接管]     ──▶ 新核心 `v0.2.0-LiveUpdated` 驗證交棒快照 ➔ 重載 IDT 與 `swapgs` MSR
+                             ➔ 恢復 APIC Timer ➔ 4 隻服務直接從 `Seq=#7` 無縫繼續運行！

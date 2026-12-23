@@ -1,0 +1,123 @@
+other => format!("Act#{}", other),
+}
+} 
+
+/// 零依賴解析簡易 .actions.json 格式，例如: {"actions": {"on_enter_idle": 0, "on_enter_inferencing": 1}}
+fn parse_actions_json(json: &str) -> HashMap<String, u16> {
+let mut map = HashMap::new();
+let body_start = json.find(""actions"").and_then(|p| json[p..].find('{').map(|b| p + b + 1));
+let body_end = body_start.and_then(|s| json[s..].find('}').map(|e| s + e)); 
+
+if let (Some(s), Some(e)) = (body_start, body_end) {
+for pair in json[s..e].split(',') {
+let parts: Vec<&str> = pair.split(':').collect();
+if parts.len() == 2 {
+let key = parts[0].trim().trim_matches('"').to_string();
+if let Ok(val) = parts[1].trim().parse::() {
+if !key.is_empty() {
+map.insert(key, val);
+}
+}
+}
+}
+}
+map
+} 
+
+/// 標準 IEEE 802.3 CRC32 校驗計算（確保熱替換傳入的 .scbin 在記憶體中零損毀）
+fn crc32(data: &[u8]) -> u32 {
+let mut crc: u32 = 0xFFFF_FFFF;
+for &byte in data {
+crc ^= byte as u32;
+for _ in 0..8 {
+crc = if (crc & 1) != 0 {
+(crc >> 1) ^ 0xEDB8_8320
+} else {
+crc >> 1
+};
+}
+}
+!crc
+} 
+
+/// SCXML 解析器（與 build.rs 保持一致語法規範）
+fn parse_scxml(xml: &str) -> (String, Vec) {
+let initial = extract_attr(xml, "initial").unwrap_or_else(|| "Idle".to_string());
+let mut states = Vec::new();
+let mut pos = 0; 
+
+while let Some(st_start) = xml[pos..].find("<state ") {
+let abs_start = pos + st_start;
+let st_end = xml[abs_start..]
+.find("")
+.expect(" 缺少結尾標籤 ")
++ abs_start;
+let block = &xml[abs_start..st_end];
+let id = extract_attr(block, "id").expect(" 缺少 id 屬性"); 
+
+let (onentry_brk, onentry_script) = parse_lifecycle(block, "onentry");
+let (onexit_brk, onexit_script) = parse_lifecycle(block, "onexit"); 
+
+let mut transitions = Vec::new();
+let mut t_pos = 0;
+while let Some(tr_start) = block[t_pos..].find("<transition ") {
+let t_abs = t_pos + tr_start;
+let tag_close = block[t_abs..].find('>').unwrap() + t_abs;
+let tag_header = &block[t_abs..=tag_close]; 
+
+let event = extract_attr(tag_header, "event").unwrap_or_default();
+let target = extract_attr(tag_header, "target").unwrap_or_else(|| id.clone()); 
+
+let (has_brk, script, next_offset) = if tag_header.ends_with("/>") {
+(false, None, tag_close + 1)
+} else {
+let tr_end = block[tag_close..]
+.find("")
+.expect(" 缺少結尾標籤")
++ tag_close;
+let inner = &block[tag_close + 1..tr_end];
+(inner.contains("<z:brk"), extract_tag_text(inner, "script"), tr_end + 13)
+}; 
+
+transitions.push(TransitionDef { event, target, has_brk, script });
+t_pos = next_offset;
+} 
+
+states.push(StateDef {
+id,
+onentry_brk,
+onentry_script,
+onexit_brk,
+onexit_script,
+transitions,
+});
+pos = st_end + 8;
+}
+(initial, states)
+} 
+
+fn parse_lifecycle(block: &str, tag: &str) -> (bool, Option) {
+let open = format!("<{}>", tag);
+let close = format!("</{}>", tag);
+if let (Some(s), Some(e)) = (block.find(&open), block.find(&close)) {
+let inner = &block[s + open.len()..e];
+(inner.contains("<z:brk"), extract_tag_text(inner, "script"))
+} else {
+(false, None)
+}
+} 
+
+fn extract_attr(tag: &str, attr_name: &str) -> Option {
+let pattern = format!("{}="", attr_name);
+let start = tag.find(&pattern)? + pattern.len();
+let end = tag[start..].find('"')? + start;
+Some(tag[start..end].to_string())
+} 
+
+fn extract_tag_text(xml: &str, tag: &str) -> Option {
+let open = format!("<{}>", tag);
+let close = format!("</{}>", tag);
+let s = xml.find(&open)? + open.len();
+let e = xml[s..].find(&close)? + s;
+Some(xml[s..e].trim().to_string())
+} 

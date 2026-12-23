@@ -1,0 +1,42 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<scxml xmlns="http://w3.org"
+       xmlns:z="https://zeron.os"
+       version="1.0" initial="LoadElf" name="ZLinuxShimMachine">
+
+    <!-- 狀態 1：解析 Linux ELF64 標頭、建立堆疊與 auxv 輔助向量，啟動執行緒 -->
+    <state id="LoadElf">
+        <onentry>
+            <script>on_load_linux_elf()</script>
+        </onentry>
+        <transition event="EV_ELF_READY" target="RunningNative"/>
+        <transition event="EV_ELF_INVALID" target="Terminated"/>
+    </state>
+
+    <!-- 狀態 2：Linux 程式正在 CPU 上 100% 原生全速執行，Shim 阻塞等待 Syscall 攔截通知 -->
+    <state id="RunningNative">
+        <onentry>
+            <script>on_wait_syscall_trap()</script>
+        </onentry>
+        <transition event="EV_LINUX_SYSCALL" target="TranslatingSyscall"/>
+        <transition event="EV_LINUX_EXIT" target="Terminated"/>
+    </state>
+
+    <!-- 狀態 3：攔截到 Linux 系統呼叫，翻譯為 ZeroN Fastpath IPC 或 z-tensor-pool 映射 -->
+    <state id="TranslatingSyscall">
+        <onentry>
+            <!-- 除錯時可在此設斷點，觀察 Linux 程式呼叫了哪個 Syscall -->
+            <z:brk id="bp_on_linux_syscall"/>
+            <script>on_translate_syscall()</script>
+        </onentry>
+        <transition event="EV_SYSCALL_DONE" target="RunningNative"/>
+        <transition event="EV_PROCESS_EXIT" target="Terminated"/>
+    </state>
+
+    <!-- 狀態 4：Linux 程式結束，回收其沙盒頁表與張量映射 -->
+    <state id="Terminated">
+        <onentry>
+            <script>on_cleanup_sandbox()</script>
+        </onentry>
+    </state>
+
+</scxml>

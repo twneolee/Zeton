@@ -1,0 +1,8 @@
+[鍵盤按鍵按下] ──▶ PS/2 控制器 (Port 0x60) 觸發 IOAPIC / PIC IRQ 1 (IDT Vector 33)
+                         │
+                         ▼
+[Ring 0 鍵盤中斷處理] ──▶ 讀取 Scan Code Set 1 並解碼為 ASCII 字元 ➔ 寫入 TelemetryPage 無鎖環形緩衝區
+                         │
+                         ▼
+[Ring 3 獨立進程 z-shell (TID=4)] ──▶ 從共享遙測頁零拷貝讀取按鍵字元 ➔ 回顯至 VGA 螢幕與串口
+                                     ➔ 收到 Enter 後解析指令 (`ps` / `fault` / `upgrade`) 並透過 Syscall 執行！

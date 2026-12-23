@@ -1,0 +1,91 @@
+#![no_std]
+
+use core::ptr::{copy_nonoverlapping, write_bytes};
+use crate::hal::ArchVSpace;
+
+const ZIMG_MAGIC: u32 = 0x5A49_4D47;
+const ELF64_MAGIC: [u8; 4] = [0x7F, b'E', b'L', b'F'];
+
+#[repr(C)] #[derive(Clone, Copy)]
+struct ZimgHeader { magic: u32, version: u32, file_count: u32, total_size: u32 }
+
+#[repr(C)] #[derive(Clone, Copy)]
+struct ZimgEntry { name: [u8; 32], data_offset: u64, data_size: u64, flags: u64, _res: u64 }
+
+#[repr(C)] #[derive(Clone, Copy)]
+struct Elf64Header {
+    e_ident: [u8; 16], e_type: u16, e_machine: u16, e_version: u32, e_entry: usize,
+    e_phoff: usize, e_shoff: usize, e_flags: u32, e_ehsize: u16, e_phentsize: u16,
+    e_phnum: u16, e_shentsize: u16, e_shnum: u16, e_shstrndx: u16,
+}
+
+#[repr(C)] #[derive(Clone, Copy)]
+struct Elf64Phdr {
+    p_type: u32, p_flags: u32, p_offset: usize, p_vaddr: usize,
+    p_paddr: usize, p_filesz: usize, p_memsz: usize, p_align: usize,
+}
+
+pub struct CrossArchPhysAlloc {
+    next_pa: usize,
+}
+
+impl CrossArchPhysAlloc {
+    pub const fn new(start_pa: usize) -> Self {
+        Self { next_pa: (start_pa + 4095) & !4095 }
+    }
+    pub fn alloc_zeroed_4k(&mut self) -> usize {
+        let pa = self.next_pa;
+        self.next_pa += 4096;
+        unsafe { write_bytes(pa as *mut u8, 0, 4096); }
+        pa
+    }
+}
+
+/// 跨架構通用 ELF64 載入器：只要該架構實作了 `ArchVSpace`，即可直接載入獨立 ELF 執行檔！
+pub unsafe fn load_elf_into_vspace<V: ArchVSpace>(
+    initrd_pa: usize,
+    service_name: &str,
+    target_root_pa: usize,
+    alloc: &mut CrossArchPhysAlloc,
+) -> Result<usize, &'static str> {
+    let base = initrd_pa as *const u8;
+    let hdr = &*(base as *const ZimgHeader);
+    if hdr.magic != ZIMG_MAGIC { return Err("無效的 ZIMG Magic"); }
+
+    let entries = core::slice::from_raw_parts(base.add(16) as *const ZimgEntry, hdr.file_count as usize);
+    let mut elf_bytes: Option<&[u8]> = None;
+    for e in entries {
+        let len = e.name.iter().position(|&b| b == 0).unwrap_or(32);
+        if &e.name[..len] == service_name.as_bytes() {
+            elf_bytes = Some(core::slice::from_raw_parts(base.add(e.data_offset as usize), e.data_size as usize));
+            break;
+        }
+    }
+
+    let elf = elf_bytes.ok_or("InitRD 中找不到服務 ELF")?;
+    let ehdr = &*(elf.as_ptr() as *const Elf64Header);
+    if ehdr.e_ident[0..4] != ELF64_MAGIC { return Err("無效的 ELF64 檔頭"); }
+
+    let phdrs = core::slice::from_raw_parts(elf.as_ptr().add(ehdr.e_phoff) as *const Elf64Phdr, ehdr.e_phnum as usize);
+    for ph in phdrs {
+        if ph.p_type != 1 || ph.p_memsz == 0 { continue; }
+        let mut va = ph.p_vaddr & !0xFFF;
+        let end_va = (ph.p_vaddr + ph.p_memsz + 0xFFF) & !0xFFF;
+        while va < end_va {
+            let pa = alloc.alloc_zeroed_4k();
+            V::map_user_page(target_root_pa, va, pa, true);
+
+            let copy_start = va.max(ph.p_vaddr);
+            let copy_end   = (va + 4096).min(ph.p_vaddr + ph.p_filesz);
+            if copy_end > copy_start {
+                copy_nonoverlapping(
+                    elf.as_ptr().add(ph.p_offset + (copy_start - ph.p_vaddr)),
+                    (pa + (copy_start - va)) as *mut u8,
+                    copy_end - copy_start,
+                );
+            }
+            va += 4096;
+        }
+    }
+    Ok(ehdr.e_entry)
+}

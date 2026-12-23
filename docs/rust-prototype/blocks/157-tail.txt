@@ -1,0 +1,98 @@
+arch::x86_64::idt::init_idt();
+let k_rsp = (&raw const KERNEL_SYSCALL_STACK_BUF as usize) + 16384;
+arch::x86_64::syscall::init_syscall(k_rsp); 
+
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — APIC Preemptive Scheduler Active\n");
+vga.write_str("Running 3 Ring-3 Processes: z-init | z-npud | z-agentd\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name);
+kprintln!("[Boot ] Boot Arg0  : {:#x}", arg0); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+let base_stack = &raw const USER_STACKS as usize;
+let entries = [
+ring3_zinit_task as usize,
+ring3_znpud_task as usize,
+ring3_zagentd_task as usize,
+];
+let stacks = [
+base_stack + 16384 * 1,
+base_stack + 16384 * 2,
+base_stack + 16384 * 3,
+]; 
+
+// 1. 初始化 3 個 Ring 3 執行緒控制塊 (TCB)
+arch::x86_64::sched::init_tcb_pool(entries, stacks, [1, 2, 3]); 
+
+// 2. 啟動 Local APIC Timer 硬體搶佔計時器 (Vector 32)
+arch::x86_64::sched::init_lapic_timer(); 
+
+kprintln!("[Sched] APIC Timer 已啟動！正式切入 3 服務並發搶佔排程 (z-init / z-npud / z-agentd)..."); 
+
+// 3. 降級進入 Ring 3 啟動第 0 號行程 (z-init)，隨後由 APIC Timer 自動輪轉切換！
+arch::x86_64::syscall::enter_ring3_process(entries[0], stacks[0], 1);
+} 
+
+#[cfg(not(target_arch = "x86_64"))]
+loop {
+unsafe {
+#[cfg(target_arch = "aarch64")] asm!("wfe");
+#[cfg(target_arch = "riscv64")] asm!("wfi");
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("x86_64 (Long Mode + APIC SMP-Ready)", mb2_info);
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(dtb_addr: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("ARM64 / AArch64 (EL1)", dtb_addr);
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(hart_id: usize, _dtb: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("RISC-V 64 / RV64GC (S-Mode)", hart_id);
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+kprintln!("[KERNEL PANIC] {}", info);
+loop {}
+}
+''',
+} 
+
+def main():
+for rel, content in FILES_PART6.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[完成] 已加入 APIC Timer 搶佔式排程器 (3 服務並發) 並重新打包 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

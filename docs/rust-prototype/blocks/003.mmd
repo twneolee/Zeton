@@ -1,0 +1,24 @@
+sequenceDiagram
+    autonumber
+    participant LinuxApp as Linux 原生執行檔 (如 Python / llama.cpp)<br/>[User Mode / 沙盒內]
+    participant uCore as ZeroN 微核心 (Kernel Space)<br/>[例外處理與 Fastpath IPC]
+    participant Shim as z-linux-shim (Linux 個性化伺服器)<br/>[User Space]
+    participant Native as ZeroN 原生服務群<br/>(z-tensor-pool / z-npud / z-netd)
+
+    Note over LinuxApp: 95% 純 CPU 計算指令直接以 100% 硬體原生速度執行
+    LinuxApp->>uCore: 1. 執行 ecall / svc #0 (a7 = Linux Syscall ID, 如 SYS_mmap / SYS_ioctl)
+    uCore->>uCore: 2. 查表發現此執行緒綁定了「外部系統呼叫轉譯埠 (Personality Endpoint)」
+    uCore->>Shim: 3. 凍結 LinuxApp 並透過 Fastpath IPC 轉發暫存器現場 (a0..a7)
+    
+    Shim->>Shim: 4. 解析 Linux Syscall 編號與參數
+    alt 情境 A：申請記憶體或 NPU 緩衝區 (mmap / ioctl)
+        Shim->>Native: 5a. 向 z-tensor-pool 申請零拷貝共享頁框 Capability
+        Native-->>Shim: 回傳記憶體頁框憑證
+        Shim->>uCore: 6a. 呼叫 sys_vspace_map() 將共享記憶體直接映射進 LinuxApp 頁表
+    else 情境 B：讀取虛擬裝置 (open "/dev/npu0")
+        Shim->>Native: 5b. 路由至 Neural Translator (/ai/llm/reasoner)
+        Native-->>Shim: 回傳推論結果
+    end
+
+    Shim->>uCore: 7. 寫回 Linux 格式回傳值至暫存器 a0，呼叫 sys_tcb_resume()
+    uCore->>LinuxApp: 8. 喚醒 LinuxApp，從 ecall 下一行繼續原生執行

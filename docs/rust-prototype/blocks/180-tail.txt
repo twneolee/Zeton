@@ -1,0 +1,487 @@
+return None;
+}
+let total_size = *(mb2_info_addr as *const u32) as usize;
+let mut offset = 8usize;
+while offset + 8 <= total_size {
+let tag_ptr = (mb2_info_addr + offset) as *const u32;
+let tag_type = *tag_ptr;
+let tag_size = *tag_ptr.add(1) as usize;
+if tag_type == 0 || tag_size < 8 {
+break;
+}
+if tag_type == 3 {
+let mod_start = *tag_ptr.add(2) as usize;
+let mod_end   = *tag_ptr.add(3) as usize;
+return Some((mod_start, mod_end - mod_start));
+}
+offset += (tag_size + 7) & !7;
+}
+None
+} 
+
+/// 簡易實體頁框分配器（從 32MB 處開始配置隔離實體 RAM 給各 ELF 執行檔）
+pub struct PhysBumpAlloc {
+next_pa: usize,
+} 
+
+impl PhysBumpAlloc {
+pub const fn new(start_pa: usize) -> Self {
+Self { next_pa: (start_pa + 4095) & !4095 }
+}
+pub fn alloc_page(&mut self) -> usize {
+let pa = self.next_pa;
+
+self.next
+_pa += 4096;
+unsafe { write_bytes(pa as *mut u8, 0, 4096); }
+pa
+}
+} 
+
+/// 從 InitRD 歸檔中尋找指定名稱的獨立 ELF64 執行檔，映射進目標 PML4 頁表並回傳入口位址
+pub unsafe fn load_service_elf_from_zimg(
+initrd_pa: usize,
+service_name: &str,
+target_pml4_pa: usize,
+alloc: &mut PhysBumpAlloc,
+) -> Result<usize, &'static str> {
+let base = initrd_pa as *const u8;
+let hdr = &*(base as *const ZimgHeader);
+if hdr.magic != ZIMG_MAGIC {
+return Err("InitRD ZIMG Magic 錯誤");
+} 
+
+let entries = core::slice::from_raw_parts(
+base.add(core::mem::size_of::()) as *const ZimgEntry,
+hdr.file_count as usize,
+); 
+
+let mut target_elf: Option<&[u8]> = None;
+for ent in entries {
+let len = ent.name.iter().position(|&b| b == 0).unwrap_or(ent.name.len());
+if &ent.name[..len] == service_name.as_bytes() {
+target_elf = Some(core::slice::from_raw_parts(
+base.add(ent.data_offset as usize),
+
+ent.data
+_size as usize,
+));
+break;
+}
+} 
+
+let elf = target_elf.ok_or("InitRD 中找不到指定的服務 ELF")?;
+let ehdr = &*(elf.as_ptr() as *const Elf64Header);
+if ehdr.e_ident[0..4] != ELF64_MAGIC {
+return Err("非合法 ELF64 執行檔");
+} 
+
+let phdrs = core::slice::from_raw_parts(
+
+elf.as
+_ptr().add(ehdr.e_phoff) as *const Elf64Phdr,
+ehdr.e_phnum as usize,
+); 
+
+for ph in phdrs {
+if ph.p_type != 1 || ph.p_memsz == 0 {
+continue;
+}
+let start_va = ph.p_vaddr & !0xFFF;
+let end_va   = (ph.p_vaddr + ph.p_memsz + 0xFFF) & !0xFFF; 
+
+let mut va = start_va;
+while va < end_va {
+let pa = alloc.alloc_page();
+// 映射進該服務專屬的 CR3 頁表 (0x400000 區域，U=1 可讀寫執行)
+map_4k_in_pml4(target_pml4_pa, va, pa, PTE_P | PTE_W | PTE_U); 
+
+// 計算此 4KB 頁框內需要從 ELF 檔案複製的位元組範圍
+let copy_start_va = va.max(ph.p_vaddr);
+let copy_end_va   = (va + 4096).min(ph.p_vaddr + ph.p_filesz);
+if copy_end_va > copy_start_va {
+let page_off = copy_start_va - va;
+let file_off = ph.p_offset + (copy_start_va - ph.p_vaddr);
+let count    = copy_end_va - copy_start_va;
+copy_nonoverlapping(elf.as_ptr().add(file_off), (pa + page_off) as *mut u8, count);
+}
+va += 4096;
+}
+} 
+
+Ok(ehdr.e_entry)
+}
+''', 
+
+# 6. 更新 vspace.rs：開放 map_4k_in_pml4 供 ELF 載入器將獨立 ELF 映射進 0x400000 區域
+"kernel/src/arch/x86_64/vspace.rs": r'''use core::arch::asm; 
+
+pub const PTE_P: u64  = 1 << 0;
+pub const PTE_W: u64  = 1 << 1;
+pub const PTE_U: u64  = 1 << 2;
+pub const PTE_PS: u64 = 1 << 7; 
+
+pub const SHARED_TENSOR_POOL_VA: usize = 0x0000_6000_0000;
+pub const TELEMETRY_PAGE_VA: usize     = 0x0000_6000_1000;
+pub const PRIVATE_STACK_VA: usize      = 0x0000_7000_0000; 
+
+#[repr(C, align(4096))]
+#[derive(Clone, Copy)]
+pub struct PageTable4K {
+pub entries: [u64; 512],
+} 
+
+impl PageTable4K {
+pub const fn empty() -> Self {
+Self { entries: [0; 512] }
+}
+} 
+
+static mut PT_POOL: [PageTable4K; 96] = [PageTable4K::empty(); 96];
+static mut PT_NEXT_IDX: usize = 0; 
+
+unsafe fn alloc_zeroed_pt() -> &'static mut PageTable4K {
+let idx = PT_NEXT_IDX;
+assert!(idx < 96, "靜態頁表池已耗盡");
+PT_NEXT_IDX += 1;
+PT_POOL[idx] = PageTable4K::empty();
+&mut PT_POOL[idx]
+} 
+
+/// 建立純淨隔離頁表：
+/// - 0..4MB 僅設為 U=0 (Ring 0 微核心獨佔，User Space 完全無法存取微核心程式碼！)
+/// - 0x400000 (4MB+) 留空給各服務獨立 ELF64 執行檔映射
+/// - 0x6000_0000 映射跨 CR3 零拷貝共享張量頁
+/// - 0x6000_1000 映射黑盒子狀態遙測頁
+/// - 0x7000_0000 映射該服務專屬私有堆疊頁
+pub unsafe fn build_pure_isolated_pml4(
+private_stack_pa: usize,
+shared_tensor_pa: usize,
+telemetry_pa: usize,
+shm_writable: bool,
+) -> usize {
+let pml4 = alloc_zeroed_pt(); 
+
+// 1. 低位 0..4MB 微核心區域：嚴格設定 U=0 (Supervisor-Only)，User Space 零存取權！
+map_2m_huge(pml4, 0x0000_0000, 0x0000_0000, PTE_P | PTE_W);
+map_2m_huge(pml4, 0x0020_0000, 0x0020_0000, PTE_P | PTE_W); 
+
+// 2. Local APIC MMIO (U=0 Supervisor-Only)
+map_2m_huge(pml4, 0xFEE0_0000, 0xFEE0_0000, PTE_P | PTE_W); 
+
+// 3. 私有堆疊與共享張量/遙測頁 (U=1)
+let pml4_pa = pml4 as *const _ as usize;
+map_4k_in_pml4(pml4_pa, PRIVATE_STACK_VA, private_stack_pa, PTE_P | PTE_W | PTE_U); 
+
+let mut shm_flags = PTE_P | PTE_U;
+if shm_writable {
+shm_flags |= PTE_W;
+}
+map_4k_in_pml4(pml4_pa, SHARED_TENSOR_POOL_VA, shared_tensor_pa, shm_flags);
+map_4k_in_pml4(pml4_pa, TELEMETRY_PAGE_VA, telemetry_pa, PTE_P | PTE_W | PTE_U); 
+
+pml4_pa
+} 
+
+unsafe fn map_2m_huge(pml4: &mut PageTable4K, va: usize, pa: usize, flags: u64) {
+let pml4_idx = (va >> 39) & 0x1FF;
+let pdpt_idx = (va >> 30) & 0x1FF;
+let pd_idx   = (va >> 21) & 0x1FF; 
+
+let pdpt = get_or_create_next_table(&mut pml4.entries[pml4_idx], flags);
+let pd   = get_or_create_next_table(&mut pdpt.entries[pdpt_idx], flags);
+pd.entries[pd_idx] = (pa as u64) | flags | PTE_PS;
+} 
+
+pub unsafe fn map_4k_in_pml4(pml4_pa: usize, va: usize, pa: usize, flags: u64) {
+let pml4 = &mut *(pml4_pa as *mut PageTable4K);
+let pml4_idx = (va >> 39) & 0x1FF;
+let pdpt_idx = (va >> 30) & 0x1FF;
+let pd_idx   = (va >> 21) & 0x1FF;
+let pt_idx   = (va >> 12) & 0x1FF; 
+
+let pdpt = get_or_create_next_table(&mut pml4.entries[pml4_idx], flags);
+let pd   = get_or_create_next_table(&mut pdpt.entries[pdpt_idx], flags);
+let pt   = get_or_create_next_table(&mut pd.entries[pd_idx], flags);
+pt.entries[pt_idx] = (pa as u64) | flags;
+} 
+
+unsafe fn get_or_create_next_table(entry: &mut u64, flags: u64) -> &'static mut PageTable4K {
+if (*entry & PTE_P) == 0 {
+let next_pt = alloc_zeroed_pt();
+let next_pa = next_pt as *const _ as u64;
+*entry = next_pa | PTE_P | PTE_W | (flags & PTE_U);
+next_pt
+} else {
+// 若後續有子頁需要 U=1，確保中間目錄表也開啟 U=1
+if (flags & PTE_U) != 0 {
+*entry |= PTE_U;
+}
+let pa = (*entry & 0x000F_FFFF_FFFF_F000) as usize;
+&mut *(pa as *mut PageTable4K)
+}
+} 
+
+#[inline(always)]
+pub unsafe fn switch_cr3(new_pml4_pa: usize) {
+let current_cr3: usize;
+asm!("mov {}, cr3", out(reg) current_cr3, options(nomem, nostack));
+if current_cr3 != new_pml4_pa {
+asm!("mov cr3, {}", in(reg) new_pml4_pa, options(nostack));
+}
+}
+''', 
+
+# 7. 純淨化後的 kernel/src/main.rs：徹底移除所有應用層任務函式，改從 InitRD 載入三支獨立 ELF64！
+"kernel/src/main.rs": r'''#![no_std]
+#![no_main] 
+
+use core::arch::{asm, global_asm};
+use core::panic::PanicInfo;
+use core::ptr::write_bytes;
+use core::sync::atomic::AtomicU16; 
+
+pub mod arch;
+pub mod initrd_elf; 
+
+#[cfg(target_arch = "x86_64")]
+global_asm!(include_str!("arch/x86_64/boot.S")); 
+
+#[cfg(target_arch = "aarch64")]
+global_asm!(include_str!("arch/aarch64/boot.S")); 
+
+#[cfg(target_arch = "riscv64")]
+global_asm!(include_str!("arch/riscv64/boot.S")); 
+
+include!(concat!(env!("OUT_DIR"), "/scxml_state_names.rs")); 
+
+#[macro_export]
+macro_rules! kprint {
+($($arg:tt)*) => ({
+use core::fmt::Write;
+#[cfg(target_arch = "x86_64")]
+let _ = write!($crate::arch::x86_64::uart::EarlyCom1, $($arg)*);
+#[cfg(target_arch = "aarch64")]
+let _ = write!($crate::arch::aarch64::uart::EarlyPl011, $($arg)*);
+#[cfg(target_arch = "riscv64")]
+let _ = write!($crate::arch::riscv64::uart::EarlyUart, $($arg)*);
+});
+} 
+
+#[macro_export]
+macro_rules! kprintln {
+() => ($crate::kprint!("\n"));
+($($arg:tt)*) => ($crate::kprint!("{}\n", format_args!($($arg)*)));
+} 
+
+unsafe fn clear_bss() {
+extern "C" {
+static mut sbss: u8;
+static mut ebss: u8;
+}
+let start = &raw mut sbss as usize;
+let end = &raw mut ebss as usize;
+if end > start {
+write_bytes(start as *mut u8, 0, end - start);
+}
+} 
+
+#[repr(C, align(4096))]
+pub struct TelemetryPage {
+pub last_states: [AtomicU16; 8],
+} 
+
+pub static TELEMETRY_PAGE: TelemetryPage = TelemetryPage {
+last_states: [
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0), AtomicU16::new(0),
+],
+}; 
+
+#[repr(C, align(4096))]
+struct AlignedPage([u8; 4096]); 
+
+#[cfg(target_arch = "x86_64")]
+static mut PRIVATE_STACK_PAGES: [AlignedPage; 3] = [
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+AlignedPage([0; 4096]),
+]; 
+
+#[cfg(target_arch = "x86_64")]
+static mut SHARED_TENSOR_PAGE: AlignedPage = AlignedPage([0; 4096]); 
+
+fn kernel_common_main(arch_name: &str, mb2_info: usize) -> ! {
+#[cfg(target_arch = "x86_64")]
+unsafe {
+arch::x86_64::uart::EarlyCom1::init();
+arch::x86_64::idt::init_idt();
+arch::x86_64::syscall::init_syscall_for_cpu(0); 
+
+let mut vga = arch::x86_64::vga::VgaText::new(0x0A);
+vga.clear();
+vga.write_str("ZeroN OS v0.1.0 — Pure Microkernel (Separate ELF64 Mode)\n");
+vga.write_str("Loading z-init, z-npud, z-agentd from InitRD...\n");
+} 
+
+kprintln!("==========================================================");
+kprintln!("  ZeroN OS — Pure 64-bit AI-Native Microkernel (v0.1.0)");
+kprintln!("==========================================================");
+kprintln!("[Arch ] Target ISA : {}", arch_name); 
+
+#[cfg(target_arch = "x86_64")]
+unsafe {
+// 1. 掃描 Multiboot2 找到 QEMU `-initrd` 載入的 initrd-x86_64.zimg 實體位址
+let (initrd_pa, initrd_sz) = initrd_elf::find_mb2_initrd(mb2_info)
+.expect("找不到 InitRD 映像！請使用 make run-x86 或附帶 -initrd 參數啟動 QEMU");
+kprintln!("[InitRD] 掛載歸檔映像 PA={:#x} (Size={} bytes)", initrd_pa, initrd_sz); 
+
+let shm_pa   = &raw const SHARED_TENSOR_PAGE as usize;
+let telem_pa = &raw const TELEMETRY_PAGE as usize; 
+
+// 2. 為 3 支獨立執行檔建立純淨隔離頁表 (微核心 0..4MB 嚴格 U=0 禁止 User Space 存取！)
+let pml4_zinit  = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[0] as usize, shm_pa, telem_pa, true
+);
+let pml4_znpud  = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[1] as usize, shm_pa, telem_pa, true
+);
+let pml4_zagent = arch::x86_64::vspace::build_pure_isolated_pml4(
+&raw const PRIVATE_STACK_PAGES[2] as usize, shm_pa, telem_pa, false
+); 
+
+// 3. 從 InitRD 逐一解析並載入三支獨立編譯的 ELF64 執行檔至各自的 CR3 頁表 (0x400000 區域)！
+let mut phys_alloc = initrd_elf::PhysBumpAlloc::new(0x0200_0000); // 從 32MB 處分配實體記憶體
+let entry_zinit  = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-init", pml4_zinit, &mut phys_alloc).unwrap();
+let entry_znpud  = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-npud", pml4_znpud, &mut phys_alloc).unwrap();
+let entry_zagent = initrd_elf::load_service_elf_from_zimg(initrd_pa, "z-agentd", pml4_zagent, &mut phys_alloc).unwrap(); 
+
+kprintln!(
+"[ELF64 ] 三支獨立服務載入完成: z-init={:#x}, z-npud={:#x}, z-agentd={:#x}",
+entry_zinit, entry_znpud, entry_zagent
+); 
+
+let entries = [entry_zinit, entry_znpud, entry_zagent];
+let virtual_stack_top = arch::x86_64::vspace::PRIVATE_STACK_VA + 4096;
+let v_stacks = [virtual_stack_top, virtual_stack_top, virtual_stack_top];
+let pml4s = [pml4_zinit, pml4_znpud, pml4_zagent]; 
+
+arch::x86_64::sched::init_tcb_pool(entries, v_stacks, [0, 0, 0], pml4s, [0, 0, 0]);
+let cpus = arch::x86_64::smp::boot_all_aps();
+if cpus >= 2 {
+arch::x86_64::sched::TCB_LIST[1].pinned_cpu = 1;
+} 
+
+arch::x86_64::sched::init_lapic_timer();
+arch::x86_64::vspace::switch_cr3(pml4_zinit);
+kprintln!("[Sched ] 純淨微核心點火交棒！三支獨立 ELF64 服務正式並行運行...");
+arch::x86_64::syscall::enter_ring3_process(entries[0], virtual_stack_top, 0);
+} 
+
+#[cfg(not(target_arch = "x86_64"))]
+loop {
+unsafe {
+#[cfg(target_arch = "aarch64")] asm!("wfe");
+#[cfg(target_arch = "riscv64")] asm!("wfi");
+}
+}
+} 
+
+#[cfg(target_arch = "x86_64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(mb2_info: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("x86_64 (Pure Microkernel + Separate ELF64)", mb2_info);
+} 
+
+#[cfg(target_arch = "aarch64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(dtb_addr: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("ARM64 / AArch64 (EL1)", dtb_addr);
+} 
+
+#[cfg(target_arch = "riscv64")]
+#[no_mangle]
+pub extern "C" fn init_kernel(hart_id: usize, _dtb: usize) -> ! {
+unsafe { clear_bss(); }
+kernel_common_main("RISC-V 64 / RV64GC (S-Mode)", hart_id);
+} 
+
+#[panic_handler]
+fn panic(info: &PanicInfo) -> ! {
+kprintln!("[KERNEL PANIC] {}", info);
+loop {}
+}
+''', 
+
+# 8. 更新 Makefile：分別用 user_x86_64.ld 編譯獨立服務 ELF -> 打包進 initrd-x86_64.zimg -> 掛載 -initrd 啟動！
+"Makefile": r'''TARGET_X86   = x86_64-unknown-none
+TARGET_ARM   = aarch64-unknown-none
+TARGET_RISCV = riscv64gc-unknown-none-elf 
+
+BUILD_DIR    = target
+INITRD_X86   = $(BUILD_DIR)/initrd-x86_64.zimg 
+
+.PHONY: setup-tools test-e2e build-kernel-x86 build-servers-x86 pack-initrd-x86 run-x86 run-x86-smp 
+
+setup-tools:
+rustup target add $(TARGET_X86) $(TARGET_ARM) $(TARGET_RISCV)
+rustup component add llvm-tools-preview
+cargo install cargo-binutils 
+
+test-e2e:
+cargo run --release -p zeron-e2e-sim 
+
+1. 編譯純淨微核心 (使用 kernel/src/linker_x86_64.ld 連結於 1MB)
+
+build-kernel-x86:
+RUSTFLAGS="-C link-arg=-Tkernel/src/linker_x86_64.ld" 
+cargo build --release --target $(TARGET_X86) -p zeron-kernel 
+
+2. 分別獨立編譯三支 User Space ELF64 執行檔 (皆使用 servers/user_x86_64.ld 連結於 0x400000)
+
+build-servers-x86:
+RUSTFLAGS="-C link-arg=-Tservers/user_x86_64.ld" 
+cargo build --release --target $(TARGET_X86) -p z-init -p z-npud -p z-agentd 
+
+3. 將三支獨立 ELF64 執行檔打包成 4KB 對齊的 InitRD 歸檔 (initrd-x86_64.zimg)
+
+pack-initrd-x86: build-kernel-x86 build-servers-x86
+python3 tools/pack_initrd.py $(INITRD_X86) 
+z-init:$(BUILD_DIR)/$(TARGET_X86)/release/z-init 
+z-npud:$(BUILD_DIR)/$(TARGET_X86)/release/z-npud 
+z-agentd:$(BUILD_DIR)/$(TARGET_X86)/release/z-agentd 
+
+4. 啟動單核 / 多核 QEMU 並掛載 -initrd 執行三支完全獨立的 ELF64 進程！
+
+run-x86: pack-initrd-x86
+qemu-system-x86_64 -m 512M -nographic -serial mon:stdio 
+-kernel $(BUILD_DIR)/$(TARGET_X86)/release/zeron-kernel 
+-initrd $(INITRD_X86) 
+
+run-x86-smp: pack-initrd-x86
+qemu-system-x86_64 -smp 2 -m 512M -nographic -serial mon:stdio 
+-kernel $(BUILD_DIR)/$(TARGET_X86)/release/zeron-kernel 
+-initrd $(INITRD_X86)
+''',
+} 
+
+def main():
+for rel, content in FILES_PART16.items():
+p = ROOT / rel
+p.parent.mkdir(parents=True, exist_ok=True)
+p.write_text(content, encoding="utf-8") 
+
+with zipfile.ZipFile(ZIP_NAME, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+for p in ROOT.rglob("*"):
+if any(part in EXCLUDE_DIRS for part in p.parts):
+continue
+if p.is_file():
+zf.write(p, p.as_posix()) 
+
+size_kb = ZIP_NAME.stat().st_size / 1024 if ZIP_NAME.exists() else 0.0
+print(f"[完成] 微核心已徹底純淨化，三支獨立 ELF64 服務已接通 InitRD 載入，並更新 '{ZIP_NAME}' ({size_kb:.1f} KB)") 
+
+if __name__ == "__main__":
+main() 

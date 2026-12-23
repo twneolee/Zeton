@@ -1,0 +1,8 @@
+[package]
+name = "zeron-kernel"
+version = "0.1.0"
+edition = "2021"
+
+[dependencies]
+zeron-scxml = { path = "../libs/zeron-scxml" }
+zeron-tiny-infer = { path = "../libs/zeron-tiny-infer" }

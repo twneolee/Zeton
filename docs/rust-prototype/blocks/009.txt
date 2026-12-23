@@ -1,0 +1,30 @@
+    .section .text.entry
+    .globl _start
+_start:
+    # 1. 關閉 S-Mode 軟體、計時器與外部中斷 (sie = 0)
+    csrw sie, zero
+
+    # 2. 暫存 OpenSBI 傳入的 a0 (hart_id) 與 a1 (dtb_addr)
+    mv s0, a0
+    mv s1, a1
+
+    # 3. 設定啟動堆疊指標 (Stack Pointer)
+    la sp, boot_stack_top
+
+    # 4. 還原參數並跳轉進入 Rust 語言核心主入口 init_kernel(hart_id, dtb_addr)
+    mv a0, s0
+    mv a1, s1
+    call init_kernel
+
+    # 若意外返回，進入低功耗等待迴圈
+halt:
+    wfi
+    j halt
+
+    .section .bss.stack
+    .align 12
+    .globl boot_stack_lower_bound
+boot_stack_lower_bound:
+    .space 4096 * 16          # 預留 64 KB 核心啟動堆疊
+    .globl boot_stack_top
+boot_stack_top:

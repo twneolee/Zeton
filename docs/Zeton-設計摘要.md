@@ -1,12 +1,12 @@
 # Zeton 無極（AI 原生微核心作業系統）— 設計摘要與建置總覽
 
 > 整合四份來源，後續工作以這份為基準：
-> - 早期在 Google AI 模式的設計推演（系統暫名 ZeroN）：`docs/claude/Zeton-設計推演-GoogleAI對話.md`
-> - 後續的 Google AI 對話（Z-OS）整理出的需求與取捨：`docs/claude/Zeton-設計推演-2-Z-OS對話整理.md`
+> - 早期在 Google AI 模式的設計推演（系統暫名 ZeroN）：`docs/Zeton-設計推演-GoogleAI對話.md`
+> - 後續的 Google AI 對話（Z-OS）整理出的需求與取捨：`docs/Zeton-設計推演-2-Z-OS對話整理.md`
 > - 「新作業系統建置」對話的原始設計，以及之後各對話的決策
 > - J.A.R.V.I.S 版本庫（main）的實際進度
 >
-> 階段一（微核心原型）的詳細設計：`docs/claude/Zeton-階段一-微核心原型設計.md`
+> 階段一（微核心原型）的詳細設計：`docs/Zeton-階段一-微核心原型設計.md`
 >
 > 最後整理：2026-12-22（英文名改為 Zeton、QEMU 實測、階段一設計）。前一次：2026-12-15（推演的流程圖已轉成 SCXML，見 §5）。本次重整：併入 ZeroN 推演（微核心分層、服務拓撲、z-debugd、ArchHal、開機時序、跨平台執行、只支援 64 位元），並把「設計目標」與「目前做到哪」分開寫。
 >
@@ -163,7 +163,7 @@ flowchart TB
   - state 私有資料：`.zeton.data.<模組>.<state>`
   - 模組 datamodel：`.zeton.model.<模組>`
 - 巨集：`ZETON_STATE_TEXT / ZETON_STATE_DATA / ZETON_MODEL`（`os/include/zeton/state_section.h`）。
-- `tools/statemap`（zeton-statemap）由 kernel.elf 產生 `kernel.statemap`（magic `ZSTM`）。kernel 用它把例外 PC 或存取位址對回「模組.state」。
+- `os/tools/statemap`（zeton-statemap）由 kernel.elf 產生 `kernel.statemap`（magic `ZSTM`）。kernel 用它把例外 PC 或存取位址對回「模組.state」。
 
 ### 4.6 ArchHal：架構差異只放在 `arch/`
 
@@ -203,7 +203,7 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 - **除錯以 SCXML 為中心**：看 state、event、transition，而不是原始 PC。可以停在收到事件、離開、轉移、進入、每個動作之前；程式當掉時報出當在哪個 state。
 - 開機階段也用狀態圖觀察：模擬器的 StageObserver，見 §8。
 - 編輯狀態圖：網頁的 SCXML Studio（在模擬器裡），或桌面版 **SCXML Editor**（`tools/scxml-editor`，見 §14.2）。
-- 設計推演裡的流程圖、架構圖、循序圖、開機時序圖，都已轉成 SCXML：`docs/claude/diagrams/`（19 張，原圖 `.mmd` 一起保留）。
+- 設計推演裡的流程圖、架構圖、循序圖、開機時序圖，都已轉成 SCXML：`docs/diagrams/`（19 張，原圖 `.mmd` 一起保留）。
 - BootInfo magic：`ZETONOS1`。
 
 ## 6. AI 子系統
@@ -319,15 +319,21 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
 
 ## 10. 目錄配置
 
+2026-12-23 起 Zeton 是自己的版本庫（`twneolee/Zeton`，從 J.A.R.V.I.S 的 `os/` 獨立出來，歷史保留）。J.A.R.V.I.S 用 git submodule 把它放在 `os/`，所以本文寫的 `os/…` 就是 Zeton 版本庫的根目錄。
+
 ```
+Zeton/                    （＝ J.A.R.V.I.S/os/）
+├─ boot/ kernel/ libs/ include/ services/ ai/ scripts/
+├─ tools/       主機端工具：statemap、elf2efi、mkdisk
+└─ docs/        設計文件（正本）、diagrams/
+
 J.A.R.V.I.S/
-├─ os/          Zeton 本體（boot/uefi、boot/scxml、boot/duet、kernel/arch|core、libs/scxml、services/gfx|net、ai/taiji|yang|yin）
-├─ emulator/    網頁模擬器（頂層，不在 os/ 裡）；開發文件放 emulator/Doc；ARM64 CPU 的 C 原始碼在 emulator/native/arm64
+├─ os/          submodule → twneolee/Zeton
+├─ emulator/    網頁模擬器；開發文件放 emulator/Doc；ARM64 CPU 的 C 原始碼在 emulator/native/arm64
 ├─ vm-native/   伺服器端原生 VM（C11）
-├─ tools/       主機端工具（statemap、elf2efi、mkdisk、scxml-editor）
-├─ docs/claude/ claude.ai 專案文件的 git 版本（本文件、各模擬器狀態、設計推演紀錄）
-├─ lib/         共用函式庫（預留）
-└─ iso/         測試用光碟映像與 Linux 映像（iso/arm64/：ARM64 kernel + initrd；不進 git）
+├─ tools/       scxml-editor
+├─ docs/claude/ 各模擬器狀態文件
+└─ iso/         測試用光碟映像與 Linux 映像（不進 git）
 ```
 
 - 規劃中的使用者空間服務放 `os/services/`；相容層放 `os/compat/`（⬜）。
@@ -405,9 +411,9 @@ J.A.R.V.I.S/
 |---|---|---|
 | Zeton x86_64 | `os/scripts/build.ps1 -Arch x86_64`（Mac：`build.sh x86_64`） | `os/build/x86_64/esp`（`EFI/BOOT/BOOTX64.EFI` + `Zeton/`）＋ `image/`（模擬器） |
 | Zeton aarch64 | `build.ps1 -Arch aarch64` | `esp`（`BOOTAA64.EFI`）＋ `image/`（模擬器 ARM64 virt） |
-| Zeton riscv64 | `build.ps1 -Arch riscv64` | `esp`（`BOOTRISCV64.EFI`，ld.lld → `tools/elf2efi`）＋ `image/`（kernel.elf、kernel.statemap、modules/、manifest.json） |
+| Zeton riscv64 | `build.ps1 -Arch riscv64` | `esp`（`BOOTRISCV64.EFI`，ld.lld → `os/tools/elf2efi`）＋ `image/`（kernel.elf、kernel.statemap、modules/、manifest.json） |
 | loader 測試 | `bash os/boot/uefi/test/host/run.sh`（主機端假 UEFI，44 個情境）；`cd emulator; node --test tests/zeton-uefi.test.mjs tests/zeton-bootmgr.test.mjs`（模擬器真 CPU） | 開機畫面 PNG |
-| BIOS 機器用的硬碟映像 | `os/scripts/mkdisk-duet.sh`／`.ps1`（自動下載 OpenCore 發行包，用其中的 OpenDuet；`tools/mkdisk` 做 GPT＋FAT32 ESP） | `os/build/x86_64/zeton-duet.img`：BIOS → boot0 → boot1f32 → DUET → BDS → `EFI/OC/OpenCore.efi`（＝bootmgr.efi）。映像結構有測試，真的 OpenDuet 還沒試；開機階段可用 `observe-boot.mjs` 觀察 |
+| BIOS 機器用的硬碟映像 | `os/scripts/mkdisk-duet.sh`／`.ps1`（自動下載 OpenCore 發行包，用其中的 OpenDuet；`os/tools/mkdisk` 做 GPT＋FAT32 ESP） | `os/build/x86_64/zeton-duet.img`：BIOS → boot0 → boot1f32 → DUET → BDS → `EFI/OC/OpenCore.efi`（＝bootmgr.efi）。映像結構有測試，真的 OpenDuet 還沒試；開機階段可用 `observe-boot.mjs` 觀察 |
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
@@ -499,8 +505,10 @@ J.A.R.V.I.S/
 - J.A.R.V.I.S 在 GitHub：`twneolee/JARVIS`，分支 `main`。每做完一步就 commit，訊息用繁體中文。
 - 雲端 Claude 直接 push 到 `main`（2026-12-21 起，取代以前的 `claude-main.bundle`）。Mac 和 Windows 11 用 `git pull` 同步。
 - **多個對話一起改 main**：push 前先 `git fetch`、`git rebase origin/main`，保持一直線；不要 force push。
-- **專案文件也進 git**：claude.ai 專案「J.A.R.V.I.S」的 `claude/*.md` 同步放在 `docs/claude/`（對照表見 `docs/claude/README.md`）。改專案文件時，同一步也 commit 進去。
-  - 其中 `Zeton-*.md` 另外同步一份到 `os/docs/`：改完正本執行 `os/scripts/sync-docs.sh`，一起 commit。
+- **Zeton 在自己的版本庫** `twneolee/Zeton`，順序是先 commit、push Zeton，再到 J.A.R.V.I.S 執行 `git add os` 並 commit，把 submodule 指到新的版本。反過來做，別台會抓不到。
+  - Mac、Windows 更新 J.A.R.V.I.S：`sh claude-sync.sh`，或 `git pull` 後執行 `git submodule update --init os`。
+  - BootInfo、statemap、trace 的格式兩個版本庫都有一份，改了要一起改（對照表見 Zeton 的 `README.md`）。
+- **專案文件也進 git**：`claude/Zeton-*.md` 的正本在 Zeton 的 `docs/`；其他 `claude/*.md` 放在 J.A.R.V.I.S 的 `docs/claude/`。改專案文件時，同一步也 commit 進去。
 - 分工：一個對話做 x86（DOS 遊戲、多 CPU、virtio-gpu、KVM），另一個做 ARM、RISC-V（網頁版與原生版），Zeton 本體另外一個。
 
 ## 16. 相關專案

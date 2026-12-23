@@ -5,7 +5,7 @@
 > - 文中的 `os/…` 是 Zeton 版本庫的根目錄（2026-12-23 獨立成 `twneolee/Zeton`；在 J.A.R.V.I.S 裡是 submodule `os/`）。
 > - 寫於 2026-12-22，基準 commit `6e3f3e9`（J.A.R.V.I.S）。**進度：S0–S6 完成（2026-12-23）**，S7 起還沒開始。
 > - 2026-12-23 併入 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求（文中的 R1–R16）：程式自帶 SCXML、狀態頁、服務看板、主／備 init、熱更新的三條規則、平台順序。
-> - 2026-12-23 補上：主／備 init 的防護（§10.5）、服務名稱不加前綴（§10.1）、PCID／ASID 的順序（§5.3）、實機測試（§12.1）。
+> - 2026-12-23 補上：主／備 init 的防護（§10.5）、服務名稱加前綴 `z-`（§10.1）、PCID／ASID 的順序（§5.3）、實機測試（§12.1）。
 > - 程式裡的識別字已從 `wuji` 改成 `zeton`（2026-12-22）。
 > - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14（目前沒有）。
 
@@ -19,8 +19,8 @@
 | 例外、計時器、中斷轉成通知 | 多核（階段二；資料結構先留每顆 CPU 一份） |
 | 權能：Untyped、CNode、撤銷 | 多層 CNode、權能雜湊（需要時） |
 | 固定優先權＋時間片 | Deadline 排程、優先權繼承（階段四） |
-| 同步 IPC、Notification、故障 IPC | tensor-pool（階段二） |
-| init：自帶 SCXML、重啟服務、主／備兩隻、螢幕看板 | debugd、shell（階段二） |
+| 同步 IPC、Notification、故障 IPC | z-tensor-pool（階段二） |
+| init：自帶 SCXML、重啟服務、主／備兩隻、螢幕看板 | z-debugd、z-shell（階段二） |
 | 使用者程式只用整數 | FP／SIMD 狀態保存（階段三，NPU／AI 之前） |
 | 熱更新要守的三條規則 | 真正在執行中換核心（階段二之後） |
 | | KPTI、KASLR（公開發佈前） |
@@ -461,7 +461,7 @@ tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
 | 其他 | 不救，停在 `Faulted` |
 
 處理者消失、端點或 Reply 權能沒了，也是停在 `Faulted`，不會自己又跑起來。要重新使用一條等著處理的執行緒，先 `Suspend` 再 `SetRegs`。故障端點的權能要有 W。
-debugd（階段二）就建立在這上面。每條執行緒設定故障端點時，用的是帶不同 badge 的權能，收到的人就知道是誰故障；badge 是建立者鑄造的，故障的程式改不了。
+z-debugd（階段二）就建立在這上面。每條執行緒設定故障端點時，用的是帶不同 badge 的權能，收到的人就知道是誰故障；badge 是建立者鑄造的，故障的程式改不了。
 
 ### 8.6 SCXML 的 `<send>` 怎麼對應〔定〕
 
@@ -506,18 +506,18 @@ stateDiagram-v2
 
 - `os/services/init/`，靜態連結的 ELF64，放在 ESP 的 `\Zeton\init.elf`；模擬器映像的 `manifest.json` 把它列在 `modules` 裡，載入程式不用改。loader 和 `kernel.statemap` 一樣把它當開機檔載入。
 - 其他服務是各自獨立的 ELF（R8），放 `\Zeton\services\*.elf`，同樣當開機檔載入，由 init 載入執行。
-- **服務名稱不加前綴〔定〕**：檔名、SCXML 名稱、看板和日誌都用同一個短名，例如 `npud.elf`、`npud.scxml`。
+- **服務名稱加前綴 `z-`〔定〕**：檔名、SCXML 名稱、看板和日誌都用同一個名稱，例如 `z-npud.elf`、`z-npud.scxml`。C++ 識別字和 section 名稱不能有 `-`，所以程式裡寫 `z_npud`，由框架和 statemap 工具換成 `z-npud`。init 維持 `init`。
 - kernel 裡有一個小的 ELF 載入器，**只用來啟動 init**，只收：靜態、頁對齊、沒有同時可寫又可執行的段、全部在 `kUserTop` 以下。
 - 使用者端函式庫 `os/libs/sys/`：系統呼叫包裝、權能格管理、對映輔助、ELF 載入、heap。三架構各一個小標頭檔。
 
 ### 10.2 每支程式自帶 SCXML〔定〕（R1、R2、R3）
 
 ```cpp
-// npud.scxml 畫流程；程式只補每個 state 的內容
-ZT_CHART("npud.scxml")                         // 原文放進 ELF 的 .zeton.scxml
-ZT_ENTER(npud, inferencing) { start_npu(); }   // 進入 state
-ZT_EXIT (npud, inferencing) { stop_npu(); }    // 離開 state
-ZT_ON   (npud, idle, tensor_ready) { ... }     // 走某條轉移
+// z-npud.scxml 畫流程；程式只補每個 state 的內容
+ZT_CHART("z-npud.scxml")                         // 原文放進 ELF 的 .zeton.scxml
+ZT_ENTER(z_npud, inferencing) { start_npu(); }   // 進入 state
+ZT_EXIT (z_npud, inferencing) { stop_npu(); }    // 離開 state
+ZT_ON   (z_npud, idle, tensor_ready) { ... }     // 走某條轉移
 int main() { return zt::run(); }               // 等 IPC／訊號 → 變成事件 → 推動狀態圖
 ```
 
@@ -528,24 +528,24 @@ int main() { return zt::run(); }               // 等 IPC／訊號 → 變成事
 - **建置時檢查**：`os/tools/scxml-check` 比對圖和程式的綁定。綁了圖上沒有的 state 或事件是錯誤；圖上有、程式沒綁的只提醒（那個 state 可能本來就沒有動作）。
 - **五個停點**：收到事件、離開 state、走轉移、進入 state、每個可執行動作之前。位置和現有 trace 的紀錄種類相同。
   - 直譯器在停點看一下狀態頁裡的除錯欄位，符合就執行中斷點指令，變成種類 3 的故障 IPC。沒開除錯時只多一次讀取和比較。
-  - 階段一做到「init 能設一個停點並讓它繼續」；完整的介面由階段二的 debugd 接到現有的 SCXML 編輯器和除錯中心。
+  - 階段一做到「init 能設一個停點並讓它繼續」；完整的介面由階段二的 z-debugd 接到現有的 SCXML 編輯器和除錯中心。
 
 ### 10.3 狀態頁：當在哪個 state〔定〕（R7）
 
-- 每個服務一頁：自己可寫，init（之後還有 debugd）唯讀。除錯設定放另一頁，方向相反：init 可寫、服務唯讀。
+- 每個服務一頁：自己可寫，init（之後還有 z-debugd）唯讀。除錯設定放另一頁，方向相反：init 可寫、服務唯讀。
 - 內容：目前的 state 集合（64 位元，和直譯器的 `configuration()` 一樣）、正在處理的事件、停點種類、轉移序號、心跳。由直譯器自動更新，寫服務的人不用管。
 - 服務故障時，init 用兩個來源判斷位置：
   1. 狀態頁：當時在哪些 state、處理哪個事件。
   2. 故障的 PC 查那支程式的 statemap：實際停在哪個 state 的程式碼。每支服務建置時也產生自己的 statemap。
   - 兩者不一致時兩個都印。狀態頁是服務自己寫的，壞掉的程式可能寫壞它，所以只當線索。
-- 印出來像這樣：`[init] npud 故障：頁故障 讀 0x0  在 npud.inferencing（事件 tensor.ready）  第 2 次`
+- 印出來像這樣：`[init] z-npud 故障：頁故障 讀 0x0  在 z-npud.inferencing（事件 tensor.ready）  第 2 次`
 
 ### 10.4 螢幕看板（R5）
 
 - init 拿到 framebuffer 後畫一張表：每支服務一行，有名稱、目前的 state、處理過的事件數、重啟次數；顏色分正常、重啟中、放棄。最下面是最近幾行日誌。
 - 資料直接從狀態頁讀，不用打擾服務。一秒更新 10 次，只重畫有變的行。
 - 字型用 loader 現有的 `font.h`。沒有 framebuffer 時，每次狀態改變印一行到序列埠。
-- 階段二有了 gfx 服務，看板就變成它的一個用戶端。
+- 階段二有了 z-gfx 服務，看板就變成它的一個用戶端。
 
 ### 10.5 重啟服務與主／備 init〔定〕（R9、R10）
 
@@ -599,14 +599,14 @@ init 依序做完，看板和序列埠各顯示一行結果：
 
 1. 從 `DebugPutc` 說話。
 2. 切 Untyped，建立端點、執行緒；兩條執行緒 `Call`／`ReplyRecv` 一萬次，量平均。
-3. 載入一支獨立的測試服務 `demo.elf`，跨位址空間 IPC；`demo` 由自己的 SCXML 驅動。
-4. `demo` 在某個 state 裡讀空指標 → init 報出正確的 state 和事件，重啟它，其他執行緒照常。
+3. 載入一支獨立的測試服務 `z-demo.elf`，跨位址空間 IPC；`z-demo` 由自己的 SCXML 驅動。
+4. `z-demo` 在某個 state 裡讀空指標 → init 報出正確的 state 和事件，重啟它，其他執行緒照常。
 5. 使用沒有的權能、超過的權利 → 拿到錯誤碼。
-6. `Revoke` 後記憶體可以重用，重啟 `demo` 1000 次用量不變。
+6. `Revoke` 後記憶體可以重用，重啟 `z-demo` 1000 次用量不變。
 7. 計時器、一條裝置中斷（主控台 UART 收字）走到使用者空間。
-8. 開機檔換一份 `demo.scxml`，不重新編譯就改變流程；換成壞掉的檔案會退回內建的。
-9. 在 `demo` 的進入、離開、事件、轉移各停一次，再繼續。
-10. 讓主 init 故障一次、卡住一次 → 備援都接手，`demo` 沒有被重啟，之後又有新的備援。
+8. 開機檔換一份 `z-demo.scxml`，不重新編譯就改變流程；換成壞掉的檔案會退回內建的。
+9. 在 `z-demo` 的進入、離開、事件、轉移各停一次，再繼續。
+10. 讓主 init 故障一次、卡住一次 → 備援都接手，`z-demo` 沒有被重啟，之後又有新的備援。
 
 ## 11. 架構介面
 

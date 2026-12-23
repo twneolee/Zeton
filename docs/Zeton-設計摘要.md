@@ -9,7 +9,7 @@
 > 階段一（微核心原型）的詳細設計：`docs/Zeton-階段一-微核心原型設計.md`
 > 階段二（服務骨架與除錯網）的詳細設計（草稿）：`docs/Zeton-階段二-服務骨架與除錯網設計.md`
 >
-> 最後整理：2026-12-23（進度到階段一 S5、服務名稱定案、修正前後不一致的地方）。之前：2026-12-22（英文名改為 Zeton、QEMU 實測、階段一設計）；2026-12-15（推演的流程圖已轉成 SCXML，見 §5）。12-15 的重整：併入 ZeroN 推演（微核心分層、服務拓撲、z-debugd、ArchHal、開機時序、跨平台執行、只支援 64 位元），並把「設計目標」與「目前做到哪」分開寫。
+> 最後整理：2026-12-23（進度到階段一 S6、服務名稱定案為 `z-` 前綴、修正前後不一致的地方）。之前：2026-12-22（英文名改為 Zeton、QEMU 實測、階段一設計）；2026-12-15（推演的流程圖已轉成 SCXML，見 §5）。12-15 的重整：併入 ZeroN 推演（微核心分層、服務拓撲、z-debugd、ArchHal、開機時序、跨平台執行、只支援 64 位元），並把「設計目標」與「目前做到哪」分開寫。
 >
 > 標記：**✅ 已做**、**🔶 部分**、**⬜ 規劃**。設計目標與現況不同的地方，寫在 §13〈待定與差異〉。
 
@@ -61,6 +61,8 @@
 
 ## 3. 系統架構（設計目標）
 
+白板版（含進度顏色與故障流程）：https://claude.ai/artifact/GLzyVsZciiwE1sJzmjGBzW
+
 ```mermaid
 flowchart TB
     subgraph TOP ["使用者空間：AI 命名空間 & 跨平台相容層"]
@@ -70,8 +72,8 @@ flowchart TB
     end
     subgraph SRV ["使用者空間：核心服務（最小特權沙盒，各有 SCXML 狀態圖）"]
         direction LR
-        S1["init（Root Task）"] --- S2["debugd"] --- S3["tensor-pool"]
-        S4["hald"] --- S5["npud"] --- S6["agentd"] --- S7["actd"] --- S8["netd"]
+        S1["init（Root Task）"] --- S2["z-debugd"] --- S3["z-tensor-pool"]
+        S4["z-hald"] --- S5["z-npud"] --- S6["z-agentd"] --- S7["z-actd"] --- S8["z-netd"]
         AI["太極／陽／陰<br/>AI supervisor"]
     end
     subgraph K ["核心空間（EL1 / S-mode / Ring 0）：Zeton 微核心"]
@@ -91,20 +93,21 @@ flowchart TB
 
 ### 3.2 核心服務（N 層）
 
-以下服務清單來自 ZeroN 推演。服務名稱不加前綴（§13）。數字是啟動順序。
+以下服務清單來自 ZeroN 推演。服務名稱一律加前綴 `z-`，init 例外（§13）。數字是啟動順序。
 
 | 啟動序 | 服務 | 職責 | 權能邊界 | 出錯時 |
 |---|---|---|---|---|
 | 1 | init（Root Task） | 接收核心交出的全部記憶體與硬體資源，切分後建立其他服務、發放權能 | 一開始擁有全部；發完後降權為健康監控 | 不可崩潰；有主、備兩隻：主的死了由備援接手；兩隻都死時，開發版進 `degraded` 方便查問題，出貨版重開機 |
-| 2 | debugd | 除錯與遙測（§9），**先於所有驅動啟動** | 序列埠、各服務的 TCB／位址空間檢視權（故障先到 init，再通知它）；出貨版可不啟動或鎖住 | 自己出錯就由 init 重啟 |
-| 3 | tensor-pool | 零拷貝張量池：實體連續記憶體＋無鎖環形佇列，發共享頁框 | 只有指定記憶體區的映射權，不能碰硬體 | 重置佇列指標、重新授權 |
-| 4 | actd | 即時安全致動（PWM、CAN bus），檢查物理安全邊界 | 只有致動器 MMIO；最高即時優先權 | **比 AI 早啟動**；心跳逾時就進入安全停機（Fail-safe） |
-| 5 | hald | 感測器與 DMA 驅動（攝影機、IMU、LiDAR…） | 只有感測器 MMIO 與 IRQ | 由 init 在毫秒內熱重啟，不中斷推論與控制 |
-| 6 | npud | NPU 推論排程，模型權重直讀（XIP／映射） | 只有 NPU MMIO、輸入張量唯讀；不能上網 | 單獨重置 NPU 再重啟 |
-| 7 | agentd | AI 決策大腦：規劃、情境記憶、工具呼叫 | **完全沒有硬體權**，只能透過 IPC 與 Neural Translator | 失控或幻覺就隔離重啟，不會波及硬體 |
-| 8 | netd | 網路、遙測、A/B 雙分區 OTA（可選） | 只有網卡 MMIO，與控制迴路隔離 | 斷網或被攻擊時，裝置仍能本地自主運作 |
+| 2 | z-debugd | 除錯與遙測（§9），**先於所有驅動啟動** | 序列埠、各服務的 TCB／位址空間檢視權（故障先到 init，再通知它）；出貨版可不啟動或鎖住 | 自己出錯就由 init 重啟 |
+| 3 | z-tensor-pool | 零拷貝張量池：實體連續記憶體＋無鎖環形佇列，發共享頁框 | 只有指定記憶體區的映射權，不能碰硬體 | 重置佇列指標、重新授權 |
+| 4 | z-actd | 即時安全致動（PWM、CAN bus），檢查物理安全邊界 | 只有致動器 MMIO；最高即時優先權 | **比 AI 早啟動**；心跳逾時就進入安全停機（Fail-safe） |
+| 5 | z-hald | 感測器與 DMA 驅動（攝影機、IMU、LiDAR…） | 只有感測器 MMIO 與 IRQ | 由 init 在毫秒內熱重啟，不中斷推論與控制 |
+| 6 | z-npud | NPU 推論排程，模型權重直讀（XIP／映射） | 只有 NPU MMIO、輸入張量唯讀；不能上網 | 單獨重置 NPU 再重啟 |
+| 7 | z-agentd | AI 決策大腦：規劃、情境記憶、工具呼叫 | **完全沒有硬體權**，只能透過 IPC 與 Neural Translator | 失控或幻覺就隔離重啟，不會波及硬體 |
+| 8 | z-netd | 網路、遙測、A/B 雙分區 OTA（可選） | 只有網卡 MMIO，與控制迴路隔離 | 斷網或被攻擊時，裝置仍能本地自主運作 |
 
-- 一般用途的服務（gfx、netd、fsd、shell）、裝置探測（devd）和驅動（blkd、inputd、nicd、顯示卡）也是這一層的微服務，見階段二設計。
+- 一般用途的服務（z-gfx、z-netd、z-fsd、z-shell）、裝置探測（z-devd）和驅動（z-blkd、z-inputd、z-nicd、顯示卡）也是這一層的微服務，見階段二設計。
+- 太極、陽、陰的程式名稱是 `z-taiji`、`z-yang`、`z-yin`。
 - 每個服務都由自己的 SCXML 狀態圖驅動，也可以熱重載。
 
 ### 3.3 AI 命名空間（Neural Translators）
@@ -116,10 +119,10 @@ flowchart TB
 ### 3.4 端到端推論資料流（範例）
 
 ```
-感測器 ─(1 DMA 直寫)→ tensor-pool 共享記憶體
+感測器 ─(1 DMA 直寫)→ z-tensor-pool 共享記憶體
    │(2 IRQ)                     │(4 零拷貝讀)
    ▼                            ▼
-微核心 ─(3 Notification)→ hald ─(5 Fastpath IPC)→ npud ─(6 結果)→ agentd ─(7 指令)→ actd ─(8 MMIO)→ 致動器
+微核心 ─(3 Notification)→ z-hald ─(5 Fastpath IPC)→ z-npud ─(6 結果)→ z-agentd ─(7 指令)→ z-actd ─(8 MMIO)→ 致動器
 ```
 
 ## 4. 核心機制
@@ -131,7 +134,7 @@ flowchart TB
   - ARM64 用 x0–x7，RISC-V 用 a0–a7。
   - x86_64 用 rdi、rsi、rdx、r10、r8、r9、r12、r13（階段一設計 §8.1）。
 - **非同步**：硬體中斷與事件轉成 Notification 訊號。
-- **資料面**：大資料（張量、影像）一律走 tensor-pool 的零拷貝共享記憶體，IPC 只傳描述符。描述符內容是 buffer_id、offset、長度、shape、時間戳、旗標。
+- **資料面**：大資料（張量、影像）一律走 z-tensor-pool 的零拷貝共享記憶體，IPC 只傳描述符。描述符內容是 buffer_id、offset、長度、shape、時間戳、旗標。
 - 對照：Mach 的 port 佇列要配置緩衝、多次拷貝，所以不採用。
 
 ### 4.2 Capability 權能
@@ -145,7 +148,7 @@ flowchart TB
 
 ### 4.3 排程
 
-- Deadline 感知排程。即時服務（actd）的優先權最高。
+- Deadline 感知排程。即時服務（z-actd）的優先權最高。
 - 核心本身沒有背景執行緒。
 
 ### 4.4 記憶體與位址空間
@@ -154,7 +157,7 @@ flowchart TB
 - 用 PAN／SMAP 防止核心誤讀寫使用者記憶體。
 - 用 ASID 切換位址空間，不用每次刷整個 TLB。Fastpath IPC 頻繁在服務間切換，這點很關鍵。
 - 映射時要分清 **Normal（可快取）** 和 **Device（MMIO，不快取、強排序）**：
-  - tensor-pool 和 DMA 緩衝用 Normal，並搭配 cache 維護。
+  - z-tensor-pool 和 DMA 緩衝用 Normal，並搭配 cache 維護。
   - 驅動映射的硬體暫存器一律用 Device。
 
 ### 4.5 每個 SCXML state 對映 ELF 裡自己的 section（✅）
@@ -215,20 +218,20 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
   - 太極平衡兩者；陰陽必要時互換角色。taiji 的狀態是 `yang_monitors`／`yin_monitors`，事件是 `taiji.role.monitor`／`taiji.role.train`。
 - AI 模組可以熱抽換：故障時在執行期換上新的。
 - **自我修復**流程：
-  1. 偵測模組在哪裡、為什麼失敗（statemap＋debugd）
+  1. 偵測模組在哪裡、為什麼失敗（statemap＋z-debugd）
   2. 自行修正
   3. 重新載入
 - **訓練只在需要時做**（節省能源），分兩個時機：
   1. 缺少需要的能力時自我訓練。
   2. 外部有強烈需求時訓練。
-- **推論服務**：npud（NPU 排程）、agentd（決策沙盒）、Neural Translator（§3.3）。
+- **推論服務**：z-npud（NPU 排程）、z-agentd（決策沙盒）、Neural Translator（§3.3）。
 - **分層模型**（依 2026 年的開放模型規模）：
 
 | 層 | 模型規模 | 例子 | 放哪裡 |
 |---|---|---|---|
 | 反射層 | < 5 MB（TinyML、YOLO-n、MobileNet） | 避障、喚醒詞、異常震動 | 常駐 NPU，毫秒級 |
 | 路由器 | 135M–600M 參數（INT4 約 80–450 MB） | SmolLM2-135M、Gemma 3 270M、Qwen 0.5B | 常駐記憶體：意圖路由、分類、工具派發 |
-| 推理層 | 2B–4B 或雲端 | Gemma 4 E2B 等 | 複雜規劃時才按需載入，或經 netd 轉送 |
+| 推理層 | 2B–4B 或雲端 | Gemma 4 E2B 等 | 複雜規劃時才按需載入，或經 z-netd 轉送 |
 
 - **目前實作**（✅，規則式第一版 supervisor）：
   - `#_supervisor` 收到故障後，交給值班的陽或陰，`restore()` 回最後一份正常版本。
@@ -241,8 +244,8 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 
 | 層 | 做法 | 對照 |
 |---|---|---|
-| Linux 相容（linux-shim） | 同指令集的 Linux ELF 直接以原生速度執行。它發出的系統呼叫（`svc #0`／`ecall`／`syscall`）由核心當成例外，轉給 shim 處理：`mmap` 改走 tensor-pool，`open("/dev/npu0")` 改走 `/ai/...`，`socket` 交給 netd | WSL1、L4Linux |
-| Windows 相容（win-compat） | 在使用者空間解析 PE，把 Win32／NT API 轉成 Zeton 的 IPC（精簡版 Wine） | Wine、ReactOS |
+| Linux 相容（z-linux-shim） | 同指令集的 Linux ELF 直接以原生速度執行。它發出的系統呼叫（`svc #0`／`ecall`／`syscall`）由核心當成例外，轉給 shim 處理：`mmap` 改走 z-tensor-pool，`open("/dev/npu0")` 改走 `/ai/...`，`socket` 交給 z-netd | WSL1、L4Linux |
+| Windows 相容（z-win-compat） | 在使用者空間解析 PE，把 Win32／NT API 轉成 Zeton 的 IPC（精簡版 Wine） | Wine、ReactOS |
 | 跨指令集（選配） | 動態二進位轉譯，例如 x86-64 程式跑在 ARM64／RISC-V 上 | Box64、FEX、Rosetta 2 |
 
 - 每個相容環境各自是一個 Capability 沙盒，可以並行，共用 NPU 算力。
@@ -289,9 +292,9 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
 | T1 載入 | 韌體＋loader | 一次把 kernel 和所有基礎服務（打包成開機模組）載入記憶體，不必邊開機邊讀檔案系統（✅：loader 已經這樣載入模組） |
 | T2 核心 | Zeton 微核心 | 關中斷、建頁表、開 MMU；初始化中斷、計時器、權能；把 BootInfo 交出去後轉為被動 |
 | T3 總管 | init | 接管記憶體、建各服務的位址空間 |
-| T4-A | debugd → tensor-pool | **除錯網最先就位**：後面任何服務初始化時當掉都接得住 |
-| T4-B | actd → hald | 安全致動先進入鎖定待命，再初始化感測器 |
-| T4-C | npud → agentd、相容層；netd（低優先權） | AI 與外部通訊最後 |
+| T4-A | z-debugd → z-tensor-pool | **除錯網最先就位**：後面任何服務初始化時當掉都接得住 |
+| T4-B | z-actd → z-hald | 安全致動先進入鎖定待命，再初始化感測器 |
+| T4-C | z-npud → z-agentd、相容層；z-netd（低優先權） | AI 與外部通訊最後 |
 
 ### 8.3 早期主控台
 
@@ -304,12 +307,12 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
 |---|---|---|
 | 硬體／模擬器 | 核心早期（還沒進使用者空間） | 模擬器中斷點與單步（✅ Zeton 模擬器、vm-native）、QEMU `-s -S`＋GDB；實機用 JTAG／SWD；early UART |
 | 核心 | 例外、狀態 | 例外時印 ESR／ELR／FAR 等，statemap 把 PC 對回「模組.state」（✅）；SCXML trace 裝置（✅） |
-| 使用者空間服務 | 驅動、AI、相容層 | **debugd**（⬜） |
+| 使用者空間服務 | 驅動、AI、相容層 | **z-debugd**（⬜） |
 | 整機 | VM 層 | 除錯中心 `/debug`＋zeton-mcp（AI 也能操控）（✅，§14） |
 
-**debugd 設計**：
-1. 服務觸發例外時，核心凍結那條執行緒，經 Fault Endpoint 把例外 IPC 送給 **init**；init 留著不回覆，再通知 debugd 來抄現場。這樣 debugd 死了，故障還是有人接（階段二設計 §5.2）。
-2. debugd 講 **GDB Remote Serial Protocol**（RSP），開發機直接用 `gdb`／`lldb` 經 UART 或網路連上。
+**z-debugd 設計**：
+1. 服務觸發例外時，核心凍結那條執行緒，經 Fault Endpoint 把例外 IPC 送給 **init**；init 留著不回覆，再通知 z-debugd 來抄現場。這樣 z-debugd 死了，故障還是有人接（階段二設計 §5.2）。
+2. z-debugd 講 **GDB Remote Serial Protocol**（RSP），開發機直接用 `gdb`／`lldb` 經 UART 或網路連上。
 3. 核心只提供 4 類原語（受權能保護），不解析 ELF、不懂 GDB 協定：
    - 凍結／恢復執行緒
    - 讀寫暫存器（含單步旗標）
@@ -317,7 +320,7 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
    - 讀 PMU 效能計數器（延後，階段二還沒有人用）
 4. **飛行紀錄器**：環形緩衝記錄最近約 1,000 筆 IPC 描述符與時間戳，當機後可以「倒帶」看服務之間的通訊順序。也記錄 SCXML 的 state／event 軌跡。
 5. **AI 輔助驗屍**（選配）：把暫存器現場、呼叫堆疊、最後幾筆 IPC 和當時的 SCXML 狀態打包，交給診斷模型產生根因摘要，接上 §6 的自我修復。
-6. **安全**：出貨版可以不啟動 debugd，或用硬體熔絲鎖住寫入權能；安全金鑰區永遠不給。
+6. **安全**：出貨版可以不啟動 z-debugd，或用硬體熔絲鎖住寫入權能；安全金鑰區永遠不給。
 
 ## 10. 目錄配置
 
@@ -393,9 +396,9 @@ J.A.R.V.I.S/
 ### 12.2 路線圖（合併 ZeroN 推演的四個階段）
 
 1. **微核心原型**：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。每一步先做 x86_64，再 ARM64、RISC-V 64，三個都過才進下一步。含服務自帶 SCXML、當機報出 state、螢幕看板、主／備 init。**詳細設計與步驟（S0–S9）見階段一設計文件。**
-2. **服務骨架與除錯網**：init → debugd（GDB RSP、飛行紀錄器、接上 statemap 與 SCXML）→ shell → virtio 磁碟／網路／輸入 → tensor-pool（零拷貝佇列）；現有模組搬出核心（`kernel.scxml` 留著跑開機），之後做核心熱更新。**詳細設計與步驟（P0–P10）見階段二設計文件（草稿）。**
-3. **AI 層**：npud、agentd、Neural Translator 命名空間；太極／陽／陰換成真正的模型；自我修復閉環。
-4. **安全閉環與相容層**：actd 心跳熔斷、Deadline 排程；Linux shim → Windows 相容 → 跨指令集轉譯。
+2. **服務骨架與除錯網**：init → z-debugd（GDB RSP、飛行紀錄器、接上 statemap 與 SCXML）→ z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool（零拷貝佇列）；現有模組搬出核心（`kernel.scxml` 留著跑開機），之後做核心熱更新。**詳細設計與步驟（P0–P10）見階段二設計文件（草稿）。**
+3. **AI 層**：z-npud、z-agentd、Neural Translator 命名空間；太極／陽／陰換成真正的模型；自我修復閉環。
+4. **安全閉環與相容層**：z-actd 心跳熔斷、Deadline 排程；Linux shim → Windows 相容 → 跨指令集轉譯。
 
 ## 13. 待定與差異
 
@@ -405,7 +408,7 @@ J.A.R.V.I.S/
 | 語言 | Rust（no_std） | **C++20**，定案（2026-12-23 再比較過：核心維持 C++；使用者空間服務各自是獨立 ELF，階段二可以逐支考慮 Rust） |
 | 平台 | ARM64＋RISC-V 優先 | **三架構**，順序 x86_64 → ARM64 → RISC-V 64，完成度保持一致，定案 |
 | 模組在哪裡跑 | 全部是使用者空間服務 | 使用者模式已經有了（S4），目前只有 init 在使用者空間；原有的 6 個模組還跑在核心裡。目標是階段二把其中 5 個移到使用者空間，只留 `kernel.scxml` 跑開機，每個服務各帶一份 SCXML 直譯器（已定） |
-| 服務名稱前綴 | `z-`（Zero） | **不加前綴**，定案（2026-12-23）：直接叫 `npud`、`agentd`、`debugd`，放在 `\Zeton\services\`，路徑已經看得出是 Zeton 的服務。推演紀錄和 `docs/diagrams/` 保留當時的 `z-` 名稱 |
+| 服務名稱前綴 | `z-`（Zero） | **沿用 `z-`**，定案（2026-12-23，取代同一天稍早的「不加前綴」）：`z-npud`、`z-agentd`、`z-debugd`…，放在 `\Zeton\services\`。init 是核心直接啟動的第一支程式，維持 `init`。還在核心裡的模組（gfx、net、taiji、yang、yin）等階段二搬出來時才改名 |
 | x86_64 的 IPC 暫存器 | 沒討論 | 階段一設計 §8.1 |
 | 核心規模 | ~1.5 萬行 | 目標相同 |
 

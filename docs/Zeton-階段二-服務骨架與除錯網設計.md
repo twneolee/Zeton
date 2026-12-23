@@ -1,6 +1,6 @@
 # Zeton 階段二：服務骨架與除錯網設計
 
-> 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 2 階段：debugd → shell → virtio 磁碟／網路／輸入 → tensor-pool，並把現有模組搬出核心。
+> 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 2 階段：z-debugd → z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool，並把現有模組搬出核心。
 >
 > - 寫於 2026-12-23，**草稿**。基準是 Zeton `b3f420f`（階段一做到 S6）。S7–S9 還沒做，本文假設它們照 `Zeton-階段一-微核心原型設計.md`（以下稱「階段一」）完成；S7 做完後要回來核對 §3。
 > - 路徑從 Zeton 版本庫的根目錄算起。標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14。
@@ -8,17 +8,17 @@
 
 ## 1. 目標與範圍
 
-**做完的樣子**：核心裡不再有任何模組，只剩 IPC、權能、排程、位址空間、中斷。每支服務都是獨立的 ELF，由 init 照一份清單啟動。用 gdb 或 SCXML 編輯器可以停住任何一支服務（init 除外）。使用者在螢幕或序列埠的 shell 上看得到服務、弄壞服務、換狀態圖。系統讀得到磁碟、收得到鍵盤、連得上網路。任何一支驅動當掉，都能重啟而不影響別人。
+**做完的樣子**：核心裡不再有任何模組，只剩 IPC、權能、排程、位址空間、中斷。每支服務都是獨立的 ELF，由 init 照一份清單啟動。用 gdb 或 SCXML 編輯器可以停住任何一支服務（init 除外）。使用者在螢幕或序列埠的 z-shell 上看得到服務、弄壞服務、換狀態圖。系統讀得到磁碟、收得到鍵盤、連得上網路。任何一支驅動當掉，都能重啟而不影響別人。
 
 | 這一階段做 | 這一階段不做（排在哪裡） |
 |---|---|
 | 服務清單、服務之間的事件通道 | 執行中安裝新服務（之後） |
-| debugd：主控台、GDB、SCXML 停點、飛行紀錄 | AI 驗屍（階段三）、PMU 計數器（之後） |
+| z-debugd：主控台、GDB、SCXML 停點、飛行紀錄 | AI 驗屍（階段三）、PMU 計數器（之後） |
 | 現有模組搬出核心，`kmod` 消失 | 換成真正的 AI 模型（階段三） |
 | 裝置探測、virtio 磁碟／輸入／網路 | USB、AHCI、NVMe、實體網卡、virtio-gpu |
 | 讀 FAT32 | 可寫的檔案系統〔待確認〕 |
 | ARP、IPv4、ICMP、UDP、DHCP | TCP、IPv6、TLS〔待確認〕 |
-| tensor-pool | npud、agentd（階段三）、actd（階段四） |
+| z-tensor-pool | z-npud、z-agentd（階段三）、z-actd（階段四） |
 | 多核〔待確認〕 | 核心熱更新（階段二之後，另寫設計） |
 | | IOMMU（§8.4，公開發佈前要再評估） |
 
@@ -43,23 +43,23 @@
 ```mermaid
 flowchart TB
   subgraph APP["使用者看得到的"]
-    SH["shell"]
-    AI["taiji／yang／yin"]
+    SH["z-shell"]
+    AI["z-taiji／z-yang／z-yin"]
   end
   subgraph SVC["協定與畫面：不能碰硬體"]
-    GFX["gfx"]
-    FS["fsd"]
-    NET["netd"]
-    TP["tensor-pool"]
+    GFX["z-gfx"]
+    FS["z-fsd"]
+    NET["z-netd"]
+    TP["z-tensor-pool"]
   end
   subgraph DRV["驅動：各自只有一個裝置"]
-    BLK["blkd"]
-    IN["inputd"]
-    NIC["nicd"]
+    BLK["z-blkd"]
+    IN["z-inputd"]
+    NIC["z-nicd"]
   end
   INIT["init（主／備）"]
-  DBG["debugd（擁有序列埠）"]
-  DEV["devd（只探測）"]
+  DBG["z-debugd（擁有序列埠）"]
+  DEV["z-devd（只探測）"]
   SH --> GFX
   SH --> FS --> BLK
   NET --> NIC
@@ -72,10 +72,10 @@ flowchart TB
 
 五條原則：
 
-1. **驅動和協定分成兩支程式〔定〕**。沒有 IOMMU 時，能做 DMA 的程式等於能寫任何記憶體（§8.4）。所以解析外來資料的程式（封包、檔案系統）不能有 DMA 能力：`nicd`／`netd`、`blkd`／`fsd` 分開。
-2. **資源由 init 切，devd 只回報〔定〕**。這樣 devd 死掉或重啟，已經在跑的驅動不受影響。
+1. **驅動和協定分成兩支程式〔定〕**。沒有 IOMMU 時，能做 DMA 的程式等於能寫任何記憶體（§8.4）。所以解析外來資料的程式（封包、檔案系統）不能有 DMA 能力：`z-nicd`／`z-netd`、`z-blkd`／`z-fsd` 分開。
+2. **資源由 init 切，z-devd 只回報〔定〕**。這樣 z-devd 死掉或重啟，已經在跑的驅動不受影響。
 3. **事件用通道，請求才用 `Call`**（階段一 §8.6）。`Call` 只能由上往下；init 不對任何服務 `Call`，免得被拖住、讓備援以為它死了。
-4. **沒有 debugd、AI、畫面，系統照樣能開**。它們都是可以缺的。
+4. **沒有 z-debugd、AI、畫面，系統照樣能開**。它們都是可以缺的。
 5. **每一步三個架構都過才進下一步**（R4），和階段一相同。
 
 **優先權**（63 最高）：
@@ -83,11 +83,11 @@ flowchart TB
 | 級 | 誰 | 理由 |
 |---|---|---|
 | 63／62 | 備援 init／主 init | 階段一 §10.5 |
-| 60 | debugd | 服務卡在迴圈裡時也要停得住它 |
-| 50 | blkd、inputd、nicd | 中斷要儘快處理 |
-| 40 | fsd、netd、tensor-pool、devd | |
-| 30 | gfx、shell | |
-| 20 | taiji、yang、yin | 診斷可以慢 |
+| 60 | z-debugd | 服務卡在迴圈裡時也要停得住它 |
+| 50 | z-blkd、z-inputd、z-nicd | 中斷要儘快處理 |
+| 40 | z-fsd、z-netd、z-tensor-pool、z-devd | |
+| 30 | z-gfx、z-shell | |
+| 20 | z-taiji、z-yang、z-yin | 診斷可以慢 |
 
 ## 4. 服務清單與事件通道
 
@@ -99,22 +99,23 @@ flowchart TB
 
 ```xml
 <services version="1">
-  <service name="debugd" priority="60">
+  <service name="z-debugd" priority="60">
     <need console="1" trace="1" klog="1"/>
   </service>
-  <service name="blkd" priority="50" after="devd">
+  <service name="z-blkd" priority="50" after="z-devd">
     <need device="virtio:2" dma="1M"/>      <!-- virtio 裝置種類 2 = 磁碟 -->
   </service>
-  <service name="fsd" priority="40" after="blkd">
-    <call to="blkd"/>
+  <service name="z-fsd" priority="40" after="z-blkd">
+    <call to="z-blkd"/>
   </service>
-  <service name="gfx" priority="30">
+  <service name="z-gfx" priority="30">
     <need framebuffer="1"/>
-    <send to="taiji"/>
+    <send to="z-taiji"/>
   </service>
 </services>
 ```
 
+- 名稱一律是 `z-` 開頭（階段一 §10.1），`<send target="#z-gfx">` 也用全名。
 - 沒寫的就沒有：清單是「誰能拿到什麼、誰能跟誰講話」的唯一來源。init 照它建立權能。
 - `after` 只決定順序。等的那支沒起來（例如機器沒有磁碟）時，後面的停在 `waiting`，不算故障。
 - 建置時由 `tools/scxml-check` 多檢查一項：圖裡每個 `<send target="#x">` 在清單裡都有對應的 `<send to="x"/>`，而且 `call` 沒有形成圈。
@@ -154,28 +155,28 @@ init 自己送的事件：`peer.up`、`peer.down`，附帶對方的服務編號�
 
 | 頁 | 誰寫 | 誰讀 |
 |---|---|---|
-| 狀態頁（階段一 §10.3） | 服務 | init、debugd |
-| 除錯設定頁 | init、debugd | 服務 |
-| 飛行紀錄（§5.4） | 服務 | debugd |
+| 狀態頁（階段一 §10.3） | 服務 | init、z-debugd |
+| 除錯設定頁 | init、z-debugd | 服務 |
+| 飛行紀錄（§5.4） | 服務 | z-debugd |
 | 事件通道 | 送的一方（`tail` 是收的一方） | 收的一方 |
 | SCXML 原文（連續頁框，唯讀） | init | 服務、模擬器 |
 
-除錯設定頁改成 init 和 debugd 都能寫：平常 debugd 用；沒有 debugd 時 init 用。
+除錯設定頁改成 init 和 z-debugd 都能寫：平常 z-debugd 用；沒有 z-debugd 時 init 用。
 
-## 5. debugd
+## 5. z-debugd
 
 ### 5.1 它擁有序列埠〔定〕
 
-同一個序列埠上有核心日誌、服務日誌、shell、GDB 四種用途。讓 debugd 獨占，由它分配：
+同一個序列埠上有核心日誌、服務日誌、z-shell、GDB 四種用途。讓 z-debugd 獨占，由它分配：
 
-- 平常是**文字模式**：輸出日誌，輸入的字送給 shell。
-- shell 下 `gdb <服務>` 後變成 **GDB 模式**：日誌先存著，離開（gdb 的 `detach`）後補印。
-- debugd 因此是第一支啟動的服務（設計摘要 §3.2），不依賴任何驅動。
-- debugd 沒起來時，核心和 init 照階段一用 `DebugPutc` 直接印。
+- 平常是**文字模式**：輸出日誌，輸入的字送給 z-shell。
+- z-shell 下 `gdb <服務>` 後變成 **GDB 模式**：日誌先存著，離開（gdb 的 `detach`）後補印。
+- z-debugd 因此是第一支啟動的服務（設計摘要 §3.2），不依賴任何驅動。
+- z-debugd 沒起來時，核心和 init 照階段一用 `DebugPutc` 直接印。
 
-主控台的中斷線現在由 init 拿著（S6）。debugd 啟動時 init 把那條線和序列埠一起交給它；debugd 死了再收回來。
+主控台的中斷線現在由 init 拿著（S6）。z-debugd 啟動時 init 把那條線和序列埠一起交給它；z-debugd 死了再收回來。
 
-**核心日誌**：核心把日誌也寫進一塊環形緩衝，唯讀交給 init，再給 debugd。debugd 接手序列埠後核心就不再碰它，只有停機（panic）時例外。
+**核心日誌**：核心把日誌也寫進一塊環形緩衝，唯讀交給 init，再給 z-debugd。z-debugd 接手序列埠後核心就不再碰它，只有停機（panic）時例外。
 
 ### 5.2 服務故障時的流程
 
@@ -184,7 +185,7 @@ sequenceDiagram
   participant S as 服務
   participant K as 核心
   participant I as init
-  participant D as debugd
+  participant D as z-debugd
   S--xK: 例外
   K->>I: 故障 IPC
   I->>I: SaveReply（服務停在原地）
@@ -199,26 +200,26 @@ sequenceDiagram
   I->>S: 重啟（或照 GDB 的指示繼續）
 ```
 
-- 故障一律**先到 init**〔定〕，debugd 不在必經的路上。設計摘要 §9 原本寫直接送給 debugd；那樣 debugd 一死，所有故障都沒人接。
-- init 等 debugd 最多 500 ms，沒回應就照常重啟。
+- 故障一律**先到 init**〔定〕，z-debugd 不在必經的路上。設計摘要 §9 原本寫直接送給 z-debugd；那樣 z-debugd 一死，所有故障都沒人接。
+- init 等 z-debugd 最多 500 ms，沒回應就照常重啟。
 - 停著給人看的服務不計入「30 秒 3 次」。
 - 「照 GDB 的指示繼續」就是 S6 做好的三種故障回覆：從原指令重來、從指定位址繼續、不救（階段一 §8.5）。
-- 誰有權叫 init 繼續執行某支服務：只有 debugd 那條通道。
+- 誰有權叫 init 繼續執行某支服務：只有 z-debugd 那條通道。
 
 ### 5.3 GDB
 
 - 支援的封包：`?`、`g`／`G`、`m`／`M`、`c`、`s`、`Z0`／`z0`、`qSupported`、`qfThreadInfo`、`vCont`、`D`，加上 `monitor state`（印出目前的 state 和正在處理的事件）。
-- 一次看一支服務。符號由開發機上的 gdb 自己讀那支服務的 ELF，debugd 不解析。
+- 一次看一支服務。符號由開發機上的 gdb 自己讀那支服務的 ELF，z-debugd 不解析。
 
 | 需要 | 怎麼做 |
 |---|---|
 | 停住、繼續 | 服務的 Thread 權能（init 給一份） |
 | 讀寫暫存器 | 新方法 `ReadRegs`／`WriteRegs`（§10） |
-| 讀記憶體 | 向 init 要「位址 X 所在的頁」，init 給那個 Frame 的**唯讀**權能，debugd 映射進來看。要到才給，不用事先搬幾百個 |
+| 讀記憶體 | 向 init 要「位址 X 所在的頁」，init 給那個 Frame 的**唯讀**權能，z-debugd 映射進來看。要到才給，不用事先搬幾百個 |
 | 中斷點 | 把指令換成斷點指令。要可寫的 Frame 權能，**只有開發版的 init 會給** |
-| 單步 | x86、ARM 用硬體旗標；RISC-V 沒有，由 debugd 算出下一條指令、放暫時的斷點 |
+| 單步 | x86、ARM 用硬體旗標；RISC-V 沒有，由 z-debugd 算出下一條指令、放暫時的斷點 |
 
-- 中斷點需要「服務可以執行、debugd 可以寫」同一頁，違反階段一 §5.1「不留可寫又可執行的別名」。這是除錯的必要代價，所以限開發版，出貨版在編譯時拿掉，不是用設定關掉。
+- 中斷點需要「服務可以執行、z-debugd 可以寫」同一頁，違反階段一 §5.1「不留可寫又可執行的別名」。這是除錯的必要代價，所以限開發版，出貨版在編譯時拿掉，不是用設定關掉。
 - init 不能用這個方式除錯（停住它會觸發備援接手），用模擬器的除錯中心。
 
 ### 5.4 飛行紀錄〔定〕
@@ -229,32 +230,32 @@ sequenceDiagram
 
 ### 5.5 接上現有的 SCXML 除錯工具
 
-- debugd 擁有 trace 裝置，把各服務的飛行紀錄轉成現在的 trace 格式。圖編號 = 服務編號。模擬器面板、SCXML 編輯器看到的東西和現在一樣。
-- 因為是轉送，畫面會比實際慢一點點，**模擬器不能再用「看到 trace 就停 CPU」做中斷點**。改成：命令信箱新增 `SetStop`、`ClearStop`、`Continue` 三個命令 → debugd 寫除錯設定頁 → 服務自己停在階段一 §10.2 的五個停點。好處是只停那支服務，其他照跑；在 QEMU 和實機上也能用。
-- 原有的 `Reload`、`Event` 命令由 debugd 轉給 init、對應的服務。
+- z-debugd 擁有 trace 裝置，把各服務的飛行紀錄轉成現在的 trace 格式。圖編號 = 服務編號。模擬器面板、SCXML 編輯器看到的東西和現在一樣。
+- 因為是轉送，畫面會比實際慢一點點，**模擬器不能再用「看到 trace 就停 CPU」做中斷點**。改成：命令信箱新增 `SetStop`、`ClearStop`、`Continue` 三個命令 → z-debugd 寫除錯設定頁 → 服務自己停在階段一 §10.2 的五個停點。好處是只停那支服務，其他照跑；在 QEMU 和實機上也能用。
+- 原有的 `Reload`、`Event` 命令由 z-debugd 轉給 init、對應的服務。
 - trace 格式兩個版本庫都有一份，要和 J.A.R.V.I.S 的 `scxml-trace.js`、`rvboard.c`、`scxml-editor` 一起改。
 
 ## 6. 把模組搬出核心
 
 | 現在 | 之後 |
 |---|---|
-| `services/gfx/gfx.scxml` | `gfx.elf`：擁有 framebuffer（§9.1） |
-| `services/net/net.scxml` | `netd.elf`：改名和設計摘要一致；圖保留，`nic.attached` 由 nicd 送 |
-| `ai/{taiji,yang,yin}/*.scxml` | 三支獨立的 ELF |
-| `supervisor.cpp` | 拆成 init（重啟）和 yang／yin（診斷），見下 |
+| `services/gfx/gfx.scxml` | `z-gfx.elf`：擁有 framebuffer（§9.1） |
+| `services/net/net.scxml` | `z-netd.elf`：圖保留，`nic.attached` 由 z-nicd 送 |
+| `ai/{taiji,yang,yin}/*.scxml` | `z-taiji.elf`、`z-yang.elf`、`z-yin.elf` |
+| `supervisor.cpp` | 拆成 init（重啟）和 z-yang／z-yin（診斷），見下 |
 | `module_manager.cpp`、`kmod` | 刪掉 |
 | `kernel.scxml` | **留在核心〔定〕**：只跑開機那一段，進到 `idle` 就不再執行 |
 
 ### 6.1 重啟歸 init，診斷歸 AI〔定〕
 
 1. 服務故障，init **立刻**照規則重啟，不等 AI。這是階段一已有的機制。
-2. 同時送 `service.fault` 給 taiji，taiji 依目前角色轉給值班的 yang 或 yin。圖裡的 `#_supervisor` 改成 `#taiji`。
-3. 值班的進入 `diagnosing`，看 debugd 抄下來的現場，提出修正：**換一份狀態圖**，或「沒辦法」。
+2. 同時送 `service.fault` 給 z-taiji，z-taiji 依目前角色轉給值班的 z-yang 或 z-yin。圖裡的 `#_supervisor` 改成 `#z-taiji`。
+3. 值班的進入 `diagnosing`，看 z-debugd 抄下來的現場，提出修正：**換一份狀態圖**，或「沒辦法」。
 4. 修正交給 init。init 自己檢查（解析得過、必要的 state 都在），換上去；再故障就退回原本那份，並記住這份不行。
 
 - 本階段的診斷仍是規則：同一個 state 連續故障，就換回內建的圖；已經是內建的，就回 `fix.unknown`。階段三把這一步換成模型，介面不變。
 - **AI 不能直接動別的服務**：它只能提案，決定權在 init。AI 三支全死，系統只是少了診斷。
-- `taiji.scxml` 的 `ai.fault`：值班的那支自己故障時，init 送給 taiji，由另一支接手值班。
+- `z-taiji.scxml` 的 `ai.fault`：值班的那支自己故障時，init 送給 z-taiji，由另一支接手值班。
 
 ### 6.2 `kmod` 消失以後
 
@@ -262,10 +263,10 @@ sequenceDiagram
 - `root.lost`（兩隻 init 都死）改由核心直接處理，不再推動狀態圖：開發版印出兩隻 init 的現場後停住、保留記憶體給模擬器查；出貨版重開機。`degraded` 這個 state 只剩「開機時 init 起不來」一種情況。
 - 除了只在開機時用到的 `kernel.scxml`，核心不再有散落的可變資料，符合階段一 §3.1 的第一條，核心熱更新才有條件做。
 
-## 7. shell
+## 7. z-shell
 
-- 一支普通服務，沒有特別的權能。輸入來自 debugd（序列埠）和 inputd（鍵盤），輸出到 debugd 和 gfx。
-- 它能做的事全靠 init 的一個**管理端點**：shell 拿到的權能帶著自己的 badge，init 看 badge 決定准不准。
+- 一支普通服務，沒有特別的權能。輸入來自 z-debugd（序列埠）和 z-inputd（鍵盤），輸出到 z-debugd 和 z-gfx。
+- 它能做的事全靠 init 的一個**管理端點**：z-shell 拿到的權能帶著自己的 badge，init 看 badge 決定准不准。
 
 | 指令 | 做什麼 | 需求 |
 |---|---|---|
@@ -274,7 +275,7 @@ sequenceDiagram
 | `send <服務> <事件>` | 送一個事件 | R13 |
 | `kill <服務>` | 製造故障（走正常的故障流程） | R13 |
 | `restart <服務>` | 重啟並把次數歸零，用來救回「放棄」的服務 | R9 |
-| `reload <服務> [檔案]` | 換狀態圖；檔案從 fsd 讀 | R2 |
+| `reload <服務> [檔案]` | 換狀態圖；檔案從 z-fsd 讀 | R2 |
 | `gdb <服務>` | 序列埠切到 GDB 模式 | R3 |
 | `log`、`dev`、`ls`、`cat`、`net` | 日誌、裝置、檔案、網路狀態 | — |
 
@@ -282,14 +283,14 @@ sequenceDiagram
 
 ## 8. 裝置與驅動
 
-### 8.1 devd：只探測，不給東西
+### 8.1 z-devd：只探測，不給東西
 
-1. init 給 devd：ACPI 表或 DTB 的唯讀頁、PCI 設定空間。
-2. devd 列舉裝置，逐一回報：種類、暫存器位址與大小、中斷、**怎麼讓它停下來**（§8.5）。
+1. init 給 z-devd：ACPI 表或 DTB 的唯讀頁、PCI 設定空間。
+2. z-devd 列舉裝置，逐一回報：種類、暫存器位址與大小、中斷、**怎麼讓它停下來**（§8.5）。
 3. init 對照 `services.xml` 的 `device="…"`，從裝置 Untyped 切出那幾頁，連同 IrqHandler 交給驅動。
-4. 列舉完 devd 就睡著。它重啟後再回報一次，init 發現已經配好的就略過。
+4. 列舉完 z-devd 就睡著。它重啟後再回報一次，init 發現已經配好的就略過。
 
-解析 ACPI／DTB 這種外來表格的程式因此不在 init 裡。但 devd 能改 PCI 設定空間，所以它屬於要信任的程式。
+解析 ACPI／DTB 這種外來表格的程式因此不在 init 裡。但 z-devd 能改 PCI 設定空間，所以它屬於要信任的程式。
 
 ### 8.2 去哪裡找裝置〔定〕
 
@@ -316,50 +317,50 @@ sequenceDiagram
 
 **沒有 IOMMU 時，能設定 DMA 的驅動可以叫裝置寫任何實體記憶體，包括核心。權能擋不住它。**
 
-所以 blkd、nicd、inputd、devd 目前都屬於「要信任的程式」。能做的是把它們縮小（§3 原則 1）。IOMMU（VT-d、SMMU）之後做；在那之前，對外的文件不能宣稱「驅動被入侵也影響不到系統」，只能說「驅動當掉可以重啟」。
+所以 z-blkd、z-nicd、z-inputd、z-devd 目前都屬於「要信任的程式」。能做的是把它們縮小（§3 原則 1）。IOMMU（VT-d、SMMU）之後做；在那之前，對外的文件不能宣稱「驅動被入侵也影響不到系統」，只能說「驅動當掉可以重啟」。
 
 ### 8.5 重啟驅動：先停裝置，再回收記憶體〔定〕
 
 驅動死了，**裝置還在跑**。網卡會繼續把封包寫進原本的緩衝區；如果 init 已經把那塊記憶體給了別人，就會把別人的資料寫壞，而且極難查。所以順序固定：
 
 1. `Suspend` 驅動。
-2. init 執行 devd 當初回報的「停機動作」：一個位址、要寫的值、讀回什麼才算停好（virtio 是把 status 寫 0、讀到 0 為止；PCI 另外關掉 Bus Master）。
+2. init 執行 z-devd 當初回報的「停機動作」：一個位址、要寫的值、讀回什麼才算停好（virtio 是把 status 寫 0、讀到 0 為止；PCI 另外關掉 Bus Master）。
 3. 確認停好才 `Revoke` 記憶體。
 4. 等不到（100 ms）就**不回收**那塊 DMA 記憶體，服務標成「放棄」。漏掉一塊記憶體，比記憶體被改壞好。
 
-停機動作由 init 直接做，不經過 devd，所以 devd 死了也能重啟驅動。主 init 死掉時，備援接手也照這個順序（階段一 §10.5 的「隔離」）。
+停機動作由 init 直接做，不經過 z-devd，所以 z-devd 死了也能重啟驅動。主 init 死掉時，備援接手也照這個順序（階段一 §10.5 的「隔離」）。
 
 ### 8.6 三支驅動
 
 | 驅動 | 對上的介面 | 重啟時 |
 |---|---|---|
-| blkd | `Call`：讀、寫、排空；資料放共享頁。寫入本階段只給測試用 | 還沒回的請求回 `Aborted`；讀可以重送，寫由上層決定 |
-| inputd | 事件：`key`，附帶按鍵碼和按下／放開 | 送一次「全部放開」，免得有鍵卡住 |
-| nicd | 收、送各一條封包佇列，共享記憶體 | 掉的封包不補；送 `link.down`、`link.up` 給 netd |
+| z-blkd | `Call`：讀、寫、排空；資料放共享頁。寫入本階段只給測試用 | 還沒回的請求回 `Aborted`；讀可以重送，寫由上層決定 |
+| z-inputd | 事件：`key`，附帶按鍵碼和按下／放開 | 送一次「全部放開」，免得有鍵卡住 |
+| z-nicd | 收、送各一條封包佇列，共享記憶體 | 掉的封包不補；送 `link.down`、`link.up` 給 z-netd |
 
-- x86 實機另外做 PS/2 鍵盤（R13）：放在 inputd，用 IoPort 權能，沒有 DMA。
+- x86 實機另外做 PS/2 鍵盤（R13）：放在 z-inputd，用 IoPort 權能，沒有 DMA。
 - 序列埠輸入一直可用，所以沒有鍵盤驅動也能操作。
 
 ## 9. 上層服務
 
-### 9.1 gfx
+### 9.1 z-gfx
 
-- 擁有 framebuffer。提供「文字區塊」：上半部服務看板（init 的資料）、下半部 shell。
+- 擁有 framebuffer。提供「文字區塊」：上半部服務看板（init 的資料）、下半部 z-shell。
 - 沒有視窗、沒有圖形 API；那是之後的事。
-- init 留著 framebuffer 的權能。gfx 一死，init 馬上把看板畫回來，等 gfx 回來再交出去。
+- init 留著 framebuffer 的權能。z-gfx 一死，init 馬上把看板畫回來，等 z-gfx 回來再交出去。
 - 圖裡的 `pci.display.found` → 載入驅動這條路保留，virtio-gpu 之後再接。
 
-### 9.2 fsd
+### 9.2 z-fsd
 
 - 讀 GPT／MBR 和 FAT32，**唯讀**。用途是從 ESP 讀新的狀態圖。
 - 資料來自磁碟，一律當成不可信：叢集鏈要防繞圈，所有長度檢查範圍。測試用隨機改壞的映像。
 
-### 9.3 netd
+### 9.3 z-netd
 
 - ARP、IPv4（不支援分段）、ICMP echo、UDP、DHCP。流程照現有的 `net.scxml`。
 - 驗收用途：拿到位址、回應 ping、把日誌用 UDP 送到開發機。
 
-### 9.4 tensor-pool
+### 9.4 z-tensor-pool
 
 - 設計摘要 §4.1 的描述符定成 64 bytes：
 
@@ -377,7 +378,7 @@ struct TensorDesc {
 
 - 池子用 2 MB 頁框，所以實體連續，之後 NPU 可以直接用。pool 只負責配置、收回和建立通道；**傳資料時不經過它**。
 - 產生者拿到讀寫對映，使用者拿到唯讀對映。
-- **限制**：交出去以後，產生者還改得動內容。每次都改對映太慢，所以規定：要拿來做安全判斷的資料（例如 actd 的指令）不走 tensor-pool，走 IPC 的暫存器。
+- **限制**：交出去以後，產生者還改得動內容。每次都改對映太慢，所以規定：要拿來做安全判斷的資料（例如 z-actd 的指令）不走 z-tensor-pool，走 IPC 的暫存器。
 - 使用者當掉時，pool 收到 `peer.down`，把它手上的緩衝收回。
 - 緩衝的記憶體由 init 出，和 pool 自己的分開。pool 重啟時從它的帳本頁（有檢查碼）還原；帳本壞了就整池重來，所有使用者收到 `peer.down`。
 - 本階段沒有真的 AI 使用者，用一對測試服務驗證。
@@ -388,12 +389,12 @@ struct TensorDesc {
 
 | # | 方法 | 給誰 | 為什麼要核心做 |
 |---|---|---|---|
-| K1 | `Thread.ReadRegs(組)`／`WriteRegs(組, …)`，一次 6 個暫存器 | debugd | 暫存器在 TCB 裡 |
-| K2 | `Thread.SetStep(開關)`；RISC-V 回 `BadOp` | debugd | 要特權旗標 |
+| K1 | `Thread.ReadRegs(組)`／`WriteRegs(組, …)`，一次 6 個暫存器 | z-debugd | 暫存器在 TCB 裡 |
+| K2 | `Thread.SetStep(開關)`；RISC-V 回 `BadOp` | z-debugd | 要特權旗標 |
 | K3 | `Frame.GetPhys` → 實體位址 | 驅動 | DMA 要實體位址 |
-| K4 | `Frame.SyncCode`：改過的程式碼要讓 CPU 重新讀 | debugd | ARM 要特權設定，RISC-V 多核要通知別顆 |
+| K4 | `Frame.SyncCode`：改過的程式碼要讓 CPU 重新讀 | z-debugd | ARM 要特權設定，RISC-V 多核要通知別顆 |
 | K5 | `IrqControl.GetMsi(格)` → 要寫進裝置的位址和值（x86） | init | 中斷向量由核心分配 |
-| K6 | 核心日誌緩衝的唯讀 Frame，放在 init 的固定格 | debugd | 日誌在核心裡 |
+| K6 | 核心日誌緩衝的唯讀 Frame，放在 init 的固定格 | z-debugd | 日誌在核心裡 |
 | K7 | 多核（§11） | — | — |
 
 - 寫暫存器時核心要檢查：PC 在 `kUserTop` 以下，旗標只能改使用者可以改的位元。這是最容易出安全漏洞的地方，主機端測試要用隨機值打。
@@ -408,7 +409,7 @@ struct TensorDesc {
 - 執行緒固定在一顆 CPU，由 init 指定，核心不自動搬。
 - 不同 CPU 之間的 IPC 走一般路徑，對方那顆用核間中斷叫醒。
 - 拿掉對映時要通知其他 CPU 清 TLB，等全部回報才算完成（階段一 §5.3 已經留了介面）。
-- 事件通道、tensor-pool 的佇列從第一天就用正確的 acquire／release 寫法。但 x86 模擬和單核都測不出錯，要在 ARM 多核上壓力測試。
+- 事件通道、z-tensor-pool 的佇列從第一天就用正確的 acquire／release 寫法。但 x86 模擬和單核都測不出錯，要在 ARM 多核上壓力測試。
 - 叫醒其他核：x86 INIT-SIPI-SIPI、ARM PSCI、RISC-V SBI HSM。RISC-V 只能在 QEMU 測（自家模擬器只有一顆 hart）。
 
 ## 12. 測試
@@ -418,7 +419,7 @@ struct TensorDesc {
 | 主機端 | 事件通道、virtio 佇列、FAT32、IP、GDB 封包、`services.xml`：主機 clang＋ASan／UBSan，餵隨機資料 | 解析外來資料的錯 |
 | 對手測試 | 通道的另一頭故意亂寫 `head`、長度、索引 | 太相信對方 |
 | 故障注入 | 每支服務在每個 state 各殺一次，其他服務的重啟次數必須是 0 | 隔離失敗 |
-| 驅動重啟 | 大量收封包時殺 nicd 1000 次；回收的記憶體先填樣式，再檢查有沒有被寫過 | §8.5 的順序錯 |
+| 驅動重啟 | 大量收封包時殺 z-nicd 1000 次；回收的記憶體先填樣式，再檢查有沒有被寫過 | §8.5 的順序錯 |
 | GDB | 用真的 gdb 跑腳本：停、看變數、單步、繼續、離開 | 協定錯 |
 | QEMU | `test-qemu.sh` 加磁碟、網路、鍵盤的情境 | 真的 virtio 實作 |
 | 模擬器 | 原有測試＋SCXML 面板、停點、熱重載 | 和 J.A.R.V.I.S 的介面 |
@@ -431,27 +432,27 @@ struct TensorDesc {
 | ARM64 | 全部（`acpi=off`） | 全部 | 全部 |
 | RISC-V | 全部（`acpi=off`） | 全部 | 沒有磁碟、網路、鍵盤；JS 的 virtio-mmio 可以直接接上 |
 
-實機（階段一 §12.1 的那台 x86_64 PC）：沒有 virtio，所以測得到的是 debugd、gfx、shell、PS/2 鍵盤、PCI 列舉。
+實機（階段一 §12.1 的那台 x86_64 PC）：沒有 virtio，所以測得到的是 z-debugd、z-gfx、z-shell、PS/2 鍵盤、PCI 列舉。
 
 ## 13. 實作步驟
 
 | 步 | 內容 | 完成的標準 |
 |---|---|---|
 | P0 | `services.xml`、事件通道、`libs/service`、留在服務外面的頁 | 兩支測試服務用 `<send>` 互傳；殺掉一支，另一支收到 `peer.down`、`peer.up`，通道照用 |
-| P1 | debugd：序列埠、核心日誌、trace 轉送、K6 | 模擬器面板看得到使用者空間服務的 state；殺掉 debugd，系統照常 |
-| P2 | GDB、停點命令、K1、K2、K4 | 真的 gdb 能停在 `demo` 的某一行並單步；SCXML 編輯器能停在某個 state |
-| P3 | 5 個模組搬出去、刪 `kmod`、重啟與診斷分開 | 核心裡沒有模組；殺 gfx 時 init 重啟它、值班的 yang 走完診斷流程；三支 AI 全死，系統照常 |
-| P4 | shell（序列埠） | §7 不需要裝置的指令全部能用 |
-| P5 | devd、`libs/virtio`、blkd、fsd、K3、K5 | `reload gfx` 用磁碟上的檔案換圖；讀取中殺 blkd，資料仍正確 |
-| P6 | inputd、shell 上螢幕 | 不接序列埠也能操作 |
-| P7 | nicd、netd | DHCP 拿到位址、ping 得到、日誌送得出去；殺 nicd 1000 次沒有記憶體被寫壞 |
-| P8 | tensor-pool | 測試服務連續傳 100 萬筆，內容正確、傳遞時沒有拷貝；殺任一方都收得回緩衝 |
+| P1 | z-debugd：序列埠、核心日誌、trace 轉送、K6 | 模擬器面板看得到使用者空間服務的 state；殺掉 z-debugd，系統照常 |
+| P2 | GDB、停點命令、K1、K2、K4 | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state |
+| P3 | 5 個模組搬出去、刪 `kmod`、重啟與診斷分開 | 核心裡沒有模組；殺 z-gfx 時 init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
+| P4 | z-shell（序列埠） | §7 不需要裝置的指令全部能用 |
+| P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5 | `reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確 |
+| P6 | z-inputd、z-shell 上螢幕 | 不接序列埠也能操作 |
+| P7 | z-nicd、z-netd | DHCP 拿到位址、ping 得到、日誌送得出去；殺 z-nicd 1000 次沒有記憶體被寫壞 |
+| P8 | z-tensor-pool | 測試服務連續傳 100 萬筆，內容正確、傳遞時沒有拷貝；殺任一方都收得回緩衝 |
 | P9 | 多核 | 四顆 CPU 跑完全部測試；通道壓力測試一小時無錯 |
 | P10 | 驗收、更新文件、量核心行數和指令數 | §1「做完的樣子」逐項有測試 |
 
 順序的理由：
 
-- debugd 在最前面，後面每一步出錯都靠它查（和階段一 S2 的理由相同）。
+- z-debugd 在最前面，後面每一步出錯都靠它查（和階段一 S2 的理由相同）。
 - 搬模組（P3）在驅動之前，驅動就不用在舊的 `kmod` 環境裡寫一次、再搬一次。
 - P4 和 P5 沒有互相依賴，可以平行做；P8 只依賴 P0，也可以提早。
 
@@ -471,7 +472,7 @@ struct TensorDesc {
 | 原本 | 這裡 |
 |---|---|
 | 「6 個模組」全部搬出核心 | 搬 5 個；`kernel.scxml` 留著跑開機 |
-| 故障直接送 debugd | 先到 init，再通知 debugd（§5.2） |
+| 故障直接送 z-debugd | 先到 init，再通知 z-debugd（§5.2） |
 | 核心提供讀 PMU 的原語 | 延後，本階段沒有使用者 |
-| 除錯設定頁只有 init 能寫（階段一 §10.3） | init 和 debugd 都能寫（§4.3） |
-| 服務只列了 8 支 | 多了 devd、blkd、fsd、inputd、nicd、gfx、shell；hald 留給階段三的感測器 |
+| 除錯設定頁只有 init 能寫（階段一 §10.3） | init 和 z-debugd 都能寫（§4.3） |
+| 服務只列了 8 支 | 多了 z-devd、z-blkd、z-fsd、z-inputd、z-nicd、z-gfx、z-shell；z-hald 留給階段三的感測器 |

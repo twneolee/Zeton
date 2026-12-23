@@ -16,11 +16,11 @@ Pending g_queue[kQueue];
 int g_head = 0, g_tail = 0;
 
 const char* active_monitor() {
-    if (scxml::Chart* b = module::chart("taiji")) {
-        if (b->is("yin_monitors")) return "yin";
-        if (b->is("yang_monitors")) return "yang";
+    if (scxml::Chart* b = module::chart("z-taiji")) {
+        if (b->is("yin_monitors")) return "z-yin";
+        if (b->is("yang_monitors")) return "z-yang";
     }
-    return module::chart("yang") ? "yang" : nullptr;
+    return module::chart("z-yang") ? "z-yang" : nullptr;
 }
 
 void log_head(const char* what, const char* mod) {

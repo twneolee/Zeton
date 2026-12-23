@@ -41,6 +41,28 @@ Descriptor* find(const char* name) {
     return nullptr;
 }
 
+// 圖名 → 程式裡的模組名（ZETON_STATE_ACTION 的第一個參數）：去掉服務名稱開頭的 z-，「-」寫成「_」。
+// z-gfx → gfx、z-tensor-pool → tensor_pool、kernel 不變
+bool same_module(const char* module, const char* chart) {
+    if (chart[0] == 'z' && chart[1] == '-') chart += 2;
+    for (; *chart; ++chart, ++module)
+        if (*module != (*chart == '-' ? '_' : *chart)) return false;
+    return !*module;
+}
+
+// 登記了動作卻沒有對應的圖：動作永遠不會執行，也不會有別的錯誤訊息
+void warn_orphan_actions() {
+    for (const StateAction* act = __start_zeton_actions; act != __stop_zeton_actions; ++act) {
+        bool known = false;
+        for (uint32_t i = 0; i < g_count && !known; ++i) known = same_module(act->module, g_mods[i].name);
+        for (const StateAction* a = __start_zeton_actions; a != act && !known; ++a) known = scxml::str_eq(a->module, act->module); // 每個模組只印一次
+        if (known) continue;
+        klog::puts("[module] WARNING: actions for ");
+        klog::puts(act->module);
+        klog::puts(" have no statechart and will never run\n");
+    }
+}
+
 // ---- 直譯器 hooks ----
 void hook_trace(void*, int chart, scxml::Trace t, uint16_t a, uint16_t b, const char* text) {
     trace::chart_event(chart, t, a, b, text);
@@ -51,7 +73,7 @@ void hook_enter(void*, int chart, const char* state) {
     const bool kernel = scxml::str_eq(d.name, "kernel");
     for (const StateAction* act = __start_zeton_actions; act != __stop_zeton_actions; ++act) {
         if (d.frozen) return; // 故障後直譯器還會把這一步走完，但不再執行動作
-        if (!scxml::str_eq(act->module, d.name) || !scxml::str_eq(act->state, state)) continue;
+        if (!same_module(act->module, d.name) || !scxml::str_eq(act->state, state)) continue;
         if (kernel) { act->fn(); continue; } // kernel 自己的動作故障就停機
         if (!trap::run_guarded(act->module, act->state, act->fn)) {
             d.frozen = true;
@@ -164,6 +186,7 @@ void start_all() {
         d.chart->start();
         d.state = d.frozen ? State::Faulted : State::Running;
     }
+    warn_orphan_actions();
     run_pending();
     print_all();
 }

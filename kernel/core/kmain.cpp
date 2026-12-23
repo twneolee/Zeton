@@ -186,7 +186,7 @@ ZETON_STATE_TEXT(kernel, root) void st_root() {
 }
 
 ZETON_STATE_TEXT(kernel, degraded) void st_degraded() {
-    klog::line("kern", "DEGRADED: init is not running, modules and host commands still work");
+    klog::line("kern", "DEGRADED: z-init is not running, modules and host commands still work");
 }
 
 ZETON_STATE_TEXT(kernel, statemap) void st_statemap() {
@@ -225,7 +225,7 @@ ZETON_STATE_ACTION(kernel, degraded, st_degraded)
         while (module::poll()) {}
         if (g_root.init_lost) {
             g_root.init_lost = 0;
-            klog::line("root", "init is gone");
+            klog::line("root", "z-init is gone");
             if (module::post("kernel", "root.lost")) module::run_pending();
         }
         bool key = false;

@@ -5,10 +5,10 @@
 #         開到 idle 以後再看兩件事：QEMU 幾乎不用 CPU（真的睡了，只在 Linux 量）；序列埠送一個字，kernel 會印出各模組的 state
 #         <架構>-occupied   kernel.elf 改成要求載入到不存在的位址：loader 要搬到別的地方，一樣開到 idle
 #         <架構>-test_<名稱>  kernel 故意犯錯（kernel/core/selftest.cpp）：要故障，而且指得出 state
-#         <架構>-mod_<名稱>   gfx 模組的動作故意犯錯：丟掉那次動作、重新載入 gfx，照樣開到 idle
+#         <架構>-mod_<名稱>   gfx 模組的動作故意犯錯：丟掉那次動作、重新載入 z-gfx，照樣開到 idle
 #             null stack illegal helper：犯一次錯就修好；loop：起始 state 就犯錯，修 3 次後放棄；irqoff：關著中斷犯錯，要停機
 #         <架構>-caps         在真的 RAM 上切、複製、撤銷權能（kernel/core/selftest.cpp 的 test_caps）
-#         <架構>-noinit       沒有 init.elf：進 degraded，其他照常
+#         <架構>-noinit       沒有 z-init.elf：進 degraded，其他照常
 #     init 會從使用者空間印出「ok 編號 - 名稱」，正常開機的情境都要全部通過
 #         x86_64-usblog、x86_64-usblog-crash、x86_64-usblog-noserial   用 mkusb.sh 的映像從 USB 開機（docs/實機測試.md）：20 秒後自己重開機，
 #             loader 把日誌寫進隨身碟；-crash 是 kernel 故意讀空指標；-noserial 是沒有序列埠的 PC。最後從映像裡把日誌讀出來檢查
@@ -42,7 +42,7 @@ PY
       ;;
     *-test_*) local st=${name#*-}
       printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="'"$st"'"><state id="'"$st"'"><transition event="done" target="idle"/></state><state id="idle"/></scxml>' > "$esp/Zeton/modules/kernel.scxml" ;;
-    *-noinit) rm "$esp/Zeton/init.elf" ;;
+    *-noinit) rm "$esp/Zeton/z-init.elf" ;;
     *-caps) python3 - "$esp/Zeton/modules/kernel.scxml" <<'PY' || return 1
 import re, sys
 f = sys.argv[1]; s = open(f, encoding='utf-8').read()
@@ -53,12 +53,12 @@ PY
       ;;
     *-mod_*) local st=test_${name#*-mod_} init=boot_fb
       [ "$st" = test_loop ] && { st=test_null; init=test_null; }
-      printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="gfx" initial="'$init'"><state id="boot_fb"><transition event="go" target="'$st'"/></state><state id="'$st'"/></scxml>' > "$esp/Zeton/modules/gfx.scxml"
+      printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-gfx" initial="'$init'"><state id="boot_fb"><transition event="go" target="'$st'"/></state><state id="'$st'"/></scxml>' > "$esp/Zeton/modules/z-gfx.scxml"
       python3 - "$esp/Zeton/modules/kernel.scxml" <<'PY' || return 1
 import sys
 f = sys.argv[1]; s = open(f, encoding='utf-8').read(); a = '<state id="statemap">'
 assert s.count(a) == 1
-open(f, 'w', encoding='utf-8').write(s.replace(a, a + '<onentry><send event="go" target="#gfx"/></onentry>'))
+open(f, 'w', encoding='utf-8').write(s.replace(a, a + '<onentry><send event="go" target="#z-gfx"/></onentry>'))
 PY
       ;;
   esac
@@ -115,7 +115,7 @@ PY
           for _ in 1 2 3 4 5 6 7 8 9 10; do
             sleep 0.2
             [ "$(grep -ac 'active=boot_fb' "$log")" -gt "$n" ] || continue
-            case "$name" in *-noinit) ;; *) grep -aq "\[init\] key $code" "$log" || continue ;; esac
+            case "$name" in *-noinit) ;; *) grep -aq "\[z-init\] key $code" "$log" || continue ;; esac
             got=1; break
           done
           [ -n "$got" ] || keys=bad
@@ -129,7 +129,7 @@ PY
       if grep -aqE 'NOT CAUGHT' "$log" || ! grep -aqE "\\[trap\\] kernel state: ${name#*-}" "$log"; then echo "失敗 $name：沒有故障或指不出 state（$log）"; tail -n 5 "$log"; return 1; fi
       echo "通過 $name  $(grep -aE '\[trap\] (read|write|exec)' "$log" | tr -d '\r')"; return 0 ;;
     *-mod_*)
-      local st=${name#*-mod_} bad="" n; n=$(grep -ac '\[module\] gfx reloaded' "$log")
+      local st=${name#*-mod_} bad="" n; n=$(grep -ac '\[module\] z-gfx reloaded' "$log")
       grep -aq 'NOT CAUGHT' "$log" && bad="沒有故障"
       if [ "$st" = irqoff ]; then
         grep -aqE '\[trap\] in action gfx\.test_irqoff' "$log" && grep -aq '\[kern\] halted' "$log" || bad="應該停機並指出 gfx.test_irqoff"
@@ -137,21 +137,21 @@ PY
         local act=test_$st times=1; [ "$st" = loop ] && { act=test_null; times=3; }
         grep -aqE "$KERNEL_OK" "$log" || bad="沒開到 idle"
         grep -aqE "\[trap\] action gfx\.$act dropped" "$log" || bad="指不出 gfx.$act"
-        [ "$n" = $times ] || bad="gfx 重新載入 $n 次，應該 $times 次"
-        [ "$st" = loop ] && { grep -aq 'give up on gfx' "$log" || bad="沒有放棄"; }
+        [ "$n" = $times ] || bad="z-gfx 重新載入 $n 次，應該 $times 次"
+        [ "$st" = loop ] && { grep -aq 'give up on z-gfx' "$log" || bad="沒有放棄"; }
       fi
       [ -z "$bad" ] || { echo "失敗 $name：$bad（$log）"; tail -n 12 "$log"; return 1; }
       echo "通過 $name  $(grep -aE -m1 '\[trap\] (read|write|exec|illegal)' "$log" | tr -d '\r')"; return 0 ;;
-    *-noinit) grep -aq 'init.elf not found' "$log" && grep -aq 'DEGRADED' "$log" || { echo "失敗 $name：沒有進 degraded"; return 1; } ;;
+    *-noinit) grep -aq 'z-init.elf not found' "$log" && grep -aq 'DEGRADED' "$log" || { echo "失敗 $name：沒有進 degraded"; return 1; } ;;
     *-caps) grep -aq '\[selftest\] caps ok' "$log" || { echo "失敗 $name"; grep -a 'selftest' "$log"; return 1; } ;;
     *-occupied) grep -aq 'relocating to' "$log" || { echo "失敗 $name：loader 沒有搬移"; return 1; } ;;
   esac
   if ! grep -aqE "$KERNEL_OK" "$log"; then echo "失敗 $name：沒開到 idle（$log）"; tail -n 5 "$log" "$OUT/$name.err"; return 1; fi
   case "$name" in *-noinit) ;; *)
-    if ! grep -aq '\[init\] all ok' "$log" || grep -aq '^not ok' "$log"; then echo "失敗 $name：init 的自我檢查沒有全過（$log）"; grep -aE '^not ok|init' "$log" | tail -n 5; return 1; fi ;;
+    if ! grep -aq '\[z-init\] all ok' "$log" || grep -aq '^not ok' "$log"; then echo "失敗 $name：init 的自我檢查沒有全過（$log）"; grep -aE '^not ok|init' "$log" | tail -n 5; return 1; fi ;;
   esac
   if ! grep -aqE "$want" "$log"; then echo "失敗 $name：硬體資訊不對"; grep -aE '\[plat\]|platform:' "$log"; echo "  應該符合：$want"; return 1; fi
-  [ $keys = bad ] && { echo "失敗 $name：按鍵的中斷沒有走到 init 和 kmod"; return 1; }
+  [ $keys = bad ] && { echo "失敗 $name：按鍵的中斷沒有走到 z-init 和 kmod"; return 1; }
   [ -n "$busy" ] && [ "$busy" -gt 25 ] && { echo "失敗 $name：idle 時還用掉 $busy% CPU，沒有真的睡"; return 1; }
   echo "通過 $name（$((t / 2)) 秒，idle ${busy:-?}% CPU，按鍵 $keys）$(grep -a "us, longest" "$log" | tr -d "\r" | sed "s/.*selftest\]/ /")  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
 }
@@ -178,7 +178,7 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
     if (f.length !== 1) { console.log('隨身碟裡有 ' + f.length + ' 個日誌'); process.exit(1); }
     writeFileSync('$d/log-00.txt', f[0].node.data);" || { echo "失敗 $name（$t 秒，$log）"; tail -n 5 "$log" 2>/dev/null; return 1; }
   local want=('kernel.elf:' '\[mm\]|\[trap\]') w
-  if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' '0x0000000010200000  boot-files' 'ok 34 - ' '\[init\] all ok' 'init complete, idle'); fi
+  if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' '0x0000000010200000  boot-files' 'ok 34 - ' '\[z-init\] all ok' 'init complete, idle'); fi
   for w in "${want[@]}"; do grep -aqE "$w" "$d/log-00.txt" || { echo "失敗 $name：日誌裡沒有「$w」（$d/log-00.txt）"; return 1; }; done
   echo "通過 $name（$t 秒）隨身碟裡的日誌 $(wc -l < "$d/log-00.txt") 行：$(head -1 "$d/log-00.txt" | tr -d '\r')"
 }

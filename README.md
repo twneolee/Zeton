@@ -10,7 +10,7 @@
 | 名稱 | 是什麼 | 程式裡 |
 |---|---|---|
 | 無極（Zeton） | 整個作業系統：很小的微核心，其他一切從它長出來 | 命名空間 `zeton`、`include/zeton/`、section `.zeton.*`、巨集 `ZETON_*` |
-| 太極（Taiji） | AI 第三模型：平衡兩組、決定誰監控誰訓練、熱抽換故障 AI | `ai/taiji/taiji.scxml` |
+| 太極（Taiji） | AI 第三模型：平衡兩組、決定誰監控誰訓練、熱抽換故障 AI | `ai/taiji/z-taiji.scxml` |
 | 陽（Yang）／陰（Yin） | AI 群組 1／群組 2：監控與訓練，可互換角色 | `ai/yang/`、`ai/yin/` |
 
 英文名沿革：NovaOS → Wuji（2026-12-14）→ Zeton（2026-12-22，文件和程式都改了）。
@@ -26,7 +26,7 @@ Zeton/
 │  ├─ duet/                  Zeton DUET：BIOS 機器上建出 UEFI 再開 loader（boot0、boot1f32 完成；第三段進行中）
 │  └─ scxml/                 loader.scxml、bootmgr.scxml：loader 與開機管理程式（\EFI\Zeton\bootmgr.efi）的流程（內嵌；ESP 上的優先）
 ├─ libs/sys/                 使用者程式的系統呼叫包裝、進入點、連結腳本
-├─ services/init/            init.elf：使用者空間的第一支程式
+├─ services/init/            z-init.elf：使用者空間的第一支程式
 ├─ kernel/
 │  ├─ kernel.scxml           kernel 自己的開機狀態圖（每個 state 對映自己的 section）
 │  ├─ include/zeton/          kernel 介面：arch / klog / framebuffer / ipc / module / statemap_lookup

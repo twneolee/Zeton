@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 顯示微服務：開機時沿用 GOP framebuffer，偵測到顯示卡後載入對應驅動 -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="gfx" initial="boot_fb">
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-gfx" initial="boot_fb">
   <state id="boot_fb">
     <transition event="pci.display.found" target="probe_driver"/>
   </state>

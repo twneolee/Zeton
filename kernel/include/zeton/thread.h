@@ -79,7 +79,7 @@ void give_up(Thread* t);        // 故障了，沒有人救：停在 Faulted
 void syscall(arch::Context& c);
 
 namespace init {
-// 載入 init.elf、建立它的權能並讓它就緒。失敗回傳原因；*missing = 根本沒有 init.elf
+// 載入 z-init.elf、建立它的權能並讓它就緒。失敗回傳原因；*missing = 根本沒有 z-init.elf
 const char* start(const BootInfo& bi, bool* missing);
 } // namespace init
 

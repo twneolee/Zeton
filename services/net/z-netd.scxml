@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 網路堆疊微服務：鏈結 → 位址設定（DHCP）→ 運作 -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="net" initial="down">
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-netd" initial="down">
   <state id="down">
     <transition event="nic.attached" target="link_wait"/>
   </state>

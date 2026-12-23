@@ -188,7 +188,7 @@ void run() {
         const auto& u = g_info->untyped[i];
         (u.device ? dev : ram) += 1ull << u.size_bits;
     }
-    print("[init] ");
+    print("[z-init] ");
     print_dec(ram >> 20);
     print(" MiB RAM, ");
     print_dec(g_info->untyped_count);
@@ -348,7 +348,7 @@ uint64_t round_trips(uint32_t ep, int n, uint32_t adds, bool& ok) { // adds：�
     return now() - t0;
 }
 void report_ipc(const char* what, uint64_t ticks, int n) { // emulator/tests 用這兩行之間的指令數算每次多少
-    print("[init] ipc ");
+    print("[z-init] ipc ");
     print(what);
     print(" ");
     print_dec(uint64_t(n));
@@ -666,7 +666,7 @@ void serve_console() {
             Msg m;
             raw(Op::DebugGetc, 0, m);
             if (int64_t(m.mr[0]) < 0) return;
-            print("[init] key ");
+            print("[z-init] key ");
             print_dec(m.mr[0]);
             print("\n");
         }
@@ -697,8 +697,8 @@ void run_priorities() {
 
 extern "C" [[noreturn]] void zeton_main(const InitInfo* info) {
     g_info = info;
-    print("[init] hello from user space\n");
-    if (info->magic != abi::kInitInfoMagic) print("[init] bad InitInfo\n");
+    print("[z-init] hello from user space\n");
+    if (info->magic != abi::kInitInfoMagic) print("[z-init] bad InitInfo\n");
     else {
         run();
         run_faults();
@@ -707,7 +707,7 @@ extern "C" [[noreturn]] void zeton_main(const InitInfo* info) {
         run_fault_ipc();
         run_irq_caps();
         run_priorities();
-        print(g_bad ? "[init] FAILED\n" : "[init] all ok\n");
+        print(g_bad ? "[z-init] FAILED\n" : "[z-init] all ok\n");
         serve_console();
     }
     stop_self(kSelfThread);

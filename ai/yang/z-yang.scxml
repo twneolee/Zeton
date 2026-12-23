@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- 陽（AI 群組 1）：監控 + 訓練。角色可與陰（yin）互換（由太極 taiji 決定） -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="yang" initial="monitoring">
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-yang" initial="monitoring">
   <state id="monitoring">
     <transition event="module.fault" target="diagnosing"/>
     <transition event="taiji.role.train" target="training"/>

@@ -12,7 +12,7 @@
 //   save_log            有 \Zeton\logs 目錄才做事（實機除錯，見 zeton/logbox.h）：上次開機的日誌還在 RAM 裡就寫成檔案；
 //                       準備一塊新的 logbox 給這次
 //   load_kernel         \Zeton\kernel.elf（ELF64，依 p_paddr 放好）
-//   load_modules        \Zeton\modules\*.scxml、\Zeton\kernel.statemap、\Zeton\init.elf
+//   load_modules        \Zeton\modules\*.scxml、\Zeton\kernel.statemap、\Zeton\z-init.elf
 //   exit_boot_services  記憶體地圖 → ExitBootServices（map key 失效：error.mapkey，狀態圖決定重試）
 //   handoff             跳進 kernel（各架構的 zeton_loader_handoff）
 //
@@ -394,7 +394,7 @@ const char* act_load_modules() {
     // 不是狀態圖的開機檔；沒有也能開（kernel 會說少了什麼）
     static const struct { const CHAR16* path; const char* name; } files[] = {
         {u"\\Zeton\\kernel.statemap", "kernel.statemap"},
-        {u"\\Zeton\\init.elf", "init.elf"},
+        {u"\\Zeton\\z-init.elf", "z-init.elf"},
     };
     for (auto& f : files) {
         uint64_t base = 0, size = 0;

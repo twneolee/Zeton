@@ -69,7 +69,7 @@ uint8_t* map_page(uint64_t va, uint8_t rights, uint64_t slot = 0) {
 bool load_elf(const uint8_t* p, uint64_t size, uint64_t* entry) {
     auto bad = [](const char* w) { g_why = w; return false; };
     auto* e = reinterpret_cast<const Ehdr*>(p);
-    if (size < sizeof(Ehdr) || *reinterpret_cast<const uint32_t*>(p) != 0x464C457F || e->ident[4] != 2 || e->ident[5] != 1) return bad("init.elf is not a 64-bit ELF");
+    if (size < sizeof(Ehdr) || *reinterpret_cast<const uint32_t*>(p) != 0x464C457F || e->ident[4] != 2 || e->ident[5] != 1) return bad("z-init.elf is not a 64-bit ELF");
 #if defined(__x86_64__)
     constexpr uint16_t kMachine = 62;
 #elif defined(__aarch64__)
@@ -77,24 +77,24 @@ bool load_elf(const uint8_t* p, uint64_t size, uint64_t* entry) {
 #else
     constexpr uint16_t kMachine = 243;
 #endif
-    if (e->machine != kMachine) return bad("init.elf is for another CPU");
-    if (e->type != 2 || e->phentsize != sizeof(Phdr)) return bad("init.elf is not a static executable");
-    if (e->phoff > size || e->phnum > 16 || uint64_t(e->phnum) * sizeof(Phdr) > size - e->phoff || (e->phoff & 7)) return bad("init.elf is truncated");
+    if (e->machine != kMachine) return bad("z-init.elf is for another CPU");
+    if (e->type != 2 || e->phentsize != sizeof(Phdr)) return bad("z-init.elf is not a static executable");
+    if (e->phoff > size || e->phnum > 16 || uint64_t(e->phnum) * sizeof(Phdr) > size - e->phoff || (e->phoff & 7)) return bad("z-init.elf is truncated");
     auto* ph = reinterpret_cast<const Phdr*>(p + e->phoff);
     uint64_t pages = 0;
     bool entry_ok = false;
     for (int i = 0; i < e->phnum; ++i) {
         const Phdr& s = ph[i];
-        if (s.type == 2 || s.type == 3) return bad("init.elf is dynamically linked");
+        if (s.type == 2 || s.type == 3) return bad("z-init.elf is dynamically linked");
         if (s.type != 1 || !s.memsz) continue;
-        if (s.filesz > s.memsz || s.offset > size || s.filesz > size - s.offset) return bad("init.elf is truncated");
+        if (s.filesz > s.memsz || s.offset > size || s.filesz > size - s.offset) return bad("z-init.elf is truncated");
         if ((s.vaddr & (kPageSize - 1)) || s.vaddr < kInfoVa + 0x100000 || s.memsz > 1ull << kOwnBits || s.vaddr >= kStackTop - 0x200000 - s.memsz)
-            return bad("init.elf has a segment at a bad address");
-        if ((s.flags & 3) == 3) return bad("init.elf has a writable and executable segment");
+            return bad("z-init.elf has a segment at a bad address");
+        if ((s.flags & 3) == 3) return bad("z-init.elf has a writable and executable segment");
         if ((s.flags & 1) && e->entry >= s.vaddr && e->entry < s.vaddr + s.memsz) entry_ok = true;
         const uint8_t rights = cap::kRead | (s.flags & 2 ? cap::kWrite : 0) | (s.flags & 1 ? cap::kExec : 0);
         for (uint64_t o = 0; o < s.memsz; o += kPageSize) {
-            if (++pages > 800) return bad("init.elf is too big");
+            if (++pages > 800) return bad("z-init.elf is too big");
             uint8_t* d = map_page(s.vaddr + o, rights);
             if (!d) return false;
             for (uint64_t k = 0; k < kPageSize && o + k < s.filesz; ++k) d[k] = p[s.offset + o + k];
@@ -102,7 +102,7 @@ bool load_elf(const uint8_t* p, uint64_t size, uint64_t* entry) {
         }
     }
     *entry = e->entry;
-    return entry_ok || bad("init.elf entry is not in an executable segment");
+    return entry_ok || bad("z-init.elf entry is not in an executable segment");
 }
 
 // 不是 RAM 的實體位址全部交出去：PCI 的 BAR 不會出現在韌體的記憶體地圖上。扣掉核心自己在用的裝置
@@ -146,12 +146,12 @@ uint32_t device_untypeds(const BootInfo& bi, uint32_t slot) {
 const char* start(const BootInfo& bi, bool* missing) {
     const BootModule* file = nullptr;
     for (uint32_t i = 0; i < bi.boot_module_count; ++i) {
-        const char *a = bi.modules[i].name, *b = "init.elf";
+        const char *a = bi.modules[i].name, *b = "z-init.elf";
         while (*a && *a == *b) ++a, ++b;
         if (*a == *b) file = &bi.modules[i];
     }
     *missing = !file;
-    if (!file) return "init.elf not found";
+    if (!file) return "z-init.elf not found";
     if (!g_root.root_cnode) return "no root cnode";
 
     // 挑夠大的裡面最小的一塊，切 4 MB 給 init 自己的物件

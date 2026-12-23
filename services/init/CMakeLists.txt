@@ -1,4 +1,4 @@
-# Zeton init → init.elf（使用者空間的第一支程式）
+# Zeton init → z-init.elf（使用者空間的第一支程式）
 set(ZETON_USER_INCLUDES ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/libs/sys/include)
 # 和 kernel 一樣只用整數：核心還不替執行緒保存浮點暫存器
 if(ZETON_ARCH STREQUAL "x86_64")
@@ -20,7 +20,7 @@ target_compile_options(zeton_init_obj PRIVATE
   $<$<COMPILE_LANGUAGE:CXX>:${ZETON_COMMON_FLAGS}>
   $<$<COMPILE_LANGUAGE:CXX>:-fno-pic -fno-threadsafe-statics ${_flags}>)
 
-set(ZETON_INIT_ELF ${CMAKE_BINARY_DIR}/init.elf)
+set(ZETON_INIT_ELF ${CMAKE_BINARY_DIR}/z-init.elf)
 set(ZETON_INIT_ELF ${ZETON_INIT_ELF} PARENT_SCOPE)
 add_custom_command(
   OUTPUT ${ZETON_INIT_ELF}
@@ -28,5 +28,5 @@ add_custom_command(
           -T ${CMAKE_SOURCE_DIR}/libs/sys/user.ld -o ${ZETON_INIT_ELF} $<TARGET_OBJECTS:zeton_init_obj>
   DEPENDS zeton_init_obj $<TARGET_OBJECTS:zeton_init_obj> ${CMAKE_SOURCE_DIR}/libs/sys/user.ld
   COMMAND_EXPAND_LISTS
-  COMMENT "連結 init.elf")
+  COMMENT "連結 z-init.elf")
 add_custom_target(zeton_init DEPENDS ${ZETON_INIT_ELF})

@@ -14,7 +14,7 @@
 |---|---|
 | 服務清單、服務之間的事件通道、服務換版（§4.4） | 執行中加入清單裡沒有的服務（之後）；換版時保留服務內部的資料 |
 | z-debugd：主控台、GDB、SCXML 停點、飛行紀錄 | AI 驗屍（階段三）、PMU 計數器（之後） |
-| 現有模組搬出核心，`kmod` 只留在開發版跑開機（§6.2） | 換成真正的 AI 模型（階段三） |
+| 現有模組搬出核心，`kmod` 改名 `bdm`，只留在開發版跑開機（§6.2） | 換成真正的 AI 模型（階段三） |
 | 裝置探測、virtio 磁碟／輸入／網路 | USB、AHCI、NVMe、virtio-gpu；實體網卡只做除錯用的一種（§5.6） |
 | 讀 FAT32 | 可寫的檔案系統〔待確認〕 |
 | ARP、IPv4、ICMP、UDP、DHCP | TCP、IPv6、TLS〔待確認〕 |
@@ -266,7 +266,7 @@ sequenceDiagram
 
 ### 5.5 接上現有的 SCXML 除錯工具
 
-- z-debugd 擁有 trace 裝置（開發版開機那一段是 `kmod` 在用，§6.2），把各服務的飛行紀錄轉成現在的 trace 格式。圖編號 = 服務編號。模擬器面板、SCXML 編輯器看到的東西和現在一樣。
+- z-debugd 擁有 trace 裝置（開發版開機那一段是 `bdm` 在用，§6.2），把各服務的飛行紀錄轉成現在的 trace 格式。圖編號 = 服務編號。模擬器面板、SCXML 編輯器看到的東西和現在一樣。
 - 因為是轉送，畫面會比實際慢一點點，**模擬器不能再用「看到 trace 就停 CPU」做中斷點**。改成：命令信箱新增 `SetStop`、`ClearStop`、`Continue` 三個命令 → z-debugd 寫除錯設定頁 → 服務自己停在階段一 §10.2 的五個停點。好處是只停那支服務，其他照跑；在 QEMU 和實機上也能用。
 - 原有的 `Reload`、`Event` 命令由 z-debugd 轉給 z-init、對應的服務。
 - trace 格式兩個版本庫都有一份，要和 J.A.R.V.I.S 的 `scxml-trace.js`、`rvboard.c`、`scxml-editor` 一起改。
@@ -334,7 +334,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 | `ai/{taiji,yang,yin}/*.scxml` | `z-taiji.elf`、`z-yang.elf`、`z-yin.elf` |
 | `supervisor.cpp` | 拆成 z-init（重啟）和 z-yang／z-yin（診斷），見下 |
 | `module_manager.cpp` | 刪掉 |
-| `kmod`、trace、命令信箱 | 只留在開發版，z-init 載入後失效（§6.2） |
+| `kmod`、trace、命令信箱 | `kmod` 改名 `bdm`；都只留在開發版，z-init 載入後失效（§6.2） |
 | `kernel.scxml` | **留在核心〔定〕**：只跑開機那一段，進到 `idle` 就不再執行 |
 
 ### 6.1 重啟歸 z-init，診斷歸 AI〔定〕
@@ -348,18 +348,20 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 - **AI 不能直接動別的服務**：它只能提案，決定權在 z-init。AI 三支全死，系統只是少了診斷。
 - `z-taiji.scxml` 的 `ai.fault`：值班的那支自己故障時，z-init 送給 z-taiji，由另一支接手值班。
 
-### 6.2 `kmod`：只留在開發版，z-init 載入後失效〔定〕（2026-12-23 使用者決定）
+### 6.2 `bdm`：只留在開發版，z-init 載入後失效〔定〕（2026-12-23 使用者決定）
+
+**`bdm`**（Boot Debug Monitor，開機除錯）是現在程式裡的 `kmod` 在 P3 之後的樣子和名稱：模組搬走，只剩開機除錯。程式在 P3 改名；在那之前程式裡仍叫 `kmod`，本文說到「現在」時也用 `kmod`。它不是服務，不加 `z-`。
 
 | | 開發版 | 出貨版 |
 |---|---|---|
-| 開機到 z-init 載入 | `kmod` 跑 `kernel.scxml`，接 trace 和命令信箱：面板即時看得到開機流程，也能停在某個 state | 沒有 `kmod`；核心直接跑完 `kernel.scxml`，沒有 trace 和命令信箱 |
-| z-init 載入後 | `kmod` **失效**，不再執行 | — |
-| z-init 載入失敗（`degraded`） | `kmod` 繼續有效，可以看停在哪個 state、送事件重試 | 只在螢幕和序列埠印出原因 |
+| 開機到 z-init 載入 | `bdm` 跑 `kernel.scxml`，接 trace 和命令信箱：面板即時看得到開機流程，也能停在某個 state | 沒有 `bdm`；核心直接跑完 `kernel.scxml`，沒有 trace 和命令信箱 |
+| z-init 載入後 | `bdm` **失效**，不再執行 | — |
+| z-init 載入失敗（`degraded`） | `bdm` 繼續有效，可以看停在哪個 state、送事件重試 | 只在螢幕和序列埠印出原因 |
 
 - **失效的時間點**：z-init 回報 `ready`、`kernel.scxml` 進到 `idle` 之後。失效時依序：不再收命令 → 放掉 trace 裝置，由 z-init 收著，等 z-debugd 啟動再交給它 → 執行緒結束，不再排程。
-- **失效後不會再活過來**，兩隻 z-init 都死了也一樣（見下面的 `root.lost`）。所以熱更換核心時沒有 `kmod` 的狀態要交接；新核心接手時，它的 `kmod` 一開始就是失效的。
-- `kmod` 裡只剩 `kernel.scxml`。5 個模組在兩種版本都搬出去，不留在開發版的 `kmod` 裡，否則兩種版本跑的東西不一樣，測了也不算數。
-- 出貨版在編譯時拿掉 `kmod`、trace、命令信箱，不是用設定關掉。
+- **失效後不會再活過來**，兩隻 z-init 都死了也一樣（見下面的 `root.lost`）。所以熱更換核心時沒有 `bdm` 的狀態要交接；新核心接手時，它的 `bdm` 一開始就是失效的。
+- `bdm` 裡只剩 `kernel.scxml`。5 個模組在兩種版本都搬出去，不留在開發版的 `bdm` 裡，否則兩種版本跑的東西不一樣，測了也不算數。
+- 出貨版在編譯時拿掉 `bdm`、trace、命令信箱，不是用設定關掉。
 - idle 是另一條只會睡的核心執行緒，兩種版本都有。
 - z-debugd 還沒接手 trace 的那一小段，面板暫時沒有更新；服務的飛行紀錄照記，接手後補得回來。
 - **實機收日誌後自動重開機**（`docs/實機測試.md`，現在由 `kmod` 計時 20 秒）：改由 z-init 計時，時間到再請核心把日誌收尾、重開機（K8）。核心自己當掉時的自動重開機不變，仍由核心處理。z-init 兩隻都死時走下一項，同樣要先收尾日誌；這種開機在開發版也會重開，不停住。
@@ -504,7 +506,7 @@ struct TensorDesc {
 | K8 | 重開機，要先把日誌收尾；要權能，不能轉送 | z-init | 重開機要特權，日誌在核心裡 |
 
 - 寫暫存器時核心要檢查：PC 在 `kUserTop` 以下，旗標只能改使用者可以改的位元。這是最容易出安全漏洞的地方，主機端測試要用隨機值打。
-- 刪掉的：`module_manager`、`supervisor`。`kmod`、trace、命令信箱只留在開發版（§6.2）。`libs/scxml` 還留著跑 `kernel.scxml`。
+- 刪掉的：`module_manager`、`supervisor`。`bdm`（原 `kmod`）、trace、命令信箱只留在開發版（§6.2）。`libs/scxml` 還留著跑 `kernel.scxml`。
 - S5 的指令數上限測試照舊，這些都不能讓快速路徑變慢。
 
 ## 11. 多核〔待確認〕
@@ -548,7 +550,7 @@ struct TensorDesc {
 | P0 | `services.xml` 其餘的項目、服務之間直接的事件通道（`libs/service`、留在服務外面的頁 S7 已做） | 兩支測試服務用 `<send>` 互傳；殺掉一支，另一支收到 `peer.down`、`peer.up`，通道照用 |
 | P1 | z-debugd：序列埠、核心日誌、trace 轉送、K6 | 模擬器面板看得到使用者空間服務的 state；殺掉 z-debugd，系統照常 |
 | P2 | GDB、停點命令、K1、K2、K4 | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state |
-| P3 | 5 個模組搬出去、`kmod` 改成 §6.2 的樣子、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `kmod` 不再被排程；出貨版的 kernel.elf 裡找不到 `kmod`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
+| P3 | 5 個模組搬出去、`kmod` 改成 §6.2 的 `bdm`、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 不再被排程；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
 | P4 | z-shell（序列埠） | §7 不需要裝置的指令全部能用 |
 | P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5；服務換版（§4.4） | `reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確；`update z-gfx` 換成會當的版本，自動退回，別的服務重啟次數是 0 |
 | P6 | z-inputd、z-shell 上螢幕 | 不接序列埠也能操作 |

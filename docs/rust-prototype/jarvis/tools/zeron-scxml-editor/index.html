@@ -233,7 +233,7 @@ debugActiveId = states[(idx + 1) % states.length].id;
 
 function generateXml() {
 const initSt = (states.find(s => s.initial) || states[0]).id;
-let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<scxml xmlns="http://www.w3.org/2005/07/scxml"\n       xmlns:z="https://zeron.os"\n       version="1.0" initial="${initSt}" name="ZeroNMachine">\n\n`;
+let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<scxml xmlns="http://w3.org"\n       xmlns:z="https://zeron.os"\n       version="1.0" initial="${initSt}" name="ZeroNMachine">\n\n`;
   states.forEach(st => {
 xml += `  <state id="${st.id}">\n`;
 if (st.onEntry || st.brkEntry) {

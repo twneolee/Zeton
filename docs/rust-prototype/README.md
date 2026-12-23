@@ -20,7 +20,7 @@
 
 - **完整**（68 個）：內容來自沒有受損的程式碼區塊。
 - **還原**（29 個）：全部或後半段從網頁文字還原。遺失的型別用其他版本的同一行，或 trait 定義補回；Rust 檔用 `rustfmt` 重新排版，所以排版和原文不同。
-- 編輯器 `tools/zeron-scxml-editor/index.html` 的結尾標籤、`<\/script>` 跳脫字元和 SCXML 命名空間網址是照規格補上的，只檢查過 JavaScript 語法。
+- 編輯器 `tools/zeron-scxml-editor/index.html` 的結尾標籤、`<\/script>` 跳脫字元是補上的，只檢查過 JavaScript 語法。
 - **替代**（3 個）：`z_npud`／`z_hald`／`z_actd.scxml` 的標籤整個被網頁吃掉，改放對話裡同一支服務較早的 `npud`／`hald`／`actd.scxml`。state 編號可能和 `build.rs` 預期的不同。
 
 ## 檢查結果
@@ -30,6 +30,7 @@
 - 不通過，錯誤在原文裡就有，沒有替它改：
   - `zeron-kernel`：`initrd_elf.rs` 用到的 `map_4k_in_pml4` 在最後一版 `vspace.rs` 已經拿掉；`Stack16K`、`AlignedPage` 少了 `Clone, Copy`。
   - `zeron-e2e-sim`：`run_pipeline_frame` 同時借用兩次 `hal_to_npu`。
+  - 命名空間網址都寫成 `http://w3.org`（SCXML、SVG 都不對）：編輯器的 SVG 圖因此畫不出來，嚴格的 SCXML 解析器也會拒絕。
 - **沒有驗證**：裸機編譯、連結、開機。ARM64、RISC-V 專用的程式只檢查過語法。
 - 以下目錄不在 `Cargo.toml` 的成員裡，也沒有編譯過：`z-hald`、`z-actd`、`z-debugd`（只有一個模組）、`z-linux-shim`、`zeron-tensor-ring`。
 

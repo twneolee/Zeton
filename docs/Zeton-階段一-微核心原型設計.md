@@ -21,7 +21,7 @@
 | 固定優先權＋時間片 | Deadline 排程、優先權繼承（階段四） |
 | 同步 IPC、Notification、故障 IPC | z-tensor-pool（階段二） |
 | z-init：自帶 SCXML、重啟服務、主／備兩隻、螢幕看板 | z-debugd、z-shell（階段二） |
-| 使用者程式只用整數 | FP／SIMD 狀態保存（階段三，NPU／AI 之前） |
+| 使用者程式只用整數 | FP／SIMD 狀態保存（階段二 P10，NPU／AI 之前） |
 | 熱更新要守的三條規則 | 真正在執行中換核心（階段二之後） |
 | | KPTI、KASLR（公開發佈前） |
 

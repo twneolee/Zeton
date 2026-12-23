@@ -596,7 +596,7 @@ sequenceDiagram
 - 服務表（有哪些服務、用哪些格、重啟幾次）放在主、備共享的頁，每次修改分「準備」「完成」兩步寫，每筆各有檢查碼。B 接手時怎麼用這張表，見下面〈接手時的防護〉。
 - 其他服務不受影響：它們的端點、記憶體切自別塊 Untyped，都還在。正在等 A 回覆的服務，在 A 被回收時收到 `Aborted`。函式庫只對標明「可以重送」的請求自動重送；其餘交給呼叫的人決定，因為 A 可能已經做了一半。
 - 反過來，B 死了由 A 重建。兩隻同時死，核心送 `root.lost`，進 `degraded`。
-- 角色也是一張 SCXML（`z-init.scxml`）：`boot` → `primary`／`standby` → `takeover` → `primary`。
+- z-init 自己也由 SCXML 驅動，圖在 §10.8。
 
 **接手時的防護〔定〕**（2026-12-23）
 
@@ -628,6 +628,7 @@ z-init 依序做完，看板和序列埠各顯示一行結果：
 10. 讓主 z-init 故障一次、卡住一次 → 備援都接手，`z-demo` 沒有被重啟，之後又有新的備援。
 11. `z-demo` 進入某個 state 時用 `<invoke>` 叫起另一支測試服務，離開就收掉，重複 1000 次用量不變；讓 `z-demo` 當掉，被叫起來的那支也一起收掉。
 12. 共用的直譯器：`z-demo` 的檔案裡沒有直譯器；寫共用的那幾頁會故障，而且只有 `z-demo` 停；介面版本不合的服務被拒絕，並印出原因。
+13. z-init 由自己的 SCXML 驅動：序列埠印得出它經過的 state；換一份壞掉的 `z-init.scxml`，退回內建的並照常開機。
 
 ### 10.7 共用的直譯器〔定〕（2026-12-23）
 
@@ -642,6 +643,126 @@ z-init 依序做完，看板和序列埠各顯示一行結果：
 - **故障要算在服務頭上**：PC 落在共用的那段時，查服務自己的 statemap 查不到，改用狀態頁說明停在哪個 state，並註明「在直譯器裡」。
 
 代價：直譯器有錯，所有服務都會碰到。所以它照舊要和 JS 版逐行對答案，並在主機端用 ASan／UBSan 餵壞掉的圖。
+
+### 10.8 z-init 自己的 SCXML〔定〕（2026-12-23）
+
+z-init 和其他程式一樣，流程畫在圖上，程式只補每個 state 的動作。用兩種圖：
+
+| 圖 | 幾份 | 管什麼 |
+|---|---|---|
+| `z-init.scxml` | 每隻 z-init 一份 | 自己的角色：主、備、接手、建立備援 |
+| `z-service.scxml` | 它照顧的每支服務各一份 | 那支服務的一生：等待、啟動、執行、故障、重啟、放棄 |
+
+分開的理由：好幾支服務可能同時在不同階段，畫在同一張圖裡會變成一大堆組合。看板上每支服務的「正常、重啟中、隔離、放棄」就是它那份 `z-service` 目前的 state。
+
+**`z-init.scxml`**
+
+```xml
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-init" initial="boot">
+  <state id="boot">                         <!-- 讀 InitInfo、服務清單 -->
+    <transition event="role.primary" target="primary"/>
+    <transition event="role.standby" target="standby"/>
+  </state>
+  <state id="standby">                      <!-- 平常在睡，看主的心跳 -->
+    <transition event="peer.fault peer.stalled peer.handover" target="takeover"/>
+  </state>
+  <state id="takeover" initial="suspend">
+    <state id="suspend"><transition event="done" target="check"/></state>      <!-- 先停住舊的主 -->
+    <state id="check"><transition event="done" target="reclaim"/></state>      <!-- 核對服務表，隔離可疑的 -->
+    <state id="reclaim"><transition event="done" target="primary"/></state>    <!-- 回收舊的主 -->
+  </state>
+  <state id="primary" initial="backup">
+    <state id="backup">                     <!-- 建立新的備援 -->
+      <transition event="done" target="services"/>
+      <transition event="error.*" target="alone"/>
+    </state>
+    <state id="services">                   <!-- 啟動還沒跑的、重建被隔離的 -->
+      <transition event="done" target="supervise"/>
+      <transition event="peer.fault peer.stalled" target="backup"/>
+    </state>
+    <state id="supervise">
+      <transition event="peer.fault peer.stalled" target="backup"/>
+    </state>
+    <state id="alone">                      <!-- 沒有備援：照樣監督，10 秒後再試 -->
+      <transition event="retry" target="backup"/>
+    </state>
+  </state>
+</scxml>
+```
+
+**`z-service.scxml`**
+
+```xml
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-service" initial="adopt">
+  <state id="adopt">                        <!-- 看服務表：第一次開機，還是接手來的 -->
+    <transition event="table.new" target="waiting"/>
+    <transition event="table.running" target="running"/>
+    <transition event="table.suspect" target="quarantined"/>
+    <transition event="table.gave_up" target="gave_up"/>
+    <transition event="table.off" target="off"/>
+  </state>
+  <state id="off">                          <!-- 沒人叫它（invoke 才啟動的） -->
+    <transition event="cmd.start" target="waiting"/>
+  </state>
+  <state id="waiting">                      <!-- 等 after 寫的那幾支 -->
+    <transition event="deps.ready" target="starting"/>
+    <transition event="cmd.stop" target="off"/>
+  </state>
+  <state id="starting">                     <!-- 從原檔建立；5 秒內要 ready -->
+    <transition event="ready" target="running"/>
+    <transition event="fault" target="inspecting"/>
+    <transition event="error.* timeout" target="stopping"/>
+    <transition event="cmd.stop" target="retiring"/>
+  </state>
+  <state id="running">
+    <transition event="fault" target="inspecting"/>
+    <transition event="cmd.restart" target="stopping"/>
+    <transition event="cmd.stop" target="retiring"/>
+  </state>
+  <state id="inspecting">                   <!-- 記下停在哪個 state；有 z-debugd 就等它抄現場 -->
+    <transition event="debug.hold" target="held"/>
+    <transition event="debug.done timeout" target="stopping"/>
+    <transition event="cmd.stop" target="retiring"/>
+  </state>
+  <state id="held">                         <!-- 停著給 GDB 看 -->
+    <transition event="debug.resume" target="running"/>
+    <transition event="debug.done cmd.restart" target="stopping"/>
+    <transition event="cmd.stop" target="retiring"/>
+  </state>
+  <state id="stopping">                     <!-- 驅動先停裝置，再回收記憶體，算次數 -->
+    <transition event="done" target="starting"/>
+    <transition event="limit error.*" target="gave_up"/>
+  </state>
+  <state id="retiring">                     <!-- 收掉，不再啟動 -->
+    <transition event="done" target="off"/>
+    <transition event="error.*" target="gave_up"/>
+  </state>
+  <state id="quarantined">                  <!-- 先停住，有了新備援才重建 -->
+    <transition event="backup.ready" target="stopping"/>
+  </state>
+  <state id="gave_up">
+    <transition event="cmd.restart" target="stopping"/>
+  </state>
+</scxml>
+```
+
+- **動作送事件、圖決定去向**，和 `kernel.scxml` 相同。例如 `stopping` 的動作回收記憶體、算次數，30 秒內超過 3 次就送 `limit`，否則送 `done`。
+- **事件從哪裡來**：故障 IPC、心跳檢查、計時器、服務說「好了」、z-debugd、z-shell 和 `<invoke>` 的請求，都先變成事件再推動圖。
+- **計時器離開 state 就取消**。另外每次設定都帶一個編號，編號不對的到期訊號丟掉，免得上一次的 `timeout` 打到這一次。
+- **不會漏掉故障**：一次只收一則、處理完才收下一則。故障的服務本來就停著等回覆，所以排隊的是 IPC，不是直譯器那 32 格的佇列。
+
+**和一般服務不同的地方**：
+
+1. **跑圖之前有一小段手寫程式**：把共用的直譯器（§10.7）映射好、準備記憶體。直譯器是 z-init 自己帶的，這段不可能用圖來跑，越短越好。
+2. **備援一律用內建的圖**。`services/z-init.scxml`、`services/z-service.scxml` 可以換，但只有開機的第一隻主 z-init 會用；備援和接手後都用內建的。不然一張壞圖會先後害死兩隻。看板要標明現在用哪一份。
+3. **必要的 state 都要在**，少一個就不用外部那份。
+4. **圖的位置不是事實**，服務表才是。接手的那隻不讀舊主的圖走到哪，每支服務都從 `adopt` 開始，依服務表重新判斷。
+5. **不能停在中斷點**：停住主 z-init 會讓備援接手，所以五個停點在 z-init 裡關掉。要一步一步看，用模擬器停整台機器。
+6. 狀態頁照樣有，備援讀得到。主 z-init 當掉時印出它死在哪裡，例如 `[z-init] 主 z-init 故障：在 primary.services（z-blkd.starting）`。
+
+**已驗證**（2026-12-23）：兩張圖用 `libs/scxml` 在主機端跑過 23 種情境（開機、當掉、卡住、交棒、建不出備援、超過次數、GDB 停住、`<invoke>` 叫起與取消……），另外各餵 200 輪、每輪 300 個隨機事件，沒有錯誤，隨時都剛好在一個 state。驗的是圖的走向，動作還沒寫。每份圖約 17 KB 記憶體，20 支服務約 340 KB。
+
+階段二的服務換版（階段二 §4.4）在 `z-service.scxml` 上加 `check`、`trial`、`rollback`；熱更新另有 `z-update.scxml`。
 
 ## 11. 架構介面
 
@@ -753,8 +874,8 @@ S6 做完就在一台 x86_64 PC 上用 USB 隨身碟開機，不等到 S9。中�
 | S5 ✅ | Endpoint、一般路徑、Fastpath、權能轉送 | §10.6 第 1、2、5 項；開關 Fastpath 結果一樣 |
 | S6 ✅ | Notification、故障 IPC、執行緒計時器、中斷到使用者空間 | 第 7 項 |
 | 實機 | S6 之後：x86_64 PC 用 USB 開機（§12.1） | 開到 idle，z-init 自我檢查全過 |
-| S7 | 服務框架：程式自帶 SCXML、狀態頁、停點、`scxml-check`、載入獨立 ELF、重啟服務、看板；服務表從這一步就用 §10.5 的格式（檢查碼、固定格號）；共用的直譯器（§10.7）；直譯器支援 `<invoke>`（§8.7），和 JS 版逐行對答案 | 第 3、4、6、8、9、11、12 項；螢幕看得到每支程式的 state |
-| S8 | 主／備 z-init、接手時的防護 | 第 10 項＋隨機注入故障＋改壞服務表 |
+| S7 | 服務框架：程式自帶 SCXML、狀態頁、停點、`scxml-check`、載入獨立 ELF、重啟服務、看板；服務表從這一步就用 §10.5 的格式（檢查碼、固定格號）；共用的直譯器（§10.7）；直譯器支援 `<invoke>`（§8.7），和 JS 版逐行對答案；`z-init.scxml`、`z-service.scxml`（§10.8，還沒有備援，走 `alone`） | 第 3、4、6、8、9、11、12、13 項；螢幕看得到每支程式的 state |
+| S8 | 主／備 z-init、接手時的防護（`z-init.scxml` 的 `standby`、`takeover`、`backup`） | 第 10 項＋隨機注入故障＋改壞服務表 |
 | S9 | 補上 PCID／ASID；驗收：三架構 × 全部平台、量指令數、更新文件 | §1 的「做完的樣子」逐項有測試 |
 
 順序的理由：S0 沒做，S1 之後除錯會看到錯的 state 名稱；S2 排在權能之前，因為後面每一步出錯都靠它印出位置。S3 幾乎不碰硬體，可以和 S2 平行做。

@@ -110,6 +110,7 @@ flowchart TB
 - 一般用途的服務（z-gfx、z-netd、z-fsd、z-shell）、裝置探測（z-devd）和驅動（z-blkd、z-inputd、z-nicd、顯示卡）也是這一層的微服務，見階段二設計。
 - 太極、陽、陰的程式名稱是 `z-taiji`、`z-yang`、`z-yin`。
 - 每個服務都由自己的 SCXML 狀態圖驅動，也可以熱重載。
+- z-init 也一樣：一張圖管自己的角色（主、備、接手），另外替它照顧的每支服務各跑一張圖（階段一設計 §10.8）。
 
 ### 3.3 AI 命名空間（Neural Translators）
 

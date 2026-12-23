@@ -15,7 +15,14 @@
 - entry.S 建暫時頁表（`core/early.cpp`）跳到高位址 → `mm::init` 建正式頁表並切換 → 拿掉低位址的恆等對映
 - 直接對映區（全部 RAM，不可執行）、裝置視窗（`mm::map_mmio`）、kernel 映像（.text RX、.rodata R、其餘 RW）
 - 程式裡的指標都是虛擬位址；BootInfo、trace Register 紀錄裡的是實體位址，用 `mm::p2v`／`mm::v2p` 換算
-- 例外目前印出原因、位址、`模組.state` 後停住（`fatal_trap`）；測試用的犯錯動作在 `core/selftest.cpp`
+
+## 例外與中斷（`kernel/core/trap.cpp`、`arch/*/irq.cpp`）
+- entry.S 把暫存器存成 `arch::Context` → `trap_fault`／`trap_irq`；處理時全程關中斷、用自己的堆疊
+- 模組的動作經 `trap::run_guarded` 執行：故障 → 印 `模組.state` → 丟掉動作、凍結狀態圖 → `#_supervisor` 收到 `trap.fault` → 重新載入
+- 其他故障（kernel 自己、關著中斷時、NMI／SError）→ 印暫存器後停機
+- kmod（`kmain.cpp` 的 `kmod_loop`）沒事就 `hlt`／`wfi`；沒有固定 tick，要醒才 `arch::set_alarm`
+- 主控台按任何鍵會印出每個模組目前的 state
+- 測試用的犯錯動作在 `core/selftest.cpp`
 
 ## 模組模型
 - 每個模組 = SCXML 狀態圖 + IPC 端點（之後加上可執行映像）
@@ -38,7 +45,7 @@
 ## 熱重載與 AI supervisor
 - `module::reload(index, 原文)`：先在新的 `Chart` 上載入，成功才取代（重新登記 trace、從初始狀態開始），失敗保留舊的；
   成功的原文成為「最後一份正常版本」（`restore()` 用）。arena 尚不回收舊的狀態圖
-- 主機命令信箱（trace 裝置 +0x08..+0x14）：Reload、Event；kernel 的 idle 迴圈輪詢（還沒有中斷）
+- 主機命令信箱（trace 裝置 +0x08..+0x14）：Reload、Event；kmod 每 10 ms 醒來看一次（這個裝置沒有中斷）
 - `<send target="#_supervisor">` → `supervisor::on_event` 排入佇列，等所有狀態圖穩定後在 `run_pending` 處理
   （送出者當下還在執行，不能立刻重新載入它）
 - supervisor：故障 → `report_fault` → 依 taiji 狀態選值班的 monitor（yang_monitors → yang，yin_monitors → yin）

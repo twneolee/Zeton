@@ -1,5 +1,9 @@
 // Zeton — riscv64 架構實作：16550 UART（MMIO，位址由 BootInfo.platform 給）；韌體表格沒寫 UART 時經 SBI 輸出
 #include <zeton/arch.h>
+#include <zeton/klog.h>
+#include <zeton/trap.h>
+
+void zeton_arch_irq(uint64_t cause); // irq.cpp
 
 namespace {
 
@@ -38,6 +42,12 @@ void early_console_putc(char c) {
     UART[0] = uint8_t(c);
 }
 
+void early_console_rx_irq() {
+    if (!UART) return;
+    UART[4] = 0x0B; // OUT2：有些晶片要它才送中斷
+    UART[1] = 0x01;
+}
+int early_console_getc() { return UART && (UART[5] & 1) ? UART[0] : -1; }
 void early_console_remap(void* regs) { UART = static_cast<volatile uint8_t*>(regs); }
 void cpu_init() { asm volatile("csrc sstatus, %0" ::"r"(1ul << 18)); } // SUM = 0：核心不能碰使用者頁；stvec 在 entry.S 設好
 void drop_low_mappings(uint64_t) {}
@@ -51,13 +61,24 @@ void cpu_relax() { asm volatile("nop"); }
 
 } // namespace zeton::arch
 
-extern "C" [[noreturn]] void zeton_arch_exception(uint64_t cause, uint64_t pc, uint64_t tval) {
-    using zeton::Fault;
+extern "C" void zeton_arch_trap(zeton::arch::Context* c, uint64_t cause, uint64_t tval) {
+    using namespace zeton;
+    if (cause >> 63) return zeton_arch_irq(cause & 0xFF);
+    FaultInfo f{Fault::Other, false, "exception", cause, tval};
     switch (cause) {
-    case 1: case 12: zeton::fatal_trap(Fault::Exec, "instruction fault", cause, pc, tval);
-    case 5: case 13: zeton::fatal_trap(Fault::Read, "load fault", cause, pc, tval);
-    case 7: case 15: zeton::fatal_trap(Fault::Write, "store fault", cause, pc, tval);
-    case 2: zeton::fatal_trap(Fault::Illegal, "illegal instruction", cause, pc, tval);
+    case 1: case 12: f.kind = Fault::Exec; f.name = "instruction fault"; break;
+    case 2: f.kind = Fault::Illegal; f.name = "illegal instruction"; break;
+    case 5: case 13: f.kind = Fault::Read; f.name = "load fault"; break;
+    case 7: case 15: f.kind = Fault::Write; f.name = "store fault"; break;
     }
-    zeton::fatal_trap(Fault::Other, "exception", cause, pc, tval);
+    trap_fault(*c, f);
+}
+
+void zeton::arch::ctx_print(const Context& c) {
+    static const char* const n[] = {"pc", "ra", "sp", "gp", "tp", "t0", "t1", "t2", "s0", "s1", "a0", "a1", "a2", "a3", "a4", "a5",
+                                    "a6", "a7", "s2", "s3", "s4", "s5", "s6", "s7", "s8", "s9", "s10", "s11", "t3", "t4", "t5", "t6"};
+    klog::reg(0, n[0], c.pc);
+    for (int i = 1; i < 32; ++i) klog::reg(i, n[i], c.x[i]);
+    klog::reg(32, "sst", c.sstatus);
+    klog::puts("\n");
 }

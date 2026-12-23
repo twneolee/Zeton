@@ -53,7 +53,7 @@ zeton_arch_switch_root:
     mov     %rdx, %cr4
     ret
 
-// ---- 例外：32 個入口，沒有錯誤碼的補 0；都走 IST1（自己的堆疊）----
+// ---- 例外與中斷：256 個入口，沒有錯誤碼的補 0；都走 IST（自己的堆疊）----
 .macro ISR n
     .balign 16
     .if (\n == 8) || (\n >= 10 && \n <= 14) || (\n == 17) || (\n == 21) || (\n == 29) || (\n == 30)
@@ -66,17 +66,74 @@ zeton_arch_switch_root:
     .balign 16
     .global zeton_isr_table
 zeton_isr_table:                            // 每個入口 16 bytes
-    .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31
+    .irp n, 0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16,17,18,19,20,21,22,23,24,25,26,27,28,29,30,31,32,33,34,35,36,37,38,39,40,41,42,43,44,45,46,47,48,49,50,51,52,53,54,55,56,57,58,59,60,61,62,63,64,65,66,67,68,69,70,71,72,73,74,75,76,77,78,79,80,81,82,83,84,85,86,87,88,89,90,91,92,93,94,95,96,97,98,99,100,101,102,103,104,105,106,107,108,109,110,111,112,113,114,115,116,117,118,119,120,121,122,123,124,125,126,127,128,129,130,131,132,133,134,135,136,137,138,139,140,141,142,143,144,145,146,147,148,149,150,151,152,153,154,155,156,157,158,159,160,161,162,163,164,165,166,167,168,169,170,171,172,173,174,175,176,177,178,179,180,181,182,183,184,185,186,187,188,189,190,191,192,193,194,195,196,197,198,199,200,201,202,203,204,205,206,207,208,209,210,211,212,213,214,215,216,217,218,219,220,221,222,223,224,225,226,227,228,229,230,231,232,233,234,235,236,237,238,239,240,241,242,243,244,245,246,247,248,249,250,251,252,253,254,255
     ISR \n
     .endr
-isr_common:                                 // 堆疊：向量、錯誤碼、RIP、CS、RFLAGS、RSP、SS
+    .balign 16
+isr_common:                                 // 已經在堆疊上：向量、錯誤碼、RIP、CS、RFLAGS、RSP、SS
+    push    %rax
+    push    %rbx
+    push    %rcx
+    push    %rdx
+    push    %rsi
+    push    %rdi
+    push    %rbp
+    push    %r8
+    push    %r9
+    push    %r10
+    push    %r11
+    push    %r12
+    push    %r13
+    push    %r14
+    push    %r15
     cld
+    mov     %rsp, %rdi                      // arch::Context*；共 22 個字，堆疊剛好 16 對齊
+    call    zeton_arch_trap
+    pop     %r15
+    pop     %r14
+    pop     %r13
+    pop     %r12
+    pop     %r11
+    pop     %r10
+    pop     %r9
+    pop     %r8
+    pop     %rbp
     pop     %rdi
     pop     %rsi
     pop     %rdx
-    mov     %cr2, %rcx
-    and     $~0xF, %rsp
-    call    zeton_arch_exception            // [[noreturn]] (vector, error, rip, cr2)
+    pop     %rcx
+    pop     %rbx
+    pop     %rax
+    add     $16, %rsp
+    iretq
+
+// int zeton_guarded_call(void (*fn)(), JumpBuf*)
+    .global zeton_guarded_call
+zeton_guarded_call:
+    mov     %rbx, 0(%rsi)
+    mov     %rbp, 8(%rsi)
+    mov     %r12, 16(%rsi)
+    mov     %r13, 24(%rsi)
+    mov     %r14, 32(%rsi)
+    mov     %r15, 40(%rsi)
+    mov     %rsp, 48(%rsi)
+    sub     $8, %rsp
+    call    *%rdi
+    add     $8, %rsp
+    xor     %eax, %eax
+    ret
+// 故障後 iretq 到這裡，rdi = JumpBuf*：當作 zeton_guarded_call 回傳 1
+    .global zeton_guard_fail
+zeton_guard_fail:
+    mov     0(%rdi), %rbx
+    mov     8(%rdi), %rbp
+    mov     16(%rdi), %r12
+    mov     24(%rdi), %r13
+    mov     32(%rdi), %r14
+    mov     40(%rdi), %r15
+    mov     48(%rdi), %rsp
+    mov     $1, %eax
+    ret
 
     .data
     .balign 16
@@ -102,3 +159,6 @@ trap_stack:                         // 例外處理用自己的堆疊（核心�
     .skip 16 * 1024
     .global trap_stack_top
 trap_stack_top:
+    .skip 8 * 1024                          // NMI、#DF、#MC：可能打斷正在處理的例外，再給一個堆疊
+    .global nmi_stack_top
+nmi_stack_top:

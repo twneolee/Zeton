@@ -2,6 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <zeton/boot_info.h>
+#include <zeton/arch_context.h> // Context（暫存器現場）、JumpBuf、ctx_pc、ctx_irqs_on、ctx_unwind
 
 namespace zeton::arch {
 
@@ -15,14 +16,30 @@ void drop_low_mappings(uint64_t delta); // 拿掉低半部的恆等對映（正�
 void tlb_sync_new();                    // 新增對映後呼叫：讓 CPU 看得到新的頁表項目
 [[noreturn]] void halt_forever();
 void cpu_relax();
+void ctx_print(const Context& c);       // panic 時印暫存器
+
+// ---- 主控台輸入 ----
+void early_console_rx_irq();            // 收到字時發中斷
+int early_console_getc();               // 沒有字回傳 -1
+
+// ---- 中斷與時間（arch/<架構>/irq.cpp）----
+// 全部的線先遮住，計時器準備好。失敗回傳原因。之後還要 irq_enable()
+const char* irq_init(const PlatformInfo& p);
+const char* irq_name();                 // 中斷控制器／計時器的名稱（日誌用）
+void irq_mask(uint32_t irq);
+void irq_unmask(uint32_t irq);
+void irq_enable();
+void irq_disable();
+uint64_t now();                         // 時鐘的原始值，頻率是 PlatformInfo::clock_hz
+void set_alarm(uint64_t deadline);      // 一次性；到了會呼叫 trap_irq(kTimerIrq)。可能提早一點，不會漏
+// 關著中斷呼叫：睡到有中斷、處理完它、再關著中斷回來。呼叫前就在等的中斷不會漏掉
+void wait_for_interrupt();
 
 } // namespace zeton::arch
 
 // entry.S：換核心頁表。delta = 執行位址 − 實體位址
 extern "C" void zeton_arch_switch_root(uint64_t root_pa, uint64_t delta);
 
-// 各架構的例外入口呼叫：印出原因、位址、在哪個 state，然後停住
-namespace zeton {
-enum class Fault : uint8_t { Read, Write, Exec, Illegal, Other };
-[[noreturn]] void fatal_trap(Fault kind, const char* name, uint64_t code, uint64_t pc, uint64_t addr);
-}
+// entry.S：呼叫 fn()，回傳 0；中途故障時 ctx_unwind 讓它改成回傳 1
+extern "C" int zeton_guarded_call(void (*fn)(), zeton::arch::JumpBuf* jb);
+extern "C" void zeton_guard_fail();

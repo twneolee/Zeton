@@ -6,6 +6,7 @@
 #include <zeton/state_section.h>
 #include <zeton/supervisor.h>
 #include <zeton/trace_out.h>
+#include <zeton/trap.h>
 
 extern "C" const zeton::StateAction __start_zeton_actions[];
 extern "C" const zeton::StateAction __stop_zeton_actions[];
@@ -46,9 +47,17 @@ void hook_trace(void*, int chart, scxml::Trace t, uint16_t a, uint16_t b, const 
 }
 
 void hook_enter(void*, int chart, const char* state) {
-    const char* mod = g_mods[chart].name;
-    for (const StateAction* act = __start_zeton_actions; act != __stop_zeton_actions; ++act)
-        if (scxml::str_eq(act->module, mod) && scxml::str_eq(act->state, state)) act->fn();
+    Descriptor& d = g_mods[chart];
+    const bool kernel = scxml::str_eq(d.name, "kernel");
+    for (const StateAction* act = __start_zeton_actions; act != __stop_zeton_actions; ++act) {
+        if (d.frozen) return; // 故障後直譯器還會把這一步走完，但不再執行動作
+        if (!scxml::str_eq(act->module, d.name) || !scxml::str_eq(act->state, state)) continue;
+        if (kernel) { act->fn(); continue; } // kernel 自己的動作故障就停機
+        if (!trap::run_guarded(act->module, act->state, act->fn)) {
+            d.frozen = true;
+            supervisor::on_event(chart, "trap.fault"); // 所有狀態圖穩定後才處理
+        }
+    }
 }
 
 void hook_send(void*, int chart, const char* event, const char* target) {
@@ -93,6 +102,7 @@ void print_active(const Descriptor& d) {
         }
     klog::puts("  ep=");
     klog::dec(d.endpoint);
+    if (d.frozen) klog::puts("  FROZEN");
     klog::puts("\n");
 }
 } // namespace
@@ -114,6 +124,7 @@ void load_all(const BootInfo& bi) {
         d.scxml_size = bm.size;
         d.state = State::Loaded;
         d.fault_count = 0;
+        d.frozen = false;
         d.load_error = nullptr;
         copy(d.name, sizeof(d.name), bm.name);
 
@@ -151,9 +162,13 @@ void start_all() {
         }
         if (scxml::str_eq(d.name, "kernel")) continue; // kernel 狀態圖由 kmain 驅動，已在執行
         d.chart->start();
-        d.state = State::Running;
+        d.state = d.frozen ? State::Faulted : State::Running;
     }
     run_pending();
+    print_all();
+}
+
+void print_all() {
     for (uint32_t i = 0; i < g_count; ++i)
         if (g_mods[i].chart) print_active(g_mods[i]);
 }
@@ -163,7 +178,7 @@ void run_pending() {
         bool any = false;
         for (uint32_t i = 0; i < g_count; ++i) {
             scxml::Chart* c = g_mods[i].chart;
-            if (c && c->running() && c->has_pending()) {
+            if (c && !g_mods[i].frozen && c->running() && c->has_pending()) {
                 c->process();
                 any = true;
             }
@@ -229,9 +244,10 @@ bool reload(uint32_t index, const char* new_scxml, uint64_t size, const char** e
     d.scxml = new_scxml;
     d.scxml_size = size;
     d.load_error = nullptr;
+    d.frozen = false;
     trace::chart_register(int(index), new_scxml, uint32_t(size), d.name);
     fresh->start();
-    d.state = State::Running;
+    d.state = d.frozen ? State::Faulted : State::Running; // 起始 state 的動作又故障：supervisor 會再處理
     d.good_scxml = new_scxml;
     d.good_size = size;
     klog::puts("[module] ");
@@ -246,13 +262,13 @@ bool restore(uint32_t index) {
     return reload(index, g_mods[index].good_scxml, g_mods[index].good_size);
 }
 
-void poll() {
+bool poll() {
     trace::HostCommand c;
-    if (!trace::poll_command(c)) return;
+    if (!trace::poll_command(c)) return false;
     int idx = find_index(c.module);
     if (idx < 0) {
         trace::ack(trace::Ack::NoModule);
-        return;
+        return true;
     }
     if (c.cmd == trace::Command::Event) {
         klog::puts("[host] ");
@@ -273,6 +289,7 @@ void poll() {
     } else {
         trace::ack(trace::Ack::BadRequest);
     }
+    return true;
 }
 
 } // namespace zeton::module

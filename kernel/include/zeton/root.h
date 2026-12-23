@@ -7,7 +7,7 @@
 namespace zeton {
 
 constexpr uint64_t kRootMagic = 0x544F4F524E45545Aull; // "ZETNROOT"
-constexpr uint32_t kRootVersion = 1;
+constexpr uint32_t kRootVersion = 2;
 
 struct KernelRoot {
     uint64_t magic;
@@ -19,6 +19,11 @@ struct KernelRoot {
     uint64_t frame_lo, frame_next, frame_hi; // 開機期頁框配置器：[lo, hi) 從 next 往上給
     uint64_t mmio_next;         // 裝置視窗下一個可用位址
     uint64_t direct_end;        // 直接對映區涵蓋到的實體位址
+    // ---- 中斷（trap_irq 會改，所以是 volatile）----
+    volatile uint64_t irqs, timer_irqs;  // 收到的中斷總數、其中計時器的
+    volatile uint64_t stray_irqs;        // 沒有人認領的（收到就遮住那條線）
+    uint32_t console_irq;       // 0 = 沒有
+    volatile uint32_t wake;              // kmod 還沒看到的中斷
 };
 
 extern KernelRoot g_root;

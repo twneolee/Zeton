@@ -1,7 +1,10 @@
 // Zeton — x86_64 架構實作：COM1 序列埠早期主控台
 #include <zeton/arch.h>
+#include <zeton/klog.h>
+#include <zeton/trap.h>
 
-extern "C" char zeton_isr_table[], trap_stack_top[];
+extern "C" char zeton_isr_table[], trap_stack_top[], nmi_stack_top[];
+void zeton_arch_irq(uint32_t vector); // irq.cpp
 extern "C" uint64_t zeton_gdt[];
 
 namespace {
@@ -38,6 +41,8 @@ void early_console_putc(char c) {
     outb(COM1, uint8_t(c));
 }
 
+void early_console_rx_irq() { if (COM1) outb(COM1 + 1, 0x01); } // MCR 的 OUT2 在 init 已開
+int early_console_getc() { return COM1 && (inb(COM1 + 5) & 1) ? inb(COM1) : -1; }
 void early_console_remap(void*) {} // I/O port，和頁表無關
 void drop_low_mappings(uint64_t) {}
 void tlb_sync_new() {}             // x86：從不存在變成存在不用清
@@ -57,13 +62,14 @@ alignas(16) Tss g_tss;
 } // namespace
 
 void cpu_init() {
-    for (int i = 0; i < 32; ++i) { // 例外；硬體中斷在 S2
+    for (int i = 0; i < 256; ++i) { // 0–31 例外，其餘是硬體中斷（irq.cpp）
         uint64_t f = reinterpret_cast<uint64_t>(zeton_isr_table) + uint64_t(i) * 16;
-        g_idt[i] = {uint16_t(f), 0x08, 1, 0x8E, uint16_t(f >> 16), uint32_t(f >> 32), 0};
+        g_idt[i] = {uint16_t(f), 0x08, uint8_t(i == 2 || i == 8 || i == 18 ? 2 : 1), 0x8E, uint16_t(f >> 16), uint32_t(f >> 32), 0};
     }
     DescPtr idt{sizeof(g_idt) - 1, reinterpret_cast<uint64_t>(g_idt)};
     asm volatile("lidt %0" ::"m"(idt));
     g_tss.ist[0] = reinterpret_cast<uint64_t>(trap_stack_top);
+    g_tss.ist[1] = reinterpret_cast<uint64_t>(nmi_stack_top);
     g_tss.iomap = sizeof(Tss);
     uint64_t t = reinterpret_cast<uint64_t>(&g_tss), lim = sizeof(Tss) - 1;
     zeton_gdt[3] = lim | (t & 0xFFFFFF) << 16 | 0x89ull << 40 | (t >> 24 & 0xFF) << 56;
@@ -95,8 +101,33 @@ void cpu_relax() { asm volatile("pause"); }
 
 } // namespace zeton::arch
 
-extern "C" [[noreturn]] void zeton_arch_exception(uint64_t vec, uint64_t err, uint64_t rip, uint64_t cr2) {
-    using zeton::Fault;
-    if (vec == 14) zeton::fatal_trap(err & 16 ? Fault::Exec : err & 2 ? Fault::Write : Fault::Read, "#PF", err, rip, cr2);
-    zeton::fatal_trap(vec == 6 ? Fault::Illegal : Fault::Other, vec == 6 ? "#UD" : vec == 13 ? "#GP" : vec == 8 ? "#DF" : "vector", vec << 32 | err, rip, 0);
+extern "C" void zeton_arch_trap(zeton::arch::Context* c) {
+    using namespace zeton;
+    if (c->vector >= 32) return zeton_arch_irq(uint32_t(c->vector));
+    FaultInfo f{Fault::Other, false, "exception", c->vector << 32 | c->error, 0};
+    switch (c->vector) {
+    case 0: f.name = "#DE"; break;
+    case 2: f.name = "NMI"; f.fatal = true; break;
+    case 6: f.name = "#UD"; f.kind = Fault::Illegal; break;
+    case 8: f.name = "#DF"; f.fatal = true; break;
+    case 13: f.name = "#GP"; break;
+    case 14:
+        f.name = "#PF";
+        f.code = c->error;
+        f.kind = c->error & 16 ? Fault::Exec : c->error & 2 ? Fault::Write : Fault::Read;
+        asm volatile("mov %%cr2, %0" : "=r"(f.addr));
+        break;
+    case 18: f.name = "#MC"; f.fatal = true; break;
+    }
+    trap_fault(*c, f);
+}
+
+void zeton::arch::ctx_print(const Context& c) {
+    static const char* const n[] = {"r15", "r14", "r13", "r12", "r11", "r10", "r9", "r8", "rbp", "rdi", "rsi", "rdx", "rcx", "rbx", "rax"};
+    auto* r = reinterpret_cast<const uint64_t*>(&c);
+    for (int i = 0; i < 15; ++i) klog::reg(i, n[i], r[i]);
+    klog::reg(15, "rsp", c.rsp);
+    klog::reg(16, "rip", c.rip);
+    klog::reg(17, "flags", c.rflags);
+    klog::puts("\n");
 }

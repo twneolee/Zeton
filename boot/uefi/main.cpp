@@ -161,8 +161,15 @@ const char* act_acpi() {
 
     PlatformInfo& p = C.bi->platform;
     p.clock_hz = zeton_loader_clock_hz(C.bs);
-    platform_from_acpi(C.bi->acpi_rsdp, kArchId, p);
-    platform_from_dtb(C.bi->dtb, kArchId, p);
+    uint64_t hart = 0;
+#if defined(__riscv)
+    struct RiscvBoot { uint64_t revision; EFI_STATUS(EFIAPI* GetBootHartId)(RiscvBoot*, UINTN*); }; // RISCV_EFI_BOOT_PROTOCOL
+    RiscvBoot* rb = nullptr;
+    UINTN id = 0;
+    if (!EFI_ERROR(C.bs->LocateProtocol(&kRiscvBootGuid, nullptr, reinterpret_cast<void**>(&rb))) && rb && !EFI_ERROR(rb->GetBootHartId(rb, &id))) hart = id;
+#endif
+    platform_from_acpi(C.bi->acpi_rsdp, kArchId, p, hart);
+    platform_from_dtb(C.bi->dtb, kArchId, p, hart);
     if (p.console == ConsoleKind::None) { // 表格沒寫：x86 的 COM1 是慣例位址；RISC-V 可以請 SBI 韌體代印
         if constexpr (kArchId == 0) { p.console = ConsoleKind::Pc16550; p.console_base = 0x3F8; p.console_irq = 4; }
         if constexpr (kArchId == 2) p.console = ConsoleKind::Sbi;

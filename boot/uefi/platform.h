@@ -7,8 +7,9 @@
 namespace loader {
 
 // arch：BootInfo::arch。回傳 false = 沒有可用的表格
-bool platform_from_acpi(uint64_t rsdp, uint32_t arch, zeton::PlatformInfo& p);
-bool platform_from_dtb(uint64_t dtb, uint32_t arch, zeton::PlatformInfo& p);
+// hart：RISC-V 開機的那顆（PLIC 的 context 每顆不同）
+bool platform_from_acpi(uint64_t rsdp, uint32_t arch, zeton::PlatformInfo& p, uint64_t hart = 0);
+bool platform_from_dtb(uint64_t dtb, uint32_t arch, zeton::PlatformInfo& p, uint64_t hart = 0);
 
 const char* console_name(zeton::ConsoleKind k);
 const char* irqchip_name(zeton::IrqChip k);

@@ -25,11 +25,12 @@ void set_console(PlatformInfo& p, ConsoleKind k, uint64_t base, uint32_t irq) {
     p.console_base = base;
     p.console_irq = irq;
 }
-void set_irqchip(PlatformInfo& p, IrqChip k, uint64_t a, uint64_t b, uint32_t count = 0) {
+void set_irqchip(PlatformInfo& p, IrqChip k, uint64_t a, uint64_t b, uint32_t count = 0, uint64_t c = 0) {
     if (p.irqchip != IrqChip::None) return;
     p.irqchip = k;
     p.irqchip_base[0] = a;
     p.irqchip_base[1] = b;
+    p.irqchip_base[2] = c;
     p.irq_count = count;
 }
 
@@ -53,9 +54,12 @@ Table table_at(uint64_t addr) {
     return t;
 }
 
-void parse_madt(const Table& t, uint32_t arch, PlatformInfo& p) {
+// 表格沒寫 PLIC context 時的慣例：每顆 hart 兩個，先 M-mode 再 S-mode（QEMU virt、SiFive）
+uint64_t usual_context(uint64_t hart) { return hart * 2 + 1; }
+
+void parse_madt(const Table& t, uint32_t arch, uint64_t hart, PlatformInfo& p) {
     if (!t.has(36, 8)) return;
-    uint64_t lapic = rd(t.p + 36, 4), ioapic = 0, gicd = 0, gicc = 0, gicr = 0, plic = 0;
+    uint64_t lapic = rd(t.p + 36, 4), ioapic = 0, gicd = 0, gicc = 0, gicr = 0, plic = 0, context = usual_context(hart);
     uint32_t gic_version = 0, plic_irqs = 0;
     for (uint32_t o = 44; t.has(o, 2);) {
         const uint8_t* e = t.p + o;
@@ -72,6 +76,7 @@ void parse_madt(const Table& t, uint32_t arch, PlatformInfo& p) {
             break;
         case 0x0C: if (len >= 21) { gicd = rd64(e + 8); gic_version = e[20]; } break;
         case 0x0E: if (len >= 12) gicr = rd64(e + 4); break;           // GICR 區段：優先於 GICC 裡的
+        case 0x18: if (len >= 24 && rd64(e + 8) == hart && rd(e + 20, 4)) context = rd(e + 20, 2); break; // RINTC：外部中斷控制器編號
         case 0x1B: if (len >= 36 && !plic) { plic = rd64(e + 24); plic_irqs = rd(e + 12, 2) + 1; } break;
         }
         o += len;
@@ -82,7 +87,7 @@ void parse_madt(const Table& t, uint32_t arch, PlatformInfo& p) {
         if (v3 && gicr) set_irqchip(p, IrqChip::GicV3, gicd, gicr);
         else if (!v3 && gicc) set_irqchip(p, IrqChip::GicV2, gicd, gicc);
     }
-    if (arch == 2 && plic) set_irqchip(p, IrqChip::Plic, plic, 0, plic_irqs);
+    if (arch == 2 && plic) set_irqchip(p, IrqChip::Plic, plic, 0, plic_irqs, context);
 }
 
 void parse_spcr(const Table& t, PlatformInfo& p) {
@@ -140,7 +145,7 @@ bool prop_has(const Prop& v, const char* want) { // 字串清單（compatible）
 
 constexpr int kMaxDepth = 16;
 struct Node {
-    Prop compatible, reg, interrupts, status, reg_shift, ndev;
+    Prop compatible, reg, interrupts, status, reg_shift, ndev, phandle, ext;
     uint32_t acells = 2, scells = 1; // 給子節點用的
     uint16_t path_len = 0;           // 這個節點的路徑長度
 };
@@ -149,6 +154,10 @@ struct DtScan {
     Fdt f;
     uint32_t arch;
     PlatformInfo* out;
+    uint64_t hart = 0;               // 開機的那顆
+    uint32_t hart_intc = 0;          // 它的中斷控制器節點的 phandle
+    Prop plic_ext;                   // PLIC 的 interrupts-extended：第 i 組 = context i
+    bool plic_here = false;
     char want[128] = {};             // stdout-path（展開別名、去掉 ':' 後面的參數）
     char path[256] = {};
     Node n[kMaxDepth];
@@ -226,6 +235,11 @@ struct DtScan {
     void node_end(int d) {
         const Node& c = n[d];
         if (!c.compatible.len) return;
+        if (arch == 2 && d == 3 && prop_has(c.compatible, "riscv,cpu-intc")) { // /cpus/cpu@N/interrupt-controller
+            const Prop& r = n[2].reg;
+            uint64_t id = r.cells() >= 2 ? uint64_t(r.cell(0)) << 32 | r.cell(1) : r.cell(0);
+            if (id == hart) hart_intc = c.phandle.cell(0);
+        }
         if (c.status.len && !prop_has(c.status, "okay") && !prop_has(c.status, "ok")) return;
         ConsoleKind k = ConsoleKind::None;
         if (prop_has(c.compatible, "arm,pl011")) k = ConsoleKind::Pl011;
@@ -240,8 +254,11 @@ struct DtScan {
         if (arch == 1 && !out->timer_irq && (prop_has(c.compatible, "arm,armv8-timer") || prop_has(c.compatible, "arm,armv7-timer")) &&
             c.interrupts.cells() >= 9)
             out->timer_irq = c.interrupts.cell(7) + (c.interrupts.cell(6) == 1 ? 16u : 32u); // 第三組 = 虛擬計時器
-        if (arch == 2 && (prop_has(c.compatible, "riscv,plic0") || prop_has(c.compatible, "sifive,plic-1.0.0")) && reg_addr(d, 0))
-            set_irqchip(*out, IrqChip::Plic, reg_addr(d, 0), 0, c.ndev.cell(0) + 1);
+        if (arch == 2 && (prop_has(c.compatible, "riscv,plic0") || prop_has(c.compatible, "sifive,plic-1.0.0")) && reg_addr(d, 0) && out->irqchip == IrqChip::None) {
+            set_irqchip(*out, IrqChip::Plic, reg_addr(d, 0), 0, c.ndev.cell(0) + 1, usual_context(hart));
+            plic_ext = c.ext;
+            plic_here = true;
+        }
     }
 
     bool run() {
@@ -264,12 +281,16 @@ struct DtScan {
                 else if (eq(name, "status")) c.status = v;
                 else if (eq(name, "reg-shift")) c.reg_shift = v;
                 else if (eq(name, "riscv,ndev")) c.ndev = v;
+                else if (eq(name, "phandle")) c.phandle = v;
+                else if (eq(name, "interrupts-extended")) c.ext = v;
                 else if (eq(name, "#address-cells")) c.acells = v.cell(0);
                 else if (eq(name, "#size-cells")) c.scells = v.cell(0);
                 else if (arch == 2 && !out->clock_hz && eq(name, "timebase-frequency"))
                     out->clock_hz = v.len == 8 ? uint64_t(v.cell(0)) << 32 | v.cell(1) : v.cell(0);
             },
             [&](int d) { node_end(d); });
+        for (uint32_t i = 0; plic_here && hart_intc && 2 * i + 1 < plic_ext.cells(); ++i)
+            if (plic_ext.cell(2 * i) == hart_intc && plic_ext.cell(2 * i + 1) == 9) out->irqchip_base[2] = i; // 9 = S-mode 外部中斷
         const PlatformInfo& c = chosen.console != ConsoleKind::None ? chosen : first;
         if (c.console != ConsoleKind::None) set_console(*out, c.console, c.console_base, c.console_irq);
         return true;
@@ -278,7 +299,7 @@ struct DtScan {
 
 } // namespace
 
-bool platform_from_acpi(uint64_t rsdp, uint32_t arch, PlatformInfo& p) {
+bool platform_from_acpi(uint64_t rsdp, uint32_t arch, PlatformInfo& p, uint64_t hart) {
     if (!rsdp) return false;
     auto* r = reinterpret_cast<const uint8_t*>(rsdp);
     if (!sig_is(r, "RSD PTR ", 8)) return false;
@@ -292,7 +313,7 @@ bool platform_from_acpi(uint64_t rsdp, uint32_t arch, PlatformInfo& p) {
     for (uint32_t o = 36; root.has(o, w); o += w) {
         Table t = table_at(x ? rd64(root.p + o) : rd(root.p + o, 4));
         if (!t.p) continue;
-        if (sig_is(t.p, "APIC", 4)) parse_madt(t, arch, p);
+        if (sig_is(t.p, "APIC", 4)) parse_madt(t, arch, hart, p);
         else if (sig_is(t.p, "SPCR", 4)) parse_spcr(t, p);
         else if (arch == 1 && sig_is(t.p, "GTDT", 4) && t.has(64, 4) && !p.timer_irq) p.timer_irq = rd(t.p + 64, 4); // 虛擬 EL1 計時器
         else if (arch == 2 && sig_is(t.p, "RHCT", 4) && t.has(40, 8) && !p.clock_hz) p.clock_hz = rd64(t.p + 40);
@@ -300,11 +321,12 @@ bool platform_from_acpi(uint64_t rsdp, uint32_t arch, PlatformInfo& p) {
     return true;
 }
 
-bool platform_from_dtb(uint64_t dtb, uint32_t arch, PlatformInfo& p) {
+bool platform_from_dtb(uint64_t dtb, uint32_t arch, PlatformInfo& p, uint64_t hart) {
     static DtScan s; // 有點大，不放堆疊（UEFI 堆疊只保證 128 KB）
     s = DtScan{};
     if (!fdt_open(dtb, s.f)) return false;
     s.arch = arch;
+    s.hart = hart;
     s.out = &p;
     return s.run();
 }

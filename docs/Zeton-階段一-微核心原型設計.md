@@ -2,7 +2,7 @@
 
 > 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 1 階段：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。每一步先做 x86_64，再做 ARM64、RISC-V 64，三個都過才算完成。
 >
-> - 寫於 2026-12-22，基準 commit `6e3f3e9`。**進度：S0、S1 完成（2026-12-23）**，S2 起還沒開始。
+> - 寫於 2026-12-22，基準 commit `6e3f3e9`。**進度：S0、S1、S2 完成（2026-12-23）**，S3 起還沒開始。
 > - 2026-12-23 併入 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求（文中的 R1–R16）：程式自帶 SCXML、狀態頁、服務看板、主／備 init、熱更新的三條規則、平台順序。
 > - 程式裡的識別字已從 `wuji` 改成 `zeton`（2026-12-22）。
 > - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14（目前沒有）。
@@ -89,7 +89,7 @@ struct PlatformInfo {            // 64 bytes
     ConsoleKind console;
     IrqChip irqchip;
     uint64_t console_base;       // 實體位址；Pc16550 是 I/O port
-    uint64_t irqchip_base[3];    // Apic：LAPIC、IOAPIC；GICv2：GICD、GICC；GICv3：GICD、GICR；Plic：PLIC
+    uint64_t irqchip_base[3];    // Apic：LAPIC、IOAPIC；GICv2：GICD、GICC；GICv3：GICD、GICR；Plic：PLIC、0、開機那顆 hart 的 S-mode context
     uint64_t clock_hz;           // TSC、CNTFRQ_EL0、timebase-frequency
     uint32_t timer_irq;          // GIC 的 INTID；其他架構 0
     uint32_t console_irq;
@@ -163,8 +163,8 @@ struct PlatformInfo {            // 64 bytes
 
 | state | 動作 |
 |---|---|
-| `memory` | 回報記憶體用量、走一遍頁表檢查 W^X，違反就送 `error.wx`（S1 完成；`traps`、`root`、`degraded` 在 S2、S4 加上） |
-| `traps` | 中斷控制器、計時器；等到第一次計時器中斷才送 `done`，1 秒沒來送 `error.timer` |
+| `memory` | 回報記憶體用量、走一遍頁表檢查 W^X，違反就送 `error.wx`（S1 完成；`root`、`degraded` 在 S4 加上） |
+| `traps` | 中斷控制器、計時器；等到第一次計時器中斷才送 `done`，1 秒沒來送 `error.timer`；中斷控制器不能用送 `error.irq`（S2 完成）。之後 `kmod` 一直開著中斷執行 |
 | `ipc` | 物件表、現有的模組佇列 |
 | `root` | 載入 init.elf、建立它的權能，排入排程。沒有 init.elf 送 `error.root.missing` |
 | `idle` | `kmod` 執行緒的常態 |
@@ -243,10 +243,17 @@ struct PlatformInfo {            // 64 bytes
 |---|---|
 | 使用者執行緒，有設故障端點 | 執行緒停在 `Faulted`，核心替它送一則故障 IPC（§8.5） |
 | 使用者執行緒，沒有故障端點 | 執行緒停住，核心日誌印原因 |
-| `kmod` 執行 SCXML 模組的動作時 | 用 `statemap` 查出模組與 state → `module::report_fault` → 現有的 AI supervisor 流程；丟棄那次動作、`kmod` 回到主迴圈 |
+| `kmod` 執行 SCXML 模組的動作時 | 用 `statemap` 查出模組與 state → `module::report_fault` → 現有的 AI supervisor 流程；只丟棄那次動作，直譯器把這一步走完（不再執行動作）、狀態圖凍結，等 supervisor 重新載入（S2 完成） |
 | 核心本身 | panic：印暫存器、`模組.state`、最近的日誌，停機 |
 
 第三列讓現在的自我修復流程第一次能接住**真的**例外，不只是狀態圖自己送的 `supervisor.fault`。動作執行到一半被丟棄時，它改到一半的模組資料靠重新載入狀態圖復原；它若改了共用的核心資料就救不回來，所以動作只准碰自己的 `.zeton.data`／`.zeton.model`。
+
+S2 的規則：
+
+- 只救模組的動作。`kernel` 自己的動作、NMI／#DF／SError，以及**關著中斷時**的故障一律停機：關中斷表示核心正在改共用資料，丟掉會留下改到一半的東西。
+- 同一模組故障超過 3 次就放棄，狀態圖停在故障的 state（日誌標 `FROZEN`），其他模組照常。
+- 例外和中斷有自己的堆疊（x86 用 IST，ARM 用 SP_EL1、`kmod` 用 SP_EL0，RISC-V 用 `sscratch` 換），所以動作把核心堆疊用爆也救得回來。
+- 動作卡在迴圈裡不回來目前救不了（還沒有排程器），S4 之後處理。
 
 ### 6.3 計時器與中斷
 
@@ -258,7 +265,10 @@ struct PlatformInfo {            // 64 bytes
 | 關掉 | 8259 全遮罩 | — | — |
 
 - **不用固定的 tick〔定〕**：鬧鐘設在「目前時間片結束」和「最近的執行緒計時器」裡較早的那個。idle 時沒事就真的睡（`hlt`／`wfi`），現在的忙碌輪詢改掉。
-- 主機命令信箱（trace 裝置）沒有中斷，`kmod` 在有這個裝置時每 10 ms 醒來看一次。
+- 主機命令信箱（trace 裝置）沒有中斷，`kmod` 在有這個裝置時每 10 ms 醒來看一次；沒有這個裝置就一直睡到有中斷。
+- S2 起主控台收到字會發中斷，`kmod` 印出每個模組目前的 state；S6 把這條中斷交給使用者空間。
+- PLIC 的 context 每顆 hart 不同，開機的也不一定是 hart 0：loader 用 `RISCV_EFI_BOOT_PROTOCOL` 問開機的是哪顆，再從 DTB 的 `interrupts-extended`（或 ACPI 的 RINTC）找出 context，放在 `irqchip_base[2]`。
+- 沒有描述 PLIC 的機器（QEMU 8.x 的 ACPI）只有計時器中斷，照樣能開。
 - 裝置中斷：核心**遮住那條線、送 EOI、對綁定的 Notification 發訊號**。驅動處理完呼叫 `IrqHandler.Ack` 才解除遮罩。驅動當掉時，中斷線維持遮住，不會拖垮系統。
 
 ## 7. 權能與核心物件
@@ -601,7 +611,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | `kernel/core/{cap,untyped,cnode}.cpp` | 權能 |
 | `kernel/core/{thread,sched,endpoint,notification,fault}.cpp` | 執行緒、IPC |
 | `kernel/core/{syscall,irq,elf,root}.cpp` | 分派、中斷、init 載入 |
-| `kernel/arch/*/{mmu,trap,irq,timer}` | 各架構 |
+| `kernel/core/trap.cpp`、`kernel/arch/*/irq.cpp`、`arch_context.h` | 例外與中斷的分派；中斷控制器、計時器；暫存器現場（S2 完成） |
 | 改：`trace.cpp` | Register 送實體位址；裝置位址改走 MMIO 視窗 |
 | 改：`framebuffer.cpp`、三個 `arch.cpp` | 位址不能再寫死成實體位址 |
 | 改：`kmain.cpp`、`kernel.scxml` | §4.3、§4.4；idle 迴圈變成 `kmod` |
@@ -613,7 +623,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | 主機端 | 純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量 | 邏輯錯、記憶體錯 |
 | 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣 | 快速路徑的捷徑錯 |
 | 模擬器 | `node --test`：網頁版 x86_64、ARM64；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
-| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），共 8 種；每個架構再加「載入位址被占用」和 7 種故意犯錯，合計 32 種 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
+| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、7 種 kernel 犯錯、6 種模組犯錯，合計 51 種。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
 - 主／備 init：在主 init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
@@ -628,7 +638,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 |---|---|---|
 | S0 ✅ | 前置：BootInfo v2（四個寫入端）、loader 解析 ACPI／DTB、statemap 改 BigInt、vm-native 與網頁版 RISC-V 改 S-mode＋SBI 開機、QEMU 測試腳本 | 現有測試全過；三架構 `PlatformInfo` 在 QEMU 與模擬器都印得對 |
 | S1 ✅ | 高位址 kernel、暫時與正式頁表、loader 可搬移 | 原有畫面和模組照舊；寫 .text、執行 .data 會故障；載入位址被占用也能開 |
-| S2 | 例外、中斷控制器、計時器、`kmod` 可中斷、模組故障接 supervisor | 故意讓 gfx 的動作讀空指標，看到 `模組.state` 並自動重新載入；idle 時 CPU 真的睡 |
+| S2 ✅ | 例外、中斷控制器、計時器、`kmod` 可中斷、模組故障接 supervisor | 故意讓 gfx 的動作讀空指標，看到 `模組.state` 並自動重新載入；idle 時 CPU 真的睡 |
 | S3 | 權能、Untyped、CNode、Retype、Revoke | 主機端隨機測試一百萬步無錯 |
 | S4 | 執行緒、排程、使用者模式、init.elf | init 從使用者空間印出第一行；使用者程式碰不到核心位址 |
 | S5 | Endpoint、一般路徑、Fastpath、權能轉送 | §10.6 第 1、2、5 項；開關 Fastpath 結果一樣 |

@@ -13,6 +13,7 @@ set(KERNEL_CORE_SOURCES
   core/statemap.cpp
   core/kheap.cpp
   core/trace.cpp
+  core/trap.cpp
   core/supervisor.cpp
   core/cxxrt.cpp
   ${CMAKE_SOURCE_DIR}/libs/scxml/src/xml.cpp
@@ -20,7 +21,8 @@ set(KERNEL_CORE_SOURCES
 
 set(KERNEL_ARCH_SOURCES
   arch/${ZETON_ARCH}/entry.S
-  arch/${ZETON_ARCH}/arch.cpp)
+  arch/${ZETON_ARCH}/arch.cpp
+  arch/${ZETON_ARCH}/irq.cpp)
 
 add_library(zeton_kernel_obj OBJECT ${KERNEL_CORE_SOURCES} ${KERNEL_ARCH_SOURCES})
 target_include_directories(zeton_kernel_obj PRIVATE

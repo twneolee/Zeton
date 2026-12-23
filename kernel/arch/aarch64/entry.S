@@ -15,6 +15,16 @@ _start:
     mov     x1, #3
     msr     cnthctl_el2, x1
     msr     cntvoff_el2, xzr
+    mrs     x1, id_aa64pfr0_el1     // 有 GICv3 的系統暫存器介面：讓 EL1 能用
+    ubfx    x1, x1, #24, #4
+    cbz     x1, 5f
+    mrs     x1, S3_4_C12_C9_5       // ICC_SRE_EL2：SRE、Enable
+    orr     x1, x1, #1
+    orr     x1, x1, #8
+    msr     S3_4_C12_C9_5, x1
+    isb
+    msr     S3_4_C12_C11_0, xzr     // ICH_HCR_EL2
+5:
     mov     x1, #0x3c5              // EL1h，DAIF 全遮罩
     msr     spsr_el2, x1
     adr     x1, 1f
@@ -69,7 +79,10 @@ _start:
     isb
     ldr     x1, =3f
     br      x1
-3:  ldr     x1, =kernel_stack_top   // ---- 從這裡起在高位址 ----
+3:  ldr     x1, =trap_stack_top     // ---- 從這裡起在高位址 ----
+    mov     sp, x1                  // SP_EL1：只給例外處理
+    msr     spsel, #0               // 之後的 sp 是 SP_EL0
+    ldr     x1, =kernel_stack_top
     mov     sp, x1
     ldr     x1, =zeton_vectors
     msr     vbar_el1, x1
@@ -122,26 +135,102 @@ zeton_arch_drop_low:
     ret
 
 // ---- 例外向量表（2 KB 對齊，16 個入口各 0x80 bytes）----
-// 目前全部印出原因後停住（中斷還沒開；S2 再分）。換到自己的堆疊：核心堆疊爆掉時也印得出來
+// kmod 用 SP_EL0 執行，例外自動換到 SP_EL1 的堆疊。kind：0 同步、1 IRQ、2 FIQ、3 SError；
+// +4 = 處理例外的途中又出例外（用 SP_EL1 時）；+8 = 從使用者模式來
 .macro VEC kind
     .balign 0x80
-    ldr     x0, =trap_stack_top
+    .if (\kind & 4)
+    ldr     x0, =trap_stack_top     // 這種情況一定停機，只要堆疊能用
     mov     sp, x0
-    mov     x0, #\kind
+    .endif
+    sub     sp, sp, #272
+    stp     x0, x1, [sp]
+    mov     x1, #\kind
     b       zeton_vector_common
 .endm
     .balign 0x800
     .global zeton_vectors
 zeton_vectors:
-    .irp k, 0,1,2,3, 0,1,2,3, 4,5,6,7, 4,5,6,7
+    .irp k, 0,1,2,3, 4,5,6,7, 8,9,10,11, 8,9,10,11
     VEC \k
     .endr
 zeton_vector_common:
-    mrs     x1, esr_el1
+    stp     x2, x3, [sp, #16]
+    stp     x4, x5, [sp, #32]
+    stp     x6, x7, [sp, #48]
+    stp     x8, x9, [sp, #64]
+    stp     x10, x11, [sp, #80]
+    stp     x12, x13, [sp, #96]
+    stp     x14, x15, [sp, #112]
+    stp     x16, x17, [sp, #128]
+    stp     x18, x19, [sp, #144]
+    stp     x20, x21, [sp, #160]
+    stp     x22, x23, [sp, #176]
+    stp     x24, x25, [sp, #192]
+    stp     x26, x27, [sp, #208]
+    stp     x28, x29, [sp, #224]
+    mrs     x2, sp_el0
+    stp     x30, x2, [sp, #240]
     mrs     x2, elr_el1
+    mrs     x3, spsr_el1
+    stp     x2, x3, [sp, #256]
+    mov     x0, sp                  // arch::Context*
+    mrs     x2, esr_el1
     mrs     x3, far_el1
-    bl      zeton_arch_exception    // [[noreturn]]
+    bl      zeton_arch_trap         // (Context*, kind, esr, far)
+    ldp     x2, x3, [sp, #256]
+    msr     elr_el1, x2
+    msr     spsr_el1, x3
+    ldp     x30, x2, [sp, #240]
+    msr     sp_el0, x2
+    ldp     x28, x29, [sp, #224]
+    ldp     x26, x27, [sp, #208]
+    ldp     x24, x25, [sp, #192]
+    ldp     x22, x23, [sp, #176]
+    ldp     x20, x21, [sp, #160]
+    ldp     x18, x19, [sp, #144]
+    ldp     x16, x17, [sp, #128]
+    ldp     x14, x15, [sp, #112]
+    ldp     x12, x13, [sp, #96]
+    ldp     x10, x11, [sp, #80]
+    ldp     x8, x9, [sp, #64]
+    ldp     x6, x7, [sp, #48]
+    ldp     x4, x5, [sp, #32]
+    ldp     x2, x3, [sp, #16]
+    ldp     x0, x1, [sp]
+    add     sp, sp, #272
+    eret
     .ltorg
+
+// int zeton_guarded_call(void (*fn)(), JumpBuf*)
+    .global zeton_guarded_call
+zeton_guarded_call:
+    stp     x19, x20, [x1]
+    stp     x21, x22, [x1, #16]
+    stp     x23, x24, [x1, #32]
+    stp     x25, x26, [x1, #48]
+    stp     x27, x28, [x1, #64]
+    stp     x29, x30, [x1, #80]
+    mov     x2, sp
+    str     x2, [x1, #96]
+    stp     x29, x30, [sp, #-16]!
+    blr     x0
+    ldp     x29, x30, [sp], #16
+    mov     w0, #0
+    ret
+// 故障後 eret 到這裡，x0 = JumpBuf*：當作 zeton_guarded_call 回傳 1
+    .global zeton_guard_fail
+zeton_guard_fail:
+    ldp     x19, x20, [x0]
+    ldp     x21, x22, [x0, #16]
+    ldp     x23, x24, [x0, #32]
+    ldp     x25, x26, [x0, #48]
+    ldp     x27, x28, [x0, #64]
+    ldp     x29, x30, [x0, #80]
+    ldr     x2, [x0, #96]
+    mov     sp, x2
+    mov     w0, #1
+    ret
 
     .section .bss.tables, "aw", %nobits
     .balign 4096

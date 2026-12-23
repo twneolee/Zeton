@@ -68,7 +68,7 @@ struct PlatformInfo {
     ConsoleKind console;
     IrqChip irqchip;
     uint64_t console_base;    // 實體位址
-    uint64_t irqchip_base[3]; // Apic：LAPIC、IOAPIC；GicV2：GICD、GICC；GicV3：GICD、GICR；Plic：PLIC
+    uint64_t irqchip_base[3]; // Apic：LAPIC、IOAPIC；GicV2：GICD、GICC；GicV3：GICD、GICR；Plic：PLIC、0、開機那顆的 S-mode context
     uint64_t clock_hz;        // TSC／CNTFRQ_EL0／timebase-frequency；0 = 不知道
     uint32_t timer_irq;       // ARM：虛擬計時器的 INTID；其他架構 0
     uint32_t console_irq;     // GIC 的 INTID／PLIC 來源／GSI；0 = 不知道

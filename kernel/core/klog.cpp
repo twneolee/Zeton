@@ -31,4 +31,14 @@ void line(const char* tag, const char* msg) {
     puts("\n");
 }
 
+void reg(int i, const char* name, uint64_t v) {
+    if (i && i % 3 == 0) puts("\n");
+    int n = 0;
+    while (name[n]) ++n;
+    for (; n < 5; ++n) puts(" ");
+    puts(name);
+    puts("=");
+    hex(v);
+}
+
 } // namespace zeton::klog

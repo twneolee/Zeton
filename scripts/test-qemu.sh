@@ -1,9 +1,12 @@
 #!/usr/bin/env bash
 # 在真的 QEMU＋EDK2 上開 Zeton，看序列埠有沒有開到 idle、硬體資訊對不對（沒有視窗，自動結束）
 #   os/scripts/test-qemu.sh [情境…]     不給 = 全部
-#   情境：x86_64  x86_64-max  aarch64  aarch64-dtb  aarch64-max  aarch64-gicv2  riscv64  riscv64-dtb
+#   情境：x86_64  x86_64-max  aarch64  aarch64-dtb  aarch64-max  aarch64-gicv2  riscv64  riscv64-dtb  riscv64-dtb-smp
+#         開到 idle 以後再看兩件事：QEMU 幾乎不用 CPU（真的睡了，只在 Linux 量）；序列埠送一個字，kernel 會印出各模組的 state
 #         <架構>-occupied   kernel.elf 改成要求載入到不存在的位址：loader 要搬到別的地方，一樣開到 idle
 #         <架構>-test_<名稱>  kernel 故意犯錯（kernel/core/selftest.cpp）：要故障，而且指得出 state
+#         <架構>-mod_<名稱>   gfx 模組的動作故意犯錯：丟掉那次動作、重新載入 gfx，照樣開到 idle
+#             null stack illegal helper：犯一次錯就修好；loop：起始 state 就犯錯，修 3 次後放棄；irqoff：關著中斷犯錯，要停機
 #     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PCID、PAN…）
 # 先建置：os/scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
 #   Ubuntu／Debian：apt install qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64
@@ -34,6 +37,16 @@ PY
       ;;
     *-test_*) local st=${name#*-}
       printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="'"$st"'"><state id="'"$st"'"><transition event="done" target="idle"/></state><state id="idle"/></scxml>' > "$esp/Zeton/modules/kernel.scxml" ;;
+    *-mod_*) local st=test_${name#*-mod_} init=boot_fb
+      [ "$st" = test_loop ] && { st=test_null; init=test_null; }
+      printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="gfx" initial="'$init'"><state id="boot_fb"><transition event="go" target="'$st'"/></state><state id="'$st'"/></scxml>' > "$esp/Zeton/modules/gfx.scxml"
+      python3 - "$esp/Zeton/modules/kernel.scxml" <<'PY' || return 1
+import sys
+f = sys.argv[1]; s = open(f, encoding='utf-8').read(); a = '<state id="statemap">'
+assert s.count(a) == 1
+open(f, 'w', encoding='utf-8').write(s.replace(a, a + '<onentry><send event="go" target="#gfx"/></onentry>'))
+PY
+      ;;
   esac
   case "$arch" in
     x86_64)
@@ -51,11 +64,12 @@ PY
     riscv64)
       code=$(fw /usr/share/qemu-efi-riscv64/RISCV_VIRT_CODE.fd "$BREW/edk2-riscv-code.fd"); vars=$(fw /usr/share/qemu-efi-riscv64/RISCV_VIRT_VARS.fd "$BREW/edk2-riscv-vars.fd")
       local m=virt
-      [ "$name" = riscv64-dtb ] && m+=,acpi=off
+      case "$name" in riscv64-dtb*) m+=,acpi=off ;; esac
       args=(qemu-system-riscv64 -machine "$m,pflash0=fwc,pflash1=fwv" -device ramfb -drive "if=none,id=esp,format=raw,file=fat:rw:$esp" -device virtio-blk-pci,drive=esp)
       # ACPI：QEMU 8.x 的表格沒有寫 UART、PLIC（主控台退到 SBI）；9.x 起有。DTB 一定齊全
       want='\[plat\] console=(4 base=0x0+ irq=0|2 base=0x0*10000000 irq=[0-9]+)  irqchip=(0|4) .* clock=10000000 timer_irq=0'
-      [ "$name" = riscv64-dtb ] && want='\[plat\] console=2 base=0x0*10000000 irq=10  irqchip=4 base=0x0*C000000,0x0+ irqs=(96|97)  clock=10000000 timer_irq=0' ;;
+      [ "$name" = riscv64-dtb-smp ] && args+=(-smp 4)
+      case "$name" in riscv64-dtb*) want='\[plat\] console=2 base=0x0*10000000 irq=10  irqchip=4 base=0x0*C000000,0x0+ irqs=(96|97)  clock=10000000 timer_irq=0' ;; esac ;;
     *) echo "沒有這個情境：$name"; return 1 ;;
   esac
   [ -n "$code" ] && [ -n "$vars" ] || { echo "略過 $name：找不到 EDK2 韌體"; return 2; }
@@ -66,26 +80,58 @@ PY
   else
     args+=(-drive "if=pflash,format=raw,readonly=on,file=$code" -drive "if=pflash,format=raw,file=$OUT/$name-vars.fd")
   fi
-  "${args[@]}" -m 512M -display none -monitor none -net none -no-reboot -serial "file:$log" 2>"$OUT/$name.err" &
-  local pid=$! t=0
-  while kill -0 $pid 2>/dev/null && [ $t -lt $((LIMIT * 2)) ] && ! grep -aqE "$KERNEL_OK|BOOT FAILED|\[trap\]" "$log" 2>/dev/null; do sleep 0.5; t=$((t + 1)); done
-  sleep 0.3; kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  rm -f "$OUT/$name.in"; mkfifo "$OUT/$name.in"; exec 9<>"$OUT/$name.in"   # 序列埠輸入
+  "${args[@]}" -m 512M -display none -monitor none -net none -no-reboot -chardev "file,id=ser,path=$log,input-path=$OUT/$name.in" -serial chardev:ser 2>"$OUT/$name.err" &
+  local pid=$! t=0 done_re="$KERNEL_OK|BOOT FAILED|\[trap\]|\[irq\] no "
+  case "$name" in *-mod_*) done_re="$KERNEL_OK|BOOT FAILED|\[kern\] halted" ;; esac
+  while kill -0 $pid 2>/dev/null && [ $t -lt $((LIMIT * 2)) ] && ! grep -aqE "$done_re" "$log" 2>/dev/null; do sleep 0.5; t=$((t + 1)); done
+  sleep 0.3
+  local busy="" keys=skip
+  case "$name" in *-test_*|*-mod_*) ;; *)
+    if grep -aqE "$KERNEL_OK" "$log" && kill -0 $pid 2>/dev/null; then
+      if [ -r "/proc/$pid/stat" ]; then # 睡著時 2 秒內用掉的 CPU 時間（單位 1/100 秒）
+        local a b; a=$(awk '{print $14+$15}' "/proc/$pid/stat"); sleep 2; b=$(awk '{print $14+$15}' "/proc/$pid/stat"); busy=$(((b - a) / 2))
+      fi
+      if ! grep -aqE 'console=4' "$log"; then # SBI 主控台沒有中斷
+        local n; n=$(grep -ac 'active=boot_fb' "$log"); printf x >&9
+        keys=bad; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.2; [ "$(grep -ac 'active=boot_fb' "$log")" -gt "$n" ] && { keys=ok; break; }; done
+      fi
+    fi ;;
+  esac
+  kill $pid 2>/dev/null; wait $pid 2>/dev/null; exec 9>&-; rm -f "$OUT/$name.in"
   case "$name" in
     *-test_*)
       if grep -aqE 'NOT CAUGHT' "$log" || ! grep -aqE "\\[trap\\] kernel state: ${name#*-}" "$log"; then echo "失敗 $name：沒有故障或指不出 state（$log）"; tail -n 5 "$log"; return 1; fi
       echo "通過 $name  $(grep -aE '\[trap\] (read|write|exec)' "$log" | tr -d '\r')"; return 0 ;;
+    *-mod_*)
+      local st=${name#*-mod_} bad="" n; n=$(grep -ac '\[module\] gfx reloaded' "$log")
+      grep -aq 'NOT CAUGHT' "$log" && bad="沒有故障"
+      if [ "$st" = irqoff ]; then
+        grep -aqE '\[trap\] in action gfx\.test_irqoff' "$log" && grep -aq '\[kern\] halted' "$log" || bad="應該停機並指出 gfx.test_irqoff"
+      else
+        local act=test_$st times=1; [ "$st" = loop ] && { act=test_null; times=3; }
+        grep -aqE "$KERNEL_OK" "$log" || bad="沒開到 idle"
+        grep -aqE "\[trap\] action gfx\.$act dropped" "$log" || bad="指不出 gfx.$act"
+        [ "$n" = $times ] || bad="gfx 重新載入 $n 次，應該 $times 次"
+        [ "$st" = loop ] && { grep -aq 'give up on gfx' "$log" || bad="沒有放棄"; }
+      fi
+      [ -z "$bad" ] || { echo "失敗 $name：$bad（$log）"; tail -n 12 "$log"; return 1; }
+      echo "通過 $name  $(grep -aE -m1 '\[trap\] (read|write|exec|illegal)' "$log" | tr -d '\r')"; return 0 ;;
     *-occupied) grep -aq 'relocating to' "$log" || { echo "失敗 $name：loader 沒有搬移"; return 1; } ;;
   esac
   if ! grep -aqE "$KERNEL_OK" "$log"; then echo "失敗 $name：沒開到 idle（$log）"; tail -n 5 "$log" "$OUT/$name.err"; return 1; fi
   if ! grep -aqE "$want" "$log"; then echo "失敗 $name：硬體資訊不對"; grep -aE '\[plat\]|platform:' "$log"; echo "  應該符合：$want"; return 1; fi
-  echo "通過 $name（$((t / 2)) 秒）  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
+  [ $keys = bad ] && { echo "失敗 $name：主控台中斷沒有反應"; return 1; }
+  [ -n "$busy" ] && [ "$busy" -gt 25 ] && { echo "失敗 $name：idle 時還用掉 $busy% CPU，沒有真的睡"; return 1; }
+  echo "通過 $name（$((t / 2)) 秒，idle ${busy:-?}% CPU，按鍵 $keys）  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
 }
 
 if [ $# -eq 0 ]; then
-  set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb
+  set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb riscv64-dtb-smp
   for a in x86_64 aarch64 riscv64; do
     set -- "$@" "$a-occupied"
     for t in write_text write_rodata write_alias exec_data null guard stack; do set -- "$@" "$a-test_$t"; done
+    for t in null stack illegal helper loop irqoff; do set -- "$@" "$a-mod_$t"; done
   done
 fi
 bad=0; skip=0

@@ -86,7 +86,15 @@ static void test_acpi() {
         PlatformInfo p{};
         CHECK(loader::platform_from_acpi(addr(a.rsdp), 2, p));
         CHECK(p.irqchip == IrqChip::Plic && p.irqchip_base[0] == 0xC000000 && p.irq_count == 96 && p.clock_hz == 10000000);
-        CHECK(p.console == ConsoleKind::None);
+        CHECK(p.console == ConsoleKind::None && p.irqchip_base[2] == 1); // 沒寫 context：照慣例
+        // RINTC 寫了 context：用開機那顆（hart 5）的
+        Bytes c4 = entry(0x18, 36), c5 = entry(0x18, 36);
+        w(c4, 8, 4, 8); w(c4, 20, 8, 4); w(c5, 8, 5, 8); w(c5, 20, 0x0000000A, 4);
+        Acpi b(true, {table("APIC", join({hd, c4, c5, pl}))});
+        PlatformInfo q{}, z{};
+        loader::platform_from_acpi(addr(b.rsdp), 2, q, 5);
+        loader::platform_from_acpi(addr(b.rsdp), 2, z, 9);
+        CHECK(q.irqchip_base[2] == 10 && z.irqchip_base[2] == 19);
     }
     CHECK([] { PlatformInfo p{}; return !loader::platform_from_acpi(0, 0, p) && !loader::platform_from_dtb(0, 1, p); }());
 }
@@ -180,6 +188,25 @@ static void test_dtb() {
         q.console = ConsoleKind::Pl011; q.console_base = 7; q.clock_hz = 5;
         loader::platform_from_dtb(ad(b), 2, q);
         CHECK(q.console_base == 7 && q.clock_hz == 5 && q.irqchip == IrqChip::Plic);
+        CHECK(p.irqchip_base[2] == 1);
+    }
+    for (bool plic_first : {false, true}) { // PLIC context：hart 0 只有 M-mode（像 SiFive U74），開機的是 hart 2
+        Dt d;
+        auto plic = [&] { d.node("plic@c000000").s("compatible", "riscv,plic0").c("reg", {0, 0xC000000, 0, 0x600000}).c("riscv,ndev", {95}).c("interrupts-extended", {7, 11, 8, 11, 8, 9, 9, 11, 9, 9}).end(); };
+        d.node("").c("#address-cells", {2}).c("#size-cells", {2});
+        if (plic_first) plic();
+        d.node("cpus").c("#address-cells", {1}).c("#size-cells", {0});
+        for (uint32_t h = 0; h < 3; ++h) {
+            char nm[] = "cpu@0"; nm[4] = char('0' + h);
+            d.node(nm).c("reg", {h}).s("compatible", "riscv").node("interrupt-controller").s("compatible", "riscv,cpu-intc").c("phandle", {7 + h}).end().end();
+        }
+        d.end();
+        if (!plic_first) plic();
+        d.end();
+        auto b = d.blob(n);
+        PlatformInfo p{}, q{};
+        CHECK(loader::platform_from_dtb(ad(b), 2, p, 2) && p.irqchip_base[2] == 4);
+        CHECK(loader::platform_from_dtb(ad(b), 2, q, 1) && q.irqchip_base[2] == 2);
     }
 }
 

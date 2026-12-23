@@ -1,7 +1,7 @@
 // Zeton kernel — C++ 進入點
 //
 // kernel 自己的開機流程由狀態圖 kernel/kernel.scxml 驅動：
-//   console → memory → framebuffer → ipc → modules → statemap → idle
+//   console → memory → traps → framebuffer → ipc → modules → statemap → idle
 // 進入每個 state 時，libs/scxml 直譯器呼叫 ZETON_STATE_ACTION 綁定的函式；做完由 kmain 送事件：
 // 平常是 "done"，動作可以用 report("error.…") 改成別的，失敗要去哪裡由狀態圖決定。
 // 狀態圖原文在 BootInfo 的模組記憶體裡，要有正式頁表才讀得到，所以 mm::init 在狀態圖之前做。
@@ -19,6 +19,7 @@
 #include <zeton/state_section.h>
 #include <zeton/statemap_lookup.h>
 #include <zeton/trace_out.h>
+#include <zeton/trap.h>
 
 using namespace zeton;
 
@@ -32,6 +33,7 @@ namespace {
 ZETON_MODEL(kernel) const BootInfo* g_boot = nullptr;
 ZETON_MODEL(kernel) uint64_t g_usable_bytes = 0;
 ZETON_MODEL(kernel) const char* g_event = "done"; // 這個 state 做完要送的事件
+ZETON_MODEL(kernel) bool g_irqs_on = false;       // traps 做完了：主迴圈可以睡
 
 // ---- state 私有資料 ----
 ZETON_STATE_DATA(kernel, modules) uint32_t g_registered = 0;
@@ -82,6 +84,36 @@ ZETON_STATE_TEXT(kernel, memory) void st_memory() {
     klog::dec(a.tables);
     klog::puts(a.bad ? "  W^X VIOLATED\n" : "  W^X ok\n");
     if (a.bad) report("error.wx");
+}
+
+// 中斷控制器、計時器；真的收到一次計時器中斷才算好。之後 kmod 一直開著中斷執行
+ZETON_STATE_TEXT(kernel, traps) void st_traps() {
+    const PlatformInfo& p = g_boot->platform;
+    trap::init(p);
+    if (const char* err = arch::irq_init(p)) {
+        klog::line("irq", err);
+        return report("error.irq");
+    }
+    uint64_t t0 = arch::now(), t = t0;
+    uint64_t before = g_root.timer_irqs;
+    arch::set_alarm(t0 + p.clock_hz / 1000);
+    arch::irq_enable();
+    while (g_root.timer_irqs == before && (t = arch::now()) - t0 < p.clock_hz) arch::cpu_relax();
+    if (g_root.timer_irqs == before) {
+        arch::irq_disable();
+        klog::line("irq", "no timer interrupt within 1 s");
+        return report("error.timer");
+    }
+    g_irqs_on = true;
+    if (p.console_irq) {
+        arch::irq_unmask(p.console_irq);
+        arch::early_console_rx_irq();
+    }
+    klog::puts("[irq] ");
+    klog::puts(arch::irq_name());
+    klog::puts(" ready, first timer interrupt after ");
+    klog::dec((t - t0) * 1000000 / p.clock_hz);
+    klog::puts(" us\n");
 }
 
 ZETON_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
@@ -137,10 +169,30 @@ ZETON_STATE_TEXT(kernel, statemap) void st_statemap() {
 // 狀態 → 動作綁定（kernel.scxml 的 state id）
 ZETON_STATE_ACTION(kernel, console, st_console)
 ZETON_STATE_ACTION(kernel, memory, st_memory)
+ZETON_STATE_ACTION(kernel, traps, st_traps)
 ZETON_STATE_ACTION(kernel, framebuffer, st_framebuffer)
 ZETON_STATE_ACTION(kernel, ipc, st_ipc)
 ZETON_STATE_ACTION(kernel, modules, st_modules)
 ZETON_STATE_ACTION(kernel, statemap, st_statemap)
+
+// kmod：核心裡唯一會被中斷的程式。處理主機命令和主控台按鍵，沒事就睡
+[[noreturn]] void kmod_loop() {
+    for (;;) {
+        trap::clear_wake(); // 先清再做事：做事期間進來的中斷會讓下面不睡
+        while (module::poll()) {}
+        bool key = false;
+        while (trap::console_char() >= 0) key = true;
+        if (key) module::print_all(); // 在主控台按任何鍵：看每個模組在哪個 state
+        if (!g_irqs_on) { arch::cpu_relax(); continue; }
+        arch::irq_disable();
+        if (!trap::wake_pending()) {
+            // 主機命令信箱（模擬器的 trace 裝置）沒有中斷：每 10 ms 看一次。沒有這個裝置就一直睡到有中斷
+            if (trace::enabled()) arch::set_alarm(arch::now() + g_boot->platform.clock_hz / 100);
+            arch::wait_for_interrupt();
+        }
+        arch::irq_enable();
+    }
+}
 
 } // namespace
 
@@ -185,42 +237,13 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
         st_console();
         klog::line("kern", "kernel.scxml missing, using built-in boot order");
         st_memory();
+        st_traps();
         st_framebuffer();
         st_ipc();
         st_modules();
         st_statemap();
     }
 
-    // 下一階段（S2）：中斷控制器、計時器、kmod 可中斷、模組故障接 supervisor
     klog::line("kern", "init complete, idle");
-    // idle：輪詢主機命令信箱（注入事件、熱重載）。有中斷之後改成 wfi / hlt 等待
-    for (;;) {
-        module::poll();
-        arch::cpu_relax();
-    }
-}
-
-void zeton::fatal_trap(Fault kind, const char* name, uint64_t code, uint64_t pc, uint64_t addr) {
-    static const char* const kinds[] = {"read", "write", "exec", "illegal", "other"};
-    static bool nested = false;
-    if (nested) arch::halt_forever(); // 印的時候又出錯：不要無限重來
-    nested = true;
-    klog::puts("\n[trap] ");
-    klog::puts(kinds[uint32_t(kind)]);
-    klog::puts(" (");
-    klog::puts(name);
-    klog::puts(")  code=");
-    klog::hex(code);
-    klog::puts("  addr=");
-    klog::hex(addr);
-    klog::puts("\n[trap] pc ");
-    statemap::describe(pc);
-    if (scxml::Chart* k = module::chart("kernel")) {
-        klog::puts("[trap] kernel state:");
-        for (int i = 0; i < k->state_count(); ++i)
-            if ((k->configuration() >> i & 1) && k->is_atomic(i)) { klog::puts(" "); klog::puts(k->state_id(i) ? k->state_id(i) : "?"); }
-        klog::puts("\n");
-    }
-    klog::line("kern", "halted");
-    arch::halt_forever();
+    kmod_loop();
 }

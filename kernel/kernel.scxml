@@ -4,6 +4,11 @@
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="console">
   <state id="console"><transition event="done" target="memory"/></state>
   <state id="memory">
+    <transition event="done" target="traps"/>
+    <transition event="error.*" target="panic"/>
+  </state>
+  <state id="traps">
+    <!-- 中斷控制器、計時器；1 秒內沒收到計時器中斷送 error.timer -->
     <transition event="done" target="framebuffer"/>
     <transition event="error.*" target="panic"/>
   </state>

@@ -233,26 +233,26 @@ debugActiveId = states[(idx + 1) % states.length].id;
 
 function generateXml() {
 const initSt = (states.find(s => s.initial) || states[0]).id;
-let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<scxml xmlns="http://w3.org"\n       xmlns:z="https://zeron.os"\n       version="1.0" initial="${initSt}" name="ZeroNMachine">\n\n`;
+let xml = `<?xml version="1.0" encoding="UTF-8"?>\n<scxml xmlns="http://www.w3.org/2005/07/scxml"\n       xmlns:z="https://zeron.os"\n       version="1.0" initial="${initSt}" name="ZeroNMachine">\n\n`;
   states.forEach(st => {
 xml += `  <state id="${st.id}">\n`;
 if (st.onEntry || st.brkEntry) {
 xml += `    <onentry>\n`;
 if (st.brkEntry) xml += `      <z:brk id="bp_${st.id.toLowerCase()}_entry"/>\n`;
-if (st.onEntry) xml += `      <script>${st.onEntry}</script>\n`;
+if (st.onEntry) xml += `      <script>${st.onEntry}<\/script>\n`;
 xml += `    </onentry>\n`;
 }
 if (st.onExit || st.brkExit) {
 xml += `    <onexit>\n`;
 if (st.brkExit) xml += `      <z:brk id="bp_${st.id.toLowerCase()}_exit"/>\n`;
-if (st.onExit) xml += `      <script>${st.onExit}</script>\n`;
+if (st.onExit) xml += `      <script>${st.onExit}<\/script>\n`;
 xml += `    </onexit>\n`;
 }
 transitions.filter(t => t.from === st.id).forEach(t => {
 if (t.brk || t.script) {
 xml += `    <transition event="${t.event}" target="${t.to}">\n`;
 if (t.brk) xml += `      <z:brk id="bp_tr_${t.event.toLowerCase()}"/>\n`;
-if (t.script) xml += `      <script>${t.script}</script>\n`;
+if (t.script) xml += `      <script>${t.script}<\/script>\n`;
 xml += `    </transition>\n`;
     } else {
 xml += `    <transition event="${t.event}" target="${t.to}"/>\n`;
@@ -268,12 +268,12 @@ function downloadScxml() {
 const blob = new Blob([document.getElementById("xml-output").value], { type: "application/xml" });
 const a = document.createElement("a");
 a.href = URL.createObjectURL(blob);
-
-a.download
-= "service_flow.scxml";
-
+a.download = "service_flow.scxml";
 a.click();
 }
 
       renderInspector();
   render();
+</script>
+</body>
+</html>

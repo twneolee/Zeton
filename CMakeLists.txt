@@ -5,7 +5,7 @@
 # 建置：cmake --build build/x86_64
 #   每個架構 → build/<arch>/esp/：EFI/BOOT/BOOT{X64,AA64,RISCV64}.EFI + Zeton/，直接給 QEMU 當作 FAT 開機碟（UEFI）
 #   每個架構 → build/<arch>/image/：kernel.elf + kernel.statemap + modules/*.scxml + manifest.json，
-#             給 Zeton 模擬器（emulator/，「載入 Zeton」）直接開機（riscv64、ARM64 virt 與 PC x86_64 平台）
+#             給 Zeton 模擬器（J.A.R.V.I.S 的 emulator/，「載入 Zeton」）直接開機（riscv64、ARM64 virt 與 PC x86_64 平台）
 # （scripts/build.ps1 -Arch <arch> 會用 build/<arch>）
 #
 # 編譯交給 CMake（object library），連結用 add_custom_command 直接呼叫 lld，
@@ -39,8 +39,8 @@ set(ZETON_COMMON_FLAGS
 
 set(ZETON_ESP_DIR "${CMAKE_BINARY_DIR}/esp")
 
-# 主機端工具（J.A.R.V.I.S/tools）：用主機預設目標編譯，不套用 freestanding 旗標
-set(ZETON_TOOLS_DIR ${CMAKE_SOURCE_DIR}/../tools CACHE PATH "J.A.R.V.I.S/tools 目錄")
+# 主機端工具（tools/）：用主機預設目標編譯，不套用 freestanding 旗標
+set(ZETON_TOOLS_DIR ${CMAKE_SOURCE_DIR}/tools CACHE PATH "主機端工具的目錄")
 set(ZETON_OS_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/include)
 add_subdirectory(${ZETON_TOOLS_DIR}/statemap ${CMAKE_BINARY_DIR}/tools/statemap)
 add_subdirectory(${ZETON_TOOLS_DIR}/elf2efi ${CMAKE_BINARY_DIR}/tools/elf2efi)  # riscv64 loader：ELF → PE32+

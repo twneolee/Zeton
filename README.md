@@ -1,4 +1,4 @@
-# Zeton（無極）— J.A.R.V.I.S
+# Zeton（無極）
 
 以 AI 為核心的微核心作業系統。C++ 撰寫、自製 UEFI loader、目標 x86_64 / ARM64 / RISC-V，**只支援 64 位元**（沒有 32 位元版）；
 每個模組由 SCXML 狀態圖驅動，可熱重載；多 AI 模型監控、自我修復。
@@ -18,7 +18,7 @@
 ## 目錄結構
 
 ```
-J.A.R.V.I.S/os/
+Zeton/
 ├─ CMakeLists.txt            頂層建置（clang + lld，產生 build/<arch>/esp 或 image）
 ├─ include/zeton/             loader / kernel / 工具共用：boot_info.h、state_section.h、statemap.h
 ├─ boot/
@@ -42,14 +42,14 @@ J.A.R.V.I.S/os/
 │  ├─ yin/                 陰：AI 群組 2，可與陽互換角色
 │  └─ taiji/               太極：第三模型，平衡陰陽兩組、熱抽換故障 AI 模組
 ├─ scripts/                  build、run-qemu、mkdisk-duet（BIOS 機器用的 OpenDuet 硬碟映像）
-└─ docs/                     設計文件（清單見 docs/README.md；Zeton-*.md 由 scripts/sync-docs.sh 從 docs/claude 同步）
+├─ tools/                    主機端工具：statemap（state ↔ 位址表）、elf2efi（ELF → PE32+）、mkdisk（硬碟映像）
+└─ docs/                     設計文件（清單見 docs/README.md）
 ```
 
 ## 建置與執行（Windows）
 
 ```powershell
 winget install LLVM.LLVM Kitware.CMake Ninja-build.Ninja SoftwareFreedomConservancy.QEMU
-cd os
 
 # UEFI → QEMU（三個架構都有 build\<arch>\esp：EFI\BOOT\BOOT*.EFI + Zeton\）
 .\scripts\build.ps1 -Arch x86_64      # → build\x86_64\esp
@@ -58,7 +58,7 @@ cd os
 
 # riscv64：Zeton 模擬器
 .\scripts\build.ps1 -Arch riscv64     # → build\riscv64\image（kernel.elf、kernel.statemap、modules\、manifest.json）
-cd ..\emulator; npm start             # → http://localhost:8080/ 按「載入 Zeton」
+cd ..\J.A.R.V.I.S\emulator; npm start             # → http://localhost:8080/ 按「載入 Zeton」
 
 # aarch64：Zeton 模擬器（平台選「ARM64（virt）」）
 .\scripts\build.ps1 -Arch aarch64     # → build\aarch64\image
@@ -71,6 +71,20 @@ UEFI 開機流程：`EFI\BOOT\BOOT{X64,AA64,RISCV64}.EFI`（Zeton UEFI loader，
 模擬器開機：Zeton 開機協定（`emulator/web/js/core/boot-zeton.js`）在主機端做同樣的事（不經過 UEFI），
 `a0`／`x0`／`rdi = BootInfo*`。
 
+## 和 J.A.R.V.I.S 的關係
+
+2026-12-23 從 `twneolee/JARVIS` 的 `os/` 獨立出來（歷史保留）；這裡建置時不需要 J.A.R.V.I.S。
+模擬器（`emulator/`、`vm-native/`）和 SCXML Editor 留在那邊，下面這些格式兩邊都有一份，**改了要一起改**：
+
+| 這裡（正本） | J.A.R.V.I.S |
+|---|---|
+| `include/zeton/boot_info.h` | `emulator/web/js/core/boot-zeton.js`、`vm-native/src/zeton_boot.h` |
+| `include/zeton/statemap.h` | `emulator/web/js/core/statemap.js` |
+| `include/zeton/trace.h` | `emulator/web/js/devices/scxml-trace.js` |
+| `libs/scxml` | `emulator/web/js/scxml/interpreter.js`（行為要相同）、`tools/scxml-editor`（直接編譯這份） |
+
+註解裡提到的 `emulator/…`、`vm-native/…` 都是指 J.A.R.V.I.S 裡的路徑。
+
 ## 每個 state 對映自己的 section
 
 ```cpp
@@ -80,7 +94,7 @@ ZETON_STATE_DATA(net, dhcp) static uint32_t xid;          // → .zeton.data.net
 ZETON_MODEL(net)            static Ipv4 address;          // → .zeton.model.net（跨 state 保存）
 ```
 
-建置時 `../tools/statemap`（zeton-statemap）讀 `kernel.elf` 的 section 表產生 `kernel.statemap`，
+建置時 `tools/statemap`（zeton-statemap）讀 `kernel.elf` 的 section 表產生 `kernel.statemap`，
 loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外的 PC / 存取位址對回「模組.state」。
 可讀版本在 `build/kernel.statemap.txt`。
 
@@ -102,4 +116,4 @@ loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外�
 - [ ] AI supervisor
 - [x] riscv64：在 Zeton 模擬器開機（kernel 日誌、開機畫面、SCXML 模組、statemap）
 - [x] aarch64：在 Zeton 模擬器（ARM64 virt）開機（PL011 主控台、例外向量、開機畫面、SCXML 模組、statemap）
-- [x] 網頁模擬器（上層 `J.A.R.V.I.S/emulator/`）：RV64、SCXML 除錯器、Zeton 開機、PC → state
+- [x] 網頁模擬器（J.A.R.V.I.S 版本庫的 `emulator/`）：RV64、SCXML 除錯器、Zeton 開機、PC → state

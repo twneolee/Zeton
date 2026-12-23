@@ -3,7 +3,7 @@
 //   zeton-statemap <kernel.elf> -o <kernel.statemap> [--txt <表格.txt>]
 //
 // 讀取所有 .zeton.text.<mod>.<state>、.zeton.data.<mod>.<state>、.zeton.model.<mod> section，
-// 輸出 state ↔ 位址範圍對照表（格式見 os/include/zeton/statemap.h），並印出可讀表格。
+// 輸出 state ↔ 位址範圍對照表（格式見 include/zeton/statemap.h），並印出可讀表格。
 // 主機端工具：一般 C++17，不使用 freestanding 旗標。
 #include <zeton/statemap.h>
 

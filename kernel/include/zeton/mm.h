@@ -1,4 +1,4 @@
-// Zeton — 核心的位址空間（設計：docs/claude/Zeton-階段一-微核心原型設計.md §5）
+// Zeton — 核心的位址空間（設計：docs/Zeton-階段一-微核心原型設計.md §5）
 //
 //   kDirectBase 起          直接對映區：全部 RAM（可寫、不可執行；kernel 的唯讀段在這裡也是唯讀）
 //   0xFFFF_FFF0_0000_0000   裝置視窗 4 GiB（map_mmio）

@@ -35,8 +35,8 @@ BIOS INT 19h：第 0 磁區 → 0000:7C00，DL = 80h
 ## 做映像、測試
 
 ```sh
-node tools/mkdisk/mkdisk.mjs --esp os/build/x86_64/esp -o zeton-duet.img \
-     --duet os/boot/duet --duet-boot os/boot/duet/stage-test.bin
+node tools/mkdisk/mkdisk.mjs --esp build/x86_64/esp -o zeton-duet.img \
+     --duet boot/duet --duet-boot boot/duet/stage-test.bin
 cd emulator && node --test tests/zeton-duet.test.mjs
 ```
 
@@ -52,8 +52,8 @@ cd emulator && node --test tests/zeton-duet.test.mjs
 探針一觸發就送事件給狀態圖，所以看得出機器實際開到哪一段、卡在哪一段：
 
 ```
-node emulator/tools/observe-boot.mjs build/zeton-duet.img os/boot/duet/zeton-duet.scxml
-node emulator/tools/observe-boot.mjs build/zeton-duet.img os/boot/duet/openduet.scxml 60   # 真的 OpenDuet 映像
+node emulator/tools/observe-boot.mjs build/zeton-duet.img boot/duet/zeton-duet.scxml
+node emulator/tools/observe-boot.mjs build/zeton-duet.img boot/duet/openduet.scxml 60   # 真的 OpenDuet 映像
 ```
 
 測試：`emulator/tests/zeton-duet-observe.test.mjs`（正常、boot0／boot1 錯誤碼、第三段壞掉、探針位址寫錯、openduet 圖的前三段）。

@@ -1,4 +1,4 @@
-# zeton-elf2efi — 主機端工具：把 PIE ELF64 轉成 UEFI 的 PE32+（由 os/CMakeLists.txt 引入，也可單獨建置）
+# zeton-elf2efi — 主機端工具：把 PIE ELF64 轉成 UEFI 的 PE32+（由 CMakeLists.txt 引入，也可單獨建置）
 cmake_minimum_required(VERSION 3.20)
 project(zeton_elf2efi LANGUAGES CXX)
 

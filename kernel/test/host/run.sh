@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # kernel 裡不碰硬體的部分在主機上測（設計 §12）
-#   os/kernel/test/host/run.sh [步數]   預設一百萬步，另外用 ASan／UBSan 跑十萬步
+#   kernel/test/host/run.sh [步數]   預設一百萬步，另外用 ASan／UBSan 跑十萬步
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"; OS="$HERE/../../.."
 OUT="${ZETON_HOST_TEST_OUT:-/tmp/zeton-kernel-test}"; mkdir -p "$OUT"

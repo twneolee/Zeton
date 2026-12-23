@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 在真的 QEMU＋EDK2 上開 Zeton，看序列埠有沒有開到 idle、硬體資訊對不對（沒有視窗，自動結束）
-#   os/scripts/test-qemu.sh [情境…]     不給 = 全部
+#   scripts/test-qemu.sh [情境…]     不給 = 全部
 #   情境：x86_64  x86_64-max  aarch64  aarch64-dtb  aarch64-max  aarch64-gicv2  riscv64  riscv64-dtb  riscv64-dtb-smp
 #         開到 idle 以後再看兩件事：QEMU 幾乎不用 CPU（真的睡了，只在 Linux 量）；序列埠送一個字，kernel 會印出各模組的 state
 #         <架構>-occupied   kernel.elf 改成要求載入到不存在的位址：loader 要搬到別的地方，一樣開到 idle
@@ -9,10 +9,10 @@
 #             null stack illegal helper：犯一次錯就修好；loop：起始 state 就犯錯，修 3 次後放棄；irqoff：關著中斷犯錯，要停機
 #         <架構>-caps         在真的 RAM 上切、複製、撤銷權能（kernel/core/selftest.cpp 的 test_caps）
 #     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PCID、PAN…）
-# 先建置：os/scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
+# 先建置：scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
 #   Ubuntu／Debian：apt install qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64
 #   macOS：brew install qemu
-# 環境變數：ZETON_QEMU_TIMEOUT（秒，預設 120）；日誌留在 os/build/qemu-test/
+# 環境變數：ZETON_QEMU_TIMEOUT（秒，預設 120）；日誌留在 build/qemu-test/
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$ROOT/build/qemu-test"; mkdir -p "$OUT"

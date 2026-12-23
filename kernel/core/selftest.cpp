@@ -1,6 +1,6 @@
 // Zeton — 故意犯錯的測試動作
 // 平常用不到：測試把開機檔的 kernel.scxml 換成多了 test_* state 的版本（emulator/tests/zeton-mm.test.mjs、
-// os/scripts/test-qemu.sh），進入那個 state 就犯錯，確認真的會故障、而且報得出是哪個 state。
+// scripts/test-qemu.sh），進入那個 state 就犯錯，確認真的會故障、而且報得出是哪個 state。
 #include <zeton/arch.h>
 #include <zeton/cap.h>
 #include <zeton/klog.h>

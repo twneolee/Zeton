@@ -57,7 +57,7 @@ ZETON_STATE_TEXT(kernel, console) void st_console() {
     klog::puts("  phys ");
     klog::hex(g_root.kernel_phys);
     klog::puts("\n");
-    // 測試（os/scripts/test-qemu.sh、emulator/tests）比對這一行
+    // 測試（scripts/test-qemu.sh、emulator/tests）比對這一行
     const PlatformInfo& p = g_boot->platform;
     auto num = [](const char* label, uint64_t v) { klog::puts(label); klog::dec(v); };
     auto addr = [](const char* label, uint64_t v) { klog::puts(label); klog::hex(v); };

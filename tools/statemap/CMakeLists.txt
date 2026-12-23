@@ -1,9 +1,9 @@
-# zeton-statemap — 主機端工具（由 os/CMakeLists.txt 引入，也可單獨建置）
+# zeton-statemap — 主機端工具（由 CMakeLists.txt 引入，也可單獨建置）
 cmake_minimum_required(VERSION 3.20)
 project(zeton_statemap LANGUAGES CXX)
 
 if(NOT DEFINED ZETON_OS_INCLUDE_DIR)
-  set(ZETON_OS_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../os/include)
+  set(ZETON_OS_INCLUDE_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../include)
 endif()
 
 add_executable(zeton-statemap main.cpp)

@@ -9,4 +9,4 @@ zeton-statemap build/kernel.elf -o build/kernel.statemap --txt build/kernel.stat
 
 `os` 的 CMake 建置會自動編譯並在連結 kernel 後執行它，結果放進 `build/esp/Zeton/kernel.statemap`。
 
-section 命名慣例與巨集見 `os/include/zeton/state_section.h`，檔案格式見 `os/include/zeton/statemap.h`。
+section 命名慣例與巨集見 `include/zeton/state_section.h`，檔案格式見 `include/zeton/statemap.h`。

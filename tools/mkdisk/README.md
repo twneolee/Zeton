@@ -4,8 +4,8 @@
 輸出可重現（GUID、序號、時間戳固定）。支援長檔名（LFN）與小寫 8.3 名稱。
 
 ```sh
-node tools/mkdisk/mkdisk.mjs --esp os/build/x86_64/esp -o zeton.img [--size 64] [--label ZETON]
-node tools/mkdisk/mkdisk.mjs --esp os/build/x86_64/esp -o zeton-duet.img --duet <OpenCore>/Utilities/LegacyBoot
+node tools/mkdisk/mkdisk.mjs --esp build/x86_64/esp -o zeton.img [--size 64] [--label ZETON]
+node tools/mkdisk/mkdisk.mjs --esp build/x86_64/esp -o zeton-duet.img --duet <OpenCore>/Utilities/LegacyBoot
 node tools/mkdisk/read.mjs zeton.img          # 驗證 GPT（含 CRC）、列出 ESP 內容
 node --test tools/mkdisk/                    # 測試
 ```
@@ -25,7 +25,7 @@ BIOS INT 19h → boot0（MBR，7C00h）→ 找 GPT 的 ESP → boot1f32（ESP �
 - 根目錄放 `boot`（OpenCore 發行包的 `bootx64`）；`\EFI\OC\OpenCore.efi`（DUET 的 BDS 先找它）放 Zeton 開機管理程式
   `\EFI\Zeton\bootmgr.efi`（選單：Zeton／Windows／Linux），ESP 上沒有它時放 `\EFI\BOOT\BOOTX64.EFI`（直接開 Zeton loader）。
   不需要 OpenCore 本身
-- 只需要 `boot0`、`boot1f32`、`bootx64` 三個檔；`os/scripts/mkdisk-duet.{sh,ps1}` 會自動下載 OpenCore 發行包
-- `--duet os/boot/duet --duet-boot <檔案>`：改用 Zeton 自己的 boot0、boot1f32（見 `os/boot/duet/README.md`），第三段自己指定
+- 只需要 `boot0`、`boot1f32`、`bootx64` 三個檔；`scripts/mkdisk-duet.{sh,ps1}` 會自動下載 OpenCore 發行包
+- `--duet boot/duet --duet-boot <檔案>`：改用 Zeton 自己的 boot0、boot1f32（見 `boot/duet/README.md`），第三段自己指定
 
 FAT32 至少要 65525 簇，所以映像最小約 40 MiB（預設 64 MiB）。

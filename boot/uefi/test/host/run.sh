@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Zeton UEFI Loader 主機端測試：假的 UEFI 韌體跑 loader 的真實程式（三個架構的設定），檢查交接結果，存下開機畫面 PNG
 #
-#   先建置三個架構（要用到各自的 ESP：kernel.elf、模組）：os/scripts/build.sh x86_64 / aarch64 / riscv64
-#   bash os/boot/uefi/test/host/run.sh [輸出目錄，預設 /tmp/zeton-loader-test]
+#   先建置三個架構（要用到各自的 ESP：kernel.elf、模組）：scripts/build.sh x86_64 / aarch64 / riscv64
+#   bash boot/uefi/test/host/run.sh [輸出目錄，預設 /tmp/zeton-loader-test]
 # 需要主機的 clang++（Linux 或 macOS；kernel 放在固定位址，用 mmap MAP_FIXED_NOREPLACE → Linux）
 set -euo pipefail
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -35,7 +35,7 @@ done
 for id in 0 1 2; do
   a=${ARCHS[$id]}
   esp="$OS/build/$a/esp"
-  [ -f "$esp/Zeton/kernel.elf" ] || { echo "找不到 $esp（先 os/scripts/build.sh $a）"; exit 1; }
+  [ -f "$esp/Zeton/kernel.elf" ] || { echo "找不到 $esp（先 scripts/build.sh $a）"; exit 1; }
   clang++ -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-parameter -DZETON_LOADER_TEST=$id \
     -I "$OS/include" -I "$OS/libs/scxml/include" -I "$OS/boot/uefi" -I "$OUT" \
     "$HERE/mock_uefi.cpp" "$OS/boot/uefi/main.cpp" "$OS/boot/uefi/platform.cpp" "$OS/boot/uefi/console.cpp" "$OS/boot/uefi/splash.cpp" \

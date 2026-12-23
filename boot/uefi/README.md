@@ -10,7 +10,7 @@ UEFI 應用程式：從 ESP 載入 Zeton kernel 與開機模組，畫開機畫�
 | riscv64 | `EFI\BOOT\BOOTRISCV64.EFI` | clang `riscv64-unknown-elf -fpie` + ld.lld → `tools/elf2efi` | S-mode、`satp = 0`、SIE 關閉、`fence.i`，`a0 = BootInfo*`、`a1 = 0` |
 
 lld-link 不支援 RISC-V 的 PE/COFF，所以 riscv64 先連結成 PIE ELF（`efi-riscv64.ld`），
-再由 `J.A.R.V.I.S/tools/elf2efi`（zeton-elf2efi）把 `R_RISCV_RELATIVE` 轉成 PE 的 DIR64 重定位。
+再由 `tools/elf2efi`（zeton-elf2efi）把 `R_RISCV_RELATIVE` 轉成 PE 的 DIR64 重定位。
 
 ## 開機流程由 SCXML 驅動
 
@@ -28,7 +28,7 @@ banner → graphics → acpi → load_kernel → load_modules → exit_boot_serv
   - 自己加的 state 沒有內建動作時直接送 `done`，可以用 `<log label expr>` 印訊息。
   - 名稱以 `fail` 開頭的 final 是失敗終點（畫面顯示 BOOT FAILED、停機）；其他 final 表示交給 kernel。
   - 例：把 `graphics` 的 `error.gop` 改指向 `failed`，就變成「沒有顯示卡不開機」。
-- SCXML 直譯器就是 kernel 用的 `os/libs/scxml`（與模擬器 JS 版逐行一致）。
+- SCXML 直譯器就是 kernel 用的 `libs/scxml`（與模擬器 JS 版逐行一致）。
 
 ## 開機畫面（`splash.cpp`）
 
@@ -66,7 +66,7 @@ banner → graphics → scan → menu → start
 - BootInfo 與開機模組用 OS loader 自訂的記憶體種類 `0x80000057`，記憶體地圖上轉成 `MemoryType::BootModules`
   （kernel 會一直用到，不能當成可回收）；相鄰同種類的區塊合併
 - `BootInfo` 是 version 2（kernel 只收 2）：多了 `dtb`、`kernel_phys`、`flags`、`platform`，開機檔上限 64 個
-- `platform`（主控台、中斷控制器、計時器）由 `platform.cpp` 解析：ACPI 優先，DTB 補缺的；真韌體的測試是 `os/scripts/test-qemu.sh`
+- `platform`（主控台、中斷控制器、計時器）由 `platform.cpp` 解析：ACPI 優先，DTB 補缺的；真韌體的測試是 `scripts/test-qemu.sh`
 
 ## 檔案
 
@@ -92,8 +92,8 @@ tools/gen_font.py
    開機管理程式另外 13 個情境（共 41 個）：預設倒數、方向鍵、數字鍵、StartImage 失敗改開下一個、文字模式、全部失敗、
    什麼都沒有、第二顆磁碟、不列自己、ESP 上的 bootmgr.scxml、三架構；選單存成 `bootmgr-menu.png`。
    ```sh
-   bash os/scripts/build.sh x86_64 && bash os/scripts/build.sh aarch64 && bash os/scripts/build.sh riscv64
-   bash os/boot/uefi/test/host/run.sh            # PNG 在 /tmp/zeton-loader-test
+   bash scripts/build.sh x86_64 && bash scripts/build.sh aarch64 && bash scripts/build.sh riscv64
+   bash boot/uefi/test/host/run.sh            # PNG 在 /tmp/zeton-loader-test
    ```
 2. **模擬器的真 CPU**（`emulator/tests/zeton-uefi.test.mjs` + `uefi-sim.mjs` 迷你 UEFI）：
    BOOTAA64.EFI、BOOTRISCV64.EFI 的機器碼直接在 ARM64／RISC-V 核心上跑（PE 載入與重定位、開機畫面畫進真的

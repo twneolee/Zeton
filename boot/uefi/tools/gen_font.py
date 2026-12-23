@@ -2,7 +2,7 @@
 # 產生 boot/uefi/font.h：開機畫面用的點陣字（8 位元 alpha，反鋸齒）
 #
 # 只在要換字型、字級時才需要重跑；產生的 font.h 進 git，平常建置不需要 Python。
-#   python3 os/boot/uefi/tools/gen_font.py [輸出路徑]
+#   python3 boot/uefi/tools/gen_font.py [輸出路徑]
 # 需要 Pillow，以及兩套字型（Linux 套件 fonts-dejavu-core、fonts-noto-cjk）：
 #   ASCII：DejaVu Sans Mono（Bitstream Vera 授權，可自由散佈）
 #   「無極」：Noto Serif CJK TC Bold（SIL Open Font License 1.1）

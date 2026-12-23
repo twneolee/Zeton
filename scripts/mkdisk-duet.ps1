@@ -32,5 +32,5 @@ if (-not $OpenCore) {
 $legacy = Get-ChildItem $OpenCore -Recurse -Directory -Filter LegacyBoot | Select-Object -First 1
 if (-not $legacy) { throw "$OpenCore 裡沒有 Utilities\LegacyBoot" }
 
-node (Join-Path $root "..\tools\mkdisk\mkdisk.mjs") --esp $esp -o $Out --size 64 --duet $legacy.FullName
+node (Join-Path $root "tools\mkdisk\mkdisk.mjs") --esp $esp -o $Out --size 64 --duet $legacy.FullName
 if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }

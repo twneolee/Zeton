@@ -9,7 +9,7 @@
 //   → \EFI\OC\OpenCore.efi（DUET 的 BDS 先找這個）：放 Zeton 開機管理程式 \EFI\Zeton\bootmgr.efi（選單：Zeton／Windows／Linux），
 //   ESP 上沒有開機管理程式時放 BOOTX64.EFI（直接開 Zeton loader）。
 //   目錄可以是 OpenCore 發行包的 Utilities/LegacyBoot（boot0、boot1f32、bootx64），
-//   或 Zeton 自己的 os/boot/duet（boot0.bin、boot1f32.bin；第三段 boot 檔用 --duet-boot 指定）。
+//   或 Zeton 自己的 boot/duet（boot0.bin、boot1f32.bin；第三段 boot 檔用 --duet-boot 指定）。
 //
 // 零相依（Node ≥ 18），輸出可重現：GUID、序號、時間戳都是固定值。長檔名（LFN）、小寫 8.3 名稱都支援。
 import { readFileSync, readdirSync, statSync, writeFileSync, existsSync } from 'node:fs';
@@ -334,13 +334,13 @@ function main(argv) {
   const tree = readTree(opt.esp);
   let duet = null;
   if (opt.duet) {
-    // OpenDuet（boot0、boot1f32、bootx64）或 Zeton DUET（os/boot/duet 的 boot0.bin、boot1f32.bin）
+    // OpenDuet（boot0、boot1f32、bootx64）或 Zeton DUET（boot/duet 的 boot0.bin、boot1f32.bin）
     const rd = (...names) => {
       for (const n of names) {
         const p = join(opt.duet, n);
         if (existsSync(p)) return new Uint8Array(readFileSync(p));
       }
-      throw new Error(`--duet 目錄裡沒有 ${names.join(' 或 ')}（OpenCore 的 Utilities/LegacyBoot，或 os/boot/duet）`);
+      throw new Error(`--duet 目錄裡沒有 ${names.join(' 或 ')}（OpenCore 的 Utilities/LegacyBoot，或 boot/duet）`);
     };
     duet = { boot0: rd('boot0', 'boot0.bin'), boot1f32: rd('boot1f32', 'boot1f32.bin') };
     addDuetFiles(tree, opt.duetBoot ? new Uint8Array(readFileSync(opt.duetBoot)) : rd('bootx64', 'boot.bin'));

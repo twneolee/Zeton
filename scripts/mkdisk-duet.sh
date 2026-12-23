@@ -34,4 +34,4 @@ fi
 LEGACY=$(find "$SRC" -type d -iname LegacyBoot | head -1)
 [ -n "$LEGACY" ] || { echo "$SRC 裡沒有 Utilities/LegacyBoot"; exit 1; }
 
-node "$ROOT/../tools/mkdisk/mkdisk.mjs" --esp "$ESP" -o "$OUT" --size 64 --duet "$LEGACY"
+node "$ROOT/tools/mkdisk/mkdisk.mjs" --esp "$ESP" -o "$OUT" --size 64 --duet "$LEGACY"

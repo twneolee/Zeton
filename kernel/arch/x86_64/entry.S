@@ -86,7 +86,8 @@ isr_common:                                 // 已經在堆疊上：向量、錯
     push    %r13
     push    %r14
     push    %r15
-    cld
+    pushq   $2                              // 清掉使用者可能設了的 DF、AC（AC 會讓 SMAP 失效）、NT
+    popfq
     mov     %rsp, %rdi                      // arch::Context*；共 22 個字，堆疊剛好 16 對齊
     call    zeton_arch_trap
     pop     %r15
@@ -106,6 +107,22 @@ isr_common:                                 // 已經在堆疊上：向量、錯
     pop     %rax
     add     $16, %rsp
     iretq
+
+// SYSCALL 進來：rcx = 返回位址、r11 = RFLAGS，堆疊還是使用者的。排成和中斷一樣的 Context（向量 256），走同一條路回去。
+// 只有一顆 CPU，暫存 rsp 用一個固定的位置就好；多核時改成每顆 CPU 一份（swapgs）
+    .global zeton_syscall_entry
+    .balign 16
+zeton_syscall_entry:
+    mov     %rsp, user_rsp(%rip)
+    lea     trap_stack_top(%rip), %rsp
+    pushq   $0x2B
+    pushq   user_rsp(%rip)
+    push    %r11
+    pushq   $0x33
+    push    %rcx
+    pushq   $0
+    pushq   $256
+    jmp     isr_common
 
 // int zeton_guarded_call(void (*fn)(), JumpBuf*)
     .global zeton_guarded_call
@@ -137,12 +154,16 @@ zeton_guard_fail:
 
     .data
     .balign 16
+user_rsp:
+    .quad 0, 0
     .global zeton_gdt
 zeton_gdt:
     .quad 0
     .quad 0x00AF9B000000FFFF                // 0x08 核心程式（L = 1）
     .quad 0x00CF93000000FFFF                // 0x10 核心資料
     .quad 0, 0                              // 0x18 TSS（cpu_init 填）
+    .quad 0x00CFF3000000FFFF                // 0x28 使用者資料（SYSRET 規定資料在程式前面）
+    .quad 0x00AFFB000000FFFF                // 0x30 使用者程式
 gdt_ptr:
     .word gdt_ptr - zeton_gdt - 1
     .quad zeton_gdt

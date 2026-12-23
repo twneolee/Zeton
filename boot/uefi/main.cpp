@@ -10,7 +10,7 @@
 //   graphics            GOP → BootInfo.framebuffer，畫開機畫面（沒有 GOP：error.gop，繼續文字模式）
 //   acpi                ACPI RSDP（2.0，沒有就 1.0）、DTB → BootInfo.platform（platform.cpp：主控台、中斷控制器、計時器）
 //   load_kernel         \Zeton\kernel.elf（ELF64，依 p_paddr 放好）
-//   load_modules        \Zeton\modules\*.scxml、\Zeton\kernel.statemap
+//   load_modules        \Zeton\modules\*.scxml、\Zeton\kernel.statemap、\Zeton\init.elf
 //   exit_boot_services  記憶體地圖 → ExitBootServices（map key 失效：error.mapkey，狀態圖決定重試）
 //   handoff             跳進 kernel（各架構的 zeton_loader_handoff）
 //
@@ -305,10 +305,16 @@ const char* act_load_modules() {
         }
         dir->Close(dir);
     }
-    uint64_t base = 0, size = 0;
-    if (!EFI_ERROR(read_file(C.root, u"\\Zeton\\kernel.statemap", kEfiZetonBootData, base, size))) {
-        add_module("kernel.statemap", base, size);
-        log().s("file: kernel.statemap (").bytes(size).c(')').end();
+    // 不是狀態圖的開機檔；沒有也能開（kernel 會說少了什麼）
+    static const struct { const CHAR16* path; const char* name; } files[] = {
+        {u"\\Zeton\\kernel.statemap", "kernel.statemap"},
+        {u"\\Zeton\\init.elf", "init.elf"},
+    };
+    for (auto& f : files) {
+        uint64_t base = 0, size = 0;
+        if (C.bi->boot_module_count >= kMaxBootModules || EFI_ERROR(read_file(C.root, f.path, kEfiZetonBootData, base, size))) continue;
+        add_module(f.name, base, size);
+        log().s("file: ").s(f.name).s(" (").bytes(size).c(')').end();
     }
     log().dec(C.bi->boot_module_count).s(" boot module(s) loaded").end();
     return "done";

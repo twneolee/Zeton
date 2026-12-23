@@ -178,6 +178,15 @@ const char* init(const BootInfo* bi, uint64_t kernel_phys) {
         const MemoryRegion& r = b->memory[i];
         if (mapped_as_ram(r.type) && !map_direct(r.base, r.base + r.pages * kPageSize)) return g_error;
     }
+    // 裝置視窗的頂層項目先全部建好：之後建使用者的位址空間時，核心半部的頂層項目抄一份，不能再增加
+    uint64_t* top = table_va(g_root.page_root);
+    for (unsigned i = table_index(kMmioBase, arch::kLevels - 1); i <= table_index(kMmioBase + kMmioSize - 1, arch::kLevels - 1); ++i) {
+        Pte& e = top[i];
+        if (arch::pte_present(e)) continue;
+        uint64_t n = alloc_table();
+        if (!n) return g_error;
+        e = arch::make_table(n);
+    }
     arch::tlb_sync_new();
     return nullptr;
 }

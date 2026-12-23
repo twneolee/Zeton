@@ -234,6 +234,7 @@ zeton_guard_fail:
 
     .section .bss.tables, "aw", %nobits
     .balign 4096
+    .global zeton_empty_table
 zeton_empty_table:
     .skip 4096
 

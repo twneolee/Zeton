@@ -1,6 +1,7 @@
 // riscv64 頁表項目（Sv39，三層）
 #pragma once
 namespace zeton::arch {
+constexpr bool kSharedRoot = true; // 使用者的頂層頁表也要有核心半部
 constexpr int kLevels = 3;
 constexpr uint64_t kDirectBase = 0xFFFFFFC000000000ull, kDirectMax = 128ull << 30;
 constexpr uint64_t V = 1, R = 2, W = 4, X = 8, U = 16, G = 32, A = 64, D = 128;

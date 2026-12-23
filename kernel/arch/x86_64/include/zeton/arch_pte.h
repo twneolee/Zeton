@@ -1,6 +1,7 @@
 // x86_64 頁表項目（四層）
 #pragma once
 namespace zeton::arch {
+constexpr bool kSharedRoot = true; // 使用者的頂層頁表也要有核心半部
 constexpr int kLevels = 4;
 constexpr uint64_t kDirectBase = 0xFFFF800000000000ull, kDirectMax = 64ull << 40;
 constexpr uint64_t P = 1, RW = 2, US = 4, PWT = 8, PCD = 16, A = 32, D = 64, PS = 128, G = 256, NX = 1ull << 63;

@@ -1,6 +1,7 @@
 // Zeton — 權能的操作（說明見 zeton/cap.h）
 #include <zeton/cap.h>
 #include <zeton/mm.h>
+#include <zeton/objects.h>
 #include <zeton/root.h>
 
 namespace zeton::cap {
@@ -51,7 +52,7 @@ void destroy(const CapSlot& c) {
         g_root.dying = first;
         break;
     }
-    default: break; // Thread、Endpoint…：S4 起
+    default: objects::destroyed(c);
     }
 }
 
@@ -70,6 +71,7 @@ void remove(CapSlot* s, bool keep_depth = false) {
     if (s->prev) s->prev->next = s->next;
     if (s->next) s->next->prev = s->prev;
     clear(s);
+    objects::removed(old); // 對映要先拿掉，記憶體才能重用
     if (last) destroy(old);
 }
 
@@ -99,8 +101,8 @@ bool reap(unsigned& budget) {
 Status derive(CapSlot* dst, CapSlot* src, uint8_t rights, uint32_t badge, unsigned budget) {
     if (!budget || !reap(budget)) return Status::Again;
     if (!src || !dst || src->type == Type::Null) return Status::BadCap;
-    // Untyped 有兩份的話，兩邊會切出重疊的物件；Reply 只能用一次；IrqControl 只有一個
-    if (src->type == Type::Untyped || src->type == Type::Reply || src->type == Type::IrqControl) return Status::BadOp;
+    // Untyped 有兩份的話，兩邊會切出重疊的物件；PageTable 只能裝在一個地方；Reply 只能用一次；IrqControl 只有一個
+    if (src->type == Type::Untyped || src->type == Type::PageTable || src->type == Type::Reply || src->type == Type::IrqControl) return Status::BadOp;
     if (badge && (src->badge || (src->type != Type::Endpoint && src->type != Type::Notification))) return Status::BadArg;
     if (dst->type != Type::Null) return Status::SlotBusy;
     if (src->depth >= kMaxDepth) return Status::NoMemory;
@@ -160,6 +162,7 @@ Status retype(CapSlot* ut, Type t, unsigned size_bits, CapSlot* dst, uint64_t st
     for (uint64_t i = 0; i < count; ++i)
         if (out[i].type != Type::Null) return Status::SlotBusy;
 
+    if (!objects::can_create(t, count)) return Status::NoMemory;
     const uint64_t pa = ut->object + used;
     if (clean) zero(pa, count << bits);
     const bool phys = t == Type::Untyped || t == Type::Frame;
@@ -172,6 +175,7 @@ Status retype(CapSlot* ut, Type t, unsigned size_bits, CapSlot* dst, uint64_t st
         s->size_bits = uint8_t(size_bits);
         s->flags = ut->flags & kFlagDevice;
         insert_child(ut, s);
+        objects::created(s);
     }
     ut->extra = used + (count << bits);
     return Status::Ok;
@@ -213,6 +217,8 @@ Status revoke(CapSlot* s, unsigned budget) {
     }
     return Status::Again;
 }
+
+void drop(CapSlot* s) { if (s->type != Type::Null) remove(s); }
 
 void put_root(CapSlot* s, Type t, uint64_t object, unsigned size_bits, uint8_t flags) {
     clear(s);

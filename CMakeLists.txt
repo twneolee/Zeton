@@ -4,7 +4,7 @@
 # 設定：cmake -S . -B build/x86_64 -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_ASM_COMPILER=clang -DZETON_ARCH=x86_64
 # 建置：cmake --build build/x86_64
 #   每個架構 → build/<arch>/esp/：EFI/BOOT/BOOT{X64,AA64,RISCV64}.EFI + Zeton/，直接給 QEMU 當作 FAT 開機碟（UEFI）
-#   每個架構 → build/<arch>/image/：kernel.elf + kernel.statemap + modules/*.scxml + manifest.json，
+#   每個架構 → build/<arch>/image/：kernel.elf + kernel.statemap + init.elf + modules/*.scxml + manifest.json，
 #             給 Zeton 模擬器（J.A.R.V.I.S 的 emulator/，「載入 Zeton」）直接開機（riscv64、ARM64 virt 與 PC x86_64 平台）
 # （scripts/build.ps1 -Arch <arch> 會用 build/<arch>）
 #
@@ -47,6 +47,7 @@ add_subdirectory(${ZETON_TOOLS_DIR}/elf2efi ${CMAKE_BINARY_DIR}/tools/elf2efi)  
 
 add_subdirectory(boot/uefi)   # BOOTX64.EFI / BOOTAA64.EFI / BOOTRISCV64.EFI
 add_subdirectory(kernel)
+add_subdirectory(services/init)
 
 set(ZETON_SCXML_MODULES
   ${CMAKE_SOURCE_DIR}/kernel/kernel.scxml
@@ -63,8 +64,9 @@ add_custom_target(esp ALL
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_BOOTMGR_EFI} ${ZETON_ESP_DIR}/EFI/Zeton/bootmgr.efi
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_KERNEL_ELF} ${ZETON_ESP_DIR}/Zeton/kernel.elf
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_KERNEL_STATEMAP} ${ZETON_ESP_DIR}/Zeton/kernel.statemap
+  COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_INIT_ELF} ${ZETON_ESP_DIR}/Zeton/init.elf
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_SCXML_MODULES} ${ZETON_ESP_DIR}/Zeton/modules/
-  DEPENDS zeton_loader zeton_bootmgr zeton_kernel ${ZETON_SCXML_MODULES}
+  DEPENDS zeton_loader zeton_bootmgr zeton_kernel zeton_init ${ZETON_SCXML_MODULES}
   COMMENT "組裝 ESP：${ZETON_ESP_DIR}")
 
 # ---- 開機映像目錄（Zeton 模擬器；x86_64 也有，模擬器的 PC x86_64 平台直接載入）----
@@ -78,13 +80,14 @@ foreach(m ${ZETON_SCXML_MODULES})
   # 原始檔位置：模擬器「存回原始檔」只會寫入這裡列出的路徑
   list(APPEND _sources "\"${_we}\": \"${m}\"")
 endforeach()
+list(APPEND _names "\"init.elf\"")   # 也是開機檔，只是不是狀態圖
 list(JOIN _names ", " _names)
 list(JOIN _sources ",\n    " _sources)
 file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/manifest.json CONTENT
 "{\n  \"arch\": \"${ZETON_ARCH}\",\n  \"kernel\": \"kernel.elf\",\n  \"statemap\": \"kernel.statemap\",\n  \"modules\": [${_names}],\n  \"sources\": {\n    ${_sources}\n  }\n}\n")
 add_custom_target(image ALL
   COMMAND ${CMAKE_COMMAND} -E make_directory ${ZETON_IMAGE_DIR}/modules
-  COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_KERNEL_ELF} ${ZETON_KERNEL_STATEMAP} ${CMAKE_BINARY_DIR}/manifest.json ${ZETON_IMAGE_DIR}/
+  COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_KERNEL_ELF} ${ZETON_KERNEL_STATEMAP} ${ZETON_INIT_ELF} ${CMAKE_BINARY_DIR}/manifest.json ${ZETON_IMAGE_DIR}/
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_SCXML_MODULES} ${ZETON_IMAGE_DIR}/modules/
-  DEPENDS zeton_kernel ${ZETON_SCXML_MODULES}
+  DEPENDS zeton_kernel zeton_init ${ZETON_SCXML_MODULES}
   COMMENT "組裝開機映像：${ZETON_IMAGE_DIR}")

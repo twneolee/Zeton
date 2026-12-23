@@ -372,11 +372,12 @@ J.A.R.V.I.S/
   - kernel 的載入位址被韌體佔用時會搬到別的地方（階段一 S1）。實機還沒試。
 - ✅ 階段一 S0（2026-12-23）：BootInfo v2（硬體資訊由 loader 解析 ACPI／DTB）、RISC-V 從 S-mode 開機、位址改 64 位元精確、QEMU 自動測試（8 種情境）。
 - ✅ 階段一 S1（2026-12-23）：kernel 執行在高位址 `0xFFFF_FFFF_8020_0000`、用自己的頁表。程式碼不可寫、資料不可執行、空指標和堆疊爆掉都會故障，並印出是哪個 state。QEMU 32 種情境、網頁版與原生模擬器三架構都通過。
-- 🔶 分頁、higher-half ✅；開機期頁框配置器 ✅（之後由 Untyped 取代）；ASID ⬜。
+- 🔶 分頁、higher-half ✅；開機期頁框配置器 ✅（之後由 Untyped 取代）；ASID ✅（ARM64；x86 的 PCID、RISC-V 的 ASID 還沒用）。
 - 🔶 例外入口（GDT/IDT、向量表）、中斷、計時器 ✅；Deadline 排程器 ⬜。
 - ✅ 階段一 S2（2026-12-23）：中斷控制器（APIC、GICv2／v3、PLIC）和計時器接好，idle 時 CPU 真的睡。模組的動作故障時只丟掉那次動作、指出 `模組.state`，由 AI supervisor 重新載入那個模組，其他照常；超過 3 次就放棄。QEMU 51 種情境、網頁版與原生模擬器三架構都通過。
 - ✅ 階段一 S3（2026-12-23）：權能（Untyped、CNode、Retype、Copy／Mint／Move／Delete／Revoke）。開機後剩下的 RAM 全部變成 Untyped 權能。主機端隨機測試一百萬步，每步和模型比對；三架構在 QEMU 與模擬器的真 RAM 上也走過一遍。還沒有使用者程式能呼叫（S4）。
-- ⬜ 第一次進入使用者空間，init（Root Task）。
+- ✅ 階段一 S4（2026-12-23）：第一支使用者程式 init 跑起來了。執行緒、64 級優先權＋10 ms 時間片、各自的位址空間、系統呼叫。init 自己做 18 項檢查：碰不到核心、特權指令被擋、忙碌的執行緒輪流跑、撤銷後記憶體能重用。沒有 init 或 init 當掉時進 `degraded`，其他照常。
+- 🔶 第一次進入使用者空間 ✅，init（Root Task）的監督工作 ⬜。
 - 🔶 Capability 權能樹 ✅；Fastpath IPC（1+7 暫存器）、Notification ⬜。
 - ⬜ 多核：Zeton 自己叫醒其他核（ARM 用 PSCI CPU_ON；模擬器兩版都已支援 1–4 顆）。
 - ⬜ 把模組從核心內移到使用者空間服務（§13）。
@@ -411,14 +412,14 @@ J.A.R.V.I.S/
 |---|---|---|
 | Zeton x86_64 | `os/scripts/build.ps1 -Arch x86_64`（Mac：`build.sh x86_64`） | `os/build/x86_64/esp`（`EFI/BOOT/BOOTX64.EFI` + `Zeton/`）＋ `image/`（模擬器） |
 | Zeton aarch64 | `build.ps1 -Arch aarch64` | `esp`（`BOOTAA64.EFI`）＋ `image/`（模擬器 ARM64 virt） |
-| Zeton riscv64 | `build.ps1 -Arch riscv64` | `esp`（`BOOTRISCV64.EFI`，ld.lld → `os/tools/elf2efi`）＋ `image/`（kernel.elf、kernel.statemap、modules/、manifest.json） |
+| Zeton riscv64 | `build.ps1 -Arch riscv64` | `esp`（`BOOTRISCV64.EFI`，ld.lld → `os/tools/elf2efi`）＋ `image/`（kernel.elf、kernel.statemap、init.elf、modules/、manifest.json） |
 | loader 測試 | `bash os/boot/uefi/test/host/run.sh`（主機端假 UEFI，44 個情境）；`cd emulator; node --test tests/zeton-uefi.test.mjs tests/zeton-bootmgr.test.mjs`（模擬器真 CPU） | 開機畫面 PNG |
 | BIOS 機器用的硬碟映像 | `os/scripts/mkdisk-duet.sh`／`.ps1`（自動下載 OpenCore 發行包，用其中的 OpenDuet；`os/tools/mkdisk` 做 GPT＋FAT32 ESP） | `os/build/x86_64/zeton-duet.img`：BIOS → boot0 → boot1f32 → DUET → BDS → `EFI/OC/OpenCore.efi`（＝bootmgr.efi）。映像結構有測試，真的 OpenDuet 還沒試；開機階段可用 `observe-boot.mjs` 觀察 |
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
-| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能（共 54 種）；日誌在 `os/build/qemu-test/` |
-| kernel 主機端測試 | `os/kernel/test/host/run.sh [步數]` | 權能的隨機測試（預設一百萬步，另用 ASan／UBSan 跑十萬步） |
+| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、init 的自我檢查（共 57 種）；日誌在 `os/build/qemu-test/` |
+| kernel 主機端測試 | `os/kernel/test/host/run.sh [步數]` | 權能的隨機測試（預設一百萬步），位址空間、執行緒、排程的隨機測試（二十五萬步）；另用 ASan／UBSan 各跑一部分 |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |
 | SCXML Editor | `cmake -S tools/scxml-editor -B tools/scxml-editor/build-mac -DCMAKE_BUILD_TYPE=Release && cmake --build …`（Windows 用 VS2022 開資料夾） | Mac：`Zeton SCXML Editor.app`；Windows：`scxml-editor.exe`；Linux：`scxml-editor`＋測試用 `scxml-editor-headless` |

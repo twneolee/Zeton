@@ -14,4 +14,18 @@ inline void ctx_unwind(Context& c, JumpBuf* jb) {
     c.pc = reinterpret_cast<uint64_t>(&zeton_guard_fail);
     c.x[10] = reinterpret_cast<uint64_t>(jb);
 }
+inline bool ctx_is_user(const Context& c) { return !(c.sstatus & 1 << 8) && c.pc; } // SPP = 0；全 0 = 還沒設定過
+inline uint64_t ctx_sp(const Context& c) { return c.x[2]; }
+inline void ctx_init_user(Context& c, uint64_t pc, uint64_t sp, uint64_t arg) {
+    uint64_t s;
+    asm volatile("csrr %0, sstatus" : "=r"(s));
+    c = Context{};
+    c.pc = pc;
+    c.x[2] = sp;
+    c.x[10] = arg;
+    c.sstatus = (s & 3ull << 32) | 1 << 5; // UXL 照舊、SPIE（回去時開中斷）、SPP = 0、FS = 0
+}
+// 系統呼叫的暫存器（zeton/abi.h）
+inline uint64_t& ctx_d(Context& c) { return c.x[5]; }
+inline uint64_t& ctx_mr(Context& c, int i) { return c.x[10 + i]; }
 } // namespace zeton::arch

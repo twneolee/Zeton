@@ -1,7 +1,7 @@
 // Zeton kernel — C++ 進入點
 //
 // kernel 自己的開機流程由狀態圖 kernel/kernel.scxml 驅動：
-//   console → memory → traps → framebuffer → ipc → modules → statemap → idle
+//   console → memory → traps → framebuffer → ipc → modules → statemap → root → idle
 // 進入每個 state 時，libs/scxml 直譯器呼叫 ZETON_STATE_ACTION 綁定的函式；做完由 kmain 送事件：
 // 平常是 "done"，動作可以用 report("error.…") 改成別的，失敗要去哪裡由狀態圖決定。
 // 狀態圖原文在 BootInfo 的模組記憶體裡，要有正式頁表才讀得到，所以 mm::init 在狀態圖之前做。
@@ -19,6 +19,7 @@
 #include <zeton/root.h>
 #include <zeton/state_section.h>
 #include <zeton/statemap_lookup.h>
+#include <zeton/thread.h>
 #include <zeton/trace_out.h>
 #include <zeton/trap.h>
 
@@ -91,13 +92,14 @@ ZETON_STATE_TEXT(kernel, memory) void st_memory() {
 ZETON_STATE_TEXT(kernel, traps) void st_traps() {
     const PlatformInfo& p = g_boot->platform;
     trap::init(p);
+    g_root.slice = p.clock_hz / 100; // 10 ms
     if (const char* err = arch::irq_init(p)) {
         klog::line("irq", err);
         return report("error.irq");
     }
     uint64_t t0 = arch::now(), t = t0;
     uint64_t before = g_root.timer_irqs;
-    arch::set_alarm(t0 + p.clock_hz / 1000);
+    sched::set_alarm(t0 + p.clock_hz / 1000);
     arch::irq_enable();
     while (g_root.timer_irqs == before && (t = arch::now()) - t0 < p.clock_hz) arch::cpu_relax();
     if (g_root.timer_irqs == before) {
@@ -153,6 +155,22 @@ ZETON_STATE_TEXT(kernel, modules) void st_modules() {
     klog::puts(trace::enabled() ? " (trace on)\n" : "\n");
 }
 
+// 啟動使用者空間的第一支程式。它比 kmod 優先，所以馬上就會開始跑
+ZETON_STATE_TEXT(kernel, root) void st_root() {
+    bool missing = false;
+    arch::irq_disable(); // 從這裡起動到的東西，中斷裡也會用（排程佇列、權能）
+    const char* err = init::start(*g_boot, &missing);
+    if (!err) sched::kick();
+    arch::irq_enable();
+    if (!err) return;
+    klog::line("root", err);
+    report(missing ? "error.root.missing" : "error.root");
+}
+
+ZETON_STATE_TEXT(kernel, degraded) void st_degraded() {
+    klog::line("kern", "DEGRADED: init is not running, modules and host commands still work");
+}
+
 ZETON_STATE_TEXT(kernel, statemap) void st_statemap() {
     if (!statemap::count()) {
         klog::line("statemap", "kernel.statemap not loaded (fault attribution disabled)");
@@ -176,12 +194,19 @@ ZETON_STATE_ACTION(kernel, framebuffer, st_framebuffer)
 ZETON_STATE_ACTION(kernel, ipc, st_ipc)
 ZETON_STATE_ACTION(kernel, modules, st_modules)
 ZETON_STATE_ACTION(kernel, statemap, st_statemap)
+ZETON_STATE_ACTION(kernel, root, st_root)
+ZETON_STATE_ACTION(kernel, degraded, st_degraded)
 
 // kmod：核心裡唯一會被中斷的程式。處理主機命令和主控台按鍵，沒事就睡
 [[noreturn]] void kmod_loop() {
     for (;;) {
         trap::clear_wake(); // 先清再做事：做事期間進來的中斷會讓下面不睡
         while (module::poll()) {}
+        if (g_root.init_lost) {
+            g_root.init_lost = 0;
+            klog::line("root", "init is gone");
+            if (module::post("kernel", "root.lost")) module::run_pending();
+        }
         bool key = false;
         while (trap::console_char() >= 0) key = true;
         if (key) module::print_all(); // 在主控台按任何鍵：看每個模組在哪個 state
@@ -189,7 +214,7 @@ ZETON_STATE_ACTION(kernel, statemap, st_statemap)
         arch::irq_disable();
         if (!trap::wake_pending()) {
             // 主機命令信箱（模擬器的 trace 裝置）沒有中斷：每 10 ms 看一次。沒有這個裝置就一直睡到有中斷
-            if (trace::enabled()) arch::set_alarm(arch::now() + g_boot->platform.clock_hz / 100);
+            if (trace::enabled()) sched::set_alarm(arch::now() + g_boot->platform.clock_hz / 100);
             arch::wait_for_interrupt();
         }
         arch::irq_enable();
@@ -215,6 +240,7 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
         arch::halt_forever();
     }
     arch::drop_low_mappings(mm::kImageBase - kernel_phys);
+    sched::init();
     g_boot = mm::boot();
 
     statemap::init(*g_boot); // 越早越好：之後任何一步故障都指得出 state
@@ -223,7 +249,7 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
 
     if (scxml::Chart* k = module::chart("kernel")) {
         k->start(); // → console（動作：初始化主控台）
-        for (int i = 0; i < 32 && !k->is("idle"); ++i) {
+        for (int i = 0; i < 32 && !k->is("idle") && !k->is("degraded"); ++i) {
             const char* ev = g_event;
             g_event = "done";
             k->send(ev);
@@ -233,7 +259,7 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
             klog::line("kern", "PANIC (kernel.scxml)");
             arch::halt_forever();
         }
-        if (!k->is("idle")) klog::line("kern", "kernel.scxml did not reach idle");
+        if (!k->is("idle") && !k->is("degraded")) klog::line("kern", "kernel.scxml did not reach idle");
     } else {
         // 沒有 kernel.scxml：照預設順序
         st_console();
@@ -244,6 +270,7 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
         st_ipc();
         st_modules();
         st_statemap();
+        st_root();
     }
 
     klog::line("kern", "init complete, idle");

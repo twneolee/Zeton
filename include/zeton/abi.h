@@ -1,0 +1,95 @@
+// Zeton — 核心和使用者空間之間的約定（設計 §7、§8）。兩邊都用這個檔案，改了要一起重編。
+//
+// 系統呼叫用 9 個暫存器：D（操作與權能編號）、tag、MR1–MR7。
+//            D     tag   MR1–MR7
+//   aarch64  x8    x0    x1–x7                         SVC #0
+//   riscv64  t0    a0    a1–a7                         ecall
+//   x86_64   rax   rdi   rsi rdx r10 r8 r9 r12 r13     SYSCALL（rcx、r11 會被弄掉）
+//   D 進入：[7:0] 操作  [63:32] 權能編號      D 回來：[7:0] 狀態  [63:32] badge
+//   tag   ：[2:0] 用到幾個 MR  [3] 帶一個權能  [63:32] label（對核心物件是方法編號）
+#pragma once
+#include <stdint.h>
+
+namespace zeton::abi {
+
+constexpr uint64_t kUserBase = 0x10000;            // 以下永遠不對映（抓空指標）
+constexpr uint64_t kUserTop = 0x4000000000ull;     // 256 GB
+
+enum class Op : uint8_t { Call = 0, ReplyRecv = 1, Send = 2, Recv = 3, TrySend = 4, TryRecv = 5, Reply = 6, SaveReply = 7, Yield = 8, DebugPutc = 15 };
+
+enum class Status : uint8_t { Ok, BadCap, BadRights, BadOp, BadArg, NoMemory, SlotBusy, WouldBlock, Aborted, Again, NoTable };
+// NoTable：中間層頁表還沒有；MR1 = 缺第幾層（用 MapTable 補一張，再試一次）
+
+enum class Type : uint8_t {
+    Null = 0,
+    Untyped,       // object = 實體位址；extra = 用掉幾個 byte
+    CNode,         // size_bits = 有 2^n 格
+    Thread,
+    AddressSpace,  // extra = 位址空間編號（aspace.h）
+    PageTable,     // extra = 對映在哪裡 | 第幾層；不能複製
+    Frame,         // object = 實體位址；extra = 對映在哪個虛擬位址
+    Endpoint,
+    Notification,
+    Reply,
+    IrqControl,
+    IrqHandler,
+    IoPort,        // object = 第一個 port、extra = 最後一個
+};
+
+constexpr uint8_t kRead = 1, kWrite = 2, kExec = 4, kGrant = 8, kAllRights = 15;
+
+// 對核心物件的方法。參數放 MR1 起；「格」都是呼叫者自己權能表裡的編號
+enum class Method : uint32_t {
+    // Untyped
+    Retype = 1,           // 型別, size_bits, 目的 CNode 的格, 起始格, 個數
+    // CNode（被呼叫的是目的那張；要有 W）
+    Copy = 16,            // 目的格, 來源 CNode 的格（0 = 自己這張）, 來源格
+    Mint,                 // 同上, 權利, badge
+    Move,                 // 目的格, 來源 CNode 的格（0 = 自己這張）, 來源格
+    Delete,               // 格
+    Revoke,               // 格
+    // Thread
+    Configure = 32,       // CNode 的格, AddressSpace 的格, 故障端點的格（0 = 沒有）
+    SetRegs,              // pc, sp, 第一個參數；執行緒不能正在跑
+    GetRegs,              // → pc, sp, ThreadState
+    SetPriority,          // 1–63，不能比呼叫者自己高
+    Resume,
+    Suspend,
+    // AddressSpace
+    MapTable = 48,        // PageTable 的格, 虛擬位址 → 裝在第幾層
+    Map,                  // Frame 的格, 虛擬位址, 權利（R、W、X；不能同時 W 和 X）, MapKind
+    Unmap,                // Frame 或 PageTable 的格（它自己記得對映在哪個位址空間）
+    // IoPort（x86）
+    PortIn = 64,          // port, 寬度 1／2／4 → 值
+    PortOut,              // port, 寬度, 值
+};
+
+enum class MapKind : uint8_t { Default = 0, WriteCombine = 1 }; // Default：RAM 可快取、裝置不快取
+enum class ThreadState : uint8_t { Inactive, Ready, Running, SendWait, RecvWait, ReplyWait, Faulted };
+
+// ---- init 一開始拿到的（設計 §7.4）----
+constexpr uint32_t kSlotCNode = 1, kSlotThread = 2, kSlotAddressSpace = 3, kSlotIrqControl = 4, kSlotIoPort = 5, kSlotInitInfo = 6,
+                   kSlotOwnUntyped = 8, kSlotUntyped = 16;
+constexpr uint64_t kInitInfoMagic = 0x4F464E495F54455Aull; // "ZET_INFO"
+
+struct UntypedInfo {
+    uint64_t base;      // 實體位址
+    uint32_t slot;
+    uint8_t size_bits, device, _pad[2];
+};
+struct InitInfo {
+    uint64_t magic;
+    uint32_t version, arch;            // arch 和 BootInfo 相同
+    uint64_t clock_hz;
+    uint64_t acpi_rsdp, dtb;           // 實體位址，0 = 沒有
+    uint64_t fb_base, fb_size;         // 0 = 沒有畫面；在某塊裝置 Untyped 裡面
+    uint32_t fb_width, fb_height, fb_stride, fb_format;
+    uint32_t free_first, free_last;    // 空的格子（含頭尾）
+    uint32_t image_first, image_last;  // init 自己的頁表、程式、堆疊的權能
+    uint32_t untyped_count, _pad;
+    UntypedInfo untyped[1];            // 接著有 untyped_count 筆
+};
+constexpr uint32_t kInitInfoPages = 4;
+constexpr uint32_t kMaxUntyped = (kInitInfoPages * 4096 - sizeof(InitInfo)) / sizeof(UntypedInfo);
+
+} // namespace zeton::abi

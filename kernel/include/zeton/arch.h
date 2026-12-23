@@ -2,7 +2,8 @@
 #pragma once
 #include <stdint.h>
 #include <zeton/boot_info.h>
-#include <zeton/arch_context.h> // Context（暫存器現場）、JumpBuf、ctx_pc、ctx_irqs_on、ctx_unwind
+#include <zeton/arch_context.h> // Context（暫存器現場）、JumpBuf、ctx_pc、ctx_irqs_on、ctx_unwind、
+                                 // ctx_is_user、ctx_init_user、ctx_d、ctx_mr（i = 0 是 tag）
 
 namespace zeton::arch {
 
@@ -34,6 +35,16 @@ uint64_t now();                         // 時鐘的原始值，頻率是 Platfo
 void set_alarm(uint64_t deadline);      // 一次性；到了會呼叫 trap_irq(kTimerIrq)。可能提早一點，不會漏
 // 關著中斷呼叫：睡到有中斷、處理完它、再關著中斷回來。呼叫前就在等的中斷不會漏掉
 void wait_for_interrupt();
+
+// ---- 使用者的位址空間 ----
+void activate_aspace(uint64_t root_pa, uint32_t id); // root_pa = 0：只留核心
+// active：這個位址空間正在用。沒在用的，切換時本來就會清的架構不用做事
+void tlb_flush_page(uint32_t id, uint64_t va, bool active);
+void tlb_flush_aspace(uint32_t id, bool active);
+void sync_icache(const void* p, uint64_t size); // 剛寫好的程式要執行之前
+// I/O port（只有 x86_64；其他架構不會有這種權能）
+uint32_t port_in(uint16_t port, unsigned width);
+void port_out(uint16_t port, unsigned width, uint32_t v);
 
 } // namespace zeton::arch
 

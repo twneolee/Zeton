@@ -3,6 +3,7 @@
 #include <zeton/module.h>
 #include <zeton/root.h>
 #include <zeton/statemap_lookup.h>
+#include <zeton/thread.h>
 #include <zeton/trap.h>
 
 namespace zeton {
@@ -22,7 +23,7 @@ volatile uint8_t g_ring[kRing];
 volatile uint32_t g_ring_in = 0, g_ring_out = 0;
 
 void print_fault(const arch::Context& c, const FaultInfo& f) {
-    static const char* const kinds[] = {"read", "write", "exec", "illegal", "other"};
+    static const char* const kinds[] = {"read", "write", "exec", "illegal", "other", "break", "arith", "fpu"};
     klog::puts("\n[trap] ");
     klog::puts(kinds[uint32_t(f.kind)]);
     klog::puts(" (");
@@ -60,6 +61,10 @@ void print_fault(const arch::Context& c, const FaultInfo& f) {
 } // namespace
 
 void trap_fault(arch::Context& c, const FaultInfo& f) {
+    if (arch::ctx_is_user(c) && !f.fatal) { // 使用者程式自己的錯：只停那條執行緒
+        thread::fault(sched::current(), c, f);
+        return sched::leave(c);
+    }
     // 只救模組的動作，而且當時要開著中斷：關中斷表示核心正在改共用資料（或正在處理中斷），丟掉會留下改到一半的東西
     if (!g_guard || f.fatal || !arch::ctx_irqs_on(c)) panic(c, f);
     print_fault(c, f);
@@ -71,11 +76,17 @@ void trap_fault(arch::Context& c, const FaultInfo& f) {
     arch::ctx_unwind(c, &g_guard->jb);
 }
 
+void trap_syscall(arch::Context& c) {
+    syscall(c);
+    sched::leave(c);
+}
+
 void trap_irq(uint32_t irq) {
     g_root.irqs = g_root.irqs + 1;
     g_root.wake = 1;
     if (irq == kTimerIrq) {
         g_root.timer_irqs = g_root.timer_irqs + 1;
+        sched::on_timer();
     } else if (irq && irq == g_root.console_irq) {
         for (int ch; (ch = arch::early_console_getc()) >= 0;) {
             uint32_t next = (g_ring_in + 1) % kRing;

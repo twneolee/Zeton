@@ -12,12 +12,16 @@ for c in clang++ g++; do # 有些環境的 clang 沒有附 ASan 執行庫
   if echo 'int main(){}' | $c -x c++ -fsanitize=address,undefined - -o "$OUT/probe" 2>/dev/null; then SANCXX=$c; SAN=(-fsanitize=address,undefined -fno-sanitize-recover=all); break; fi
 done
 [ -n "$CXX" ] || { echo "需要 clang++ 或 g++"; exit 1; }
-build() { local cxx=$1 out=$2; shift 2
-  $cxx -std=c++20 -g -Wall -Wextra "$@" -I"$OS/include" -I"$OS/kernel/include" -I"$OS/kernel/arch/x86_64/include" \
-    "$OS/kernel/core/cap.cpp" "$HERE/cap_test.cpp" -o "$OUT/$out"; }
+build() { local cxx=$1 out=$2; shift 2; local k="$OS/kernel/core" # 最後的參數是額外旗標
+  local src
+  case "$out" in cap*) src=("$k/cap.cpp" "$HERE/cap_test.cpp") ;; *) src=("$k/cap.cpp" "$k/aspace.cpp" "$k/thread.cpp" "$k/objects.cpp" "$HERE/object_test.cpp") ;; esac
+  $cxx -std=c++20 -g -Wall -Wextra "$@" -I"$OS/include" -I"$OS/kernel/include" -I"$OS/kernel/arch/x86_64/include" "${src[@]}" -o "$OUT/$out"; }
 build "$CXX" cap -O2
+build "$CXX" object -O2
 "$OUT/cap" "$STEPS" 1
+"$OUT/object" $((STEPS / 4)) 1
 if [ ${#SAN[@]} -gt 0 ]; then
   build "$SANCXX" cap-san -O1 "${SAN[@]}"
-  for seed in 2 3; do "$OUT/cap-san" $((STEPS / 20)) $seed; done
+  build "$SANCXX" object-san -O1 "${SAN[@]}"
+  for seed in 2 3; do "$OUT/cap-san" $((STEPS / 20)) $seed; "$OUT/object-san" $((STEPS / 40)) $seed; done
 else echo "注意：沒有 ASan 執行庫，略過"; fi

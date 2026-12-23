@@ -1,15 +1,19 @@
 // Zeton — aarch64 架構實作：PL011 UART（位址由 BootInfo.platform 給）
 #include <zeton/arch.h>
 #include <zeton/klog.h>
+#include <zeton/mm.h>
+#include <zeton/thread.h>
 #include <zeton/trap.h>
 
 void zeton_arch_irq(); // irq.cpp
+extern "C" char zeton_empty_table[];
 extern "C" void zeton_arch_drop_low(uint64_t delta);
 
 namespace {
 
 volatile uint32_t* UART = reinterpret_cast<volatile uint32_t*>(0x09000000);
 constexpr int DR = 0x00 / 4, FR = 0x18 / 4, IBRD = 0x24 / 4, FBRD = 0x28 / 4, LCRH = 0x2c / 4, CR = 0x30 / 4, IMSC = 0x38 / 4, ICR = 0x44 / 4;
+bool g_asid16 = false;
 constexpr uint32_t FR_RXFE = 1u << 4, FR_TXFF = 1u << 5;
 
 } // namespace
@@ -41,7 +45,52 @@ int early_console_getc() {
     return UART[DR] & 0xFF;
 }
 void early_console_remap(void* regs) { UART = static_cast<volatile uint32_t*>(regs); }
-void cpu_init() {} // VBAR、SCTLR 在 entry.S 設好
+void cpu_init() { // VBAR、SCTLR 在 entry.S 設好
+    uint64_t v;
+    asm volatile("msr cpacr_el1, xzr\n msr cntkctl_el1, %0" ::"r"(2ul)); // 碰浮點就故障；EL0 可以讀虛擬計數器
+    asm volatile("mrs %0, id_aa64mmfr0_el1" : "=r"(v));
+    g_asid16 = (v >> 4 & 0xF) == 2;
+    if (g_asid16) {
+        asm volatile("mrs %0, tcr_el1" : "=r"(v));
+        asm volatile("msr tcr_el1, %0" ::"r"(v | 1ul << 36));
+    }
+    asm volatile("mrs %0, id_aa64mmfr1_el1" : "=r"(v));
+    if (v >> 20 & 0xF) { // PAN：核心碰使用者的頁會故障。SPAN = 0：進核心時自動打開
+        asm volatile("mrs %0, sctlr_el1" : "=r"(v));
+        asm volatile("msr sctlr_el1, %0" ::"r"(v & ~(1ul << 23)));
+        asm volatile(".inst 0xD500419F"); // msr pan, #1
+    }
+    asm volatile("isb");
+}
+
+// 位址空間編號就是 ASID。只有 8 位元 ASID 的 CPU：編號會撞，切換時整個清掉
+void activate_aspace(uint64_t root_pa, uint32_t id) {
+    uint64_t root = root_pa ? root_pa : mm::v2p(zeton_empty_table);
+    asm volatile("dsb ishst\n msr ttbr0_el1, %0\n isb" ::"r"(root | uint64_t(g_asid16 ? id : 0) << 48));
+    if (!g_asid16) asm volatile("tlbi vmalle1\n dsb nsh\n isb");
+}
+void tlb_flush_page(uint32_t id, uint64_t va, bool) {
+    if (!g_asid16) id = 0;
+    asm volatile("dsb ishst\n tlbi vae1is, %0\n dsb ish\n isb" ::"r"(uint64_t(id) << 48 | (va >> 12 & 0xFFFFFFFFFFFul)));
+}
+void tlb_flush_aspace(uint32_t id, bool) {
+    if (!g_asid16) id = 0;
+    asm volatile("dsb ishst\n tlbi aside1is, %0\n dsb ish\n isb" ::"r"(uint64_t(id) << 48));
+}
+// ★ 模擬器和 QEMU TCG 沒有真的 cache：漏了也測不出來
+void sync_icache(const void* p, uint64_t size) {
+    uint64_t ctr, a = reinterpret_cast<uint64_t>(p), end = a + size;
+    asm volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    uint64_t d = 4ul << (ctr >> 16 & 15), i = 4ul << (ctr & 15);
+    for (uint64_t x = a & ~(d - 1); x < end; x += d) asm volatile("dc cvau, %0" ::"r"(x));
+    asm volatile("dsb ish");
+    // 指令快取可能用虛擬位址當索引（VIPT），使用者會從另一個位址執行：那種就整個清掉
+    if ((ctr >> 14 & 3) == 3) for (uint64_t x = a & ~(i - 1); x < end; x += i) asm volatile("ic ivau, %0" ::"r"(x));
+    else asm volatile("ic ialluis");
+    asm volatile("dsb ish\n isb");
+}
+uint32_t port_in(uint16_t, unsigned) { return 0; }
+void port_out(uint16_t, unsigned, uint32_t) {}
 void drop_low_mappings(uint64_t delta) { zeton_arch_drop_low(delta); }
 void tlb_sync_new() { asm volatile("dsb ishst\n isb"); }
 
@@ -56,11 +105,20 @@ void cpu_relax() { asm volatile("yield"); }
 // entry.S 的向量表呼叫；kind 的意思見那裡
 extern "C" void zeton_arch_trap(zeton::arch::Context* c, uint64_t kind, uint64_t esr, uint64_t far) {
     using namespace zeton;
-    if (kind == 1) return zeton_arch_irq();
+    if ((kind & ~8ul) == 1) { // 從核心或使用者模式來的 IRQ
+        zeton_arch_irq();
+        return sched::leave(*c);
+    }
+    if (kind == 8 && (esr >> 26 & 0x3F) == 0x15) return trap_syscall(*c); // SVC；ELR 已經指到下一條
     static const char* const names[] = {"sync exception", "unexpected IRQ", "FIQ", "SError"};
-    FaultInfo f{Fault::Other, kind != 0, names[kind & 3], esr, far};
+    FaultInfo f{Fault::Other, (kind & 7) != 0, names[kind & 3], esr, far};
     if ((kind & 3) == 0) switch (esr >> 26 & 0x3F) {
+        case 0x18: f.kind = Fault::Illegal; f.name = "system register access"; f.addr = 0; break;
         case 0x00: f.kind = Fault::Illegal; f.name = "undefined instruction"; f.addr = 0; break;
+        case 0x07: f.kind = Fault::Fpu; f.name = "FP/SIMD access"; f.addr = 0; break;
+        case 0x22: f.kind = Fault::Arith; f.name = "pc alignment"; break;
+        case 0x26: f.kind = Fault::Arith; f.name = "sp alignment"; break;
+        case 0x30: case 0x31: case 0x32: case 0x33: case 0x34: case 0x35: case 0x3C: f.kind = Fault::Break; f.name = "breakpoint"; f.addr = 0; break;
         case 0x20: case 0x21: f.kind = Fault::Exec; f.name = "instruction abort"; break;
         case 0x24: case 0x25: f.kind = esr & 1 << 6 ? Fault::Write : Fault::Read; f.name = "data abort"; break;
         }

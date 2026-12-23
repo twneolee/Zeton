@@ -9,28 +9,13 @@
 // 這個檔案不碰硬體，主機端可以單獨編譯測試（test/host/cap_test.cpp）。
 #pragma once
 #include <stdint.h>
+#include <zeton/abi.h>
 
 namespace zeton::cap {
 
-enum class Type : uint8_t {
-    Null = 0,
-    Untyped,       // object = 實體位址；extra = 用掉幾個 byte
-    CNode,         // size_bits = 有 2^n 格
-    Thread,
-    AddressSpace,
-    PageTable,
-    Frame,         // object = 實體位址；extra = 對映在哪個虛擬位址
-    Endpoint,
-    Notification,
-    Reply,
-    IrqControl,
-    IrqHandler,
-    IoPort,
-};
-
-enum class Status : uint8_t { Ok, BadCap, BadRights, BadOp, BadArg, NoMemory, SlotBusy, WouldBlock, Aborted, Again };
-
-constexpr uint8_t kRead = 1, kWrite = 2, kExec = 4, kGrant = 8, kAllRights = 15;
+using abi::Type;
+using abi::Status;
+using abi::kRead, abi::kWrite, abi::kExec, abi::kGrant, abi::kAllRights;
 constexpr uint8_t kFlagDevice = 1; // 裝置位址：不清零，只能切成 Frame 和更小的裝置 Untyped
 
 struct CapSlot {            // 64 bytes，一條 cache line
@@ -69,5 +54,8 @@ Status revoke(CapSlot* s, unsigned budget = kBudget); // 刪掉所有後代。s 
 
 // 開機時放一個沒有祖先的權能（s 要是空的）
 void put_root(CapSlot* s, Type t, uint64_t object, unsigned size_bits, uint8_t flags = 0);
+
+// 物件裡面自己帶的權能（執行緒的 CNode、位址空間…）在物件銷毀時用：馬上刪，不看工作量
+void drop(CapSlot* s);
 
 } // namespace zeton::cap

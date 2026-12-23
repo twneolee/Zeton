@@ -25,6 +25,8 @@ Zeton/
 │  ├─ uefi/                  UEFI loader → BOOTX64.EFI／BOOTAA64.EFI／BOOTRISCV64.EFI（說明：boot/uefi/README.md）
 │  ├─ duet/                  Zeton DUET：BIOS 機器上建出 UEFI 再開 loader（boot0、boot1f32 完成；第三段進行中）
 │  └─ scxml/                 loader.scxml、bootmgr.scxml：loader 與開機管理程式（\EFI\Zeton\bootmgr.efi）的流程（內嵌；ESP 上的優先）
+├─ libs/sys/                 使用者程式的系統呼叫包裝、進入點、連結腳本
+├─ services/init/            init.elf：使用者空間的第一支程式
 ├─ kernel/
 │  ├─ kernel.scxml           kernel 自己的開機狀態圖（每個 state 對映自己的 section）
 │  ├─ include/zeton/          kernel 介面：arch / klog / framebuffer / ipc / module / statemap_lookup

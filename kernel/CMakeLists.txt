@@ -7,6 +7,11 @@ set(KERNEL_CORE_SOURCES
   core/mm.cpp
   core/cap.cpp
   core/cap_boot.cpp
+  core/objects.cpp
+  core/aspace.cpp
+  core/thread.cpp
+  core/syscall.cpp
+  core/init.cpp
   core/selftest.cpp
   core/klog.cpp
   core/framebuffer.cpp

@@ -30,6 +30,14 @@
 - 會改權能的操作一次最多做 64 份工作，做不完回 `Again`，再呼叫一次就會接著做
 - 測試：`kernel/test/host/run.sh`（隨機操作和模型比對）、`selftest.cpp` 的 `test_caps`（真的 RAM）
 
+## 使用者空間（`include/zeton/abi.h`、`kernel/core/{thread,aspace,syscall,init}.cpp`）
+- 核心是事件式的：使用者的暫存器放在例外堆疊上，只有換執行緒時才搬進 TCB（`sched::leave`，每次離開核心都會走）
+- 核心從不讀寫使用者的記憶體；參數、結果全部走暫存器
+- 優先權 1–63，同級 10 ms 輪流；0 級是 `kmod`。使用者程式一直忙碌時，核心裡的 SCXML 模組會等到它睡
+- `init::start` 只用一般的權能操作替 init 建東西；InitInfo（唯讀頁）告訴它拿到哪些 Untyped
+- 使用者程式：`libs/sys`（系統呼叫包裝、進入點、連結腳本）、`services/init`；只能用整數
+- 出錯的執行緒停在 `Faulted`，日誌印 `[fault] thread N: …`；init 死了 → `root.lost` → `degraded`
+
 ## 模組模型
 - 每個模組 = SCXML 狀態圖 + IPC 端點（之後加上可執行映像）
 - 模組只透過 IPC 溝通；SCXML `<send>` 轉成 `ipc::Message`

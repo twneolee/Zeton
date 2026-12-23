@@ -3,7 +3,7 @@
 > 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 1 階段：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。每一步先做 x86_64，再做 ARM64、RISC-V 64，三個都過才算完成。
 >
 > - 文中的 `os/…` 是 Zeton 版本庫的根目錄（2026-12-23 獨立成 `twneolee/Zeton`；在 J.A.R.V.I.S 裡是 submodule `os/`）。
-> - 寫於 2026-12-22，基準 commit `6e3f3e9`（J.A.R.V.I.S）。**進度：S0–S3 完成（2026-12-23）**，S4 起還沒開始。
+> - 寫於 2026-12-22，基準 commit `6e3f3e9`（J.A.R.V.I.S）。**進度：S0–S4 完成（2026-12-23）**，S5 起還沒開始。
 > - 2026-12-23 併入 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求（文中的 R1–R16）：程式自帶 SCXML、狀態頁、服務看板、主／備 init、熱更新的三條規則、平台順序。
 > - 程式裡的識別字已從 `wuji` 改成 `zeton`（2026-12-22）。
 > - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14（目前沒有）。
@@ -164,7 +164,7 @@ struct PlatformInfo {            // 64 bytes
 
 | state | 動作 |
 |---|---|
-| `memory` | 回報記憶體用量、走一遍頁表檢查 W^X，違反就送 `error.wx`（S1 完成；`root`、`degraded` 在 S4 加上） |
+| `memory` | 回報記憶體用量、走一遍頁表檢查 W^X，違反就送 `error.wx` |
 | `traps` | 中斷控制器、計時器；等到第一次計時器中斷才送 `done`，1 秒沒來送 `error.timer`；中斷控制器不能用送 `error.irq`（S2 完成）。之後 `kmod` 一直開著中斷執行 |
 | `ipc` | 物件表、現有的模組佇列 |
 | `root` | 載入 init.elf、建立它的權能，排入排程。沒有 init.elf 送 `error.root.missing` |
@@ -183,7 +183,7 @@ struct PlatformInfo {            // 64 bytes
 | `0x1_0000` – `0x3F_FFFF_FFFF` | 使用者空間，上限 `kUserTop = 0x40_0000_0000`（256 GB） | 依 Frame 權能 |
 | x86_64、aarch64：`0xFFFF_8000_0000_0000` 起<br/>riscv64（Sv39）：`0xFFFF_FFC0_0000_0000` 起，最多 128 GB | **直接對映區**：全部 RAM | RW、不可執行；和 kernel 的唯讀段重疊的頁改成唯讀 |
 | `0xFFFF_FFF0_0000_0000` 起 4 GB | 裝置（MMIO）視窗 | Device／UC、RW、不可執行 |
-| `0xFFFF_FFF8_0000_0000` 起 | 核心堆疊，前後各留一頁不對映（S4 起；現在開機用的 64 KB 堆疊在 kernel 映像的 `.bss`，下面留一頁不對映） | RW、不可執行 |
+| `0xFFFF_FFF8_0000_0000` 起 | 核心堆疊，保留給多核。現在兩個堆疊（`kmod` 64 KB、例外與系統呼叫 16 KB）都在 kernel 映像的 `.bss`，`kmod` 那個下面留一頁不對映 | RW、不可執行 |
 | `0xFFFF_FFFF_8000_0000` 起 2 GB | kernel 映像 | .text RX、.rodata R、其餘 RW |
 
 - 只有直接對映區的起點因架構而異，其他三架構相同。用 Sv39 的大小當共同上限，QEMU 和 vm-native 都支援；Sv48 之後再開。
@@ -202,11 +202,14 @@ struct PlatformInfo {            // 64 bytes
 | 核心不能讀寫使用者頁 | SMAP（有才開） | PAN（有才開） | SUM = 0 |
 | 記憶體種類 | PAT：WB、UC、WC | MAIR：Normal WB、Device-nGnRE、Normal NC | 依平台 PMA |
 | A／D 位元 | 硬體 | 軟體：建立時就設好 AF | 建立時就設好 A、D |
-| 位址空間編號 | PCID（有才用） | ASID 8／16 位元 | ASID，寬度開機探測，可能是 0 |
+| 位址空間編號 | 還沒用 PCID，切換時清非 Global 的項目 | ASID；只有 8 位元的 CPU 切換時清掉 | 還沒用 ASID，切換時清非 Global 的項目 |
 
 - **階段一的核心從不直接讀寫使用者記憶體〔定〕**：系統呼叫的參數全部走暫存器。這樣沒有「檢查完又被改掉」的問題，SMAP／PAN 可以一直開著。
 
 ### 5.3 ASID 與 TLB
+
+- S4 的做法：每個 AddressSpace 有一個編號（1–1023）加 22 位元的世代，Frame、PageTable 的權能記著自己對映在哪個編號。位址空間銷毀後編號重發，世代不同就知道舊的紀錄不能信；拿掉對映前還會核對頁表裡真的是同一頁。
+- PageTable 不能複製，只能裝在一個地方；`Unmap` 時內容清成 0，才能裝到別處。
 
 - 每個 AddressSpace 有一個 ASID 和世代編號。用完就世代加一、整個清一次 TLB，重新發。
 - 探測到寬度 0（或 x86 沒有 PCID）時，切換位址空間就清非 Global 的項目。
@@ -231,7 +234,7 @@ struct PlatformInfo {            // 64 bytes
 | | x86_64 | aarch64 | riscv64 |
 |---|---|---|---|
 | 系統呼叫 | `SYSCALL` | `SVC #0` | `ecall` |
-| 每顆 CPU 的指標 | `swapgs` → GS | TPIDR_EL1 | sscratch（使用者模式時）→ tp |
+| 每顆 CPU 的指標 | `swapgs` → GS（多核時；現在只有一顆，用固定位址） | TPIDR_EL1（多核時） | sscratch（使用者模式時）→ tp |
 | 核心堆疊 | per-CPU 區／TSS.RSP0 | SP_EL1 | per-CPU 區 |
 | 特別處理 | #DF、NMI、#MC 用 IST；NMI 看 GS MSR 判斷要不要 `swapgs` | — | — |
 
@@ -254,7 +257,7 @@ S2 的規則：
 - 只救模組的動作。`kernel` 自己的動作、NMI／#DF／SError，以及**關著中斷時**的故障一律停機：關中斷表示核心正在改共用資料，丟掉會留下改到一半的東西。
 - 同一模組故障超過 3 次就放棄，狀態圖停在故障的 state（日誌標 `FROZEN`），其他模組照常。
 - 例外和中斷有自己的堆疊（x86 用 IST，ARM 用 SP_EL1、`kmod` 用 SP_EL0，RISC-V 用 `sscratch` 換），所以動作把核心堆疊用爆也救得回來。
-- 動作卡在迴圈裡不回來目前救不了（還沒有排程器），S4 之後處理。
+- 動作卡在迴圈裡不回來目前救不了：它在 `kmod` 裡，會卡住其他模組和主機命令，但使用者程式照常（優先權比較高）。
 
 ### 6.3 計時器與中斷
 
@@ -332,7 +335,7 @@ struct CapSlot {            // 64 bytes，一條 cache line
 | Untyped | `Retype(型別, 大小, 目的 CNode, 起始格, 個數)` |
 | CNode | `Copy`、`Mint`、`Move`、`Delete`、`Revoke` |
 | Thread | `Configure(CNode, AddressSpace, 故障端點)`、`SetRegs`、`GetRegs`、`SetPriority`、`Resume`、`Suspend`、`BindNotification`、`SetTimer(到期時間, 位元)`、`SetRecvSlot` |
-| AddressSpace | `MapTable(PageTable, va)`、`Map(Frame, va, 權限, 快取種類)`、`Unmap(va)` |
+| AddressSpace | `MapTable(PageTable, va)`、`Map(Frame, va, 權限, 快取種類)`、`Unmap(Frame 或 PageTable)`。缺中間層頁表時 `Map` 回 `NoTable` 和缺第幾層 |
 | IrqControl／IrqHandler | `Get(irq, 目的格)`／`Bind(Notification)`、`Ack` |
 | IoPort | `In(port, 寬度)`、`Out(port, 寬度, 值)` |
 
@@ -349,9 +352,9 @@ struct CapSlot {            // 64 bytes，一條 cache line
 | 4 | IrqControl |
 | 5 | IoPort 0–0xFFFF（只有 x86_64） |
 | 6 | InitInfo 頁（唯讀） |
-| 7 | init.elf 原檔的 Frame（唯讀），用來再啟動一隻 init |
+| 7 | init.elf 原檔的 Frame（唯讀），用來再啟動一隻 init（S8 才放） |
 | 8 | init 自己的物件所在的那塊 Untyped |
-| 9 | framebuffer 的裝置 Untyped（沒有畫面時是空的） |
+| 9 | 空的。framebuffer 的位址在 InitInfo 裡，從涵蓋它的裝置 Untyped 切 |
 | 16 起 | 一般 Untyped，接著是裝置 Untyped |
 
 - 第 8 格讓備援 init 在接手後，可以用 `Revoke` 把舊的那隻整個回收，不留垃圾。CNode 不在這塊裡面，所以回收時不會連共用的 CNode 一起消失。
@@ -396,7 +399,7 @@ tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
 | 8 | `Yield` | （不看權能） | | |
 | 15 | `DebugPutc` | （不看權能；只有開發版） | | |
 
-狀態碼：`Ok`、`BadCap`、`BadRights`、`BadOp`、`BadArg`、`NoMemory`、`SlotBusy`、`WouldBlock`、`Aborted`、`Again`。
+狀態碼：`Ok`、`BadCap`、`BadRights`、`BadOp`、`BadArg`、`NoMemory`、`SlotBusy`、`WouldBlock`、`Aborted`、`Again`、`NoTable`。
 
 ### 8.3 Fastpath
 
@@ -460,14 +463,14 @@ stateDiagram-v2
 - 優先權 0 只有 `kmod`。使用者程式若一直忙碌，現有的 SCXML 模組會餓到；這是過渡期的取捨，init 平常要睡著等事件。
 - `kmod` 是核心裡唯一會被中斷的程式，所以它碰到核心共用的資料（日誌、排程佇列）時要先關中斷。
 - 狀態轉移在開發版送進 trace 裝置，模擬器的 SCXML 面板可以像看模組一樣看每條執行緒。做法是把上圖寫成 `thread.scxml` 當作規格，核心用 enum 實作，測試時用直譯器對答案。
-- 使用者碰 FP／SIMD 指令時產生種類 5 的故障：x86 設 CR0.TS、ARM 設 CPACR、RISC-V 設 FS = 0。
+- 使用者碰 FP／SIMD 指令時產生種類 5 的故障：x86 設 CR0.TS、ARM 設 CPACR、RISC-V 設 FS = 0（RISC-V 的硬體不分，會是種類 2 非法指令）。
 - TCB 預留「外來」旗標：設了之後所有系統呼叫都轉成故障 IPC。階段四的 Linux 相容層靠它攔截 `svc #0`／`syscall`，現在只留位置。
 
 ## 10. init 與服務
 
 ### 10.1 載入
 
-- `os/services/init/`，靜態連結的 ELF64，放在 ESP 的 `\Zeton\init.elf`；模擬器映像的 `manifest.json` 加一個 `"init"` 欄位。loader 和 `kernel.statemap` 一樣把它當開機檔載入。
+- `os/services/init/`，靜態連結的 ELF64，放在 ESP 的 `\Zeton\init.elf`；模擬器映像的 `manifest.json` 把它列在 `modules` 裡，載入程式不用改。loader 和 `kernel.statemap` 一樣把它當開機檔載入。
 - 其他服務是各自獨立的 ELF（R8），放 `\Zeton\services\*.elf`，同樣當開機檔載入，由 init 載入執行。
 - kernel 裡有一個小的 ELF 載入器，**只用來啟動 init**，只收：靜態、頁對齊、沒有同時可寫又可執行的段、全部在 `kUserTop` 以下。
 - 使用者端函式庫 `os/libs/sys/`：系統呼叫包裝、權能格管理、對映輔助、ELF 載入、heap。三架構各一個小標頭檔。
@@ -615,7 +618,9 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | `kernel/core/selftest.cpp` | 故意犯錯的 `test_*` state，平常進不去；測試換掉 `kernel.scxml` 才會用到（S1 完成） |
 | `kernel/arch/*/include/zeton/arch_pte.h` | 頁表項目格式（S1 完成） |
 | `kernel/core/cap.cpp`、`cap_boot.cpp` | 權能的全部操作（不碰硬體，主機端可測）；開機時把剩下的 RAM 變成 Untyped（S3 完成） |
-| `kernel/core/{thread,sched,endpoint,notification,fault}.cpp` | 執行緒、IPC |
+| `kernel/core/{thread,aspace,objects,syscall,init}.cpp` | 執行緒與排程、位址空間、物件的建立與銷毀、系統呼叫、啟動 init（S4 完成） |
+| `os/include/zeton/abi.h` | 核心和使用者程式共用的約定（S4 完成） |
+| `kernel/core/{endpoint,notification}.cpp` | IPC |
 | `kernel/core/{syscall,irq,elf,root}.cpp` | 分派、中斷、init 載入 |
 | `kernel/core/trap.cpp`、`kernel/arch/*/irq.cpp`、`arch_context.h` | 例外與中斷的分派；中斷控制器、計時器；暫存器現場（S2 完成） |
 | 改：`trace.cpp` | Register 送實體位址；裝置位址改走 MMIO 視窗 |
@@ -629,7 +634,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | 主機端 | `os/kernel/test/host/run.sh`：純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量 | 邏輯錯、記憶體錯 |
 | 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣 | 快速路徑的捷徑錯 |
 | 模擬器 | `node --test`：網頁版 x86_64、ARM64；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
-| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、7 種 kernel 犯錯、6 種模組犯錯，合計 54 種。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
+| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 init、7 種 kernel 犯錯、6 種模組犯錯，合計 57 種。正常開機的情境都要 init 的 18 項自我檢查全過。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
 - 主／備 init：在主 init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
@@ -646,7 +651,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | S1 ✅ | 高位址 kernel、暫時與正式頁表、loader 可搬移 | 原有畫面和模組照舊；寫 .text、執行 .data 會故障；載入位址被占用也能開 |
 | S2 ✅ | 例外、中斷控制器、計時器、`kmod` 可中斷、模組故障接 supervisor | 故意讓 gfx 的動作讀空指標，看到 `模組.state` 並自動重新載入；idle 時 CPU 真的睡 |
 | S3 ✅ | 權能、Untyped、CNode、Retype、Revoke | 主機端隨機測試一百萬步無錯 |
-| S4 | 執行緒、排程、使用者模式、init.elf | init 從使用者空間印出第一行；使用者程式碰不到核心位址 |
+| S4 ✅ | 執行緒、排程、使用者模式、init.elf | init 從使用者空間印出第一行；使用者程式碰不到核心位址 |
 | S5 | Endpoint、一般路徑、Fastpath、權能轉送 | §10.6 第 1、2、5 項；開關 Fastpath 結果一樣 |
 | S6 | Notification、故障 IPC、執行緒計時器、中斷到使用者空間 | 第 7 項 |
 | S7 | 服務框架：程式自帶 SCXML、狀態頁、停點、`scxml-check`、載入獨立 ELF、重啟服務、看板 | 第 3、4、6、8、9 項；螢幕看得到每支程式的 state |

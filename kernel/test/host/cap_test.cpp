@@ -24,6 +24,13 @@ using cap::Type;
 constexpr uint64_t kPhys = 0x40000000, kRam = 4 << 20;
 alignas(1 << 22) static uint8_t g_ram[kRam];
 namespace zeton { KernelRoot g_root; }
+// 物件本身在 object_test.cpp 測；這裡只測權能
+namespace zeton::objects {
+bool can_create(Type, uint64_t) { return true; }
+void created(CapSlot*) {}
+void removed(const CapSlot&) {}
+void destroyed(const CapSlot&) {}
+}
 namespace zeton::mm {
 void* p2v(uint64_t pa) { return g_ram + (pa - kPhys); }
 uint64_t v2p(const void* va) { return kPhys + uint64_t(static_cast<const uint8_t*>(va) - g_ram); }
@@ -236,7 +243,7 @@ static void do_derive() {
     Status st = finish([&](unsigned b) { return minting ? cap::mint(dst, src, rights, badge, b) : cap::copy(dst, src, b); }, calls);
     if (!minting) rights = 15, badge = 0;
     Node* s = node(src);
-    Status want = !s ? Status::BadCap : s->type == Type::Untyped ? Status::BadOp
+    Status want = !s ? Status::BadCap : s->type == Type::Untyped || s->type == Type::PageTable ? Status::BadOp
         : badge && (s->badge || (s->type != Type::Endpoint && s->type != Type::Notification)) ? Status::BadArg : node(dst) ? Status::SlotBusy : Status::Ok;
     CHECK(st == want);
     if (st != Status::Ok) return;

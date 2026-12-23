@@ -1,6 +1,9 @@
 // Zeton — riscv64 架構實作：16550 UART（MMIO，位址由 BootInfo.platform 給）；韌體表格沒寫 UART 時經 SBI 輸出
 #include <zeton/arch.h>
 #include <zeton/klog.h>
+#include <zeton/paging.h>
+#include <zeton/root.h>
+#include <zeton/thread.h>
 #include <zeton/trap.h>
 
 void zeton_arch_irq(uint64_t cause); // irq.cpp
@@ -49,7 +52,25 @@ void early_console_rx_irq() {
 }
 int early_console_getc() { return UART && (UART[5] & 1) ? UART[0] : -1; }
 void early_console_remap(void* regs) { UART = static_cast<volatile uint8_t*>(regs); }
-void cpu_init() { asm volatile("csrc sstatus, %0" ::"r"(1ul << 18)); } // SUM = 0：核心不能碰使用者頁；stvec 在 entry.S 設好
+void cpu_init() { // stvec 在 entry.S 設好
+    asm volatile("csrc sstatus, %0" ::"r"(1ul << 18 | 3ul << 13)); // SUM = 0：核心不能碰使用者頁；FS = 0：碰浮點就是非法指令
+    asm volatile("csrw scounteren, %0" ::"r"(2ul)); // 使用者可以讀 time
+}
+
+// 沒有用 ASID（寬度可能是 0）：換 satp 時清掉所有非 Global 的項目
+void activate_aspace(uint64_t root_pa, uint32_t) {
+    if (!root_pa) root_pa = g_root.page_root;
+    asm volatile("sfence.vma\n csrw satp, %0\n sfence.vma x0, %1" ::"r"(kSatpSv39 | root_pa >> 12), "r"(0ul) : "memory");
+}
+void tlb_flush_page(uint32_t, uint64_t va, bool active) {
+    if (active) asm volatile("sfence.vma %0" ::"r"(va) : "memory");
+}
+void tlb_flush_aspace(uint32_t, bool active) {
+    if (active) asm volatile("sfence.vma x0, %0" ::"r"(0ul) : "memory");
+}
+void sync_icache(const void*, uint64_t) { asm volatile("fence.i" ::: "memory"); }
+uint32_t port_in(uint16_t, unsigned) { return 0; }
+void port_out(uint16_t, unsigned, uint32_t) {}
 void drop_low_mappings(uint64_t) {}
 void tlb_sync_new() { asm volatile("sfence.vma" ::: "memory"); } // RISC-V 允許快取「不存在」的項目
 
@@ -63,11 +84,20 @@ void cpu_relax() { asm volatile("nop"); }
 
 extern "C" void zeton_arch_trap(zeton::arch::Context* c, uint64_t cause, uint64_t tval) {
     using namespace zeton;
-    if (cause >> 63) return zeton_arch_irq(cause & 0xFF);
+    if (cause >> 63) {
+        zeton_arch_irq(cause & 0xFF);
+        return sched::leave(*c);
+    }
+    if (cause == 8) { // 使用者的 ecall
+        c->pc += 4;
+        return trap_syscall(*c);
+    }
     FaultInfo f{Fault::Other, false, "exception", cause, tval};
     switch (cause) {
     case 1: case 12: f.kind = Fault::Exec; f.name = "instruction fault"; break;
     case 2: f.kind = Fault::Illegal; f.name = "illegal instruction"; break;
+    case 3: f.kind = Fault::Break; f.name = "breakpoint"; break;
+    case 0: case 4: case 6: f.kind = Fault::Arith; f.name = "misaligned"; break;
     case 5: case 13: f.kind = Fault::Read; f.name = "load fault"; break;
     case 7: case 15: f.kind = Fault::Write; f.name = "store fault"; break;
     }

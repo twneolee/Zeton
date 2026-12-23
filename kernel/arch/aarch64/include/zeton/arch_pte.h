@@ -1,6 +1,7 @@
 // aarch64 頁表項目（4 KiB granule、48 位元、四層）。核心半部走 TTBR1、使用者半部走 TTBR0
 #pragma once
 namespace zeton::arch {
+constexpr bool kSharedRoot = false; // 使用者的頂層頁表也要有核心半部
 constexpr int kLevels = 4;
 constexpr uint64_t kDirectBase = 0xFFFF800000000000ull, kDirectMax = 64ull << 40;
 constexpr uint64_t kAddr = 0x0000FFFFFFFFF000ull;

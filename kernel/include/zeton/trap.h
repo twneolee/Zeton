@@ -9,7 +9,7 @@
 
 namespace zeton {
 
-enum class Fault : uint8_t { Read, Write, Exec, Illegal, Other };
+enum class Fault : uint8_t { Read, Write, Exec, Illegal, Other, Break, Arith, Fpu };
 
 struct FaultInfo {
     Fault kind;
@@ -23,7 +23,8 @@ constexpr uint32_t kTimerIrq = 0xFFFFFFFF;
 
 // ---- 各架構呼叫（關著中斷）----
 void trap_fault(arch::Context& c, const FaultInfo& f); // 回來 = 照 c 繼續執行
-void trap_irq(uint32_t irq);
+void trap_irq(uint32_t irq);                           // 可以連續呼叫好幾次；之後要呼叫 sched::leave
+void trap_syscall(arch::Context& c);
 
 namespace trap {
 

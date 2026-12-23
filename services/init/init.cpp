@@ -1,6 +1,6 @@
 // Zeton — init：使用者空間的第一支程式
 // 目前（階段一 S4）做完一輪自我檢查就停下來；監督服務、看板在 S7，主／備在 S8。
-// 結果一行一項：「ok 3 - 名稱」，測試程式（os/scripts/test-qemu.sh、emulator/tests）只認這個格式。
+// 結果一行一項：「ok 3 - 名稱」，測試程式（scripts/test-qemu.sh、emulator/tests）只認這個格式。
 #include <stddef.h>
 #include <zeton/sys.h>
 

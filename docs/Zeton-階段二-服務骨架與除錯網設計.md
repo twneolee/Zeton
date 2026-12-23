@@ -117,6 +117,7 @@ flowchart TB
 
 - 名稱一律是 `z-` 開頭（階段一 §10.1），`<send target="#z-gfx">` 也用全名。
 - 沒寫的就沒有：清單是「誰能拿到什麼、誰能跟誰講話」的唯一來源。z-init 照它建立權能。
+- **用到才啟動的服務**寫 `start="invoke"`，開機時不啟動；誰可以用 `<invoke>` 叫它，寫在那一方的 `<invoke to="z-x"/>`（階段一 §8.7）。它要的權能仍寫在自己那一筆，叫它的人不會因此多拿到什麼。
 - `after` 只決定順序。等的那支沒起來（例如機器沒有磁碟）時，後面的停在 `waiting`，不算故障。
 - 建置時由 `tools/scxml-check` 多檢查一項：圖裡每個 `<send target="#x">` 在清單裡都有對應的 `<send to="x"/>`，而且 `call` 沒有形成圈。
 
@@ -290,6 +291,36 @@ sequenceDiagram
 - UDP 會掉封包，GDB 協定本身有確認和重送，夠用；一個封包放一個 GDB 封包。
 - 能改記憶體的連線不能誰都連得上：開機時產生一個 6 位數的配對碼顯示在螢幕上，連線要先送對；一次只接受一個來源位址，錯 5 次就關掉到下次開機。
 - z-debugd 因此多一個**可以缺**的相依：z-netd。z-netd 或 z-nicd 正在被除錯時，網路這條路會斷，要改走序列埠；沒有序列埠的機器就不能除錯這兩支。
+
+### 5.7 除錯介面用 `<invoke>` 載入〔定〕
+
+z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` 的服務，要用才載入。順序寫在 z-debugd 的圖上，前一種不能用就換下一種，改順序不用重新編譯：
+
+```xml
+<state id="dbc" initial="dbc_wait">
+  <invoke id="link" type="zeton:service" src="z-dbcd"/>
+  <transition event="error.invoke.link link.down" target="lan"/>
+  <state id="dbc_wait"><transition event="link.ready" target="dbc_online"/></state>
+  <state id="dbc_online"/>
+</state>
+<state id="lan"> … 同樣的寫法，src="z-dbgnet"，失敗就到 serial … </state>
+<state id="serial"/>
+```
+
+- `online` 要放在做 `<invoke>` 的 state **裡面**；放在外面的話，一連上就離開那個 state，介面馬上被卸下。
+- 介面服務對 z-debugd 都長一樣：收、送兩條位元組佇列，加上 `link.ready`、`link.down`。新增一種介面只要多一支服務、清單多一筆、圖多一個 state。
+- `link.ready` 一直沒來也要能換下一種：由介面服務自己計時，到時間送 `link.down`。
+- 走網路的那支叫 `z-dbgnet`，把 §5.6 的 UDP 和配對碼包成同樣的兩條佇列，封包交給平常就在跑的 z-netd。z-debugd 因此不直接接 z-netd。
+- **只適用服務起來以後**。`netlog` 編在核心裡；核心停機時的輸出一律是直接的函式呼叫，不經過狀態圖，因為直譯器自己可能就是壞掉的部分。
+
+**可以用的介面**
+
+| 介面 | 決定 |
+|---|---|
+| 有線網路卡 | 做（§5.6） |
+| USB 除錯線（xHCI 的 Debug Capability，DbC） | 給沒有網路孔的機器；要機器支援，也要專用的 USB 3 除錯線。先由 loader 印出有沒有支援，確定要用才做 `z-dbcd` |
+| USB 網路卡 | 等有了 xHCI 驅動再說 |
+| 無線網路卡 | **不做**：要廠商韌體、掃描、WPA，比整個核心還大 |
 
 ## 6. 把模組搬出核心
 
@@ -504,7 +535,7 @@ struct TensorDesc {
 | P4 | z-shell（序列埠） | §7 不需要裝置的指令全部能用 |
 | P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5；服務換版（§4.4） | `reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確；`update z-gfx` 換成會當的版本，自動退回，別的服務重啟次數是 0 |
 | P6 | z-inputd、z-shell 上螢幕 | 不接序列埠也能操作 |
-| P7 | z-nicd、z-netd、z-debugd 走網路（§5.6）；z-nicd 另外做實機那張網路卡 | DHCP 拿到位址、ping 得到、日誌送得出去；殺 z-nicd 1000 次沒有記憶體被寫壞 |
+| P7 | z-nicd、z-netd、z-debugd 走網路（§5.6）、介面用 `<invoke>` 選（§5.7）；z-nicd 另外做實機那張網路卡 | 拔掉網路線會自動換回序列埠；DHCP 拿到位址、ping 得到、日誌送得出去；殺 z-nicd 1000 次沒有記憶體被寫壞 |
 | P8 | z-tensor-pool | 測試服務連續傳 100 萬筆，內容正確、傳遞時沒有拷貝；殺任一方都收得回緩衝 |
 | P9 | 多核 | 四顆 CPU 跑完全部測試；通道壓力測試一小時無錯 |
 | P10 | 驗收、更新文件、量核心行數和指令數 | §1「做完的樣子」逐項有測試 |

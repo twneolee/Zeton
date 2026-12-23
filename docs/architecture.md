@@ -49,6 +49,7 @@
 
 ## 模組模型
 - 每個模組 = SCXML 狀態圖 + IPC 端點（之後加上可執行映像）
+- 服務名稱（圖名、檔名）有 `z-` 前綴，程式裡的模組名沒有：`z-gfx` 的動作登記成 `ZETON_STATE_ACTION(gfx, …)`。登記了卻沒有對應的圖，開機時會印 `[module] WARNING`
 - 模組只透過 IPC 溝通；SCXML `<send>` 轉成 `ipc::Message`
 - 故障流程：模組回報 → AI supervisor 診斷 → 產生修正 → `module::reload()`
 

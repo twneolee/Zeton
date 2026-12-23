@@ -408,7 +408,7 @@ J.A.R.V.I.S/
 | 語言 | Rust（no_std） | **C++20**，定案（2026-12-23 再比較過：核心維持 C++；使用者空間服務各自是獨立 ELF，階段二可以逐支考慮 Rust） |
 | 平台 | ARM64＋RISC-V 優先 | **三架構**，順序 x86_64 → ARM64 → RISC-V 64，完成度保持一致，定案 |
 | 模組在哪裡跑 | 全部是使用者空間服務 | 使用者模式已經有了（S4），目前只有 z-init 在使用者空間；原有的 6 個模組還跑在核心裡。目標是階段二把其中 5 個移到使用者空間，只留 `kernel.scxml` 跑開機，每個服務各帶一份 SCXML 直譯器（已定） |
-| 服務名稱前綴 | `z-`（Zero） | **沿用 `z-`**，定案（2026-12-23，取代同一天稍早的「不加前綴」）：`z-npud`、`z-agentd`、`z-debugd`…，放在 `\Zeton\services\`。init 改成 `z-init`；還在核心裡的 gfx、net、taiji、yang、yin 也現在就改成 `z-gfx`、`z-netd`、`z-taiji`、`z-yang`、`z-yin`。**程式還沒改**，交接單：`docs/Zeton-交接-程式改名-z前綴.md` |
+| 服務名稱前綴 | `z-`（Zero） | **沿用 `z-`**，定案（2026-12-23，取代同一天稍早的「不加前綴」）：`z-npud`、`z-agentd`、`z-debugd`…，放在 `\Zeton\services\`。init 改成 `z-init`；還在核心裡的 gfx、net、taiji、yang、yin 也現在就改成 `z-gfx`、`z-netd`、`z-taiji`、`z-yang`、`z-yin`。程式已經改好（2026-12-23，`bdce590`），範圍見`docs/Zeton-交接-程式改名-z前綴.md` |
 | x86_64 的 IPC 暫存器 | 沒討論 | 階段一設計 §8.1 |
 | 核心規模 | ~1.5 萬行 | 目標相同 |
 

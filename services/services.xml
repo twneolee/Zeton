@@ -1,0 +1,11 @@
+<!-- 服務清單：誰會啟動、優先權多少、誰可以用 <invoke> 叫起誰。順序就是服務編號。沒寫的就沒有。
+     放在 ESP 的 \Zeton\services.xml；讀不懂時 z-init 用內建的這一份。
+     start="invoke"：開機時不啟動，用到才載入 -->
+<services version="1">
+  <service name="z-demo" priority="20">
+    <invoke to="z-echo"/>
+    <invoke to="z-old"/>
+  </service>
+  <service name="z-echo" priority="20" start="invoke"/>
+  <service name="z-old" priority="20" start="invoke"/> <!-- 測試用：直譯器介面版本故意不合 -->
+</services>

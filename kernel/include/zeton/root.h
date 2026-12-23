@@ -10,7 +10,7 @@
 namespace zeton {
 
 constexpr uint64_t kRootMagic = 0x544F4F524E45545Aull; // "ZETNROOT"
-constexpr uint32_t kRootVersion = 6;
+constexpr uint32_t kRootVersion = 7;
 
 struct KernelRoot {
     uint64_t magic;
@@ -40,8 +40,7 @@ struct KernelRoot {
     uint32_t resched;           // 離開核心時換同級的下一條
     Thread* handoff;            // IPC 直接接手的那條：時間片接著用，不重新算
     uint32_t no_fast_ipc;       // 測試、量測用
-    volatile uint32_t init_lost; // init 死了：kmod 要通知 kernel.scxml
-    Thread* init_thread;
+    volatile uint32_t init_lost; // z-init 全都死了：kmod 要通知 kernel.scxml
     Thread* timers;             // 設了計時器的執行緒，先到期的在前面
     // ---- 大的表放最後：前面的欄位離開頭 2 KB 以內，RISC-V 一條指令就讀得到 ----
     Queue ready[64];

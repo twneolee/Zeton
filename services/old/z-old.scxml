@@ -1,0 +1,2 @@
+<!-- z-old：測試用。說明裡寫的直譯器介面版本是假的，z-init 不能啟動它 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-old" initial="wrong"><state id="wrong"/></scxml>

@@ -1,20 +1,10 @@
-// Zeton — init：使用者空間的第一支程式
-// 目前（階段一 S6）做完一輪自我檢查，就等主控台的按鍵（中斷 → 訊號 → 這裡）；監督服務、看板在 S7，主／備在 S8。
+// Zeton z-init — 開機時的自我檢查：核心給使用者程式的每一種功能都真的試一次（之後服務的驗收在 accept.cpp）
 // 結果一行一項：「ok 3 - 名稱」，測試程式（scripts/test-qemu.sh、emulator/tests）只認這個格式。
-#include <stddef.h>
-#include <zeton/sys.h>
+#include "init.h"
 
 using namespace zeton;
 using namespace zeton::sys;
 using abi::InitInfo, abi::ThreadState;
-
-extern "C" void* memset(void* d, int c, size_t n) { auto* p = static_cast<volatile uint8_t*>(d); while (n--) *p++ = uint8_t(c); return d; }
-extern "C" void* memcpy(void* d, const void* s, size_t n) {
-    auto* a = static_cast<volatile uint8_t*>(d);
-    auto* b = static_cast<const uint8_t*>(s);
-    while (n--) *a++ = *b++;
-    return d;
-}
 
 namespace {
 
@@ -24,16 +14,7 @@ constexpr uint64_t kPage = 4096, kWork = 0x10000000; // 測試用的虛擬位址
 constexpr uint64_t kKernelText = 0xFFFFFFFF80200000ull;
 
 const InitInfo* g_info;
-int g_no = 0, g_bad = 0;
-
-void check(const char* name, bool good) {
-    if (!good) { ++g_bad; print("not "); }
-    print("ok ");
-    print_dec(uint64_t(++g_no));
-    print(" - ");
-    print(name);
-    print("\n");
-}
+using zi::check;
 
 // ---- 一塊測試用的記憶體：用完撤銷整塊，裡面的東西和格子一次清乾淨 ----
 uint32_t g_arena, g_first_slot, g_slot; // g_arena：1 MB 的 Untyped
@@ -91,7 +72,6 @@ Child spawn(void (*fn)(uint64_t), uint64_t arg, int n = 0, uint8_t prio = 63) {
     c.thread = t;
     return c;
 }
-[[noreturn]] void stop_self(uint32_t thread) { for (;;) call(thread, Method::Suspend); }
 
 volatile uint64_t g_shared[4];
 
@@ -656,59 +636,42 @@ void run_irq_caps() {
     check("interrupt lines are handed out once", ok);
 }
 
-// 主控台的驅動：中斷 → 訊號 → 讀字。最後才進來，不會離開
-void serve_console() {
-    reset();
-    const uint32_t h = g_slot++, n = make(Type::Notification);
-    if (!g_info->console_irq || call(abi::kSlotIrqControl, Method::IrqGet, g_info->console_irq, h) != Status::Ok || call(h, Method::IrqBind, n, 1) != Status::Ok) return;
-    auto drain = [] {
-        for (;;) {
-            Msg m;
-            raw(Op::DebugGetc, 0, m);
-            if (int64_t(m.mr[0]) < 0) return;
-            print("[z-init] key ");
-            print_dec(m.mr[0]);
-            print("\n");
-        }
-    };
-    for (;;) {
-        Msg m;
-        drain();
-        call(h, Method::IrqAck);
-        drain(); // 遮著的時候才到的字，上緣觸發的線不會再通知一次
-        if (ipc(Op::Recv, n, m) != Status::Ok) return;
-    }
-}
-
-// 放最後：優先權降下去就升不回來（不能給比自己高的）
-void run_priorities() {
-    reset();
+// 優先權降下去就升不回來（不能給比自己高的），所以請另一條執行緒來試，我睡著等它的結果
+uint32_t g_tester = 0;
+void t_priorities(uint64_t) {
     g_shared[2] = 0;
-    Child low = spawn(t_mark, 2, 0, 10);
+    Child low = spawn(t_mark, 2, 1, 10);
     g_low = low.thread;
     for (int i = 0; i < 100; ++i) yield();
     bool starved = g_shared[2] == 0; // 我是 63，再怎麼 yield 也輪不到它
-    bool lowered = call(kSelfThread, Method::SetPriority, 0) == Status::BadArg && call(kSelfThread, Method::SetPriority, 9) == Status::Ok;
+    bool lowered = call(g_tester, Method::SetPriority, 0) == Status::BadArg && call(g_tester, Method::SetPriority, 9) == Status::Ok;
     yield();                         // 換它最優先了，寫完會把自己停掉，才又輪到我
-    check("priorities", low.thread && starved && lowered && g_shared[2] == 7 && call(low.thread, Method::SetPriority, 11) == Status::BadRights);
+    g_shared[1] = low.thread && starved && lowered && g_shared[2] == 7 && call(low.thread, Method::SetPriority, 11) == Status::BadRights;
+    signal(g_note, 1);
+    for (;;) call(g_tester, Method::Suspend);
+}
+void run_priorities() {
+    reset();
+    g_shared[1] = 0;
+    g_note = make(Type::Notification);
+    g_tester = g_slot; // spawn 建立的第一個物件就是執行緒
+    Msg m;
+    bool ok = g_note && spawn(t_priorities, 0).thread == g_tester && ipc(Op::Recv, g_note, m) == Status::Ok;
+    check("priorities", ok && g_shared[1] == 1);
 }
 
 } // namespace
 
-extern "C" [[noreturn]] void zeton_main(const InitInfo* info) {
-    g_info = info;
-    print("[z-init] hello from user space\n");
-    if (info->magic != abi::kInitInfoMagic) print("[z-init] bad InitInfo\n");
-    else {
-        run();
-        run_faults();
-        run_ipc();
-        run_signals();
-        run_fault_ipc();
-        run_irq_caps();
-        run_priorities();
-        print(g_bad ? "[z-init] FAILED\n" : "[z-init] all ok\n");
-        serve_console();
-    }
-    stop_self(kSelfThread);
+namespace zeton::zi {
+void self_test() {
+    ::g_info = zi::g_info;
+    run();
+    run_faults();
+    run_ipc();
+    run_signals();
+    run_fault_ipc();
+    run_irq_caps();
+    run_priorities();
+    reset();
 }
+} // namespace zeton::zi

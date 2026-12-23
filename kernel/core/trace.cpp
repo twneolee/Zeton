@@ -45,6 +45,8 @@ void chart_event(int chart, scxml::Trace type, uint16_t a, uint16_t b, const cha
     case scxml::Trace::Exit: put16(a); break;
     case scxml::Trace::Error: puts(text); break;
     case scxml::Trace::Exec: put16(a); break;
+    case scxml::Trace::Invoke:
+    case scxml::Trace::Cancel: break; // 核心裡的圖沒有 <invoke>
     }
     commit();
 }

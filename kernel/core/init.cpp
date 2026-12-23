@@ -141,6 +141,32 @@ uint32_t device_untypeds(const BootInfo& bi, uint32_t slot) {
     }
     return slot;
 }
+// z-init 用得到的開機檔：每頁一個 Frame 權能（唯讀就夠）。它自己決定要不要用、怎麼用
+bool starts_with(const char* s, const char* prefix) { while (*prefix) if (*s++ != *prefix++) return false; return true; }
+uint32_t give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
+    uint32_t n = 0;
+    for (uint32_t i = 0; i < bi.boot_module_count; ++i) {
+        const BootModule& m = bi.modules[i];
+        if (!starts_with(m.name, "services/") && !starts_with(m.name, "services.xml") && !starts_with(m.name, "z-init.elf")) continue;
+        const uint64_t pages = (m.size + kPageSize - 1) / kPageSize;
+        if (!pages || (m.base & (kPageSize - 1)) || n == abi::kMaxFiles || pages > abi::kSlotFilesEnd || slot + pages > abi::kSlotFilesEnd) {
+            klog::puts("[root] WARNING: boot file ignored: ");
+            klog::puts(m.name);
+            klog::puts("\n");
+            continue;
+        }
+        abi::FileInfo& f = out[n++];
+        for (int k = 0; k < 47 && m.name[k]; ++k) f.name[k] = m.name[k];
+        f.size = m.size;
+        f.slot = slot;
+        f.pages = uint32_t(pages);
+        for (uint64_t p = 0; p < pages; ++p) {
+            cap::put_root(at(slot), Type::Frame, m.base + p * kPageSize, 12);
+            at(slot++)->rights = cap::kRead | cap::kGrant;
+        }
+    }
+    return slot;
+}
 } // namespace
 
 const char* start(const BootInfo& bi, bool* missing) {
@@ -175,18 +201,22 @@ const char* start(const BootInfo& bi, bool* missing) {
         cap::put_root(at(abi::kSlotIoPort), Type::IoPort, 0, 0);
         at(abi::kSlotIoPort)->extra = 0xFFFF;
     }
-    const uint32_t end = device_untypeds(bi, slot);
+    uint32_t end = device_untypeds(bi, slot);
+    const uint32_t untyped_end = end;
+    end = give_files(bi, end, reinterpret_cast<abi::FileInfo*>(page[abi::kInitInfoPages - 1]));
     static_assert(sizeof(abi::InitInfo) <= kPageSize && sizeof(abi::InitInfo) % sizeof(abi::UntypedInfo) == 0);
     auto* info = reinterpret_cast<abi::InitInfo*>(page[0]);
     info->magic = abi::kInitInfoMagic;
-    info->version = 2;
+    info->version = 3;
     info->console_irq = bi.platform.console_irq;
     info->arch = bi.arch;
     info->clock_hz = bi.platform.clock_hz;
     info->acpi_rsdp = bi.acpi_rsdp;
     info->dtb = bi.dtb;
-    info->fb_base = bi.framebuffer.base;
-    info->fb_size = bi.framebuffer.size;
+    if (!klog::collecting()) { // 收日誌的開機，畫面留給日誌
+        info->fb_base = bi.framebuffer.base;
+        info->fb_size = bi.framebuffer.size;
+    }
     info->fb_width = bi.framebuffer.width;
     info->fb_height = bi.framebuffer.height;
     info->fb_stride = bi.framebuffer.pixels_per_line;
@@ -195,7 +225,7 @@ const char* start(const BootInfo& bi, bool* missing) {
     info->free_last = kImageFirst - 1;
     info->image_first = kImageFirst;
     info->image_last = g_next - 1;
-    for (uint32_t i = abi::kSlotUntyped; i < end && info->untyped_count < abi::kMaxUntyped; ++i) {
+    for (uint32_t i = abi::kSlotUntyped; i < untyped_end && info->untyped_count < abi::kMaxUntyped; ++i) {
         uint64_t off = __builtin_offsetof(abi::InitInfo, untyped) + info->untyped_count++ * sizeof(abi::UntypedInfo);
         *reinterpret_cast<abi::UntypedInfo*>(page[off / kPageSize] + off % kPageSize) =
             {at(i)->object, i, at(i)->size_bits, uint8_t(at(i)->flags & cap::kFlagDevice), {}};
@@ -206,7 +236,6 @@ const char* start(const BootInfo& bi, bool* missing) {
     t->prio = 63;
     if (!ok([&] { return thread::set_regs(t, entry, kStackTop, kInfoVa); }, "bad init entry")) return g_why;
     if (!ok([&] { return thread::resume(t); }, "cannot start init")) return g_why;
-    g_root.init_thread = t;
     return nullptr;
 }
 

@@ -1,0 +1,6 @@
+<!-- z-demo 用 <invoke> 載入的子圖：在同一支程式裡跑 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-demo-steps" initial="one">
+  <state id="one"><transition event="next" target="two"/></state>
+  <state id="two"><transition event="next" target="end"/></state>
+  <final id="end"/>
+</scxml>

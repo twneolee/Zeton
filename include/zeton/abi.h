@@ -88,7 +88,7 @@ enum class ThreadState : uint8_t { Inactive, Ready, Running, SendWait, RecvWait,
 
 // ---- init 一開始拿到的（設計 §7.4）----
 constexpr uint32_t kSlotCNode = 1, kSlotThread = 2, kSlotAddressSpace = 3, kSlotIrqControl = 4, kSlotIoPort = 5, kSlotInitInfo = 6,
-                   kSlotOwnUntyped = 8, kSlotUntyped = 16;
+                   kSlotOwnUntyped = 8, kSlotUntyped = 16, kSlotFilesEnd = 800; // 開機檔的頁框最多放到這裡，後面是 z-init 自己分配的
 constexpr uint64_t kInitInfoMagic = 0x4F464E495F54455Aull; // "ZET_INFO"
 
 struct UntypedInfo {
@@ -109,7 +109,15 @@ struct InitInfo {
     uint32_t console_irq;              // 0 = 主控台沒有中斷
     UntypedInfo untyped[1];            // 接著有 untyped_count 筆
 };
-constexpr uint32_t kInitInfoPages = 4;
-constexpr uint32_t kMaxUntyped = (kInitInfoPages * 4096 - sizeof(InitInfo)) / sizeof(UntypedInfo);
+constexpr uint32_t kInitInfoPages = 5;       // 最後一頁是 FileInfo
+constexpr uint32_t kMaxUntyped = ((kInitInfoPages - 1) * 4096 - sizeof(InitInfo)) / sizeof(UntypedInfo);
+// z-init 要用的開機檔：z-init.elf、services.xml、services/ 底下的。每頁一個 Frame 權能，格子連續；name 是空的 = 沒有了
+struct FileInfo {
+    char name[48];
+    uint64_t size;
+    uint32_t slot, pages;
+};
+constexpr uint32_t kMaxFiles = 4096 / sizeof(FileInfo);
+static_assert(sizeof(FileInfo) == 64);
 
 } // namespace zeton::abi

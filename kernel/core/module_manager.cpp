@@ -139,7 +139,7 @@ void load_all(const BootInfo& bi) {
 
     for (uint32_t i = 0; i < bi.boot_module_count && g_count < kMaxModules; ++i) {
         const BootModule& bm = bi.modules[i];
-        if (!ends_with(bm.name, ".scxml")) continue; // 其他開機檔（例如 kernel.statemap）不是狀態圖
+        if (!ends_with(bm.name, ".scxml") || bm.name[8] == '/') continue; // 其他開機檔不是狀態圖；services/ 底下的是使用者空間服務的
         int idx = int(g_count++);
         Descriptor& d = g_mods[idx];
         d.scxml = static_cast<const char*>(mm::p2v(bm.base));

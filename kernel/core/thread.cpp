@@ -62,6 +62,39 @@ void timer_remove(Thread* t) {
     t->timer_next = t->timer_prev = nullptr;
     t->timer_at = 0;
 }
+void print_fault(const Thread* t) {
+    static const char* const kinds[] = {"?", "?", "illegal", "break", "arith", "fpu", "other"};
+    static const char* const access[] = {"?", "read", "write", "exec"};
+    klog::puts("[fault] thread ");
+    klog::dec(t->id);
+    klog::puts(": ");
+    klog::puts(t->fault_kind == abi::FaultKind::Page ? access[t->fault_access & 3] : kinds[uint32_t(t->fault_kind)]);
+    klog::puts("  addr=");
+    klog::hex(t->fault_addr);
+    klog::puts("  pc=");
+    klog::hex(t->fault_pc);
+    klog::puts("  code=");
+    klog::hex(t->fault_code);
+    klog::puts("\n");
+}
+
+// z-init 有主、備兩隻，共用 root 權能表；認得出「z-init 的執行緒」靠的就是這張表。
+// 有一條停下來時才檢查：一條能跑的都沒有了，就沒有人能再做任何事，通知 kmod。要看過整張表，但很少發生
+bool is_init(const Thread* t) { return t->cspace.type == abi::Type::CNode && g_root.root_cnode && t->cspace.object == g_root.root_cnode->object; }
+void init_stopped() {
+    if (g_root.init_lost) return;
+    for (int pass = 0; pass < 2; ++pass) // 第二輪：都死了，把沒有人處理的故障印出來
+        for (uint64_t i = 0; i < 1ull << g_root.root_cnode->size_bits; ++i) {
+            const cap::CapSlot* s = cap::slot(g_root.root_cnode, i);
+            if (s->type != abi::Type::Thread) continue;
+            auto* t = reinterpret_cast<Thread*>(s->object);
+            if (!is_init(t)) continue;
+            if (pass) { if (t->faulting) print_fault(t); continue; }
+            if (t->state != ThreadState::Inactive && t->state != ThreadState::Faulted && !t->faulting) return;
+        }
+    g_root.init_lost = 1;
+    g_root.wake = 1;
+}
 } // namespace
 
 namespace sched {
@@ -170,11 +203,12 @@ void destroyed(Thread* t) {
     timer_remove(t);
     ipc::drop_caller(t);
     if (g_root.current == t) g_root.current = nullptr;
-    if (g_root.init_thread == t) { g_root.init_thread = nullptr; g_root.init_lost = 1; g_root.wake = 1; }
+    const bool init = is_init(t);
     cap::drop(&t->cspace); // 最多再銷毀一個 CNode（排進佇列）、一個位址空間：不會一層層遞迴
     cap::drop(&t->vspace);
     cap::drop(&t->fault_ep);
     cap::drop(&t->ntfn);
+    if (init) init_stopped();
 }
 
 void fault(Thread* t, arch::Context& c, const FaultInfo& f) {
@@ -186,7 +220,10 @@ void fault(Thread* t, arch::Context& c, const FaultInfo& f) {
     static const FaultKind abi_kinds[] = {FaultKind::Page, FaultKind::Page, FaultKind::Page, FaultKind::Illegal, FaultKind::Other, FaultKind::Break, FaultKind::Arith, FaultKind::Fpu};
     t->fault_kind = abi_kinds[uint32_t(f.kind)];
     t->fault_access = f.kind <= Fault::Exec ? uint8_t(f.kind) + 1 : 0;
-    if (ipc::send_fault(t)) return; // 有人負責：由它決定要不要說
+    if (ipc::send_fault(t)) { // 有人負責：由它決定要不要說
+        if (is_init(t)) init_stopped(); // 除非負責的人自己也死了
+        return;
+    }
     klog::puts("[fault] thread ");
     klog::dec(t->id);
     klog::puts(": ");
@@ -206,7 +243,7 @@ void fault(Thread* t, arch::Context& c, const FaultInfo& f) {
 void give_up(Thread* t) {
     t->faulting = false;
     stop(t, ThreadState::Faulted);
-    if (t == g_root.init_thread) { g_root.init_lost = 1; g_root.wake = 1; }
+    if (is_init(t)) init_stopped();
 }
 
 cap::Status bind(Thread* t, cap::CapSlot* src) {

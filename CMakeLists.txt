@@ -47,7 +47,15 @@ add_subdirectory(${ZETON_TOOLS_DIR}/elf2efi ${CMAKE_BINARY_DIR}/tools/elf2efi)  
 
 add_subdirectory(boot/uefi)   # BOOTX64.EFI / BOOTAA64.EFI / BOOTRISCV64.EFI
 add_subdirectory(kernel)
+
+add_subdirectory(${ZETON_TOOLS_DIR}/scxml-check ${CMAKE_BINARY_DIR}/tools/scxml-check)
+include(cmake/user.cmake)
 add_subdirectory(services/init)
+file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/services)
+zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml z-demo-steps.scxml)
+zeton_service(z-echo DIR services/echo SOURCES echo.cpp CHARTS z-echo.scxml)
+zeton_service(z-old DIR services/old SOURCES old.cpp CHARTS z-old.scxml INTERPRETER 999)  # 測試用：z-init 要拒絕它
+set(ZETON_SERVICES_XML ${CMAKE_SOURCE_DIR}/services/services.xml)
 
 set(ZETON_SCXML_MODULES
   ${CMAKE_SOURCE_DIR}/kernel/kernel.scxml
@@ -59,14 +67,16 @@ set(ZETON_SCXML_MODULES
 
 # ---- ESP 目錄（QEMU: -drive format=raw,file=fat:rw:build/<arch>/esp；scripts/run-qemu.*）----
 add_custom_target(esp ALL
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${ZETON_ESP_DIR}/EFI/BOOT ${ZETON_ESP_DIR}/EFI/Zeton ${ZETON_ESP_DIR}/Zeton/modules
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${ZETON_ESP_DIR}/EFI/BOOT ${ZETON_ESP_DIR}/EFI/Zeton ${ZETON_ESP_DIR}/Zeton/modules ${ZETON_ESP_DIR}/Zeton/services
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_LOADER_EFI} ${ZETON_ESP_DIR}/EFI/BOOT/${ZETON_LOADER_EFI_NAME}
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_BOOTMGR_EFI} ${ZETON_ESP_DIR}/EFI/Zeton/bootmgr.efi
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_KERNEL_ELF} ${ZETON_ESP_DIR}/Zeton/kernel.elf
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_KERNEL_STATEMAP} ${ZETON_ESP_DIR}/Zeton/kernel.statemap
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_INIT_ELF} ${ZETON_ESP_DIR}/Zeton/z-init.elf
+  COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_SERVICES_XML} ${ZETON_ESP_DIR}/Zeton/services.xml
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_SCXML_MODULES} ${ZETON_ESP_DIR}/Zeton/modules/
-  DEPENDS zeton_loader zeton_bootmgr zeton_kernel zeton_init ${ZETON_SCXML_MODULES}
+  COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_SERVICE_FILES} ${ZETON_ESP_DIR}/Zeton/services/
+  DEPENDS zeton_loader zeton_bootmgr zeton_kernel zeton_init ${ZETON_SERVICE_TARGETS} ${ZETON_SERVICES_XML} ${ZETON_SCXML_MODULES}
   COMMENT "組裝 ESP：${ZETON_ESP_DIR}")
 
 # ---- 開機映像目錄（Zeton 模擬器；x86_64 也有，模擬器的 PC x86_64 平台直接載入）----
@@ -80,14 +90,19 @@ foreach(m ${ZETON_SCXML_MODULES})
   # 原始檔位置：模擬器「存回原始檔」只會寫入這裡列出的路徑
   list(APPEND _sources "\"${_we}\": \"${m}\"")
 endforeach()
-list(APPEND _names "\"z-init.elf\"")   # 也是開機檔，只是不是狀態圖
+list(APPEND _names "\"z-init.elf\"" "\"services.xml\"")   # 也是開機檔，只是不是狀態圖
+foreach(f ${ZETON_SERVICE_FILES})
+  get_filename_component(_n ${f} NAME)
+  list(APPEND _names "\"services/${_n}\"")            # 交給 kernel 的名稱要帶著 services/
+endforeach()
 list(JOIN _names ", " _names)
 list(JOIN _sources ",\n    " _sources)
 file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/manifest.json CONTENT
 "{\n  \"arch\": \"${ZETON_ARCH}\",\n  \"kernel\": \"kernel.elf\",\n  \"statemap\": \"kernel.statemap\",\n  \"modules\": [${_names}],\n  \"sources\": {\n    ${_sources}\n  }\n}\n")
 add_custom_target(image ALL
-  COMMAND ${CMAKE_COMMAND} -E make_directory ${ZETON_IMAGE_DIR}/modules
-  COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_KERNEL_ELF} ${ZETON_KERNEL_STATEMAP} ${ZETON_INIT_ELF} ${CMAKE_BINARY_DIR}/manifest.json ${ZETON_IMAGE_DIR}/
+  COMMAND ${CMAKE_COMMAND} -E make_directory ${ZETON_IMAGE_DIR}/modules ${ZETON_IMAGE_DIR}/services
+  COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_KERNEL_ELF} ${ZETON_KERNEL_STATEMAP} ${ZETON_INIT_ELF} ${ZETON_SERVICES_XML} ${CMAKE_BINARY_DIR}/manifest.json ${ZETON_IMAGE_DIR}/
+  COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_SERVICE_FILES} ${ZETON_IMAGE_DIR}/services/
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_SCXML_MODULES} ${ZETON_IMAGE_DIR}/modules/
-  DEPENDS zeton_kernel zeton_init ${ZETON_SCXML_MODULES}
+  DEPENDS zeton_kernel zeton_init ${ZETON_SERVICE_TARGETS} ${ZETON_SERVICES_XML} ${ZETON_SCXML_MODULES}
   COMMENT "組裝開機映像：${ZETON_IMAGE_DIR}")

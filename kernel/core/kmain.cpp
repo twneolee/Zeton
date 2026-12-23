@@ -226,6 +226,11 @@ ZETON_STATE_ACTION(kernel, degraded, st_degraded)
         if (g_root.init_lost) {
             g_root.init_lost = 0;
             klog::line("root", "z-init is gone");
+            // 主控台的中斷線還在死掉的 z-init 手上：收回來，按鍵才又會印出各模組的 state
+            arch::irq_disable();
+            for (uint64_t i = 0; g_root.root_cnode && i < 1ull << g_root.root_cnode->size_bits; ++i)
+                if (cap::CapSlot* s = cap::slot(g_root.root_cnode, i); s->type == abi::Type::IrqHandler) cap::drop(s);
+            arch::irq_enable();
             if (module::post("kernel", "root.lost")) module::run_pending();
         }
         bool key = false;

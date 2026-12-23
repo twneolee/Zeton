@@ -15,7 +15,7 @@ bool Chart::load(const char* text, size_t len, Arena& arena, int chart_id, const
     arena_ = &arena;
     hooks_ = hooks;
     id_ = chart_id;
-    nstates_ = ntrans_ = 0;
+    nstates_ = ntrans_ = ninvokes_ = 0;
     config_ = 0;
     ext_head_ = ext_tail_ = int_head_ = int_tail_ = 0;
     running_ = false;
@@ -107,6 +107,7 @@ int Chart::build(const XmlElement* el, int parent, Tag tag) {
     // 先收這個 state 自己的轉移（保持連續），再遞迴子 state（文件前序編號）
     s.t_first = uint16_t(ntrans_);
     uint8_t order = 0;
+    int invoke_no = 0;
     for (const XmlElement* c = el->first_child; c; c = c->next_sibling) {
         const char* t = xml_local(c->tag);
         const XmlElement* tr = nullptr;
@@ -115,6 +116,8 @@ int Chart::build(const XmlElement* el, int parent, Tag tag) {
         else if (str_eq(t, "initial")) {
             for (const XmlElement* x = c->first_child; x; x = x->next_sibling)
                 if (str_eq(xml_local(x->tag), "transition")) { tr = x; from_initial = true; }
+        } else if (str_eq(t, "invoke") && hooks_.on_invoke) {
+            if (!add_invoke(c, idx, invoke_no++)) return -1;
         } else if (str_eq(t, "history") || str_eq(t, "invoke")) {
             load_error_ = "<history>/<invoke> not supported";
             return -1;
@@ -147,7 +150,51 @@ int Chart::build(const XmlElement* el, int parent, Tag tag) {
     return idx;
 }
 
+// 只收固定文字：這裡沒有運算式，也不傳資料。悄悄忽略的話，圖和實際做的事會不一樣，所以一律拒絕
+bool Chart::add_invoke(const XmlElement* el, int state, int nth) {
+    static const char* const no_attr[] = {"srcexpr", "typeexpr", "idlocation", "namelist"};
+    for (const char* a : no_attr)
+        if (xml_attr(el, a)) { load_error_ = "<invoke>: only fixed id, type and src are supported"; return false; }
+    if (const char* a = xml_attr(el, "autoforward"); a && !str_eq(a, "false")) { load_error_ = "<invoke>: autoforward is not supported"; return false; }
+    if (el->first_child) { load_error_ = "<invoke>: <param>, <finalize> and <content> are not supported"; return false; }
+    if (ninvokes_ >= kMaxInvokes) { load_error_ = "too many <invoke> (max 16)"; return false; }
+    InvokeInfo& v = invokes_[ninvokes_];
+    v.src = xml_attr(el, "src");
+    if (!v.src) { load_error_ = "<invoke> without src"; return false; }
+    v.type = xml_attr(el, "type") ? xml_attr(el, "type") : "scxml";
+    v.state = uint8_t(state);
+    v.active = false;
+    v.id = xml_attr(el, "id");
+    if (!v.id) { // 和 JS 版相同：<state>.invoke<第幾個>
+        const char* s = states_[state].id ? states_[state].id : "";
+        size_t n = str_len(s), k = 0;
+        char* d = static_cast<char*>(arena_->alloc(n + 10, 1));
+        if (!d) { load_error_ = "out of memory"; return false; }
+        for (; k < n; ++k) d[k] = s[k];
+        for (const char* p = ".invoke"; *p; ++p) d[k++] = *p;
+        if (nth >= 10) d[k++] = char('0' + nth / 10);
+        d[k++] = char('0' + nth % 10);
+        v.id = d;
+    }
+    for (int i = 0; i < ninvokes_; ++i)
+        if (str_eq(invokes_[i].id, v.id)) { load_error_ = "duplicate <invoke> id"; return false; }
+    ++ninvokes_;
+    return true;
+}
+
 // ---------------- 執行 ----------------
+// 這一輪轉移都做完了、state 還在，才啟動（W3C 3.11.1）：一路經過的 state 不會白白啟動一次
+void Chart::start_invokes() {
+    if (!running_) return;
+    for (int i = 0; i < ninvokes_; ++i) { // 收集時就是文件順序
+        InvokeInfo& v = invokes_[i];
+        if (v.active || !(config_ & bit(v.state))) continue;
+        v.active = true;
+        trace(Trace::Invoke, v.state, 0, v.id);
+        hooks_.on_invoke(hooks_.ctx, id_, v.id, v.type, v.src);
+    }
+}
+
 void Chart::start() {
     running_ = true;
     config_ = 0;
@@ -166,6 +213,7 @@ void Chart::start() {
             if (str_eq(xml_local(c->tag), "onentry")) exec_block(c);
     }
     macrostep();
+    start_invokes();
 }
 
 void Chart::push(const char** q, int& head, int& tail, const char* ev) {
@@ -192,6 +240,7 @@ void Chart::process() {
         int n = select(ev, ts);
         if (n) microstep(ts, n);
         macrostep();
+        start_invokes();
     }
 }
 
@@ -331,13 +380,29 @@ void Chart::microstep(const int* ts, int n) {
     while (exits) {
         int s = highest(exits);
         exits &= ~bit(s);
-        for (const XmlElement* c = states_[s].el->first_child; c; c = c->next_sibling)
-            if (str_eq(xml_local(c->tag), "onexit")) exec_block(c);
-        config_ &= ~bit(s);
-        trace(Trace::Exit, uint16_t(s), 0, nullptr);
+        exit_state(s);
     }
-    for (int i = 0; i < n; ++i) exec_block(trans_[ts[i]].el);
+    for (int i = 0; i < n; ++i) {
+        const TransitionInfo& ti = trans_[ts[i]];
+        if (hooks_.on_transition && states_[ti.source].id) hooks_.on_transition(hooks_.ctx, id_, states_[ti.source].id, ti.events ? current_event_ : nullptr);
+        exec_block(ti.el);
+    }
     enter_states(ts, n);
+}
+
+void Chart::exit_state(int s) {
+    for (const XmlElement* c = states_[s].el->first_child; c; c = c->next_sibling)
+        if (str_eq(xml_local(c->tag), "onexit")) exec_block(c);
+    if (hooks_.on_exit && states_[s].id) hooks_.on_exit(hooks_.ctx, id_, states_[s].id);
+    for (int i = 0; i < ninvokes_; ++i) {
+        InvokeInfo& v = invokes_[i];
+        if (!v.active || v.state != s) continue;
+        v.active = false;
+        trace(Trace::Cancel, uint16_t(s), 0, v.id);
+        if (hooks_.on_cancel) hooks_.on_cancel(hooks_.ctx, id_, v.id);
+    }
+    config_ &= ~bit(s);
+    trace(Trace::Exit, uint16_t(s), 0, nullptr);
 }
 
 void Chart::enter_states(const int* ts, int n) {

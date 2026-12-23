@@ -1,0 +1,40 @@
+<!-- z-demo：驗收用的測試服務。每個 state 示範、也測試一件事（services/init/accept.cpp 送事件給它） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-demo" initial="idle">
+  <state id="idle">
+    <transition event="work" target="work"/>
+    <transition event="crash" target="crash"/>
+    <transition event="poke" target="poke"/>
+    <transition event="use" target="using"/>
+    <transition event="bad" target="bad"/>
+    <transition event="sub" target="sub"/>
+    <transition event="ping"><log label="pong"/></transition>
+  </state>
+  <state id="work"><transition event="back" target="idle"/></state>
+  <state id="crash"/> <!-- 讀空指標 -->
+  <state id="poke"/>  <!-- 寫大家共用的直譯器 -->
+  <!-- 進來才叫起 z-echo，離開就收掉。online 在裡面，不然一連上就離開了 -->
+  <state id="using" initial="waiting">
+    <invoke id="echo" type="zeton:service" src="z-echo"/>
+    <transition event="back" target="idle"/>
+    <transition event="error.invoke.echo" target="refused"/>
+    <state id="waiting"><transition event="echo.ready" target="online"/></state>
+    <state id="online">
+      <transition event="talk"><send event="hello" target="#_echo"/></transition>
+      <transition event="echo.reply" target="answered"/>
+      <transition event="finish"><send event="finish" target="#_echo"/></transition>
+    </state>
+    <state id="answered"><transition event="talk" target="online"><send event="hello" target="#_echo"/></transition></state>
+    <transition event="done.invoke.echo" target="work"/>
+  </state>
+  <state id="bad"> <!-- 介面版本不合的服務：z-init 不會啟動它 -->
+    <invoke id="old" type="zeton:service" src="z-old"/>
+    <transition event="error.invoke.old" target="refused"/>
+  </state>
+  <state id="refused"><transition event="back" target="idle"/></state>
+  <state id="sub"> <!-- 同一支程式裡的子圖 -->
+    <invoke id="steps" src="z-demo-steps.scxml"/>
+    <transition event="step"><send event="next" target="#_steps"/></transition>
+    <transition event="done.invoke.steps" target="work"/>
+    <transition event="back" target="idle"/>
+  </state>
+</scxml>

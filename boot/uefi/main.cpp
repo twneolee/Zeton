@@ -12,7 +12,8 @@
 //   save_log            有 \Zeton\logs 目錄才做事（實機除錯，見 zeton/logbox.h）：上次開機的日誌還在 RAM 裡就寫成檔案；
 //                       準備一塊新的 logbox 給這次
 //   load_kernel         \Zeton\kernel.elf（ELF64，依 p_paddr 放好）
-//   load_modules        \Zeton\modules\*.scxml、\Zeton\kernel.statemap、\Zeton\z-init.elf
+//   load_modules        \Zeton\modules\*.scxml、\Zeton\kernel.statemap、\Zeton\z-init.elf、
+//                       \Zeton\services.xml、\Zeton\services\*
 //   exit_boot_services  記憶體地圖 → ExitBootServices（map key 失效：error.mapkey，狀態圖決定重試）
 //   handoff             跳進 kernel（各架構的 zeton_loader_handoff）
 //
@@ -361,40 +362,47 @@ const char* act_save_log() {
     return "done";
 }
 
-const char* act_load_modules() {
+// 一個目錄裡的檔案全部載入。prefix：交給 kernel 的名稱前面加什麼
+void load_dir(const CHAR16* path, const char* prefix, bool only_scxml) {
     EFI_FILE_PROTOCOL* dir = nullptr;
-    if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\modules", EFI_FILE_MODE_READ, 0))) {
-        log().s("modules: no \\Zeton\\modules directory").end();
-    } else {
-        // EFI_FILE_INFO：Size(0) FileSize(8) PhysicalSize(16) 3×EFI_TIME(24..71) Attribute(72) FileName(80)
-        alignas(8) uint8_t buf[512];
-        for (;;) {
-            UINTN n = sizeof(buf);
-            if (EFI_ERROR(dir->Read(dir, &n, buf)) || n == 0) break;
-            uint64_t attr = *reinterpret_cast<uint64_t*>(buf + 72);
-            auto* wname = reinterpret_cast<const CHAR16*>(buf + 80);
-            if ((attr & 0x10) /*DIRECTORY*/ || !ends_with_scxml(wname)) continue;
-            if (C.bi->boot_module_count >= kMaxBootModules) {
-                log().s("modules: more than ").dec(kMaxBootModules).s(" files, skipping ").w(wname).end();
-                continue;
-            }
-            uint64_t base = 0, size = 0;
-            EFI_STATUS st = read_file(dir, wname, kEfiZetonBootData, base, size);
-            if (EFI_ERROR(st)) {
-                log().s("module ").w(wname).s(": read failed ").hex(st).end();
-                continue;
-            }
-            Line name;
-            name.w(wname);
-            add_module(name.text(), base, size);
-            log().s("module: ").w(wname).s(" (").bytes(size).c(')').end();
-        }
-        dir->Close(dir);
+    if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, path, EFI_FILE_MODE_READ, 0))) {
+        log().s("modules: no ").w(path).s(" directory").end();
+        return;
     }
+    // EFI_FILE_INFO：Size(0) FileSize(8) PhysicalSize(16) 3×EFI_TIME(24..71) Attribute(72) FileName(80)
+    alignas(8) uint8_t buf[512];
+    for (;;) {
+        UINTN n = sizeof(buf);
+        if (EFI_ERROR(dir->Read(dir, &n, buf)) || n == 0) break;
+        uint64_t attr = *reinterpret_cast<uint64_t*>(buf + 72);
+        auto* wname = reinterpret_cast<const CHAR16*>(buf + 80);
+        if ((attr & 0x10) /*DIRECTORY*/ || (only_scxml && !ends_with_scxml(wname))) continue;
+        if (C.bi->boot_module_count >= kMaxBootModules) {
+            log().s("modules: more than ").dec(kMaxBootModules).s(" files, skipping ").w(wname).end();
+            continue;
+        }
+        uint64_t base = 0, size = 0;
+        EFI_STATUS st = read_file(dir, wname, kEfiZetonBootData, base, size);
+        if (EFI_ERROR(st)) {
+            log().s("module ").w(wname).s(": read failed ").hex(st).end();
+            continue;
+        }
+        Line name;
+        name.s(prefix).w(wname);
+        add_module(name.text(), base, size);
+        log().s(only_scxml ? "module: " : "service: ").w(wname).s(" (").bytes(size).c(')').end();
+    }
+    dir->Close(dir);
+}
+
+const char* act_load_modules() {
+    load_dir(u"\\Zeton\\modules", "", true);
+    load_dir(u"\\Zeton\\services", "services/", false); // 使用者空間服務的 ELF、statemap、替換用的狀態圖
     // 不是狀態圖的開機檔；沒有也能開（kernel 會說少了什麼）
     static const struct { const CHAR16* path; const char* name; } files[] = {
         {u"\\Zeton\\kernel.statemap", "kernel.statemap"},
         {u"\\Zeton\\z-init.elf", "z-init.elf"},
+        {u"\\Zeton\\services.xml", "services.xml"},
     };
     for (auto& f : files) {
         uint64_t base = 0, size = 0;

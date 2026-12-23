@@ -1,0 +1,204 @@
+// Zeton z-init — 使用者空間的第一支程式：啟動、監督、重啟所有服務（設計：階段一 §10）
+//
+//   main.cpp       進入點、角色（z-init.scxml：主／備）、接手
+//   selftest.cpp   核心功能的自我檢查
+//   space.cpp      位址空間：對映、載入 ELF、共用的直譯器
+//   table.cpp      服務清單（services.xml）和服務表（檢查碼、「準備／完成」）
+//   services.cpp   啟動、停止、故障、重啟、<invoke>、主迴圈
+//   instance.cpp   另一隻 z-init：建立、回收
+//   board.cpp      螢幕看板
+//   accept.cpp     驗收：開機時真的弄壞、修好一輪
+//
+// 有兩隻，主的在監督，備的在看著主的。兩隻共用同一張權能表，所以主的做出來的東西備的都拿得到；
+// 位址空間各自獨立。因此**誰用哪一格是固定的**，不靠任何記在記憶體裡的東西（那可能已經被寫壞）。
+#pragma once
+#include <stddef.h>
+#include <zeton/scxml/api.h>
+#include <zeton/service_abi.h>
+#include <zeton/statemap.h>
+#include <zeton/sys.h>
+
+extern "C" void* memset(void* d, int c, size_t n);
+extern "C" void* memcpy(void* d, const void* s, size_t n);
+
+namespace zeton::zi {
+using namespace zeton::sys;
+using abi::InitInfo, abi::FileInfo, abi::ThreadState;
+
+constexpr uint8_t R = abi::kRead, W = abi::kWrite, X = abi::kExec, G = abi::kGrant;
+constexpr uint64_t kPage = 4096;
+constexpr uint32_t kSelf = abi::kSlotCNode;
+constexpr int kMaxServices = 16;
+
+// ---- 權能格：800 以前是核心給的（Untyped、開機檔）和自我檢查用的 ----
+constexpr uint32_t kSharedUt = 800;       // 1 MB：下面這些東西的記憶體，不屬於任何一隻 z-init
+constexpr uint32_t kEp = 801;             // 主的在這裡收：服務的請求、故障
+constexpr uint32_t kNote = 802;           // 主的訊號：計時器、主控台、服務有事
+constexpr uint32_t kPeerEp = 803;         // 備的在這裡收：主的故障
+constexpr uint32_t kPeerNote = 804;       // 備的計時器
+constexpr uint32_t kIrq = 805;            // 主控台的中斷線
+constexpr uint32_t kTablePage = 806;      // 服務表
+constexpr uint32_t kSpareThread = 807;    // 第 0 隻以後用的執行緒物件（見 instance.cpp）
+constexpr uint32_t kLib = 808, kLibPages = 8;    // 共用的直譯器
+constexpr uint32_t kFb = 830, kFbFrames = 16;    // 畫面，2 MB 一格
+constexpr uint32_t kSplit = 846, kSplitEnd = 900;
+constexpr uint32_t kReply = 900;          // 停在停點的服務，它的回覆先存著
+constexpr uint32_t kOutside = 920;        // 每支服務 4 頁：狀態、除錯、進、出。服務死了還在
+constexpr uint32_t kServiceSlots = 1024, kSlotsPer = 128;
+constexpr uint32_t kInstanceSlots = 3072, kSlotsPerInstance = 512;
+
+// 每支服務的 128 格
+constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kFaultEp = 31, kServiceNote = 32, kOwn = 33;
+constexpr uint32_t base(int id) { return kServiceSlots + uint32_t(id) * kSlotsPer; }
+constexpr unsigned kServiceBits = 20;     // 每支服務 1 MB
+constexpr unsigned kInstanceBits = 21;
+
+// 兩隻 z-init 自己的東西。第 0 隻第一次是核心建立的，格子照 abi.h
+struct InstanceSlots { uint32_t ut, thread, space; };
+constexpr InstanceSlots kInstance[2] = {{abi::kSlotOwnUntyped, abi::kSlotThread, abi::kSlotAddressSpace}, {10, 11, 12}};
+constexpr uint32_t kInstanceInfo[2] = {abi::kSlotInitInfo, 13};
+
+// ---- z-init 自己的位址空間（兩隻一樣）----
+constexpr uint64_t kInfoVa = 0x100000, kStackTop = 0x40000000, kStackPages = 16;
+constexpr uint64_t kTempVa = 0x20000000;       // 填內容時暫時對映
+constexpr uint64_t kTableVa = 0x21000000;
+constexpr uint64_t kOutsideVa = 0x22000000;    // + 服務編號 × 0x10000
+constexpr uint64_t kFilesVa = 0x24000000;
+constexpr uint64_t kFbVa = 0x28000000;
+
+// 訊號
+constexpr uint64_t kSigTick = 1, kSigConsole = 2;
+constexpr uint32_t sig_service(int id) { return 1u << (8 + id); }
+// 端點的 badge
+constexpr uint32_t kBadgeService = 0x40000000, kBadgePeer = 0x20000000;
+constexpr uint32_t badge_of(int id, uint32_t gen) { return kBadgeService | (gen & 0xFFFF) << 8 | uint32_t(id); }
+
+// ---- 全域 ----
+extern const InitInfo* g_info;
+extern int g_me;                  // 我是第幾隻
+extern const char* g_why;         // 最近一次失敗的原因
+
+// ---- 日誌：序列埠＋看板最下面 ----
+void say(const char* s);
+void say_dec(uint64_t v);
+void say_hex(uint64_t v);
+struct Line {                     // 一行一次印完
+    char b[200];
+    size_t n = 0;
+    Line& s(const char* t) { while (t && *t && n < sizeof b - 2) b[n++] = *t++; return *this; }
+    Line& d(uint64_t v);
+    Line& h(uint64_t v);
+    void end() { b[n++] = '\n'; b[n] = 0; say(b); }
+};
+void check(const char* name, bool good);
+int failures();
+inline bool eq(const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
+uint64_t ms();                    // 一毫秒是幾個時鐘
+
+// ---- space.cpp ----
+struct Space {                    // 在哪個位址空間建東西、記憶體從哪裡切、格子用到哪裡
+    uint32_t space, ut, next, end;
+};
+bool space_init();                // 對映自己要用的：暫存頁、共用的直譯器、服務表、開機檔、每支服務的外面 4 頁
+extern Space g_own;
+bool make(const Space& s, Type t, unsigned bits, uint32_t slot);
+bool map(Space& s, uint32_t frame, uint64_t va, uint8_t rights, uint64_t kind = 0);
+bool map_copy(Space& s, uint32_t slot, uint32_t frame, uint64_t va, uint8_t rights, uint64_t kind = 0); // 先抄一份權能到 slot（0 = 下一格）
+bool new_page(Space& s, uint64_t va, uint8_t rights, const uint8_t* data, size_t n, size_t at = 0, uint32_t slot = 0);
+struct Elf { const uint8_t* p; uint64_t size; };
+bool load_elf(Space& s, Elf e, uint64_t* entry, uint64_t lo, uint64_t hi, unsigned max_pages);
+const void* elf_section(Elf e, const char* name, uint64_t* size); // 找不到 = nullptr
+const FileInfo* find_file(const char* name, const char* name2 = "", const char* ext = "");
+const uint8_t* file_data(const FileInfo* f);
+bool lib_create();                // 第一次：把直譯器抄進大家共用的頁框
+bool map_lib(Space& s, uint32_t first_slot);
+
+// ---- table.cpp ----
+struct Service {                  // services.xml 的一筆
+    char name[32];
+    uint8_t priority;
+    bool on_invoke;
+    uint16_t may_invoke;          // 可以叫起哪些（位元 = 編號）
+    const FileInfo *elf, *statemap, *chart;
+};
+extern Service g_services[kMaxServices];
+extern int g_count;
+void read_services();
+extern bool g_have_told;          // 接手的那隻不用再抱怨一次 services.xml
+
+enum class State : uint8_t { Off, Starting, Running, Held, Quarantined, Abandoned, Refused };
+enum class Phase : uint8_t { None, Start, Stop };
+struct Entry {                    // 只放編號和計數，不放指標
+    uint32_t magic;
+    State state;
+    Phase phase;                  // 不是 None：做到一半
+    uint8_t tries;                // 這件事做了幾次還沒做完。**動手之前**就先寫
+    uint8_t faults;               // 這 30 秒內
+    uint32_t generation, restarts;
+    uint64_t window;              // 從什麼時候開始算 30 秒
+    uint8_t owner, handle;        // 被誰叫起來的：編號 + 1；它那邊的 invoke 編號
+    uint8_t _pad[2];
+    uint32_t check;
+};
+struct Table {
+    volatile uint64_t beat[2];    // 心跳
+    volatile uint32_t takeovers;  // 接手過幾次
+    volatile uint32_t phase;      // 開機做到哪裡（accept.cpp；接手的人才知道要不要接著做）
+    volatile uint32_t passed, failed; // 檢查的編號接著算
+    volatile uint32_t rebuilt;    // 備的死過幾次
+    // ---- 只給測試用 ----
+    volatile uint32_t poison;     // 啟動這支（編號 + 1）就害死主 z-init
+    volatile uint32_t inject;     // 備的要對主的做什麼（accept.cpp）
+    volatile uint32_t storm_left, seed, quarantined, expect, mark;
+    Entry e[kMaxServices];
+};
+Table& table();
+void seal(Entry& e);
+bool sound(const Entry& e);
+void begin(int id, Phase p);
+void finish(int id, State s);
+void table_reset();
+
+// ---- services.cpp ----
+svc::Status& status_of(int id);
+svc::Debug& debug_of(int id);
+void copy_status(int id, char (&state)[64], char (&event)[48]); // 對方可能正在寫壞它
+bool send_event(int id, const char* ev);
+bool start_service(int id, int owner = 0, int handle = 0);
+void stop_service(int id, State after);
+void restart(int id);             // 使用者要的重啟：次數歸零
+bool resume(int id);              // 從停點繼續
+int find_service(const char* name); // -1 = 沒有
+struct LastFault { int id; uint64_t kind, access, addr, pc; char where[80], state[64], event[48]; };
+extern LastFault g_last;
+void services_init();             // 端點、訊號、每支服務的記憶體。只做一次
+void console_init();
+void take_console();              // 接手以後
+void adopt_services();            // 接手：核對服務表，隔離可疑的
+void rebuild_quarantined();
+void step();                      // 等一件事、處理一件事
+void set_tick(uint64_t period_us);
+void heartbeat();
+template <class F> bool until(F&& done, uint64_t limit_ms) { // 一邊照常監督，一邊等
+    for (uint64_t t0 = now(); !done(); step()) if (now() - t0 > limit_ms * ms()) return false;
+    return true;
+}
+extern bool g_quiet;              // 驗收時大量重啟，不要每次都印
+
+// ---- instance.cpp ----
+bool build_peer();                // 建立另一隻（備），等它開始跳動
+void check_peer();                // 備的死了就重建
+
+// ---- main.cpp ----
+extern "C" [[noreturn]] void zi_spin(uint64_t); // 測試「卡住」用
+
+// ---- board.cpp ----
+void board_init();
+void board_draw(bool all = false);
+void board_log(const char* s);
+
+void self_test();
+void accept();                    // 主的第一次啟動、和接手之後都會呼叫；看 Table::phase 決定做什麼
+bool standby_hook();              // 備的每次醒來：測試時對主的動手。true = 動了手，等著接手就好
+
+} // namespace zeton::zi

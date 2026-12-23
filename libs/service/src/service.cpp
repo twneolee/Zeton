@@ -1,0 +1,362 @@
+// Zeton libs/service — 服務的主迴圈（用法見 zeton/service.h）
+//
+//   等訊號 → 從事件通道取出事件 → 推動狀態圖 → 更新狀態頁
+// 每支服務編一份（名稱、版本由建置給），直譯器用 z-init 映射進來的那一份。
+#include <stddef.h>
+#include <zeton/names.h>
+#include <zeton/scxml/api.h>
+#include <zeton/service.h>
+#include <zeton/service_abi.h>
+#include <zeton/sys.h>
+
+using namespace zeton;
+using scxml::Arena, scxml::Chart, scxml::Trace;
+using svc::RingOp, svc::Stop;
+
+extern "C" [[gnu::weak]] const zt::Binding __start_zt_bindings[], __stop_zt_bindings[]; // 一個動作都沒綁也可以
+extern "C" const zt::ChartText __start_zt_charts[], __stop_zt_charts[];
+
+extern "C" void* memset(void* d, int c, size_t n) { auto* p = static_cast<volatile uint8_t*>(d); while (n--) *p++ = uint8_t(c); return d; }
+extern "C" void* memcpy(void* d, const void* s, size_t n) {
+    auto* a = static_cast<volatile uint8_t*>(d);
+    auto* b = static_cast<const uint8_t*>(s);
+    while (n--) *a++ = *b++;
+    return d;
+}
+
+#ifndef ZT_INTERPRETER // 測試用：故意做一支介面版本不合的
+#define ZT_INTERPRETER scxml::kApiVersion
+#endif
+[[gnu::section(".zeton.service"), gnu::used, gnu::retain]] constinit const svc::ServiceInfo kInfo = {
+    svc::kInfoMagic, svc::kAbiVersion, svc::kRingVersion, ZT_INTERPRETER, 0, ZT_SERVICE_NAME, ZT_SERVICE_VERSION};
+
+namespace {
+const svc::Boot& g_boot = *reinterpret_cast<const svc::Boot*>(svc::kBootVa);
+svc::Status& g_status = *reinterpret_cast<svc::Status*>(svc::kStatusVa);
+const volatile svc::Debug& g_debug = *reinterpret_cast<const volatile svc::Debug*>(svc::kDebugVa);
+svc::EventRing& g_in = *reinterpret_cast<svc::EventRing*>(svc::kInVa);
+svc::EventRing& g_out = *reinterpret_cast<svc::EventRing*>(svc::kOutVa);
+
+bool eq(const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
+template <size_t N> void put(char (&d)[N], const char* s) {
+    size_t i = 0;
+    for (; s && s[i] && i < N - 1; ++i) d[i] = s[i];
+    d[i] = 0;
+}
+
+// ---- 一張圖一個 session：0 是主圖，其他是 <invoke type="scxml"> 的子圖 ----
+constexpr int kSessions = 3;
+constexpr size_t kHeap[kSessions] = {64 << 10, 24 << 10, 24 << 10};
+alignas(16) uint8_t g_heap[(64 + 2 * 24) << 10];
+struct Session {
+    Chart* chart;       // nullptr = 沒在用
+    Arena arena;
+    const char* id;     // 父圖裡 <invoke> 的 id
+    int8_t parent;
+} g_s[kSessions];
+
+// 請 z-init 啟動的服務
+struct Remote { const char* id; int8_t owner; bool used; } g_remote[8];
+
+// 直譯器的佇列只存指標，所以從外面來的事件名稱要留一份：佇列最多 32 個，加上正在處理的
+char g_names[48][64];
+unsigned g_name = 0;
+const char* keep(const char* prefix, const char* s) {
+    char(&d)[64] = g_names[g_name++ % 48];
+    size_t n = 0;
+    for (; *prefix && n < 63; ++prefix) d[n++] = *prefix;
+    for (; *s && n < 63; ++s) d[n++] = *s;
+    d[n] = 0;
+    return d;
+}
+void post_to(int s, const char* prefix, const char* ev) { if (g_s[s].chart) scxml::api().post(g_s[s].chart, keep(prefix, ev)); }
+
+bool tell_init(RingOp op, uint64_t data, const char* name) {
+    if (!svc::push(g_out, op, data, name)) return false;
+    sys::Msg m;
+    sys::ipc(abi::Op::Send, svc::kSlotInitNote, m);
+    return true;
+}
+
+// ---- 停點：在這個函式裡故障，z-init 就知道是停點，不是當掉 ----
+[[gnu::noinline]] void stop_here(Stop kind) {
+    g_status.stopped = kind;
+#if defined(__x86_64__)
+    asm volatile("int3" ::: "memory");
+#elif defined(__aarch64__)
+    asm volatile("brk #0" ::: "memory");
+#else
+    asm volatile("ebreak" ::: "memory");
+#endif
+    g_status.stopped = Stop::None;
+}
+void maybe_stop(Stop kind, const char* name) {
+    if (!g_debug.enabled) [[likely]] return;
+    if (g_debug.kind != kind) return;
+    if (g_debug.name[0] && kind != Stop::Exec) {
+        size_t i = 0;
+        for (; name && name[i] && name[i] == g_debug.name[i]; ++i) {}
+        if (!name || name[i] != g_debug.name[i]) return;
+    }
+    stop_here(kind);
+}
+
+void show_state() {
+    const auto& a = scxml::api();
+    const scxml::Mask conf = a.configuration(g_s[0].chart);
+    g_status.configuration = conf;
+    size_t n = 0;
+    for (int i = 0; i < a.state_count(g_s[0].chart); ++i) {
+        const char* id = a.state_id(g_s[0].chart, i);
+        if (!(conf >> i & 1) || !a.is_atomic(g_s[0].chart, i) || !id) continue;
+        if (n && n < 62) g_status.state[n++] = ',';
+        for (; *id && n < 63; ++id) g_status.state[n++] = *id;
+    }
+    g_status.state[n] = 0;
+}
+
+// ---- 直譯器的 hooks。ctx = 第幾個 session ----
+int which(void* ctx) { return int(reinterpret_cast<intptr_t>(ctx)); }
+
+void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t, const char* text) {
+    const int s = which(ctx);
+    const char* id = t == Trace::Event || t == Trace::Error ? nullptr : scxml::api().state_id(g_s[s].chart, a);
+    switch (t) {
+    case Trace::Event:
+        put(g_status.event, text);
+        ++g_status.events;
+        maybe_stop(Stop::Event, text);
+        break;
+    case Trace::Transition: ++g_status.transitions; maybe_stop(Stop::Transition, id); break;
+    case Trace::Enter:
+    case Trace::Exit:
+        if (!s) show_state();
+        maybe_stop(t == Trace::Enter ? Stop::Enter : Stop::Exit, id);
+        break;
+    case Trace::Exec: maybe_stop(Stop::Exec, nullptr); break;
+    case Trace::Error: put(g_status.note, text); break;
+    default: break;
+    }
+}
+void call_bindings(int s, zt::On on, const char* state, const char* ev) {
+    const char* name = scxml::api().name(g_s[s].chart);
+    for (const auto* b = __start_zt_bindings; b != __stop_zt_bindings; ++b)
+        if (b->on == on && names::same_module(b->module, name) && eq(b->state, state) && (on != zt::On::Event || (ev && names::same_event(b->event, ev)))) b->fn();
+}
+void on_enter(void* c, int, const char* st) { call_bindings(which(c), zt::On::Enter, st, nullptr); }
+void on_exit(void* c, int, const char* st) { call_bindings(which(c), zt::On::Exit, st, nullptr); }
+void on_transition(void* c, int, const char* st, const char* ev) { call_bindings(which(c), zt::On::Event, st, ev); }
+
+void on_send(void* ctx, int, const char* ev, const char* target) {
+    const int s = which(ctx);
+    bool ok = false;
+    if (eq(target, "#_parent")) {
+        if (s) { post_to(g_s[s].parent, "", ev); ok = true; }
+        else ok = g_boot.invoked && tell_init(RingOp::ToParent, 0, ev);
+    } else if (target[0] == '#' && target[1] == '_') {
+        for (int i = 1; i < kSessions && !ok; ++i)
+            if (g_s[i].chart && g_s[i].parent == s && eq(g_s[i].id, target + 2)) { post_to(i, "", ev); ok = true; }
+        for (int i = 0; i < 8 && !ok; ++i)
+            if (g_remote[i].used && g_remote[i].owner == s && eq(g_remote[i].id, target + 2)) ok = tell_init(RingOp::ToChild, uint64_t(i), ev);
+    }
+    if (!ok) post_to(s, "", "error.communication"); // 其他服務（#z-…）要等事件通道做好（階段二 P0）
+}
+void on_log(void*, int, const char* label, const char* expr) {
+    char line[128];
+    size_t n = 0;
+    auto add = [&](const char* s) { for (; s && *s && n < sizeof line - 1; ++s) line[n++] = *s; };
+    add(label);
+    if (label && expr) add(" ");
+    add(expr);
+    line[n] = 0;
+    zt::log(line);
+}
+
+void close(int s) { // 子圖收掉，連同它自己叫起來的
+    for (int i = 1; i < kSessions; ++i)
+        if (g_s[i].chart && g_s[i].parent == s) close(i);
+    for (int i = 0; i < 8; ++i)
+        if (g_remote[i].used && g_remote[i].owner == s) { g_remote[i].used = false; tell_init(RingOp::Cancel, uint64_t(i), nullptr); }
+    g_s[s].chart = nullptr;
+}
+
+bool open(int s, const char* text, size_t len, const char** error); // 前面的 hooks 要用到
+
+void on_invoke(void* ctx, int, const char* id, const char* type, const char* src) {
+    const int s = which(ctx);
+    if (eq(type, "scxml") || eq(type, "http://www.w3.org/TR/scxml/")) {
+        for (const auto* c = __start_zt_charts + 1; c < __stop_zt_charts; ++c) {
+            if (!eq(c->name, src)) continue;
+            for (int i = 1; i < kSessions; ++i) {
+                if (g_s[i].chart) continue;
+                const char* why = nullptr;
+                g_s[i].id = id;
+                g_s[i].parent = int8_t(s);
+                if (!open(i, c->begin, size_t(c->end - c->begin), &why)) { put(g_status.note, why); g_s[i].chart = nullptr; break; }
+                scxml::api().start(g_s[i].chart);
+                return;
+            }
+        }
+    } else if (eq(type, "zeton:service")) {
+        for (int i = 0; i < 8; ++i) {
+            if (g_remote[i].used) continue;
+            g_remote[i] = {id, int8_t(s), true};
+            if (tell_init(RingOp::Invoke, uint64_t(i), src)) return;
+            g_remote[i].used = false;
+            break;
+        }
+    }
+    post_to(s, "error.invoke.", id);
+}
+void on_cancel(void* ctx, int, const char* id) {
+    const int s = which(ctx);
+    for (int i = 1; i < kSessions; ++i)
+        if (g_s[i].chart && g_s[i].parent == s && eq(g_s[i].id, id)) close(i);
+    for (int i = 0; i < 8; ++i)
+        if (g_remote[i].used && g_remote[i].owner == s && eq(g_remote[i].id, id)) { g_remote[i].used = false; tell_init(RingOp::Cancel, uint64_t(i), nullptr); }
+}
+
+bool open(int s, const char* text, size_t len, const char** error) {
+    size_t off = 0;
+    for (int i = 0; i < s; ++i) off += kHeap[i];
+    g_s[s].arena = Arena{g_heap + off, kHeap[s], 0};
+    scxml::Hooks h;
+    h.ctx = reinterpret_cast<void*>(intptr_t(s));
+    h.trace = on_trace;
+    h.on_enter = on_enter;
+    h.on_exit = on_exit;
+    h.on_transition = on_transition;
+    h.on_invoke = on_invoke;
+    h.on_cancel = on_cancel;
+    h.send = on_send;
+    h.log = on_log;
+    *error = "out of memory";
+    g_s[s].chart = scxml::api().create(&g_s[s].arena);
+    return g_s[s].chart && scxml::api().load(g_s[s].chart, text, len, &g_s[s].arena, s, &h, error);
+}
+
+// 程式綁了、圖上卻沒有的 state：那個動作永遠不會執行，所以這張圖不能用
+const char* missing_state(int s) {
+    const auto& a = scxml::api();
+    for (const auto* b = __start_zt_bindings; b != __stop_zt_bindings; ++b) {
+        if (!names::same_module(b->module, a.name(g_s[s].chart))) continue;
+        bool found = false;
+        for (int i = 0; i < a.state_count(g_s[s].chart) && !found; ++i) found = a.state_id(g_s[s].chart, i) && eq(a.state_id(g_s[s].chart, i), b->state);
+        if (!found) return b->state;
+    }
+    return nullptr;
+}
+
+void load_main() {
+    const auto& builtin = __start_zt_charts[0];
+    const char* why = nullptr;
+    if (g_boot.chart_size) {
+        const bool ok = open(0, reinterpret_cast<const char*>(svc::kChartVa), g_boot.chart_size, &why);
+        if (ok && !eq(scxml::api().name(g_s[0].chart), g_boot.name)) why = "the chart has another name";
+        else if (ok) {
+            const char* st = missing_state(0);
+            if (!st) { g_status.chart_from = 1; return; }
+            put(g_status.note, "missing state: ");
+            size_t n = 15;
+            for (; *st && n < 95; ++st) g_status.note[n++] = *st;
+            g_status.note[n] = 0;
+            why = nullptr;
+        }
+        if (why) put(g_status.note, why);
+    }
+    if (!open(0, builtin.begin, size_t(builtin.end - builtin.begin), &why)) {
+        zt::log(why);
+        *reinterpret_cast<volatile int*>(8) = 0; // 內建的圖都讀不懂：當成故障，讓 z-init 處理
+    }
+}
+
+void run_charts() { // 一張圖會送事件給另一張，所以跑到都沒事為止
+    const auto& a = scxml::api();
+    for (bool again = true; again;) {
+        again = false;
+        for (int s = 0; s < kSessions; ++s) {
+            if (!g_s[s].chart) continue;
+            const uint32_t before = g_status.events;
+            if (a.running(g_s[s].chart)) a.process(g_s[s].chart);
+            again |= g_status.events != before;
+            if (s && g_s[s].chart && !a.running(g_s[s].chart)) { // 子圖走到頂層 <final>
+                const int parent = g_s[s].parent;
+                const char* id = g_s[s].id;
+                close(s);
+                post_to(parent, "done.invoke.", id);
+                again = true;
+            }
+        }
+    }
+    if (!g_status.finished && !a.running(g_s[0].chart)) {
+        g_status.finished = 1;
+        for (int i = 1; i < kSessions; ++i) if (g_s[i].chart && g_s[i].parent == 0) close(i);
+        tell_init(RingOp::Done, 0, nullptr);
+    }
+    g_status.event[0] = 0;
+}
+
+void drain() {
+    svc::EventRing::Entry e;
+    for (int n = 0; n < 64; ++n) {
+        switch (svc::pop(g_in, e)) {
+        case svc::Pop::Empty: return;
+        case svc::Pop::Broken: return; // z-init 寫壞的？它重啟我們時會整頁清掉
+        case svc::Pop::Ok: break;
+        }
+        if (e.op == RingOp::Event) post_to(0, "", e.name);
+        else if ((e.op == RingOp::InvokeDone || e.op == RingOp::InvokeError) && e.data < 8 && g_remote[e.data].used) {
+            g_remote[e.data].used = false;
+            post_to(g_remote[e.data].owner, e.op == RingOp::InvokeDone ? "done.invoke." : "error.invoke.", g_remote[e.data].id);
+        }
+        run_charts(); // 一次一個：直譯器的佇列比通道短
+    }
+}
+} // namespace
+
+namespace zt {
+void post(const char* ev) { post_to(0, "", ev); }
+bool send_parent(const char* ev) { return g_boot.invoked && tell_init(RingOp::ToParent, 0, ev); }
+void log(const char* text) {
+    char line[160] = "[";
+    size_t n = 1;
+    auto add = [&](const char* s) { for (; *s && n < sizeof line - 2; ++s) line[n++] = *s; };
+    add(g_boot.name);
+    add("] ");
+    add(text ? text : "");
+    line[n++] = '\n';
+    line[n] = 0;
+    sys::print(line);
+}
+const char* event() { return g_status.event; }
+
+int run() {
+    for (;;) { // z-init 換人接手時，這個呼叫會被打斷：重送就好，做兩次也沒關係
+        sys::Msg m;
+        m.tag = uint64_t(svc::kCallReady) << 32 | 3;
+        m.mr[0] = svc::kAbiVersion;
+        m.mr[1] = svc::kRingVersion;
+        m.mr[2] = scxml::api().magic == scxml::kApiMagic ? scxml::api().version : 0;
+        const auto s = sys::ipc(abi::Op::Call, svc::kSlotInit, m);
+        if (s == abi::Status::Aborted) continue;
+        if (s == abi::Status::Ok && m.tag >> 32 == 0) break;
+        for (;;) sys::call(svc::kSlotThread, abi::Method::Suspend); // 不讓我們跑
+    }
+    load_main();
+    g_status.magic = svc::kStatusMagic;
+    scxml::api().start(g_s[0].chart);
+    run_charts();
+    for (;;) {
+        ++g_status.beats;
+        drain();
+        run_charts();
+        sys::Msg m;
+        sys::ipc(abi::Op::Recv, svc::kSlotNote, m);
+    }
+}
+} // namespace zt
+
+extern "C" [[noreturn]] void zeton_main(uint64_t) {
+    main();
+    for (;;) sys::call(svc::kSlotThread, abi::Method::Suspend);
+}

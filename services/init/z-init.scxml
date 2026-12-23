@@ -1,0 +1,10 @@
+<!-- z-init 的角色。兩隻跑同一份程式：主的監督所有服務，備的看著主的 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-init" initial="boot">
+  <state id="boot">
+    <transition event="first" target="primary"/>
+    <transition event="second" target="standby"/>
+  </state>
+  <state id="standby"><transition event="peer.*" target="takeover"/></state> <!-- peer.fault、peer.stuck -->
+  <state id="takeover"><transition event="done" target="primary"/></state>
+  <state id="primary"/>
+</scxml>

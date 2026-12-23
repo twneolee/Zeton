@@ -1,0 +1,136 @@
+// Zeton — z-init 和它啟動的服務之間的約定（設計：階段一 §10.2、§10.3、§10.7，階段二 §4.2）
+// 兩邊都把對方當成可能壞掉：讀共享頁時先抄出來再檢查。改了格式要加版本，版本不合的服務不會啟動。
+#pragma once
+#include <stdint.h>
+
+namespace zeton::svc {
+
+constexpr uint32_t kAbiVersion = 1;    // 這個檔案＋zeton/abi.h
+constexpr uint32_t kRingVersion = 1;   // EventRing
+
+// ---- 服務的位址空間：每支都一樣。直譯器在 scxml::kSharedBase ----
+constexpr uint64_t kBootVa = 0x100000;    // Boot，唯讀
+constexpr uint64_t kStatusVa = 0x101000;  // Status，服務寫
+constexpr uint64_t kDebugVa = 0x102000;   // Debug，唯讀
+constexpr uint64_t kInVa = 0x103000;      // EventRing：z-init → 服務
+constexpr uint64_t kOutVa = 0x104000;     // EventRing：服務 → z-init
+constexpr uint64_t kChartVa = 0x110000;   // 替換用的狀態圖，唯讀（Boot::chart_size = 0 就沒有）
+constexpr uint64_t kChartMax = 0x40000;
+constexpr uint64_t kImageMin = 0x400000, kStackTop = 0x40000000, kStackPages = 8; // 堆疊下面那頁不對映
+
+// ---- 服務自己的權能表（64 格）----
+constexpr uint32_t kSlotInit = 1;         // z-init 的端點（只能送；badge 是 z-init 蓋的，改不了）
+constexpr uint32_t kSlotNote = 2;         // 自己的 Notification（只能收）
+constexpr uint32_t kSlotInitNote = 3;     // 叫醒 z-init（只能送）
+constexpr uint32_t kSlotThread = 4;       // 自己這條執行緒
+constexpr uint32_t kSlotFree = 16;        // 這格起自己用
+
+// 對 kSlotInit 做 Call 的 label
+constexpr uint32_t kCallReady = 1;        // MR1 = kAbiVersion、MR2 = kRingVersion、MR3 = 直譯器介面版本。回覆 label 0 = 可以開始
+
+struct Boot {
+    uint64_t magic;                       // kBootMagic
+    uint32_t abi, id;
+    uint32_t generation;                  // 第幾次啟動
+    uint32_t invoked;                     // 1 = 被別的服務用 <invoke> 叫起來的，有 #_parent
+    uint64_t clock_hz, chart_size;
+    char name[32];
+};
+constexpr uint64_t kBootMagic = 0x544F4F425F43565Aull; // "ZVC_BOOT"
+
+// 服務目前在哪裡：直譯器每走一步就更新，寫服務的人不用管。服務死了這一頁還在，但只當線索——壞掉的程式可能寫壞它
+enum class Stop : uint32_t { None = 0, Event, Exit, Transition, Enter, Exec }; // 五個停點
+struct Status {
+    uint64_t magic;                       // kStatusMagic；服務準備好才寫
+    uint64_t configuration;               // 主圖目前的 state 集合（位元 = state 編號）
+    uint64_t beats;                       // 主迴圈跑了幾圈
+    uint32_t events, transitions;
+    Stop stopped;                         // 停在哪一種停點
+    uint32_t chart_from;                  // 0 = 內建、1 = 替換的
+    uint32_t finished;                    // 主圖走到頂層 <final>
+    char state[64];                       // 目前最內層的 state 名稱
+    char event[48];                       // 正在處理的事件；空的 = 沒有
+    char note[96];                        // 給人看的一句話，例如為什麼退回內建的圖
+};
+constexpr uint64_t kStatusMagic = 0x544154535F43565Aull; // "ZVC_STAT"
+
+struct Debug {
+    uint32_t enabled;
+    Stop kind;                            // 停在哪一種
+    char name[48];                        // 空的 = 每一個；Event 比事件名稱，其他比 state 名稱（Exec 不比）
+};
+
+// ---- 事件通道：一頁，一個寫的人、一個讀的人 ----
+enum class RingOp : uint8_t {
+    Event = 0,        // z-init → 服務：外部事件
+    InvokeDone,       // z-init → 服務：data = 哪一個 invoke
+    InvokeError,
+    ToParent,         // 服務 → z-init：<send target="#_parent">
+    ToChild,          // <send target="#_<id>">，data = 哪一個 invoke
+    Invoke,           // 請啟動 name 這支服務，data = 自己取的編號
+    Cancel,           // data = 編號
+    Done,             // 主圖結束了
+};
+struct EventRing {
+    static constexpr uint32_t kEntries = 32;
+    volatile uint32_t head;               // 寫的人更新（一直往上加）
+    volatile uint32_t dropped;            // 滿了丟掉幾個
+    uint8_t _p0[56];
+    volatile uint32_t tail;               // 讀的人更新
+    uint8_t _p1[60];
+    struct Entry {
+        uint64_t data;
+        uint32_t seq;
+        uint8_t len;
+        RingOp op;
+        uint8_t _pad[2];
+        char name[48];                    // 最長 47
+    } e[kEntries];
+};
+static_assert(sizeof(EventRing::Entry) == 64 && sizeof(EventRing) <= 4096);
+
+inline void fence() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
+
+// 滿了就丟，不等。false = 沒放進去
+inline bool push(EventRing& r, RingOp op, uint64_t data, const char* name) {
+    const uint32_t h = r.head;
+    if (h - r.tail >= EventRing::kEntries) { r.dropped = r.dropped + 1; return false; }
+    fence();
+    auto& e = r.e[h % EventRing::kEntries];
+    uint32_t n = 0;
+    for (; name && name[n] && n < sizeof(e.name) - 1; ++n) e.name[n] = name[n];
+    for (uint32_t i = n; i < sizeof(e.name); ++i) e.name[i] = 0;
+    if (name && name[n]) return false; // 太長：不送半截的
+    e.data = data;
+    e.seq = h;
+    e.op = op;
+    e.len = uint8_t(n);
+    fence();
+    r.head = h + 1;
+    return true;
+}
+enum class Pop : uint8_t { Empty, Ok, Broken };
+// 先整筆抄出來再檢查：對方可能正在亂寫
+inline Pop pop(EventRing& r, EventRing::Entry& out) {
+    const uint32_t t = r.tail, waiting = r.head - t;
+    if (!waiting) return Pop::Empty;
+    if (waiting > EventRing::kEntries) return Pop::Broken;
+    fence();
+    const auto* s = reinterpret_cast<const volatile uint8_t*>(&r.e[t % EventRing::kEntries]);
+    auto* d = reinterpret_cast<uint8_t*>(&out);
+    for (uint32_t i = 0; i < sizeof out; ++i) d[i] = s[i];
+    fence();
+    r.tail = t + 1; // 先取走再處理：會讓收的人當掉的事件，重啟後不會再收到一次
+    if (out.seq != t || out.len >= sizeof(out.name) || out.name[out.len]) return Pop::Broken;
+    return Pop::Ok;
+}
+
+// ---- 服務說明：ELF 的 section .zeton.service。啟動以前就看得出能不能用 ----
+struct ServiceInfo {
+    uint64_t magic;                       // kInfoMagic
+    uint32_t abi, ring, interpreter, _pad;
+    char name[32], version[16];
+};
+constexpr uint64_t kInfoMagic = 0x4F464E495F43565Aull;   // "ZVC_INFO"
+
+} // namespace zeton::svc

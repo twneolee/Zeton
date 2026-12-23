@@ -1,0 +1,230 @@
+// Zeton z-init — 驗收（設計 §10.6）：開機時真的把服務弄壞、修好，再把自己弄死、讓備援接手
+//
+// 平常每樣做幾十次；開機檔裡有 services/stress 時做設計要求的次數（重啟 1000 次、隨機弄死主 z-init 300 次）。
+// 做到哪裡記在 Table::phase：主的死掉以後，接手的那隻從那裡接著檢查。
+#include "init.h"
+
+namespace zeton::zi {
+
+namespace {
+enum : uint32_t { kStart = 0, kFaulted, kStuck, kPoison, kDamaged, kStorm, kDone = 100 };
+enum : uint32_t { kInjectFault = 1, kInjectSpin, kInjectDamage, kInjectBoth };
+
+void derail(int instance, uint64_t pc) { // 讓那隻從 pc 跑下去，不管它正在做什麼
+    const uint32_t t = kInstance[instance].thread;
+    call(t, Method::Suspend);
+    call(t, Method::SetRegs, pc, kStackTop - 64, 0);
+    call(t, Method::Resume);
+}
+constexpr uint64_t kNowhere = 8; // 空指標那一頁，跳過去就故障
+
+int demo, echo, old;
+bool stress() { return find_file("services/stress"); }
+
+Entry& entry(int id) { return table().e[id]; }
+bool in(int id, const char* want) {
+    char st[64], ev[48];
+    copy_status(id, st, ev);
+    return entry(id).state == State::Running && status_of(id).magic == svc::kStatusMagic && !ev[0] && eq(st, want);
+}
+bool goes(int id, const char* event, const char* want, uint64_t limit = 3000) { return send_event(id, event) && until([&] { return in(id, want); }, limit); }
+bool idle(uint64_t limit = 3000) { return until([] { return in(demo, "idle"); }, limit); }
+// 讓它故障一次，等它重啟好
+bool crash(const char* event) {
+    const uint32_t n = entry(demo).restarts;
+    g_last = LastFault{};
+    return send_event(demo, event) && until([&] { return entry(demo).restarts == n + 1 && in(demo, "idle"); }, 3000);
+}
+
+void run_services() {
+    check("a service runs its own statechart in its own address space", idle() && status_of(demo).configuration == 2);
+    bool ok = true;
+    for (int i = 0; i < 5; ++i) ok = ok && goes(demo, "work", "work") && goes(demo, "back", "idle");
+    check("events drive the statechart", ok && status_of(demo).events >= 10 && entry(demo).restarts == 0);
+    {
+        const char* note = status_of(demo).note;
+        Line l;
+        l.s("[z-init] z-demo chart: ").s(status_of(demo).chart_from ? "replaced by services/z-demo.scxml" : "built-in");
+        if (note[0]) l.s(" (").s(note).s(")");
+        l.end();
+        check("the statechart comes from the boot files or is built in", g_services[demo].chart ? (status_of(demo).chart_from == 1) != (note[0] != 0) : !status_of(demo).chart_from);
+    }
+    ok = crash("crash");
+    check("a crash is located and the service restarted", ok && abi::FaultKind(g_last.kind) == abi::FaultKind::Page && g_last.access == 2 && g_last.addr == 0 && eq(g_last.where, "demo.crash") &&
+                                                               eq(g_last.state, "crash") && eq(g_last.event, "crash"));
+    ok = crash("poke");
+    check("nobody can write the shared interpreter", ok && g_last.access == 2 && g_last.addr == scxml::kSharedBase + 0x100 && eq(g_last.where, "demo.poke") && goes(demo, "work", "work") && goes(demo, "back", "idle"));
+    ok = crash("crash") && send_event(demo, "crash") && until([] { return entry(demo).state == State::Abandoned; }, 3000);
+    restart(demo);
+    check("four faults in a row and it is given up, until told otherwise", ok && idle());
+
+    const int n = stress() ? 1000 : 50;
+    int i = 0;
+    g_quiet = true;
+    set_tick(1000);
+    for (; i < n; ++i) {
+        restart(demo);
+        if (!until([] { return entry(demo).state == State::Running; }, 3000)) break;
+    }
+    g_quiet = false;
+    Line().s("[z-init] restarted z-demo ").d(uint64_t(i)).s(" times").end();
+    check("restarting reuses the same memory", i == n && idle());
+
+    // <invoke>
+    ok = goes(demo, "use", "online") && entry(echo).state == State::Running && entry(echo).owner == demo + 1 && goes(demo, "talk", "answered") && goes(demo, "back", "idle") &&
+         until([] { return entry(echo).state == State::Off; }, 1000);
+    ok = ok && goes(demo, "use", "online") && goes(demo, "finish", "work") && entry(echo).state == State::Off && goes(demo, "back", "idle");
+    check("invoke starts a service, leaving stops it, finishing reports back", ok);
+    ok = goes(demo, "sub", "sub") && send_event(demo, "step") && goes(demo, "step", "work") && goes(demo, "back", "idle");
+    check("invoke runs a statechart inside the same program", ok);
+    ok = goes(demo, "bad", "refused") && entry(old).state == State::Refused && goes(demo, "back", "idle");
+    check("a service built for another interpreter is refused", ok);
+    g_quiet = true;
+    for (i = 0; i < n; ++i)
+        if (!goes(demo, "use", "online") || !goes(demo, "back", "idle")) break;
+    g_quiet = false;
+    Line().s("[z-init] invoked z-echo ").d(uint64_t(i)).s(" times").end();
+    ok = i == n && goes(demo, "use", "online");
+    restart(demo); // 叫它起來的那一方沒了
+    check("an invoked service does not outlive its owner", ok && entry(echo).state == State::Off && idle());
+
+    // 五種停點
+    static const struct { svc::Stop kind; const char *name, *event, *at, *then; } stops[] = {
+        {svc::Stop::Event, "work", "work", "idle", "work"}, {svc::Stop::Exit, "work", "back", "", "idle"}, {svc::Stop::Transition, "idle", "work", "idle", "work"},
+        {svc::Stop::Enter, "idle", "back", "idle", "idle"}, {svc::Stop::Exec, "", "ping", "idle", "idle"}};
+    ok = true;
+    for (const auto& s : stops) {
+        svc::Debug& d = debug_of(demo);
+        d.kind = s.kind;
+        for (size_t k = 0; k < sizeof d.name; ++k) d.name[k] = 0;
+        for (size_t k = 0; s.name[k]; ++k) d.name[k] = s.name[k];
+        svc::fence();
+        d.enabled = 1;
+        char st[64], ev[48];
+        ok = ok && send_event(demo, s.event) && until([] { return entry(demo).state == State::Held; }, 1000);
+        copy_status(demo, st, ev);
+        ok = ok && status_of(demo).stopped == s.kind && eq(st, s.at) && eq(ev, s.event);
+        d.enabled = 0;
+        ok = resume(demo) && ok && until([&] { return in(demo, s.then); }, 1000);
+    }
+    check("a service can be stopped at every kind of step and continued", ok && entry(demo).restarts > 0);
+}
+
+// 主的死掉再接手：沒被動到的服務不能重啟
+void expect_takeover(uint32_t phase, uint32_t inject) {
+    table().expect = entry(demo).generation;
+    table().mark = table().takeovers;
+    table().phase = phase;
+    svc::fence();
+    table().inject = inject;
+    until([] { return false; }, 5000); // 正常的話回不來
+    table().inject = 0;
+    check("the standby takes over", false);
+}
+bool undisturbed() {
+    return table().takeovers == table().mark + 1 && entry(demo).generation == table().expect && !table().quarantined &&
+           in(demo, "idle") && goes(demo, "work", "work") && goes(demo, "back", "idle");
+}
+
+void run_storm() { // 一直做事，做到一半隨時會死
+    g_quiet = true;
+    set_tick(1000);
+    while (table().storm_left) {
+        if (entry(demo).state != State::Running) restart(demo);
+        if (idle(200) && goes(demo, "use", "online", 200)) goes(demo, "back", "idle", 200);
+        restart(demo);
+        step();
+    }
+    g_quiet = false;
+}
+
+[[noreturn]] void finish_all() {
+    table().phase = kDone;
+    say(failures() ? "[z-init] FAILED\n" : "[z-init] all ok\n");
+    set_tick(100000);
+    board_draw(true);
+    for (;;) step();
+}
+} // namespace
+
+void accept() {
+    demo = find_service("z-demo");
+    echo = find_service("z-echo");
+    old = find_service("z-old");
+    const uint32_t phase = table().phase;
+    if (phase >= kDone) return;
+    if (demo < 0 || echo < 0 || old < 0 || !g_services[demo].elf || !g_services[echo].elf || !g_services[old].elf) {
+        say("[z-init] no test services, skipping their checks\n");
+        finish_all();
+    }
+    set_tick(1000);
+    switch (phase) {
+    case kStart:
+        if (table().takeovers) { check("z-init survives its own checks", false); finish_all(); }
+        run_services();
+        if (!find_file("z-init.elf")) finish_all();
+        expect_takeover(kFaulted, kInjectFault);
+        finish_all();
+    case kFaulted:
+        check("the standby takes over when z-init faults, services keep running", undisturbed());
+        { // 備的死掉：重建一隻。新的那隻要一樣醒得來，所以接著馬上考它「主的卡住」
+            const uint64_t beats = table().beat[1 - g_me];
+            derail(1 - g_me, kNowhere);
+            const uint32_t before = table().takeovers;
+            check("a dead standby is replaced", until([&] { return table().rebuilt && table().beat[1 - g_me] > beats + 1; }, 5000) && table().takeovers == before);
+        }
+        expect_takeover(kStuck, kInjectSpin);
+        finish_all();
+    case kStuck:
+        check("the standby takes over when z-init is stuck, services keep running", undisturbed());
+        // 一支每次啟動都害死 z-init 的服務：第二次就不再碰它
+        table().mark = table().takeovers;
+        table().phase = kPoison;
+        table().poison = uint32_t(demo) + 1;
+        restart(demo);
+        check("the poisoned service kills z-init", false);
+        finish_all();
+    case kPoison: {
+        if (table().takeovers == table().mark + 1) { check("the poisoned service is tried once more", false); finish_all(); } // 重建時應該又死一次
+        const bool ok = table().takeovers == table().mark + 2 && entry(demo).state == State::Abandoned;
+        table().poison = 0;
+        restart(demo);
+        check("a service that keeps killing z-init is given up", ok && idle());
+        expect_takeover(kDamaged, kInjectDamage);
+        finish_all();
+    }
+    case kDamaged:
+        check("a damaged table entry isolates only that service", table().takeovers == table().mark + 1 && table().quarantined == 1 && idle() && goes(demo, "use", "online") && goes(demo, "back", "idle"));
+        table().mark = table().takeovers;
+        table().phase = kStorm;
+        table().storm_left = stress() ? 300 : 20;
+        [[fallthrough]];
+    case kStorm: {
+        run_storm();
+        restart(demo);
+        Line().s("[z-init] killed at a random point ").d(table().takeovers - table().mark).s(" times").end();
+        check("z-init can die anywhere", idle() && table().takeovers - table().mark == (stress() ? 300u : 20u) && goes(demo, "use", "online") && goes(demo, "talk", "answered") && goes(demo, "back", "idle") &&
+                                              entry(echo).state == State::Off);
+        finish_all();
+    }
+    default: finish_all();
+    }
+}
+
+// 備的每次醒來。它比主的優先，所以主的正停在任意一條指令上
+bool standby_hook() {
+    Table& t = table();
+    t.seed = t.seed * 1103515245u + 12345u + uint32_t(now());
+    uint32_t what = t.inject;
+    if (t.phase == kDone && find_file("services/die")) what = kInjectBoth; // 測試情境：兩隻都死，核心要知道
+    if (!what && t.storm_left) { t.storm_left = t.storm_left - 1; what = t.seed >> 16 & 7 ? kInjectFault : kInjectDamage; }
+    if (!what) return false;
+    t.inject = 0;
+    call(kInstance[1 - g_me].thread, Method::Suspend);
+    if (what == kInjectDamage) reinterpret_cast<volatile uint8_t*>(&t.e[find_service("z-demo")])[t.seed >> 8 & 15] ^= uint8_t(1u << (t.seed >> 20 & 7));
+    derail(1 - g_me, what == kInjectSpin ? reinterpret_cast<uint64_t>(&zi_spin) : kNowhere);
+    if (what == kInjectBoth) *reinterpret_cast<volatile int*>(g_info->magic - abi::kInitInfoMagic) = 1;
+    return true;
+}
+
+} // namespace zeton::zi

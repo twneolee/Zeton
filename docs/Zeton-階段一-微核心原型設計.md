@@ -506,7 +506,7 @@ stateDiagram-v2
 
 - `os/services/init/`，靜態連結的 ELF64，放在 ESP 的 `\Zeton\init.elf`；模擬器映像的 `manifest.json` 把它列在 `modules` 裡，載入程式不用改。loader 和 `kernel.statemap` 一樣把它當開機檔載入。
 - 其他服務是各自獨立的 ELF（R8），放 `\Zeton\services\*.elf`，同樣當開機檔載入，由 init 載入執行。
-- **服務名稱加前綴 `z-`〔定〕**：檔名、SCXML 名稱、看板和日誌都用同一個名稱，例如 `z-npud.elf`、`z-npud.scxml`。C++ 識別字和 section 名稱不能有 `-`，所以程式裡寫 `z_npud`，由框架和 statemap 工具換成 `z-npud`。init 維持 `init`。
+- **服務名稱加前綴 `z-`〔定〕**：檔名、SCXML 名稱、看板和日誌都用同一個名稱，例如 `z-npud.elf`、`z-npud.scxml`。C++ 識別字和 section 名稱不能有 `-`，所以程式裡寫 `z_npud`，由框架和 statemap 工具換成 `z-npud`。init 的程式名是 `z-init`（檔案 `z-init.elf`），本文簡稱 init；本文寫的 `init.elf` 就是它。程式要改的地方見 `Zeton-交接-程式改名-z前綴.md`。
 - kernel 裡有一個小的 ELF 載入器，**只用來啟動 init**，只收：靜態、頁對齊、沒有同時可寫又可執行的段、全部在 `kUserTop` 以下。
 - 使用者端函式庫 `os/libs/sys/`：系統呼叫包裝、權能格管理、對映輔助、ELF 載入、heap。三架構各一個小標頭檔。
 

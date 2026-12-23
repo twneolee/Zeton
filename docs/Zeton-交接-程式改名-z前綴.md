@@ -20,7 +20,7 @@ S7 開始之前，自己一個 commit，不要和功能修改混在一起。S7 �
 
 - 之後新增的服務一律 `z-` 開頭，第一支是 S7 的 `z-demo`。
 - **目錄不改**（`services/init/`、`services/gfx/`、`services/net/`、`ai/…`），減少牽動。
-- 文件內文仍簡稱 init。
+- 設計文件內文也已經全部寫成 `z-init`；日誌、錯誤訊息、註解裡指這支程式的 init 一起改。
 
 不要改的：事件名稱（`taiji.role.monitor`、`nic.attached`…）、state 名稱（`yang_monitors`…）、`#_supervisor`、巨集與命名空間。
 

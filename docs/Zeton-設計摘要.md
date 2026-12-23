@@ -72,7 +72,7 @@ flowchart TB
     end
     subgraph SRV ["使用者空間：核心服務（最小特權沙盒，各有 SCXML 狀態圖）"]
         direction LR
-        S1["init（Root Task）"] --- S2["z-debugd"] --- S3["z-tensor-pool"]
+        S1["z-init（Root Task）"] --- S2["z-debugd"] --- S3["z-tensor-pool"]
         S4["z-hald"] --- S5["z-npud"] --- S6["z-agentd"] --- S7["z-actd"] --- S8["z-netd"]
         AI["太極／陽／陰<br/>AI supervisor"]
     end
@@ -93,15 +93,15 @@ flowchart TB
 
 ### 3.2 核心服務（N 層）
 
-以下服務清單來自 ZeroN 推演。程式名稱一律加前綴 `z-`（§13）；init 的程式名是 `z-init`，文中簡稱 init。數字是啟動順序。
+以下服務清單來自 ZeroN 推演。程式名稱一律加前綴 `z-`（§13）。數字是啟動順序。
 
 | 啟動序 | 服務 | 職責 | 權能邊界 | 出錯時 |
 |---|---|---|---|---|
-| 1 | init（Root Task） | 接收核心交出的全部記憶體與硬體資源，切分後建立其他服務、發放權能 | 一開始擁有全部；發完後降權為健康監控 | 不可崩潰；有主、備兩隻：主的死了由備援接手；兩隻都死時，開發版進 `degraded` 方便查問題，出貨版重開機 |
-| 2 | z-debugd | 除錯與遙測（§9），**先於所有驅動啟動** | 序列埠、各服務的 TCB／位址空間檢視權（故障先到 init，再通知它）；出貨版可不啟動或鎖住 | 自己出錯就由 init 重啟 |
+| 1 | z-init（Root Task） | 接收核心交出的全部記憶體與硬體資源，切分後建立其他服務、發放權能 | 一開始擁有全部；發完後降權為健康監控 | 不可崩潰；有主、備兩隻：主的死了由備援接手；兩隻都死時，開發版進 `degraded` 方便查問題，出貨版重開機 |
+| 2 | z-debugd | 除錯與遙測（§9），**先於所有驅動啟動** | 序列埠、各服務的 TCB／位址空間檢視權（故障先到 z-init，再通知它）；出貨版可不啟動或鎖住 | 自己出錯就由 z-init 重啟 |
 | 3 | z-tensor-pool | 零拷貝張量池：實體連續記憶體＋無鎖環形佇列，發共享頁框 | 只有指定記憶體區的映射權，不能碰硬體 | 重置佇列指標、重新授權 |
 | 4 | z-actd | 即時安全致動（PWM、CAN bus），檢查物理安全邊界 | 只有致動器 MMIO；最高即時優先權 | **比 AI 早啟動**；心跳逾時就進入安全停機（Fail-safe） |
-| 5 | z-hald | 感測器與 DMA 驅動（攝影機、IMU、LiDAR…） | 只有感測器 MMIO 與 IRQ | 由 init 在毫秒內熱重啟，不中斷推論與控制 |
+| 5 | z-hald | 感測器與 DMA 驅動（攝影機、IMU、LiDAR…） | 只有感測器 MMIO 與 IRQ | 由 z-init 在毫秒內熱重啟，不中斷推論與控制 |
 | 6 | z-npud | NPU 推論排程，模型權重直讀（XIP／映射） | 只有 NPU MMIO、輸入張量唯讀；不能上網 | 單獨重置 NPU 再重啟 |
 | 7 | z-agentd | AI 決策大腦：規劃、情境記憶、工具呼叫 | **完全沒有硬體權**，只能透過 IPC 與 Neural Translator | 失控或幻覺就隔離重啟，不會波及硬體 |
 | 8 | z-netd | 網路、遙測、A/B 雙分區 OTA（可選） | 只有網卡 MMIO，與控制迴路隔離 | 斷網或被攻擊時，裝置仍能本地自主運作 |
@@ -143,7 +143,7 @@ flowchart TB
   - MMIO 區段、IRQ、記憶體頁框
   - 別的服務的 endpoint
   - 除錯用的 TCB／位址空間檢視權
-- init 是權能樹的根。
+- z-init 是權能樹的根。
 - 出貨版可以不發除錯權能（例如看硬體熔絲）；安全金鑰區不發給任何除錯服務。
 
 ### 4.3 排程
@@ -198,7 +198,7 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 
 ## 5. 模組與狀態機（SCXML）
 
-- **誰啟動模組**：目前 6 個模組（含 `kernel.scxml` 自己）在核心裡，由核心啟動。目標是核心只跑 `kernel.scxml` 開機、啟動 init，其他服務都由 init 載入。
+- **誰啟動模組**：目前 6 個模組（含 `kernel.scxml` 自己）在核心裡，由核心啟動。目標是核心只跑 `kernel.scxml` 開機、啟動 z-init，其他服務都由 z-init 載入。
 - 每個模組各有一份 statechart，從 `.scxml` 載入。修改 SCXML 後重新載入就能改變行為，不用重新編譯。
 - 開機程式也由 SCXML 組成（✅）：
   - `os/boot/scxml/loader.scxml` 驅動 UEFI loader，ESP 上的 `\Zeton\loader.scxml` 優先。
@@ -291,7 +291,7 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
 |---|---|---|
 | T1 載入 | 韌體＋loader | 一次把 kernel 和所有基礎服務（打包成開機模組）載入記憶體，不必邊開機邊讀檔案系統（✅：loader 已經這樣載入模組） |
 | T2 核心 | Zeton 微核心 | 關中斷、建頁表、開 MMU；初始化中斷、計時器、權能；把 BootInfo 交出去後轉為被動 |
-| T3 總管 | init | 接管記憶體、建各服務的位址空間 |
+| T3 總管 | z-init | 接管記憶體、建各服務的位址空間 |
 | T4-A | z-debugd → z-tensor-pool | **除錯網最先就位**：後面任何服務初始化時當掉都接得住 |
 | T4-B | z-actd → z-hald | 安全致動先進入鎖定待命，再初始化感測器 |
 | T4-C | z-npud → z-agentd、相容層；z-netd（低優先權） | AI 與外部通訊最後 |
@@ -311,7 +311,7 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
 | 整機 | VM 層 | 除錯中心 `/debug`＋zeton-mcp（AI 也能操控）（✅，§14） |
 
 **z-debugd 設計**：
-1. 服務觸發例外時，核心凍結那條執行緒，經 Fault Endpoint 把例外 IPC 送給 **init**；init 留著不回覆，再通知 z-debugd 來抄現場。這樣 z-debugd 死了，故障還是有人接（階段二設計 §5.2）。
+1. 服務觸發例外時，核心凍結那條執行緒，經 Fault Endpoint 把例外 IPC 送給 **z-init**；z-init 留著不回覆，再通知 z-debugd 來抄現場。這樣 z-debugd 死了，故障還是有人接（階段二設計 §5.2）。
 2. z-debugd 講 **GDB Remote Serial Protocol**（RSP），開發機直接用 `gdb`／`lldb` 經 UART 或網路連上。
 3. 核心只提供 4 類原語（受權能保護），不解析 ELF、不懂 GDB 協定：
    - 凍結／恢復執行緒
@@ -382,10 +382,10 @@ J.A.R.V.I.S/
 - 🔶 例外入口（GDT/IDT、向量表）、中斷、計時器 ✅；Deadline 排程器 ⬜。
 - ✅ 階段一 S2（2026-12-23）：中斷控制器（APIC、GICv2／v3、PLIC）和計時器接好，idle 時 CPU 真的睡。模組的動作故障時只丟掉那次動作、指出 `模組.state`，由 AI supervisor 重新載入那個模組，其他照常；超過 3 次就放棄。QEMU 51 種情境、網頁版與原生模擬器三架構都通過。
 - ✅ 階段一 S3（2026-12-23）：權能（Untyped、CNode、Retype、Copy／Mint／Move／Delete／Revoke）。開機後剩下的 RAM 全部變成 Untyped 權能。主機端隨機測試一百萬步，每步和模型比對；三架構在 QEMU 與模擬器的真 RAM 上也走過一遍。使用者程式從 S4 起可以呼叫。
-- ✅ 階段一 S4（2026-12-23）：第一支使用者程式 init 跑起來了。執行緒、64 級優先權＋10 ms 時間片、各自的位址空間、系統呼叫。init 自己做 18 項檢查：碰不到核心、特權指令被擋、忙碌的執行緒輪流跑、撤銷後記憶體能重用。沒有 init 或 init 當掉時進 `degraded`，其他照常。
-- ✅ 階段一 S5（2026-12-23）：程式之間的同步 IPC。訊息可以帶一個權能，回覆可以留著晚點再回，對方消失時不會永遠等下去。單程（同一個位址空間）166／172／198 條指令（x86_64／aarch64／riscv64），目標是 200 以內；跨位址空間 207／220／237 條，還沒到。快慢兩條路徑用同一串隨機操作對過答案。init 的檢查增加到 27 項。
-- ✅ 階段一 S6（2026-12-23）：訊號（Notification）、執行緒計時器、故障訊息、裝置中斷交給使用者空間。程式故障時，負責的程式會收到「在哪裡、為什麼」，可以修好再讓它從原地繼續；主控台按鍵已經由 init 用中斷接收。快速路徑只多 1 條指令。init 的檢查增加到 34 項。
-- 🔶 第一次進入使用者空間 ✅，init（Root Task）的監督工作 ⬜。
+- ✅ 階段一 S4（2026-12-23）：第一支使用者程式 z-init 跑起來了。執行緒、64 級優先權＋10 ms 時間片、各自的位址空間、系統呼叫。z-init 自己做 18 項檢查：碰不到核心、特權指令被擋、忙碌的執行緒輪流跑、撤銷後記憶體能重用。沒有 z-init 或 z-init 當掉時進 `degraded`，其他照常。
+- ✅ 階段一 S5（2026-12-23）：程式之間的同步 IPC。訊息可以帶一個權能，回覆可以留著晚點再回，對方消失時不會永遠等下去。單程（同一個位址空間）166／172／198 條指令（x86_64／aarch64／riscv64），目標是 200 以內；跨位址空間 207／220／237 條，還沒到。快慢兩條路徑用同一串隨機操作對過答案。z-init 的檢查增加到 27 項。
+- ✅ 階段一 S6（2026-12-23）：訊號（Notification）、執行緒計時器、故障訊息、裝置中斷交給使用者空間。程式故障時，負責的程式會收到「在哪裡、為什麼」，可以修好再讓它從原地繼續；主控台按鍵已經由 z-init 用中斷接收。快速路徑只多 1 條指令。z-init 的檢查增加到 34 項。
+- 🔶 第一次進入使用者空間 ✅，z-init（Root Task）的監督工作 ⬜。
 - 🔶 Capability 權能樹 ✅；Fastpath IPC（1+7 暫存器）✅；Notification ✅。
 - ⬜ 多核：Zeton 自己叫醒其他核（ARM 用 PSCI CPU_ON；模擬器兩版都已支援 1–4 顆）。
 - ⬜ 把模組從核心內移到使用者空間服務（§13）。
@@ -395,8 +395,8 @@ J.A.R.V.I.S/
 
 ### 12.2 路線圖（合併 ZeroN 推演的四個階段）
 
-1. **微核心原型**：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。每一步先做 x86_64，再 ARM64、RISC-V 64，三個都過才進下一步。含服務自帶 SCXML、當機報出 state、螢幕看板、主／備 init。**詳細設計與步驟（S0–S9）見階段一設計文件。**
-2. **服務骨架與除錯網**：init → z-debugd（GDB RSP、飛行紀錄器、接上 statemap 與 SCXML）→ z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool（零拷貝佇列）；現有模組搬出核心（`kernel.scxml` 留著跑開機），之後做核心熱更新。**詳細設計與步驟（P0–P10）見階段二設計文件（草稿）。**
+1. **微核心原型**：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（z-init）。每一步先做 x86_64，再 ARM64、RISC-V 64，三個都過才進下一步。含服務自帶 SCXML、當機報出 state、螢幕看板、主／備 z-init。**詳細設計與步驟（S0–S9）見階段一設計文件。**
+2. **服務骨架與除錯網**：z-init → z-debugd（GDB RSP、飛行紀錄器、接上 statemap 與 SCXML）→ z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool（零拷貝佇列）；現有模組搬出核心（`kernel.scxml` 留著跑開機），之後做核心熱更新。**詳細設計與步驟（P0–P10）見階段二設計文件（草稿）。**
 3. **AI 層**：z-npud、z-agentd、Neural Translator 命名空間；太極／陽／陰換成真正的模型；自我修復閉環。
 4. **安全閉環與相容層**：z-actd 心跳熔斷、Deadline 排程；Linux shim → Windows 相容 → 跨指令集轉譯。
 
@@ -407,8 +407,8 @@ J.A.R.V.I.S/
 | 名稱 | ZeroN（撞名） | **Zeton（無極）**，定案 |
 | 語言 | Rust（no_std） | **C++20**，定案（2026-12-23 再比較過：核心維持 C++；使用者空間服務各自是獨立 ELF，階段二可以逐支考慮 Rust） |
 | 平台 | ARM64＋RISC-V 優先 | **三架構**，順序 x86_64 → ARM64 → RISC-V 64，完成度保持一致，定案 |
-| 模組在哪裡跑 | 全部是使用者空間服務 | 使用者模式已經有了（S4），目前只有 init 在使用者空間；原有的 6 個模組還跑在核心裡。目標是階段二把其中 5 個移到使用者空間，只留 `kernel.scxml` 跑開機，每個服務各帶一份 SCXML 直譯器（已定） |
-| 服務名稱前綴 | `z-`（Zero） | **沿用 `z-`**，定案（2026-12-23，取代同一天稍早的「不加前綴」）：`z-npud`、`z-agentd`、`z-debugd`…，放在 `\Zeton\services\`。init 是 `z-init`；還在核心裡的 gfx、net、taiji、yang、yin 也現在就改成 `z-gfx`、`z-netd`、`z-taiji`、`z-yang`、`z-yin`。**程式還沒改**，交接單：`docs/Zeton-交接-程式改名-z前綴.md` |
+| 模組在哪裡跑 | 全部是使用者空間服務 | 使用者模式已經有了（S4），目前只有 z-init 在使用者空間；原有的 6 個模組還跑在核心裡。目標是階段二把其中 5 個移到使用者空間，只留 `kernel.scxml` 跑開機，每個服務各帶一份 SCXML 直譯器（已定） |
+| 服務名稱前綴 | `z-`（Zero） | **沿用 `z-`**，定案（2026-12-23，取代同一天稍早的「不加前綴」）：`z-npud`、`z-agentd`、`z-debugd`…，放在 `\Zeton\services\`。init 改成 `z-init`；還在核心裡的 gfx、net、taiji、yang、yin 也現在就改成 `z-gfx`、`z-netd`、`z-taiji`、`z-yang`、`z-yin`。**程式還沒改**，交接單：`docs/Zeton-交接-程式改名-z前綴.md` |
 | x86_64 的 IPC 暫存器 | 沒討論 | 階段一設計 §8.1 |
 | 核心規模 | ~1.5 萬行 | 目標相同 |
 
@@ -420,13 +420,13 @@ J.A.R.V.I.S/
 |---|---|---|
 | Zeton x86_64 | `os/scripts/build.ps1 -Arch x86_64`（Mac：`build.sh x86_64`） | `os/build/x86_64/esp`（`EFI/BOOT/BOOTX64.EFI` + `Zeton/`）＋ `image/`（模擬器） |
 | Zeton aarch64 | `build.ps1 -Arch aarch64` | `esp`（`BOOTAA64.EFI`）＋ `image/`（模擬器 ARM64 virt） |
-| Zeton riscv64 | `build.ps1 -Arch riscv64` | `esp`（`BOOTRISCV64.EFI`，ld.lld → `os/tools/elf2efi`）＋ `image/`（kernel.elf、kernel.statemap、init.elf、modules/、manifest.json） |
+| Zeton riscv64 | `build.ps1 -Arch riscv64` | `esp`（`BOOTRISCV64.EFI`，ld.lld → `os/tools/elf2efi`）＋ `image/`（kernel.elf、kernel.statemap、z-init.elf、modules/、manifest.json） |
 | loader 測試 | `bash os/boot/uefi/test/host/run.sh`（主機端假 UEFI，44 個情境）；`cd emulator; node --test tests/zeton-uefi.test.mjs tests/zeton-bootmgr.test.mjs`（模擬器真 CPU） | 開機畫面 PNG |
 | BIOS 機器用的硬碟映像 | `os/scripts/mkdisk-duet.sh`／`.ps1`（自動下載 OpenCore 發行包，用其中的 OpenDuet；`os/tools/mkdisk` 做 GPT＋FAT32 ESP） | `os/build/x86_64/zeton-duet.img`：BIOS → boot0 → boot1f32 → DUET → BDS → `EFI/OC/OpenCore.efi`（＝bootmgr.efi）。映像結構有測試，真的 OpenDuet 還沒試；開機階段可用 `observe-boot.mjs` 觀察 |
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
-| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、init 的自我檢查（共 57 種）；日誌在 `os/build/qemu-test/` |
+| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、z-init 的自我檢查（共 57 種）；日誌在 `os/build/qemu-test/` |
 | kernel 主機端測試 | `os/kernel/test/host/run.sh [步數]` | 權能的隨機測試（預設一百萬步），位址空間、執行緒、排程的隨機測試（二十五萬步）；另用 ASan／UBSan 各跑一部分 |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |

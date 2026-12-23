@@ -312,7 +312,7 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
 
 **z-debugd 設計**：
 1. 服務觸發例外時，核心凍結那條執行緒，經 Fault Endpoint 把例外 IPC 送給 **z-init**；z-init 留著不回覆，再通知 z-debugd 來抄現場。這樣 z-debugd 死了，故障還是有人接（階段二設計 §5.2）。
-2. z-debugd 講 **GDB Remote Serial Protocol**（RSP），開發機直接用 `gdb`／`lldb` 經 UART 或網路連上。
+2. z-debugd 講 **GDB Remote Serial Protocol**（RSP），開發機直接用 `gdb`／`lldb` 經 UART 或網路連上（網路的做法見階段二設計 §5.6）。
 3. 核心只提供 4 類原語（受權能保護），不解析 ELF、不懂 GDB 協定：
    - 凍結／恢復執行緒
    - 讀寫暫存器（含單步旗標）
@@ -375,7 +375,7 @@ J.A.R.V.I.S/
   - 已測：主機端假 UEFI（三架構設定、44 個情境，含開機管理程式 13 個）；模擬器 ARM64／RISC-V 真 CPU 跑 EFI 檔到 kernel idle。
   - **真的 QEMU 8.2.2＋EDK2**（2026-12-22，雲端）：x86_64（q35）、aarch64（virt、cortex-a72）、riscv64（virt）都從 UEFI loader 開到 kernel idle。
   - kernel 的載入位址被韌體佔用時會搬到別的地方（階段一 S1）。
-  - 實機還沒試。S6 做完就先在一台 x86_64 PC 上用 USB 隨身碟開機，不等到 S9（階段一設計 §12.1）。
+  - 實機還沒試。工具已經準備好（2026-12-23）：USB 映像 `os/scripts/mkusb.sh`，日誌顯示在螢幕上並寫回隨身碟，步驟見 `os/docs/實機測試.md`。
 - ✅ 階段一 S0（2026-12-23）：BootInfo v2（硬體資訊由 loader 解析 ACPI／DTB）、RISC-V 從 S-mode 開機、位址改 64 位元精確、QEMU 自動測試（8 種情境）。
 - ✅ 階段一 S1（2026-12-23）：kernel 執行在高位址 `0xFFFF_FFFF_8020_0000`、用自己的頁表。程式碼不可寫、資料不可執行、空指標和堆疊爆掉都會故障，並印出是哪個 state。QEMU 32 種情境、網頁版與原生模擬器三架構都通過。
 - 🔶 分頁、higher-half ✅；開機期頁框配置器 ✅（之後由 Untyped 取代）；ASID ✅（ARM64）；x86 的 PCID、RISC-V 的 ASID 還沒用，排在 IPC 改寫組語之前補上（階段一設計 §5.3）。
@@ -426,7 +426,7 @@ J.A.R.V.I.S/
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
-| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、z-init 的自我檢查（共 57 種）；日誌在 `os/build/qemu-test/` |
+| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、z-init 的自我檢查、從 USB 開機並存日誌（共 60 種）；日誌在 `os/build/qemu-test/` |
 | kernel 主機端測試 | `os/kernel/test/host/run.sh [步數]` | 權能的隨機測試（預設一百萬步），位址空間、執行緒、排程的隨機測試（二十五萬步）；另用 ASan／UBSan 各跑一部分 |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |

@@ -58,7 +58,7 @@ void print_fault(const arch::Context& c, const FaultInfo& f) {
     }
     arch::ctx_print(c);
     klog::line("kern", "halted");
-    arch::halt_forever();
+    klog::die();
 }
 } // namespace
 

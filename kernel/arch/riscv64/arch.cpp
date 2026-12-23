@@ -79,6 +79,14 @@ void set_trap_frame(Context* c) { asm volatile("csrw sscratch, %0" ::"r"(c + 1))
 
 void cpu_relax() { asm volatile("nop"); }
 
+void reboot() { // SBI System Reset：warm reboot
+    register long a0 asm("a0") = 2;
+    register long a1 asm("a1") = 0;
+    register long a6 asm("a6") = 0;
+    register long a7 asm("a7") = 0x53525354;
+    asm volatile("ecall" : "+r"(a0), "+r"(a1) : "r"(a6), "r"(a7) : "memory");
+}
+
 [[noreturn]] void halt_forever() {
     for (;;) asm volatile("wfi");
 }

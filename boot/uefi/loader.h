@@ -3,6 +3,7 @@
 
 #include "efi.h"
 #include <zeton/boot_info.h>
+#include <zeton/logbox.h>
 
 // 目標架構：0 = x86_64、1 = aarch64、2 = riscv64（與 BootInfo::arch 相同）
 // 主機端測試（test/host）用 -DZETON_LOADER_TEST=<編號> 假裝成某個架構
@@ -57,6 +58,7 @@ namespace loader {
 void log_init(EFI_SYSTEM_TABLE* st);
 void log_use_conout(bool on);          // 圖形畫面開啟後關掉 ConOut，免得文字蓋到畫面上
 void log_boot_services_exited();       // 之後只剩開機畫面能顯示
+void log_attach(LogBox* box);          // 之後每一行也寫進去；先補上到目前為止的
 const char* log_last();                // 最後一行日誌
 
 class Line {

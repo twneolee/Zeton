@@ -82,6 +82,7 @@ bool irq_usable(uint32_t gsi) { return gsi < g_gsis; }
 
 void irq_enable() { asm volatile("sti"); }
 void irq_disable() { asm volatile("cli"); }
+bool irq_save() { uint64_t f; asm volatile("pushfq\n popq %0\n cli" : "=r"(f)); return f & 1 << 9; }
 void wait_for_interrupt() { asm volatile("sti; hlt; cli"); } // sti 之後的一條指令執行完才會收中斷，不會漏
 
 void set_alarm(uint64_t deadline) {

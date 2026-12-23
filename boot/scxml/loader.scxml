@@ -18,6 +18,10 @@
 		<!-- 沒有 GOP 也可繼續（序列埠開機） -->
 	</state>
 	<state id="acpi" viz:xywh="370 -170 120 40">
+		<transition event="done" target="save_log"/>
+	</state>
+	<state id="save_log" viz:xywh="370 -30 120 40">
+		<!-- 有 \Zeton\logs 目錄才做事：把上次開機留在 RAM 的日誌寫成檔案 -->
 		<transition event="done" target="load_kernel"/>
 	</state>
 	<state id="load_kernel" viz:xywh="320 120 120 40">

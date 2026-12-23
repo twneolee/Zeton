@@ -65,6 +65,7 @@ bool irq_usable(uint32_t n) { return g_prio && n && n < g_sources; }
 
 void irq_enable() { asm volatile("csrsi sstatus, 2"); }
 void irq_disable() { asm volatile("csrci sstatus, 2"); }
+bool irq_save() { uint64_t f; asm volatile("csrrci %0, sstatus, 2" : "=r"(f)); return f & 2; }
 void wait_for_interrupt() { asm volatile("wfi\n csrsi sstatus, 2\n csrci sstatus, 2"); } // 關著也會被叫醒
 
 void set_alarm(uint64_t deadline) {

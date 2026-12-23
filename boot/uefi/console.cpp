@@ -9,6 +9,14 @@ EFI_SERIAL_IO_PROTOCOL* gSerial = nullptr;
 bool gConOut = true;
 bool gExited = false;
 char gLast[200];
+LogBox* gBox = nullptr;
+char gEarly[4096]; // logbox 準備好以前的
+size_t gEarlyN = 0;
+
+void keep(const char* s, size_t n) {
+    if (gBox) return logbox_write(gBox, s, n);
+    for (size_t i = 0; i < n && gEarlyN < sizeof gEarly; ++i) gEarly[gEarlyN++] = s[i];
+}
 
 void conout(const char* s) {
     CHAR16 buf[96];
@@ -46,6 +54,10 @@ void log_init(EFI_SYSTEM_TABLE* st) {
 
 void log_use_conout(bool on) { gConOut = on; }
 void log_boot_services_exited() { gExited = true; }
+void log_attach(LogBox* box) {
+    gBox = box;
+    logbox_write(box, gEarly, gEarlyN);
+}
 const char* log_last() { return gLast; }
 
 Line& Line::c(char ch) {
@@ -107,6 +119,8 @@ void Line::end() {
             conout("\n");
         }
     }
+    keep(buf_, size_t(n_));
+    keep("\n", 1);
     splash::log_line(buf_);
     n_ = 0;
 }

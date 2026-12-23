@@ -32,7 +32,7 @@ namespace zeton::mm {
 void* p2v(uint64_t pa) { return g_ram + (pa - kPhys); }
 uint64_t v2p(const void* va) { return kPhys + uint64_t(static_cast<const uint8_t*>(va) - g_ram); }
 }
-namespace zeton::klog { void puts(const char*) {} void hex(uint64_t) {} void dec(uint64_t) {} }
+namespace zeton::klog { void puts(const char*) {} void putc(char) {} void hex(uint64_t) {} void dec(uint64_t) {} }
 static uint64_t g_now, g_alarm, g_active_root;
 extern "C" void zeton_guard_fail() {}
 namespace zeton::arch {

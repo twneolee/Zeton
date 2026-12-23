@@ -118,11 +118,27 @@ ZETON_STATE_TEXT(kernel, traps) void st_traps() {
     klog::puts(" us\n");
 }
 
+// 韌體給的記憶體地圖，實機上最常出問題的地方：完整寫進日誌檔，不印在螢幕上
+void log_memory_map() {
+    static const char* const names[] = {"usable", "reserved", "acpi-reclaim", "acpi-nvs", "mmio", "loader", "kernel", "boot-files", "trace"};
+    arch::irq_disable(); // 只有這一段不印出來，不能讓別人插隊
+    klog::file_only(true);
+    for (uint32_t i = 0; i < g_boot->memory_region_count; ++i) {
+        const MemoryRegion& r = g_boot->memory[i];
+        klog::puts("  ");
+        klog::hex(r.base);
+        klog::puts(" - ");
+        klog::hex(r.base + r.pages * 4096);
+        klog::puts("  ");
+        klog::puts(uint32_t(r.type) < sizeof names / sizeof names[0] ? names[uint32_t(r.type)] : "?");
+        klog::puts("\n");
+    }
+    klog::file_only(false);
+    if (g_irqs_on) arch::irq_enable();
+}
+
 ZETON_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
-    Framebuffer f = g_boot->framebuffer;
-    if (f.base) f.base = reinterpret_cast<uint64_t>(mm::map_mmio(f.base, f.size, MemKind::WriteCombine));
-    fb::init(f);
-    fb::draw_boot_splash();
+    if (!klog::collecting()) fb::draw_boot_splash(); // 收日誌時畫面整個給日誌用
     klog::line("gfx", fb::available() ? "boot framebuffer ready" : "no framebuffer");
 
     for (uint32_t i = 0; i < g_boot->memory_region_count; ++i)
@@ -137,6 +153,7 @@ ZETON_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
     klog::puts("  dtb=");
     klog::hex(g_boot->dtb);
     klog::puts("\n");
+    if (klog::collecting()) log_memory_map();
 }
 
 ZETON_STATE_TEXT(kernel, ipc) void st_ipc() {
@@ -200,6 +217,9 @@ ZETON_STATE_ACTION(kernel, degraded, st_degraded)
 
 // kmod：核心裡唯一會被中斷的程式。處理主機命令和主控台按鍵，沒事就睡
 [[noreturn]] void kmod_loop() {
+    // 收日誌的開機：跑 20 秒（init 的自我檢查幾秒就做完），然後自己重開機
+    uint64_t finish_at = klog::collecting() ? arch::now() + 20 * g_boot->platform.clock_hz : 0;
+    if (finish_at) klog::puts("[log] this boot collects a log: restarting in 20 s\n");
     for (;;) {
         trap::clear_wake(); // 先清再做事：做事期間進來的中斷會讓下面不睡
         while (module::poll()) {}
@@ -213,7 +233,9 @@ ZETON_STATE_ACTION(kernel, degraded, st_degraded)
         if (key) module::print_all(); // 在主控台按任何鍵：看每個模組在哪個 state
         if (!g_irqs_on) { arch::cpu_relax(); continue; }
         arch::irq_disable();
+        if (finish_at && arch::now() >= finish_at) { finish_at = 0; klog::finish(); }
         if (!trap::wake_pending()) {
+            if (finish_at) sched::set_alarm(finish_at);
             // 主機命令信箱（模擬器的 trace 裝置）沒有中斷：每 10 ms 看一次。沒有這個裝置就一直睡到有中斷
             if (trace::enabled()) sched::set_alarm(arch::now() + g_boot->platform.clock_hz / 100);
             arch::wait_for_interrupt();
@@ -233,16 +255,21 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
         arch::halt_forever();
     }
     run_global_constructors();
+    if (uint64_t box = find_logbox(*bi)) klog::attach(reinterpret_cast<LogBox*>(box), bi->platform.clock_hz); // 暫時頁表有對映它
     arch::early_console_init(&bi->platform);
     if (const char* err = mm::init(bi, kernel_phys)) {
         klog::puts("\n[mm] FATAL: ");
         klog::puts(err);
         klog::puts("\n");
-        arch::halt_forever();
+        klog::die();
     }
     arch::drop_low_mappings(mm::kImageBase - kernel_phys);
     sched::init();
     g_boot = mm::boot();
+    Framebuffer f = g_boot->framebuffer; // 越早越好：之後停機時螢幕上看得到原因
+    if (f.base) f.base = reinterpret_cast<uint64_t>(mm::map_mmio(f.base, f.size, MemKind::WriteCombine));
+    fb::init(f);
+    if (klog::collecting()) klog::to_screen();
 
     statemap::init(*g_boot); // 越早越好：之後任何一步故障都指得出 state
     trace::init(*g_boot);
@@ -258,7 +285,7 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
         }
         if (k->is("panic")) {
             klog::line("kern", "PANIC (kernel.scxml)");
-            arch::halt_forever();
+            klog::die();
         }
         if (!k->is("idle") && !k->is("degraded")) klog::line("kern", "kernel.scxml did not reach idle");
     } else {

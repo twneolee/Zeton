@@ -15,7 +15,7 @@
 | 服務清單、服務之間的事件通道 | 執行中安裝新服務（之後） |
 | z-debugd：主控台、GDB、SCXML 停點、飛行紀錄 | AI 驗屍（階段三）、PMU 計數器（之後） |
 | 現有模組搬出核心，`kmod` 消失 | 換成真正的 AI 模型（階段三） |
-| 裝置探測、virtio 磁碟／輸入／網路 | USB、AHCI、NVMe、實體網卡、virtio-gpu |
+| 裝置探測、virtio 磁碟／輸入／網路 | USB、AHCI、NVMe、virtio-gpu；實體網卡只做除錯用的一種（§5.6） |
 | 讀 FAT32 | 可寫的檔案系統〔待確認〕 |
 | ARP、IPv4、ICMP、UDP、DHCP | TCP、IPv6、TLS〔待確認〕 |
 | z-tensor-pool | z-npud、z-agentd（階段三）、z-actd（階段四） |
@@ -235,6 +235,30 @@ sequenceDiagram
 - 原有的 `Reload`、`Event` 命令由 z-debugd 轉給 z-init、對應的服務。
 - trace 格式兩個版本庫都有一份，要和 J.A.R.V.I.S 的 `scxml-trace.js`、`rvboard.c`、`scxml-editor` 一起改。
 
+### 5.6 用網路除錯〔定〕
+
+很多 PC 沒有序列埠，§5.1 的四種用途在那種機器上都沒有路可走。分兩段處理：
+
+| 誰在負責 | 什麼時候 | 做法 |
+|---|---|---|
+| 核心的 `netlog`（只有開發版） | z-debugd 起來以前，以及停機時 | 只送、不收、不用中斷，把日誌用 UDP 廣播到開發機 |
+| z-debugd | 服務都起來以後 | 日誌、z-shell、GDB 走 z-nicd／z-netd 的 UDP |
+
+**`netlog`**
+
+- 定位和 early UART 相同：一支很小的輪詢驅動，不算違反「核心不放驅動」。出貨版在編譯時拿掉。
+- 一個網路卡系列一支：QEMU 用 e1000e；實機先做使用者那台的（Realtek 8111／8125 或 Intel I219／I225）。
+- 只送廣播封包，不用 ARP、DHCP。來源位址固定用 `0.0.0.0`，開發機上收 UDP 就好。
+- 預設關閉。隨身碟上有 `\Zeton\netlog` 這個檔案才打開。日誌沒有加密，只能用在自己的區域網路。
+- z-nicd 要接手那張網路卡以前，核心先停用它並放掉。
+- 它抓不到網路卡準備好以前的錯；那一段靠螢幕和寫進隨身碟的日誌（`docs/實機測試.md`，已完成）。
+
+**z-debugd 走網路**
+
+- UDP 會掉封包，GDB 協定本身有確認和重送，夠用；一個封包放一個 GDB 封包。
+- 能改記憶體的連線不能誰都連得上：開機時產生一個 6 位數的配對碼顯示在螢幕上，連線要先送對；一次只接受一個來源位址，錯 5 次就關掉到下次開機。
+- z-debugd 因此多一個**可以缺**的相依：z-netd。z-netd 或 z-nicd 正在被除錯時，網路這條路會斷，要改走序列埠；沒有序列埠的機器就不能除錯這兩支。
+
 ## 6. 把模組搬出核心
 
 | 現在 | 之後 |
@@ -432,7 +456,7 @@ struct TensorDesc {
 | ARM64 | 全部（`acpi=off`） | 全部 | 全部 |
 | RISC-V | 全部（`acpi=off`） | 全部 | 沒有磁碟、網路、鍵盤；JS 的 virtio-mmio 可以直接接上 |
 
-實機（階段一 §12.1 的那台 x86_64 PC）：沒有 virtio，所以測得到的是 z-debugd、z-gfx、z-shell、PS/2 鍵盤、PCI 列舉。
+實機（階段一 §12.1 的那台 x86_64 PC）：沒有 virtio，所以測得到的是 z-debugd、z-gfx、z-shell、PS/2 鍵盤、PCI 列舉，以及那張實體網路卡（§5.6）。
 
 ## 13. 實作步驟
 
@@ -445,7 +469,7 @@ struct TensorDesc {
 | P4 | z-shell（序列埠） | §7 不需要裝置的指令全部能用 |
 | P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5 | `reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確 |
 | P6 | z-inputd、z-shell 上螢幕 | 不接序列埠也能操作 |
-| P7 | z-nicd、z-netd | DHCP 拿到位址、ping 得到、日誌送得出去；殺 z-nicd 1000 次沒有記憶體被寫壞 |
+| P7 | z-nicd、z-netd、z-debugd 走網路（§5.6）；z-nicd 另外做實機那張網路卡 | DHCP 拿到位址、ping 得到、日誌送得出去；殺 z-nicd 1000 次沒有記憶體被寫壞 |
 | P8 | z-tensor-pool | 測試服務連續傳 100 萬筆，內容正確、傳遞時沒有拷貝；殺任一方都收得回緩衝 |
 | P9 | 多核 | 四顆 CPU 跑完全部測試；通道壓力測試一小時無錯 |
 | P10 | 驗收、更新文件、量核心行數和指令數 | §1「做完的樣子」逐項有測試 |
@@ -454,6 +478,7 @@ struct TensorDesc {
 
 - z-debugd 在最前面，後面每一步出錯都靠它查（和階段一 S2 的理由相同）。
 - 搬模組（P3）在驅動之前，驅動就不用在舊的 `kmod` 環境裡寫一次、再搬一次。
+- `netlog`（§5.6）不屬於任何一步：它在核心裡、不靠服務，知道實機的網路卡型號就可以先做。
 - P4 和 P5 沒有互相依賴，可以平行做；P8 只依賴 P0，也可以提早。
 
 ## 14. 待確認

@@ -182,7 +182,7 @@ void syscall(arch::Context& c) {
     case Op::Yield: sched::yield(); r = Status::Ok; break;
     case Op::DebugPutc: { // 開發版才有；一次最多 8 個字，MR1 的低位元組先印
         uint64_t v = arch::ctx_mr(c, 1);
-        for (int i = 0; i < 8 && (v & 0xFF); ++i, v >>= 8) arch::early_console_putc(char(v));
+        for (int i = 0; i < 8 && (v & 0xFF); ++i, v >>= 8) klog::putc(char(v));
         r = Status::Ok;
         break;
     }

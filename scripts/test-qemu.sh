@@ -10,6 +10,8 @@
 #         <架構>-caps         在真的 RAM 上切、複製、撤銷權能（kernel/core/selftest.cpp 的 test_caps）
 #         <架構>-noinit       沒有 init.elf：進 degraded，其他照常
 #     init 會從使用者空間印出「ok 編號 - 名稱」，正常開機的情境都要全部通過
+#         x86_64-usblog、x86_64-usblog-crash、x86_64-usblog-noserial   用 mkusb.sh 的映像從 USB 開機（docs/實機測試.md）：20 秒後自己重開機，
+#             loader 把日誌寫進隨身碟；-crash 是 kernel 故意讀空指標；-noserial 是沒有序列埠的 PC。最後從映像裡把日誌讀出來檢查
 #     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PCID、PAN…）
 # 先建置：scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
 #   Ubuntu／Debian：apt install qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64
@@ -154,6 +156,33 @@ PY
   echo "通過 $name（$((t / 2)) 秒，idle ${busy:-?}% CPU，按鍵 $keys）$(grep -a "us, longest" "$log" | tr -d "\r" | sed "s/.*selftest\]/ /")  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
 }
 
+usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能用 run 的 -no-reboot
+  local name=$1 d="$OUT/$1" code vars log="$OUT/$1.log" ser="file:$OUT/$1.log"; [ "$name" = x86_64-usblog-noserial ] && ser=none; rm -rf "$d"; mkdir -p "$d"
+  code=$(fw /usr/share/OVMF/OVMF_CODE_4M.fd "$BREW/edk2-x86_64-code.fd"); vars=$(fw /usr/share/OVMF/OVMF_VARS_4M.fd "$BREW/edk2-i386-vars.fd")
+  [ -n "$code" ] && [ -n "$vars" ] && command -v node >/dev/null || { echo "略過 $name：沒有 EDK2 韌體或 node"; return 2; }
+  if [ "$name" = x86_64-usblog-crash ]; then # 映像裡的 kernel.scxml 換成會故障的
+    cp -r "$ROOT/build/x86_64/esp" "$d/esp"; mkdir "$d/esp/Zeton/logs"; echo > "$d/esp/Zeton/logs/README.txt"
+    printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="test_null"><state id="test_null"/></scxml>' > "$d/esp/Zeton/modules/kernel.scxml"
+    node "$ROOT/tools/mkdisk/mkdisk.mjs" --esp "$d/esp" -o "$d/usb.img" --size 64 >/dev/null
+  else "$ROOT/scripts/mkusb.sh" x86_64 "$d/usb.img" >/dev/null; fi || { echo "失敗 $name：做不出映像"; return 1; }
+  cp "$vars" "$d/vars.fd"; chmod u+w "$d/vars.fd"; rm -f "$log"
+  qemu-system-x86_64 -machine q35 -m 1G -display none -monitor none -net none -device qemu-xhci -drive "if=none,id=usb,format=raw,file=$d/usb.img" -device usb-storage,drive=usb,bootindex=0 \
+    -drive "if=pflash,format=raw,readonly=on,file=$code" -drive "if=pflash,format=raw,file=$d/vars.fd" -serial "$ser" 2>"$d/err" &
+  local pid=$! t=0
+  while kill -0 $pid 2>/dev/null && [ $t -lt "$LIMIT" ] && ! grep -aq 'Zeton log (x86_64): ' "$d/usb.img"; do sleep 1; t=$((t + 1)); done
+  sleep 3; kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  node --input-type=module -e "
+    import { readFileSync, writeFileSync } from 'node:fs';
+    const { readDisk, walk } = await import('$ROOT/tools/mkdisk/read.mjs');
+    const f = walk(readDisk(new Uint8Array(readFileSync('$d/usb.img'))).fs.root).filter((x) => /logs\\/log-/i.test(x.path));
+    if (f.length !== 1) { console.log('隨身碟裡有 ' + f.length + ' 個日誌'); process.exit(1); }
+    writeFileSync('$d/log-00.txt', f[0].node.data);" || { echo "失敗 $name（$t 秒，$log）"; tail -n 5 "$log" 2>/dev/null; return 1; }
+  local want=('kernel.elf:' '\[mm\]|\[trap\]') w
+  if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' '0x0000000010200000  boot-files' 'ok 34 - ' '\[init\] all ok' 'init complete, idle'); fi
+  for w in "${want[@]}"; do grep -aqE "$w" "$d/log-00.txt" || { echo "失敗 $name：日誌裡沒有「$w」（$d/log-00.txt）"; return 1; }; done
+  echo "通過 $name（$t 秒）隨身碟裡的日誌 $(wc -l < "$d/log-00.txt") 行：$(head -1 "$d/log-00.txt" | tr -d '\r')"
+}
+
 if [ $# -eq 0 ]; then
   set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb riscv64-dtb-smp
   for a in x86_64 aarch64 riscv64; do
@@ -161,8 +190,9 @@ if [ $# -eq 0 ]; then
     for t in write_text write_rodata write_alias exec_data null guard stack; do set -- "$@" "$a-test_$t"; done
     for t in null stack illegal helper loop irqoff; do set -- "$@" "$a-mod_$t"; done
   done
+  set -- "$@" x86_64-usblog x86_64-usblog-crash x86_64-usblog-noserial
 fi
 bad=0; skip=0
-for s in "$@"; do run "$s"; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
+for s in "$@"; do case "$s" in *-usblog*) usblog "$s" ;; *) run "$s" ;; esac; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
 echo "QEMU：$(($# - bad - skip)) 個通過、$bad 個失敗、$skip 個略過"
 [ $bad -eq 0 ]

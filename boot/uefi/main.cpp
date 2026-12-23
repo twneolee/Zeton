@@ -3,12 +3,14 @@
 // 開機流程由 SCXML 狀態圖驅動（boot/scxml/loader.scxml，建置時內嵌；ESP 上有 \Zeton\loader.scxml 時改用那一份，
 // 改流程不用重新編譯）。每個 state 對應一個動作，動作做完送出一個事件，狀態圖決定下一步：
 //
-//   banner → graphics → acpi → load_kernel → load_modules → exit_boot_services → handoff（final）
+//   banner → graphics → acpi → save_log → load_kernel → load_modules → exit_boot_services → handoff（final）
 //                                       └── error.* ───────────────┴──────────────→ failed（final）
 //
 //   banner              印出版本、韌體
 //   graphics            GOP → BootInfo.framebuffer，畫開機畫面（沒有 GOP：error.gop，繼續文字模式）
 //   acpi                ACPI RSDP（2.0，沒有就 1.0）、DTB → BootInfo.platform（platform.cpp：主控台、中斷控制器、計時器）
+//   save_log            有 \Zeton\logs 目錄才做事（實機除錯，見 zeton/logbox.h）：上次開機的日誌還在 RAM 裡就寫成檔案；
+//                       準備一塊新的 logbox 給這次
 //   load_kernel         \Zeton\kernel.elf（ELF64，依 p_paddr 放好）
 //   load_modules        \Zeton\modules\*.scxml、\Zeton\kernel.statemap、\Zeton\init.elf
 //   exit_boot_services  記憶體地圖 → ExitBootServices（map key 失效：error.mapkey，狀態圖決定重試）
@@ -275,6 +277,90 @@ BootModule* add_module(const char* name, uint64_t base, uint64_t size) {
     return &m;
 }
 
+// ---------- 上次開機的日誌 ----------
+// 每次開機都找同樣的位址，才找得到上次留下的。128 MiB 以上：韌體和 kernel 多半用不到；低的留給 RAM 很少的機器
+constexpr uint64_t kRamBase = kArchId == 0 ? 0 : kArchId == 1 ? 0x40000000 : 0x80000000;
+constexpr uint64_t kLogBoxAt[] = {0x10000000, 0x14000000, 0x18000000, 0x0C000000, 0x08000000, 0x06000000};
+
+bool write_all(EFI_FILE_PROTOCOL* f, const void* p, uint64_t n) {
+    auto* b = static_cast<const uint8_t*>(p);
+    while (n) {
+        UINTN k = n > 65536 ? 65536 : n;
+        if (EFI_ERROR(f->Write(f, &k, b)) || !k) return false;
+        b += k;
+        n -= k;
+    }
+    return true;
+}
+
+// 寫成 log-NN.txt（第一個沒用過的編號；用完就蓋掉 99）。name 是最後的檔名
+bool save_log(EFI_FILE_PROTOCOL* dir, const LogBox& b, CHAR16 (&name)[11]) {
+    EFI_FILE_PROTOCOL* f = nullptr;
+    for (int i = 0; i < 100; ++i) {
+        name[4] = CHAR16(u'0' + i / 10);
+        name[5] = CHAR16(u'0' + i % 10);
+        if (EFI_ERROR(dir->Open(dir, &f, name, EFI_FILE_MODE_READ, 0))) break;
+        f->Close(f);
+        if (i == 99 && !EFI_ERROR(dir->Open(dir, &f, name, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE, 0))) f->Delete(f);
+    }
+    if (EFI_ERROR(dir->Open(dir, &f, name, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) return false;
+    static const char* const how[] = {"", "the kernel printed nothing", "the kernel was still running (it hung, or the PC was reset)", "boot finished", "the kernel stopped with an error"};
+    Line head;
+    head.s("Zeton log (").s(kArchName).s("): ").s(how[uint32_t(b.state)]).s("\r\n\r\n");
+    size_t n = 0;
+    while (head.text()[n]) ++n;
+    const uint64_t at = b.written % kLogBoxText;
+    bool ok = write_all(f, head.text(), n);
+    if (b.written > kLogBoxText) ok = ok && write_all(f, b.text + at, kLogBoxText - at); // 繞過一圈：舊的在後半
+    ok = ok && write_all(f, b.text, at);
+    ok = !EFI_ERROR(f->Flush(f)) && ok;
+    f->Close(f);
+    return ok;
+}
+
+void wait_enter() {
+    EFI_INPUT_KEY k;
+    if (!C.st->ConIn) for (;;) C.bs->Stall(1000000);
+    C.st->ConIn->Reset(C.st->ConIn, false); // 之前按的不算
+    while (EFI_ERROR(C.st->ConIn->ReadKeyStroke(C.st->ConIn, &k)) || k.UnicodeChar != 0x0D) C.bs->Stall(100000);
+}
+
+const char* act_save_log() {
+    EFI_FILE_PROTOCOL* dir = nullptr;
+    if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\logs", EFI_FILE_MODE_READ, 0))) return "done";
+    uint64_t box = 0;
+    bool found = false;
+    for (uint64_t off : kLogBoxAt) {
+        EFI_PHYSICAL_ADDRESS a = kRamBase + off;
+        if (EFI_ERROR(C.bs->AllocatePages(AllocateAddress, EFI_MEMORY_TYPE(kEfiZetonBootData), kLogBoxBytes / 0x1000, &a))) continue; // 配置得到 = 真的是空閒的 RAM，才可以讀
+        auto* b = reinterpret_cast<LogBox*>(a);
+        if (logbox_valid(b)) {
+            CHAR16 name[11] = u"log-00.txt";
+            found = true;
+            if (save_log(dir, *b, name)) log().s("previous boot: log saved to \\Zeton\\logs\\").w(name).end();
+            else log().s("previous boot: cannot write \\Zeton\\logs\\").w(name).end();
+            b->magic = 0; // 只存一次
+            logbox_flush(b, 64);
+        }
+        if (box) C.bs->FreePages(a, kLogBoxBytes / 0x1000);
+        else box = a;
+    }
+    dir->Close(dir);
+    if (found) {
+        Line l;
+        l.s(log_last()).s(".  Switch the PC off now, or press Enter to start again.");
+        log().s("Switch the PC off now, or press Enter to start again.").end();
+        splash::status(l.text(), 0xFFD27F);
+        wait_enter();
+    }
+    if (!box) { log().s("logs: no free RAM at the usual addresses, this boot is not recorded").end(); return "done"; }
+    logbox_init(reinterpret_cast<LogBox*>(box));
+    log_attach(reinterpret_cast<LogBox*>(box));
+    add_module(kLogBoxModule, box, kLogBoxBytes);
+    log().s("logs: recording this boot at ").hex(box).end();
+    return "done";
+}
+
 const char* act_load_modules() {
     EFI_FILE_PROTOCOL* dir = nullptr;
     if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\modules", EFI_FILE_MODE_READ, 0))) {
@@ -387,6 +473,7 @@ const Action kActions[] = {
     {"banner", act_banner},
     {"graphics", act_graphics},
     {"acpi", act_acpi},
+    {"save_log", act_save_log},
     {"load_kernel", act_load_kernel},
     {"load_modules", act_load_modules},
     {"exit_boot_services", act_exit_boot_services},

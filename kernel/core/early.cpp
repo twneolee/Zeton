@@ -6,6 +6,7 @@
 // 只對映真的會用到的：kernel 映像（恆等＋高位址）、BootInfo、主控台。不多對映，免得 ARM 把裝置當成
 // Normal 記憶體去推測讀取。全部可寫可執行；mm::init 建好正式頁表後就不用了。
 #include <zeton/boot_info.h>
+#include <zeton/logbox.h>
 #include <zeton/paging.h>
 
 using namespace zeton;
@@ -13,7 +14,7 @@ using namespace zeton;
 extern "C" __attribute__((visibility("hidden"))) char __kernel_start[], __kernel_end[];
 
 namespace {
-constexpr int kTables = 14; // 根 1 ＋ 高位址 2 ＋ 恆等對映最多 5 處 × 2 ＋ 1
+constexpr int kTables = 16; // 根 1 ＋ 高位址 2 ＋ 恆等對映最多 6 處 × 2 ＋ 1
 alignas(4096) __attribute__((visibility("hidden"))) uint64_t g_early_tables[kTables][512];
 
 struct Builder {
@@ -55,5 +56,7 @@ extern "C" uint64_t zeton_early_map(const BootInfo* bi, uint64_t kphys, uint64_t
         uint64_t a = bi->platform.console_base & ~(kLargePage - 1);
         b.map(a, a, Prot{true, false, false, MemKind::Device});
     }
+    if (bi->magic == kBootInfoMagic && bi->version == kBootInfoVersion)
+        if (uint64_t box = find_logbox(*bi)) b.map(box, box, rwx);
     return b.ok ? reinterpret_cast<uint64_t>(g_early_tables[0]) : 0;
 }

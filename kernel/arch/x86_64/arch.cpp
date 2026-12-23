@@ -29,6 +29,11 @@ namespace zeton::arch {
 void early_console_init(const PlatformInfo* p) {
     if (p) COM1 = p->console == ConsoleKind::Pc16550 ? uint16_t(p->console_base) : 0;
     if (!COM1) return;
+    // 很多 PC 沒有序列埠：讀出來全是 0xFF，看起來像「永遠有字可以讀」。暫存器寫得進去才算有
+    outb(COM1 + 7, 0x5A);
+    bool there = inb(COM1 + 7) == 0x5A;
+    outb(COM1 + 7, 0xA5);
+    if (!there || inb(COM1 + 7) != 0xA5) { COM1 = 0; return; }
     outb(COM1 + 1, 0x00); // 關中斷
     outb(COM1 + 3, 0x80); // DLAB
     outb(COM1 + 0, 0x01); // 115200 baud
@@ -138,6 +143,17 @@ void cpu_init() {
 void set_trap_frame(Context* c) { zeton_tss.ist[0] = reinterpret_cast<uint64_t>(c + 1); }
 
 void cpu_relax() { asm volatile("pause"); }
+
+void reboot() {
+    auto wait = [] { for (int i = 0; i < 100000; ++i) inb(0x80); }; // 每次約 1 微秒
+    outb(0xCF9, 0x02); // 晶片組的重置暫存器：重置 CPU 和週邊，不切電源
+    outb(0xCF9, 0x06);
+    wait();
+    outb(0x64, 0xFE);  // 鍵盤控制器
+    wait();
+    struct [[gnu::packed]] { uint16_t limit; uint64_t base; } none{0, 0}; // 沒有 IDT：下一個例外就重置
+    asm volatile("lidt %0\n int3" ::"m"(none));
+}
 
 [[noreturn]] void halt_forever() {
     for (;;) asm volatile("cli; hlt");

@@ -43,7 +43,7 @@ Zeton/
 │  ├─ yang/                陽：AI 群組 1，監控 + 訓練
 │  ├─ yin/                 陰：AI 群組 2，可與陽互換角色
 │  └─ taiji/               太極：第三模型，平衡陰陽兩組、熱抽換故障 AI 模組
-├─ scripts/                  build、run-qemu、mkdisk-duet（BIOS 機器用的 OpenDuet 硬碟映像）
+├─ scripts/                  build、run-qemu、mkdisk-duet（BIOS 機器用的 OpenDuet 硬碟映像）、mkusb（實機測試用的 USB 映像，見 docs/實機測試.md）
 ├─ tools/                    主機端工具：statemap（state ↔ 位址表）、elf2efi（ELF → PE32+）、mkdisk（硬碟映像）
 └─ docs/                     設計文件（清單見 docs/README.md）
 ```

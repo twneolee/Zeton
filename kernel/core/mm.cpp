@@ -157,6 +157,8 @@ const char* init(const BootInfo* bi, uint64_t kernel_phys) {
     g_root.page_root = alloc_table();
     if (!pick_chunk(*bi)) return "no usable 2 MiB block of RAM";
     if (!map_image() || !map_direct(g_root.frame_lo, g_root.frame_hi)) return g_error;
+    const uint64_t box = find_logbox(*bi), hz = bi->platform.clock_hz;
+    if (box && !map_direct(box, box + kLogBoxBytes)) return g_error; // 換頁表的前後都要寫得進去
     void* console = nullptr;
     ConsoleKind k = bi->platform.console;
     if (k == ConsoleKind::Mmio16550 || k == ConsoleKind::Pl011) {
@@ -167,6 +169,7 @@ const char* init(const BootInfo* bi, uint64_t kernel_phys) {
     zeton_arch_switch_root(g_root.page_root, kImageBase - kernel_phys);
     g_switched = true;
     if (console) arch::early_console_remap(console);
+    if (box) klog::attach(static_cast<LogBox*>(p2v(box)), hz);
 
     // 第二輪。BootInfo 還沒對映：先對映它所在的頁才能讀記憶體地圖
     uint64_t info = g_root.boot_info & ~(kPageSize - 1), info_end = (g_root.boot_info + sizeof(BootInfo) + kPageSize - 1) & ~(kPageSize - 1);

@@ -112,6 +112,7 @@ bool irq_usable(uint32_t n) { return n >= 32 && n < g_lines; } // 0–31 是每�
 
 void irq_enable() { asm volatile("msr daifclr, #2"); }
 void irq_disable() { asm volatile("msr daifset, #2"); }
+bool irq_save() { uint64_t f; asm volatile("mrs %0, daif\n msr daifset, #2" : "=r"(f)); return !(f & 1 << 7); }
 void wait_for_interrupt() { asm volatile("dsb sy\n wfi\n msr daifclr, #2\n isb\n msr daifset, #2"); } // 遮著也會被叫醒
 
 void set_alarm(uint64_t deadline) {

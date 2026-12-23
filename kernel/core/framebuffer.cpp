@@ -1,4 +1,5 @@
 #include <zeton/framebuffer.h>
+#include "../../boot/uefi/font.h" // 和 loader 用同一套點陣字
 
 namespace zeton::fb {
 
@@ -39,6 +40,56 @@ void draw_boot_splash() {
     fill_rect(cx - s + 6, cy - s + 6, 2 * s - 12, 2 * s - 12, 0x0A0F1A);
     fill_rect(cx - s / 3, cy - s / 3, 2 * s / 3, 2 * s / 3, 0x66E0FF); // 核心
     fill_rect(cx - s, cy + s + 20, 2 * s, 4, 0x1E3A5F);       // 進度條底
+}
+
+namespace {
+namespace font = loader::font;
+constexpr uint32_t kMaxCols = 256, kMaxRows = 128, kMargin = 4;
+char g_cell[kMaxRows][kMaxCols]; // 畫面上現在的字：捲動時只重畫有變的，不去讀 framebuffer（很慢）
+uint32_t g_cols = 0, g_rows = 0, g_cx = 0, g_cy = 0, g_scale = 1;
+
+void draw_cell(uint32_t col, uint32_t row, char ch) {
+    if (g_cell[row][col] == ch) return;
+    g_cell[row][col] = ch;
+    auto* base = reinterpret_cast<volatile uint32_t*>(g.base);
+    const uint8_t* a = &font::kAscii[(ch - 0x20) * font::kCellW * font::kCellH];
+    const uint32_t x0 = kMargin + col * font::kCellW * g_scale, y0 = kMargin + row * font::kCellH * g_scale;
+    for (uint32_t y = 0; y < font::kCellH * g_scale; ++y)
+        for (uint32_t x = 0; x < font::kCellW * g_scale; ++x) {
+            uint32_t v = a[y / g_scale * font::kCellW + x / g_scale] * 0xE0u / 255;
+            base[uint64_t(y0 + y) * g.pixels_per_line + x0 + x] = v << 16 | v << 8 | v;
+        }
+}
+void new_line() {
+    g_cx = 0;
+    if (++g_cy < g_rows) return;
+    const uint32_t half = g_rows / 2;
+    for (uint32_t r = 0; r < g_rows; ++r)
+        for (uint32_t c = 0; c < g_cols; ++c) draw_cell(c, r, r + half < g_rows ? g_cell[r + half][c] : ' ');
+    g_cy = g_rows - half;
+}
+} // namespace
+
+bool text_start() {
+    if (!g_ok) return false;
+    g_scale = g.width >= 2560 ? 2 : 1;
+    g_cols = (g.width - 2 * kMargin) / (font::kCellW * g_scale);
+    g_rows = (g.height - 2 * kMargin) / (font::kCellH * g_scale);
+    if (g_cols > kMaxCols) g_cols = kMaxCols;
+    if (g_rows > kMaxRows) g_rows = kMaxRows;
+    if (g_cols < 20 || g_rows < 4) return false;
+    clear(0);
+    for (auto& r : g_cell)
+        for (char& c : r) c = ' ';
+    g_cx = g_cy = 0;
+    return true;
+}
+
+void text_putc(char c) {
+    if (c == '\n') return new_line();
+    if (c == '\r') { g_cx = 0; return; }
+    if (g_cx == g_cols) new_line();
+    draw_cell(g_cx++, g_cy, c >= 0x20 && c < 0x7F ? c : '?');
 }
 
 } // namespace zeton::fb

@@ -101,6 +101,11 @@ void set_trap_frame(Context* c) { zeton_set_trap_frame(c); }
 
 void cpu_relax() { asm volatile("yield"); }
 
+void reboot() { // PSCI SYSTEM_RESET，走 HVC。韌體要的是 SMC 時會變成未定義指令：停機途中再出錯就只是停住
+    register uint64_t x0 asm("x0") = 0x84000009;
+    asm volatile("hvc #0" : "+r"(x0)::"x1", "x2", "x3", "memory");
+}
+
 [[noreturn]] void halt_forever() {
     for (;;) asm volatile("wfi");
 }

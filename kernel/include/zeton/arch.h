@@ -16,6 +16,7 @@ void cpu_init();                        // 例外向量、保護功能（NX、WP
 void drop_low_mappings(uint64_t delta); // 拿掉低半部的恆等對映（正式頁表本來就沒有；ARM 的低半部是另一個暫存器）
 void tlb_sync_new();                    // 新增對映後呼叫：讓 CPU 看得到新的頁表項目
 [[noreturn]] void halt_forever();
+void reboot();                          // 重開機但不斷電；沒有辦法時會回來
 void cpu_relax();
 void ctx_print(const Context& c);       // panic 時印暫存器
 void set_trap_frame(Context* c);        // 下次進核心把暫存器存到這裡；之後由 entry.S 在每次離開核心時更新
@@ -33,6 +34,8 @@ void irq_unmask(uint32_t irq);
 bool irq_usable(uint32_t irq);          // 有這條線，而且可以交給驅動（不是核心自己的計時器）
 void irq_enable();
 void irq_disable();
+bool irq_save();                        // 關中斷，回傳原來有沒有開
+inline void irq_restore(bool on) { if (on) irq_enable(); }
 uint64_t now();                         // 時鐘的原始值，頻率是 PlatformInfo::clock_hz
 void set_alarm(uint64_t deadline);      // 一次性；到了會呼叫 trap_irq(kTimerIrq)。可能提早一點，不會漏
 // 關著中斷呼叫：睡到有中斷、處理完它、再關著中斷回來。呼叫前就在等的中斷不會漏掉

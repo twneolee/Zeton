@@ -197,19 +197,21 @@ struct EFI_LOADED_IMAGE_PROTOCOL {
 
 // ---- File System ----
 constexpr uint64_t EFI_FILE_MODE_READ = 0x1;
+constexpr uint64_t EFI_FILE_MODE_WRITE = 0x2;
+constexpr uint64_t EFI_FILE_MODE_CREATE = 0x8000000000000000ull;
 
 struct EFI_FILE_PROTOCOL {
     uint64_t Revision;
     EFI_STATUS(EFIAPI* Open)(EFI_FILE_PROTOCOL*, EFI_FILE_PROTOCOL**, const CHAR16*, uint64_t, uint64_t);
     EFI_STATUS(EFIAPI* Close)(EFI_FILE_PROTOCOL*);
-    void* Delete;
+    EFI_STATUS(EFIAPI* Delete)(EFI_FILE_PROTOCOL*); // 刪掉並關閉
     EFI_STATUS(EFIAPI* Read)(EFI_FILE_PROTOCOL*, UINTN*, void*);
-    void* Write;
+    EFI_STATUS(EFIAPI* Write)(EFI_FILE_PROTOCOL*, UINTN*, const void*);
     EFI_STATUS(EFIAPI* GetPosition)(EFI_FILE_PROTOCOL*, uint64_t*);
     EFI_STATUS(EFIAPI* SetPosition)(EFI_FILE_PROTOCOL*, uint64_t);
     void* GetInfo;
     void* SetInfo;
-    void* Flush;
+    EFI_STATUS(EFIAPI* Flush)(EFI_FILE_PROTOCOL*);
 };
 
 struct EFI_SIMPLE_FILE_SYSTEM_PROTOCOL {

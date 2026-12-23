@@ -683,7 +683,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | 主機端 | `os/kernel/test/host/run.sh`：純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量。IPC（`ipc_test.cpp`）另外檢查佇列、誰欠誰回覆、每則訊息只收到一次而且內容和 badge 正確；訊號不多不少、計時器不提早、故障後繼續時暫存器和當時一樣 | 邏輯錯、記憶體錯 |
 | 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣 | 快速路徑的捷徑錯 |
 | 模擬器 | `node --test`：網頁版 x86_64、ARM64；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
-| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 z-init、7 種 kernel 犯錯、6 種模組犯錯，合計 57 種。正常開機的情境都要 z-init 的 34 項自我檢查全過；按兩次鍵，兩次都要走到 z-init（第二次才看得出中斷線有沒有放開）。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
+| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 z-init、7 種 kernel 犯錯、6 種模組犯錯；再加 x86_64 從 USB 開機並把日誌存回去的 3 種，合計 60 種。正常開機的情境都要 z-init 的 34 項自我檢查全過；按兩次鍵，兩次都要走到 z-init（第二次才看得出中斷線有沒有放開）。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
 - 主／備 z-init：在主 z-init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
@@ -696,7 +696,10 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 S6 做完就在一台 x86_64 PC 上用 USB 隨身碟開機，不等到 S9。中斷、計時器和韌體的記憶體地圖最容易在實機上出問題，越晚發現，要回頭改的東西越多。
 
 - **要確認**：loader 讀得懂那台機器的 ACPI、kernel 載入或搬移成功、中斷控制器和計時器正常、z-init 的自我檢查全過、idle 真的睡。
-- **準備**：很多 PC 沒有序列埠，結果和故障訊息要在螢幕上看得到。loader 沒有簽章，要先關掉 Secure Boot。
+- **準備**（2026-12-23 完成，步驟見 `docs/實機測試.md`）：很多 PC 沒有序列埠，所以日誌顯示在螢幕上，也寫進隨身碟。loader 沒有簽章，要先關掉 Secure Boot。
+  - 日誌留在固定位址的 RAM，kernel 開完或出錯 20 秒後自己重開機，由 loader 寫成 `\Zeton\logs\log-NN.txt`。只有 ESP 上有 `\Zeton\logs` 目錄時才這樣做。
+  - RAM 在重開機後還在，是多數機器的行為，不是保證；不行的機器靠拍照。
+  - QEMU 測試用同一個 USB 映像走完整個流程：正常、kernel 出錯、沒有序列埠。
 - **已知會開不起來**：韌體開了 5 層分頁的機器（§4.1）。
 - 結果記下機型、韌體版本和日誌（或螢幕照片）。沒過的問題修好，才進 S7。
 - x86 的 cache 由硬體維持一致，所以這一步**測不到** ARM 的 cache 維護，那部分仍要等 ARM 實機。

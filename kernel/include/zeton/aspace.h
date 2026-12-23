@@ -18,6 +18,8 @@ struct Entry {
     uint32_t gen, _pad;
 };
 
+inline uint32_t ref_of(const CapSlot& as) { return uint32_t(as.extra); } // 編號＋世代
+
 bool can_create(uint64_t count);
 void create(CapSlot* s);
 void destroy(const CapSlot& c);

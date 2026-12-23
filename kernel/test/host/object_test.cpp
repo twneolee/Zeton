@@ -41,12 +41,14 @@ static uint64_t g_step = 0, g_seed = 1, g_now = 0, g_alarm = ~0ull, g_active_roo
 // ---- 假的硬體：TLB 記得它看過的翻譯，沒有清就會留著 ----
 struct TlbEntry { uint64_t pa; uint32_t id; };
 static std::map<std::pair<uint32_t, uint64_t>, uint64_t> g_tlb; // (編號, 虛擬頁) → 實體頁；和 ARM 一樣，切換時不清
+arch::Context* zeton::trap_syscall(arch::Context&) { return nullptr; }
 extern "C" void zeton_guard_fail() {}
 namespace zeton::arch {
 uint64_t now() { return g_now; }
 void set_alarm(uint64_t d) { g_alarm = d; }
 void tlb_sync_new() {}
 void sync_icache(const void*, uint64_t) {}
+void set_trap_frame(Context*) {}
 void activate_aspace(uint64_t root, uint32_t) { g_active_root = root; }
 void tlb_flush_page(uint32_t id, uint64_t va, bool) { g_tlb.erase({id, va}); }
 void tlb_flush_aspace(uint32_t id, bool) { std::erase_if(g_tlb, [&](auto& e) { return e.first.first == id; }); }
@@ -150,14 +152,13 @@ static void check_all() {
 }
 
 static std::map<Thread*, uint64_t> g_mark; // 每條執行緒放一個記號在暫存器裡：換來換去要跟著它
-static void leave(arch::Context& c) {
+static void leave() {
     Thread* before = g_root.current;
-    uint64_t mine = c.rbx;
-    if (before && !sched::is_kmod(before)) CHECK(mine == g_mark[before]);
-    sched::leave(c);
+    sched::leave();
+    const arch::Context& c = g_root.current->ctx;
     if (g_root.current != before) ++g_done[10];
     if (!sched::is_kmod(g_root.current)) CHECK(c.rbx == g_mark[g_root.current] && arch::ctx_is_user(c));
-    else CHECK(c.rbx == 0xC0DE);
+    else CHECK(c.rbx == 0xC0DE); // kmod
 }
 
 // 舊的對映紀錄不能害到後來的人
@@ -200,9 +201,7 @@ int main(int argc, char** argv) {
     cap::put_root(at(5), Type::Untyped, kPhys + (4 << 20), 14, cap::kFlagDevice);
     g_root.slice = 100;
     sched::init();
-    arch::Context c{};
-    c.rbx = 0xC0DE;
-    c.cs = 8;
+    g_root.current->ctx.rbx = 0xC0DE;
 
     directed();
     for (g_step = 1; g_step <= steps; ++g_step) {
@@ -273,7 +272,7 @@ int main(int argc, char** argv) {
         default: break;
         }
         if (g_now >= g_alarm) { g_alarm = ~0ull; sched::on_timer(); }
-        leave(c);
+        leave();
         check_all();
     }
     static const char* const n[] = {"retype", "對映", "裝頁表", "解除", "複製／移動", "刪除", "撤銷", "設定執行緒", "resume", "yield", "換人"};

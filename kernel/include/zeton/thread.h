@@ -1,8 +1,7 @@
 // Zeton — 執行緒與排程（設計 §9）
 //
-// 核心是事件式的：從使用者空間進來，暫存器放在例外堆疊上（arch::Context），處理完直接回去。
-// 只有要換執行緒時才把它搬進舊的 TCB、把新的搬出來，所以不換人的系統呼叫不用多抄一次。
-// ★ 目前執行緒的 ctx 是舊的；要看它的暫存器得看堆疊上那份。
+// 核心是事件式的：進核心時，entry.S 把暫存器直接存進目前執行緒 TCB 的 ctx，處理完從 g_root.current 的 ctx 還原。
+// 換執行緒只要改 current，不用抄暫存器。
 //
 // 64 級優先權，數字大的先跑；同級輪流，一次 10 ms。0 級只有 kmod（核心裡跑 SCXML 模組的那條）。
 // 沒有固定的 tick：同級還有別人在等時才設鬧鐘。
@@ -15,12 +14,22 @@ namespace zeton {
 
 using abi::ThreadState;
 
+namespace ipc { struct Endpoint; }
+
 struct Thread {                 // 1 KB
     uint8_t type, version;      // 物件開頭都有（設計 §3.1）
     ThreadState state;
     uint8_t prio;
     uint32_t id;                // 日誌用
-    Thread *next, *prev;        // 就緒佇列
+    Thread *next, *prev;        // 就緒佇列，或端點上的佇列
+    // ---- IPC（zeton/ipc.h）----
+    Thread* caller;             // 我還欠它一個回覆
+    Thread* replier;            // 我在等它回覆（ReplyWait）
+    cap::CapSlot* reply_cap;    // 我在等這個 Reply 權能被用掉（ReplyWait，replier 是空的）
+    ipc::Endpoint* waiting_on;  // SendWait、RecvWait
+    uint32_t badge;             // SendWait：送的時候用的權能的 badge
+    uint32_t recv_slot;         // 收到的權能放哪一格；0 = 不收
+    bool calling;               // SendWait：是 Call
     uint64_t fault_pc, fault_addr, fault_code;
     cap::CapSlot cspace, vspace, fault_ep; // 真的權能：在衍生串列上，撤銷得到
     arch::Context ctx;
@@ -34,8 +43,9 @@ namespace sched {
 void init();                    // 把目前正在跑的當成 kmod
 bool is_kmod(const Thread* t);
 Thread* current();
-// 每次要離開核心時呼叫：需要換人就把 c 換成下一條的暫存器
-void leave(arch::Context& c);
+// 每次要離開核心時呼叫：需要換人就換掉 g_root.current
+void leave();
+void handoff(Thread* from, Thread* to); // IPC 快速路徑：current 已經換成 to，時間片和鬧鐘跟著換
 void on_timer();
 void yield();
 void kick();                    // kmod 用：剛讓執行緒就緒，盡快發生一次中斷來換人
@@ -47,6 +57,7 @@ namespace thread {
 void created(cap::CapSlot* s);
 void destroyed(Thread* t);
 void ready(Thread* t);          // 放進就緒佇列
+void ready_front(Thread* t);    // 排在同級最前面
 void stop(Thread* t, ThreadState why);
 void fault(Thread* t, arch::Context& c, const FaultInfo& f); // 使用者程式出錯
 

@@ -1,6 +1,7 @@
 // Zeton — 系統呼叫的分派（約定見 zeton/abi.h）
 // 核心從不讀寫使用者的記憶體：參數、結果全部走暫存器，所以沒有「檢查完又被改掉」的問題。
 #include <zeton/aspace.h>
+#include <zeton/ipc.h>
 #include <zeton/klog.h>
 #include <zeton/root.h>
 #include <zeton/thread.h>
@@ -58,8 +59,7 @@ Status thread_op(const Call& k, Method m) {
     }
     case Method::SetRegs: return thread::set_regs(t, k.arg(1), k.arg(2), k.arg(3));
     case Method::GetRegs: {
-        const arch::Context& r = t == k.self ? k.c : t->ctx;
-        uint64_t pc = arch::ctx_pc(r), sp = arch::ctx_sp(r);
+        uint64_t pc = arch::ctx_pc(t->ctx), sp = arch::ctx_sp(t->ctx);
         k.ret(1, pc);
         k.ret(2, sp);
         k.ret(3, uint64_t(t->state));
@@ -77,6 +77,10 @@ Status thread_op(const Call& k, Method m) {
     case Method::Resume: return thread::resume(t);
     case Method::Suspend:
         if (t->state != ThreadState::Faulted) thread::stop(t, ThreadState::Inactive);
+        return Status::Ok;
+    case Method::SetRecvSlot:
+        if (k.arg(1) && !cap::slot(&t->cspace, k.arg(1))) return Status::BadArg;
+        t->recv_slot = uint32_t(k.arg(1));
         return Status::Ok;
     default: return Status::BadOp;
     }
@@ -119,7 +123,7 @@ Status invoke(const Call& k) {
     case Type::Thread: return thread_op(k, m);
     case Type::AddressSpace: return address_space(k, m);
     case Type::IoPort: return io_port(k, m);
-    default: return Status::BadOp; // Endpoint、Notification：S5、S6
+    default: return Status::BadOp; // Notification：S6
     }
 }
 } // namespace
@@ -129,7 +133,24 @@ void syscall(arch::Context& c) {
     const uint64_t d = arch::ctx_d(c);
     Status r = Status::BadOp;
     switch (Op(d & 0xFF)) {
-    case Op::Call: r = invoke({c, self, cap::slot(&self->cspace, d >> 32)}); break;
+    case Op::Call:
+    case Op::ReplyRecv:
+    case Op::Send:
+    case Op::Recv:
+    case Op::TrySend:
+    case Op::TryRecv:
+    case Op::Reply:
+    case Op::SaveReply: {
+        CapSlot* s = cap::slot(&self->cspace, d >> 32);
+        if (Op(d & 0xFF) == Op::Call && !(s && s->type == Type::Endpoint)) { r = invoke({c, self, s}); break; }
+        // 先幫忙清正在銷毀的東西：之後轉送權能就不會遇到 Again，訊息不會送到一半
+        if (cap::busy() || g_root.current != self) { r = Status::Again; break; }
+        r = ipc::slow(self, Op(d & 0xFF), uint32_t(d >> 32));
+        // 等到了訊息的人，D 已經由對方寫好；還在等的人，等到時再寫
+        if (r == Status::Ok && Op(d & 0xFF) != Op::Send && Op(d & 0xFF) != Op::TrySend && Op(d & 0xFF) != Op::Reply && Op(d & 0xFF) != Op::SaveReply) return;
+        break;
+    }
+    case Op::DebugIpc: g_root.no_fast_ipc = uint32_t(arch::ctx_mr(c, 1) & 1); r = Status::Ok; break;
     case Op::Yield: sched::yield(); r = Status::Ok; break;
     case Op::DebugPutc: { // 開發版才有；一次最多 8 個字，MR1 的低位元組先印
         uint64_t v = arch::ctx_mr(c, 1);

@@ -192,6 +192,7 @@ Status move(CapSlot* dst, CapSlot* src, unsigned budget) {
     if (dst->prev) dst->prev->next = dst;
     if (dst->next) dst->next->prev = dst;
     clear(src);
+    objects::moved(dst);
     return Status::Ok;
 }
 
@@ -217,6 +218,8 @@ Status revoke(CapSlot* s, unsigned budget) {
     }
     return Status::Again;
 }
+
+bool busy(unsigned budget) { return !reap(budget); }
 
 void drop(CapSlot* s) { if (s->type != Type::Null) remove(s); }
 

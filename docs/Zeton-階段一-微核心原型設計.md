@@ -3,7 +3,7 @@
 > 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 1 階段：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。每一步先做 x86_64，再做 ARM64、RISC-V 64，三個都過才算完成。
 >
 > - 文中的 `os/…` 是 Zeton 版本庫的根目錄（2026-12-23 獨立成 `twneolee/Zeton`；在 J.A.R.V.I.S 裡是 submodule `os/`）。
-> - 寫於 2026-12-22，基準 commit `6e3f3e9`（J.A.R.V.I.S）。**進度：S0–S4 完成（2026-12-23）**，S5 起還沒開始。
+> - 寫於 2026-12-22，基準 commit `6e3f3e9`（J.A.R.V.I.S）。**進度：S0–S5 完成（2026-12-23）**，S6 起還沒開始。
 > - 2026-12-23 併入 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求（文中的 R1–R16）：程式自帶 SCXML、狀態頁、服務看板、主／備 init、熱更新的三條規則、平台順序。
 > - 程式裡的識別字已從 `wuji` 改成 `zeton`（2026-12-22）。
 > - 標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定，集中在 §14（目前沒有）。
@@ -397,6 +397,7 @@ tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
 | 6 | `Reply` | 只回覆，不等 | — | 對 Reply 權能：回覆那個人 |
 | 7 | `SaveReply` | 把目前的呼叫者存成 Reply 權能，之後再回 | — | — |
 | 8 | `Yield` | （不看權能） | | |
+| 14 | `DebugIpc` | （不看權能；只有開發版）MR1 = 1 關掉快速路徑，量測和對答案用 | | |
 | 15 | `DebugPutc` | （不看權能；只有開發版） | | |
 
 狀態碼：`Ok`、`BadCap`、`BadRights`、`BadOp`、`BadArg`、`NoMemory`、`SlotBusy`、`WouldBlock`、`Aborted`、`Again`、`NoTable`。
@@ -410,9 +411,22 @@ tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
 3. 沒有帶權能。
 4. 對方的優先權不低於任何可以跑的執行緒。
 
-快速路徑直接切到對方：換位址空間、MR 留在暫存器裡、不進排程器。
+快速路徑直接切到對方：換位址空間、訊息從一個 TCB 抄到另一個、不進排程器。
 
 先用 C++ 寫，三架構共用，量過再決定要不要寫組語。目標：單程 200 條指令以內，用模擬器的指令計數量，每次 commit 都記錄。真正的週期數要等 HVF／實機。
+
+量到的（S5，2026-12-23，clang -O2；單程，含進出核心和兩邊使用者程式自己的約 14 條）：
+
+| | x86_64 | aarch64 | riscv64 |
+|---|---|---|---|
+| 快速路徑，同一個位址空間 | 166 | 172 | 198 |
+| 快速路徑，跨位址空間 | 207 | 220 | 237 |
+| 一般路徑，同一個位址空間 | 527 | 483 | 568 |
+
+- 同一個位址空間達到目標；**跨位址空間多約 40–50 條，還沒到 200**。最大宗是存取全部暫存器（RISC-V 約 80 條），C++ 的部分約 90 條。要再少得寫組語，等有真實用途的數字再決定。
+- 進核心時暫存器直接存進目前執行緒的 TCB，回去時從 `current` 的 TCB 還原，所以換執行緒不用抄。
+- 同級直接接手時，對方用剩下的時間片。不然互相呼叫的兩條執行緒每次都拿到新的 10 ms，同級的第三條永遠輪不到。
+- 還欠著回覆就又 `Recv`：原來的呼叫者拿到 `Aborted`。Reply 權能沒用就丟掉也一樣。
 
 ### 8.4 Notification 與等待兩種來源
 
@@ -620,7 +634,8 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | `kernel/core/cap.cpp`、`cap_boot.cpp` | 權能的全部操作（不碰硬體，主機端可測）；開機時把剩下的 RAM 變成 Untyped（S3 完成） |
 | `kernel/core/{thread,aspace,objects,syscall,init}.cpp` | 執行緒與排程、位址空間、物件的建立與銷毀、系統呼叫、啟動 init（S4 完成） |
 | `os/include/zeton/abi.h` | 核心和使用者程式共用的約定（S4 完成） |
-| `kernel/core/{endpoint,notification}.cpp` | IPC |
+| `kernel/core/ipc.cpp` | Endpoint、快速與一般路徑、權能轉送、Reply 權能（S5 完成） |
+| `kernel/core/notification.cpp` | Notification（S6） |
 | `kernel/core/{syscall,irq,elf,root}.cpp` | 分派、中斷、init 載入 |
 | `kernel/core/trap.cpp`、`kernel/arch/*/irq.cpp`、`arch_context.h` | 例外與中斷的分派；中斷控制器、計時器；暫存器現場（S2 完成） |
 | 改：`trace.cpp` | Register 送實體位址；裝置位址改走 MMIO 視窗 |
@@ -631,10 +646,10 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 
 | 層 | 做法 | 抓什麼 |
 |---|---|---|
-| 主機端 | `os/kernel/test/host/run.sh`：純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量 | 邏輯錯、記憶體錯 |
+| 主機端 | `os/kernel/test/host/run.sh`：純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量。IPC（`ipc_test.cpp`）另外檢查佇列、誰欠誰回覆、每則訊息只收到一次而且內容和 badge 正確 | 邏輯錯、記憶體錯 |
 | 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣 | 快速路徑的捷徑錯 |
 | 模擬器 | `node --test`：網頁版 x86_64、ARM64；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
-| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 init、7 種 kernel 犯錯、6 種模組犯錯，合計 57 種。正常開機的情境都要 init 的 18 項自我檢查全過。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
+| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 init、7 種 kernel 犯錯、6 種模組犯錯，合計 57 種。正常開機的情境都要 init 的 27 項自我檢查全過。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
 - 主／備 init：在主 init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
@@ -652,7 +667,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | S2 ✅ | 例外、中斷控制器、計時器、`kmod` 可中斷、模組故障接 supervisor | 故意讓 gfx 的動作讀空指標，看到 `模組.state` 並自動重新載入；idle 時 CPU 真的睡 |
 | S3 ✅ | 權能、Untyped、CNode、Retype、Revoke | 主機端隨機測試一百萬步無錯 |
 | S4 ✅ | 執行緒、排程、使用者模式、init.elf | init 從使用者空間印出第一行；使用者程式碰不到核心位址 |
-| S5 | Endpoint、一般路徑、Fastpath、權能轉送 | §10.6 第 1、2、5 項；開關 Fastpath 結果一樣 |
+| S5 ✅ | Endpoint、一般路徑、Fastpath、權能轉送 | §10.6 第 1、2、5 項；開關 Fastpath 結果一樣 |
 | S6 | Notification、故障 IPC、執行緒計時器、中斷到使用者空間 | 第 7 項 |
 | S7 | 服務框架：程式自帶 SCXML、狀態頁、停點、`scxml-check`、載入獨立 ELF、重啟服務、看板 | 第 3、4、6、8、9 項；螢幕看得到每支程式的 state |
 | S8 | 主／備 init | 第 10 項＋隨機注入故障 |

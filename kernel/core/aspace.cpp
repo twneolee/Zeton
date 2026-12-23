@@ -11,7 +11,6 @@ namespace {
 using abi::Type;
 constexpr uint64_t span(int level) { return kPageSize << (9 * level); }
 
-uint32_t ref_of(const CapSlot& as) { return uint32_t(as.extra); }
 const Entry* entry(uint32_t ref) { // 編號還是同一代才算
     const Entry& e = g_root.aspaces[ref & kIdMask];
     return ref && e.root && e.gen == ref >> 10 ? &e : nullptr;

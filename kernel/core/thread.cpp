@@ -1,6 +1,7 @@
 // Zeton — 執行緒與排程（說明見 zeton/thread.h）
 // 這裡的函式都要關著中斷呼叫（系統呼叫、中斷裡本來就是）
 #include <zeton/aspace.h>
+#include <zeton/ipc.h>
 #include <zeton/klog.h>
 #include <zeton/root.h>
 #include <zeton/thread.h>
@@ -61,6 +62,7 @@ void init() {
     g_kmod.state = ThreadState::Running;
     g_root.current = &g_kmod;
     g_root.alarm = kNever;
+    arch::set_trap_frame(&g_kmod.ctx);
 }
 bool is_kmod(const Thread* t) { return t == &g_kmod; }
 Thread* current() { return g_root.current; }
@@ -77,11 +79,23 @@ void on_timer() {
 void yield() { g_root.resched = 1; }
 void kick() { set_alarm(arch::now()); }
 
-void leave(arch::Context& c) {
+namespace {
+// 直接接手的同級執行緒用剩下的時間片。不然兩條互相呼叫的執行緒每次都拿到新的一段，同級的第三條永遠輪不到
+void start_slice(int old_prio, Thread* n, bool handoff) {
+    if (!handoff || old_prio != n->prio) g_root.slice_end = arch::now() + g_root.slice;
+    arm();
+}
+} // namespace
+
+void handoff(Thread* from, Thread* to) { start_slice(from->prio, to, true); }
+
+void leave() {
     Thread* t = g_root.current; // nullptr = 剛剛被銷毀
     if (!t) aspace::activate(nullptr);
-    bool rotate = g_root.resched;
+    const bool rotate = g_root.resched;
+    const Thread* direct = g_root.handoff;
     g_root.resched = 0;
+    g_root.handoff = nullptr;
     if (t && t->state == ThreadState::Running && !can_run(t)) t->state = ThreadState::Inactive; // 位址空間被撤銷了
     if (t && t->state == ThreadState::Running) {
         int top = top_prio();
@@ -91,7 +105,6 @@ void leave(arch::Context& c) {
         }
         push(t, top > t->prio && !rotate); // 被搶走的排回最前面，輪到換人的排最後
     }
-    if (t) t->ctx = c;
     Thread* n;
     for (;;) {
         n = g_root.ready[top_prio()].head; // kmod 不是在跑就是在佇列裡，所以一定找得到
@@ -101,10 +114,8 @@ void leave(arch::Context& c) {
     }
     n->state = ThreadState::Running;
     g_root.current = n;
-    c = n->ctx;
     aspace::activate(n == &g_kmod ? nullptr : &n->vspace); // kmod 不留著使用者的位址空間：野指標才抓得到
-    g_root.slice_end = arch::now() + g_root.slice;
-    arm();
+    start_slice(t ? t->prio : -1, n, n == direct);
 }
 
 } // namespace sched
@@ -121,6 +132,10 @@ void created(cap::CapSlot* s) {
 
 void stop(Thread* t, ThreadState why) {
     if (t->state == ThreadState::Ready) pull(t);
+    if (t->state == ThreadState::SendWait || t->state == ThreadState::RecvWait || t->state == ThreadState::ReplyWait) {
+        ipc::cancel(t);
+        arch::ctx_d(t->ctx) = uint64_t(abi::Status::Aborted); // 之後又 Resume 的話，那次呼叫就是被打斷了
+    }
     t->state = why; // 正在跑的：sched::leave 會換人
 }
 
@@ -129,8 +144,11 @@ void ready(Thread* t) {
     if (g_root.current && t->prio == g_root.current->prio && g_root.current != &g_kmod) arm();
 }
 
+void ready_front(Thread* t) { push(t, true); }
+
 void destroyed(Thread* t) {
     stop(t, ThreadState::Inactive);
+    ipc::drop_caller(t);
     if (g_root.current == t) g_root.current = nullptr;
     if (g_root.init_thread == t) { g_root.init_thread = nullptr; g_root.init_lost = 1; g_root.wake = 1; }
     cap::drop(&t->cspace); // 最多再銷毀一個 CNode（排進佇列）、一個位址空間：不會一層層遞迴

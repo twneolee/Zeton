@@ -12,7 +12,6 @@
 #include <zeton/boot_info.h>
 #include <zeton/cap_boot.h>
 #include <zeton/framebuffer.h>
-#include <zeton/ipc.h>
 #include <zeton/klog.h>
 #include <zeton/mm.h>
 #include <zeton/module.h>
@@ -141,8 +140,6 @@ ZETON_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
 }
 
 ZETON_STATE_TEXT(kernel, ipc) void st_ipc() {
-    ipc::init();
-    klog::line("ipc", "endpoint table ready");
     if (!cap::boot_init(*g_boot)) report("error.memory"); // 剩下的 RAM 變成權能
 }
 
@@ -160,9 +157,13 @@ ZETON_STATE_TEXT(kernel, root) void st_root() {
     bool missing = false;
     arch::irq_disable(); // 從這裡起動到的東西，中斷裡也會用（排程佇列、權能）
     const char* err = init::start(*g_boot, &missing);
+    const uint64_t seen = g_root.timer_irqs;
     if (!err) sched::kick();
     arch::irq_enable();
-    if (!err) return;
+    if (!err) { // 等 init 真的接手再往下，不然後面的日誌會印到一半被切走。中斷不來也不能卡在這裡
+        for (uint64_t t0 = arch::now(); g_root.timer_irqs == seen && arch::now() - t0 < g_root.slice * 10;) {}
+        return;
+    }
     klog::line("root", err);
     report(missing ? "error.root.missing" : "error.root");
 }

@@ -30,6 +30,7 @@ bool can_create(Type, uint64_t) { return true; }
 void created(CapSlot*) {}
 void removed(const CapSlot&) {}
 void destroyed(const CapSlot&) {}
+void moved(CapSlot*) {}
 }
 namespace zeton::mm {
 void* p2v(uint64_t pa) { return g_ram + (pa - kPhys); }

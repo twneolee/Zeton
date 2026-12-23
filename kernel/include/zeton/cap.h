@@ -57,5 +57,7 @@ void put_root(CapSlot* s, Type t, uint64_t object, unsigned size_bits, uint8_t f
 
 // 物件裡面自己帶的權能（執行緒的 CNode、位址空間…）在物件銷毀時用：馬上刪，不看工作量
 void drop(CapSlot* s);
+// 幫忙清正在銷毀的 CNode；還沒清完回傳 true
+bool busy(unsigned budget = kBudget);
 
 } // namespace zeton::cap

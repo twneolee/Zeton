@@ -31,12 +31,18 @@
 - 測試：`kernel/test/host/run.sh`（隨機操作和模型比對）、`selftest.cpp` 的 `test_caps`（真的 RAM）
 
 ## 使用者空間（`include/zeton/abi.h`、`kernel/core/{thread,aspace,syscall,init}.cpp`）
-- 核心是事件式的：使用者的暫存器放在例外堆疊上，只有換執行緒時才搬進 TCB（`sched::leave`，每次離開核心都會走）
+- 核心是事件式的：進核心時暫存器直接存進目前執行緒的 TCB，回去時從 `g_root.current` 還原，換執行緒不用抄。除了 IPC 快速路徑，離開核心都會走 `sched::leave`
 - 核心從不讀寫使用者的記憶體；參數、結果全部走暫存器
 - 優先權 1–63，同級 10 ms 輪流；0 級是 `kmod`。使用者程式一直忙碌時，核心裡的 SCXML 模組會等到它睡
 - `init::start` 只用一般的權能操作替 init 建東西；InitInfo（唯讀頁）告訴它拿到哪些 Untyped
 - 使用者程式：`libs/sys`（系統呼叫包裝、進入點、連結腳本）、`services/init`；只能用整數
 - 出錯的執行緒停在 `Faulted`，日誌印 `[fault] thread N: …`；init 死了 → `root.lost` → `degraded`
+
+## IPC（`kernel/core/ipc.cpp`、`include/zeton/ipc.h`）
+- 系統呼叫都從 `ipc::enter` 進來：先試快速路徑（`Call`、`ReplyRecv` 而且對方已經在等），做不到就什麼都不改，交給 `trap_syscall`
+- 兩條路的結果必須一樣；改了任何一邊都要跑 `kernel/test/host/run.sh`（`ipc_test.cpp` 對答案）
+- 指令數由 J.A.R.V.I.S 的 `emulator/tests/zeton-mm.test.mjs` 量，超過 220 就失敗
+- `KernelRoot` 裡大的表放最後，常用欄位才能一條指令讀到
 
 ## 模組模型
 - 每個模組 = SCXML 狀態圖 + IPC 端點（之後加上可執行映像）

@@ -151,7 +151,7 @@ scxml::Chart* chart(const char* name) {
 void start_all() {
     for (uint32_t i = 0; i < g_count; ++i) {
         Descriptor& d = g_mods[i];
-        d.endpoint = ipc::create_endpoint(d.name);
+        d.endpoint = i + 1; // 日誌用的編號
         if (!d.chart) {
             klog::puts("[module] ");
             klog::puts(d.name);

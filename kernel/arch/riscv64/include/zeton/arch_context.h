@@ -3,7 +3,7 @@
 #include <stdint.h>
 extern "C" void zeton_guard_fail();
 namespace zeton::arch {
-struct Context {
+struct alignas(16) Context {
     uint64_t x[32]; // x[0] 不用
     uint64_t pc, sstatus;
 };

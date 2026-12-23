@@ -1,4 +1,5 @@
 // Zeton — x86_64 架構實作：COM1 序列埠早期主控台
+#include <zeton/ipc.h>
 #include <zeton/arch.h>
 #include <zeton/klog.h>
 #include <zeton/root.h>
@@ -87,8 +88,9 @@ struct __attribute__((packed)) Gate { uint16_t lo, sel; uint8_t ist, type; uint1
 struct __attribute__((packed)) Tss { uint32_t _0; uint64_t rsp[3]; uint64_t _1; uint64_t ist[7]; uint64_t _2; uint16_t _3, iomap; };
 struct __attribute__((packed)) DescPtr { uint16_t limit; uint64_t base; };
 alignas(16) Gate g_idt[256];
-alignas(16) Tss g_tss;
+static_assert(__builtin_offsetof(Tss, ist) == 36 && sizeof(Context) == 176); // entry.S 寫死的
 } // namespace
+extern "C" { alignas(16) Tss zeton_tss; }
 
 void cpu_init() {
     for (int i = 0; i < 256; ++i) { // 0–31 例外，其餘是硬體中斷（irq.cpp）
@@ -98,10 +100,10 @@ void cpu_init() {
     g_idt[3].type = 0xEE; // int3：使用者可以用
     DescPtr idt{sizeof(g_idt) - 1, reinterpret_cast<uint64_t>(g_idt)};
     asm volatile("lidt %0" ::"m"(idt));
-    g_tss.ist[0] = reinterpret_cast<uint64_t>(trap_stack_top);
-    g_tss.ist[1] = reinterpret_cast<uint64_t>(nmi_stack_top);
-    g_tss.iomap = sizeof(Tss);
-    uint64_t t = reinterpret_cast<uint64_t>(&g_tss), lim = sizeof(Tss) - 1;
+    zeton_tss.ist[0] = reinterpret_cast<uint64_t>(trap_stack_top);
+    zeton_tss.ist[1] = reinterpret_cast<uint64_t>(nmi_stack_top);
+    zeton_tss.iomap = sizeof(Tss);
+    uint64_t t = reinterpret_cast<uint64_t>(&zeton_tss), lim = sizeof(Tss) - 1;
     zeton_gdt[3] = lim | (t & 0xFFFFFF) << 16 | 0x89ull << 40 | (t >> 24 & 0xFF) << 56;
     zeton_gdt[4] = t >> 32;
     asm volatile("ltr %w0" ::"r"(0x18));
@@ -133,6 +135,8 @@ void cpu_init() {
     }
 }
 
+void set_trap_frame(Context* c) { zeton_tss.ist[0] = reinterpret_cast<uint64_t>(c + 1); }
+
 void cpu_relax() { asm volatile("pause"); }
 
 [[noreturn]] void halt_forever() {
@@ -141,12 +145,11 @@ void cpu_relax() { asm volatile("pause"); }
 
 } // namespace zeton::arch
 
-extern "C" void zeton_arch_trap(zeton::arch::Context* c) {
+[[gnu::noinline]] static void handle(zeton::arch::Context* c) {
     using namespace zeton;
-    if (c->vector == 256) return trap_syscall(*c);
     if (c->vector >= 32) {
         zeton_arch_irq(uint32_t(c->vector));
-        return sched::leave(*c);
+        return sched::leave();
     }
     FaultInfo f{Fault::Other, false, "exception", c->vector << 32 | c->error, 0};
     switch (c->vector) {
@@ -168,6 +171,12 @@ extern "C" void zeton_arch_trap(zeton::arch::Context* c) {
     case 18: f.name = "#MC"; f.fatal = true; break;
     }
     trap_fault(*c, f);
+}
+
+extern "C" zeton::arch::Context* zeton_arch_trap(zeton::arch::Context* c) {
+    if (c->vector == 256) return zeton::ipc::enter(*c);
+    handle(c);
+    return &zeton::g_root.current->ctx;
 }
 
 void zeton::arch::ctx_print(const Context& c) {

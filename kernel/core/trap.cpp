@@ -1,4 +1,5 @@
 // Zeton — 例外與中斷的共用部分（說明見 zeton/trap.h）
+#include <zeton/ipc.h>
 #include <zeton/klog.h>
 #include <zeton/module.h>
 #include <zeton/root.h>
@@ -63,7 +64,7 @@ void print_fault(const arch::Context& c, const FaultInfo& f) {
 void trap_fault(arch::Context& c, const FaultInfo& f) {
     if (arch::ctx_is_user(c) && !f.fatal) { // 使用者程式自己的錯：只停那條執行緒
         thread::fault(sched::current(), c, f);
-        return sched::leave(c);
+        return sched::leave();
     }
     // 只救模組的動作，而且當時要開著中斷：關中斷表示核心正在改共用資料（或正在處理中斷），丟掉會留下改到一半的東西
     if (!g_guard || f.fatal || !arch::ctx_irqs_on(c)) panic(c, f);
@@ -76,9 +77,10 @@ void trap_fault(arch::Context& c, const FaultInfo& f) {
     arch::ctx_unwind(c, &g_guard->jb);
 }
 
-void trap_syscall(arch::Context& c) {
+arch::Context* trap_syscall(arch::Context& c) {
     syscall(c);
-    sched::leave(c);
+    sched::leave();
+    return &g_root.current->ctx;
 }
 
 void trap_irq(uint32_t irq) {

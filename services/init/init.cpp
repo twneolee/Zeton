@@ -1,5 +1,5 @@
 // Zeton — init：使用者空間的第一支程式
-// 目前（階段一 S4）做完一輪自我檢查就停下來；監督服務、看板在 S7，主／備在 S8。
+// 目前（階段一 S5）做完一輪自我檢查就停下來；監督服務、看板在 S7，主／備在 S8。
 // 結果一行一項：「ok 3 - 名稱」，測試程式（scripts/test-qemu.sh、emulator/tests）只認這個格式。
 #include <stddef.h>
 #include <zeton/sys.h>
@@ -160,6 +160,19 @@ asm(".section .rodata.blob, \"a\"\n .balign 16\n .global blob_start\nblob_start:
 #endif
     ".global blob_end\nblob_end:\n .previous\n");
 
+// 另一個位址空間裡的伺服器：參數 = 端點的格子；MR1 加 1 就回覆
+extern "C" const uint8_t server_start[], server_end[];
+asm(".section .rodata.blob, \"a\"\n .balign 16\n .global server_start\nserver_start:\n"
+#if defined(__x86_64__)
+    "mov %rdi, %rbx\n shl $32, %rbx\n lea 3(%rbx), %rax\n syscall\n 1: inc %rsi\n lea 1(%rbx), %rax\n syscall\n jmp 1b\n"
+#elif defined(__aarch64__)
+    "lsl x19, x0, #32\n add x8, x19, #3\n svc #0\n 1: add x1, x1, #1\n add x8, x19, #1\n svc #0\n b 1b\n"
+#else
+    "slli s1, a0, 32\n addi t0, s1, 3\n ecall\n 1: addi a1, a1, 1\n addi t0, s1, 1\n ecall\n j 1b\n"
+#endif
+    ".global server_end\nserver_end:\n .previous\n");
+static_assert(int(Op::ReplyRecv) == 1 && int(Op::Recv) == 3);
+
 // 執行緒應該故障在 want 這個動作上，後面的程式沒跑到，其他人照常
 bool faults(void (*fn)(uint64_t), uint64_t arg) {
     g_shared[0] = 0;
@@ -286,6 +299,217 @@ void run_faults() {
     check("create and destroy 300 threads", n == 300);
 }
 
+// ---- IPC ----
+uint32_t g_ep = 0;      // 給下面的執行緒用
+uint32_t g_ep_ro = 0, g_reply_slot = 0;
+
+void t_server(uint64_t) { // 回覆：每個字加上 badge
+    Msg m;
+    uint32_t badge = 0;
+    ipc(Op::Recv, g_ep, m, &badge);
+    for (;;) {
+        for (auto& v : m.mr) v += badge;
+        ipc(Op::ReplyRecv, g_ep, m, &badge);
+    }
+}
+void t_client(uint64_t ep) { // 一直呼叫，錯了就記下來
+    for (uint64_t n = 1;; ++n) {
+        Msg m;
+        m.mr[0] = n;
+        m.mr[6] = ep << 32 | n;
+        if (ipc(Op::Call, uint32_t(ep), m) != Status::Ok || m.mr[0] != n + ep || m.mr[6] != (ep << 32 | n) + ep) g_shared[3] = 1;
+        g_shared[ep - g_ep] = n;
+    }
+}
+void t_once(uint64_t op) { // 做一次就把結果留在 g_shared[0]
+    Msg m;
+    m.mr[0] = 5;
+    g_shared[1] = 1;
+    Status s = ipc(Op(op), g_ep, m);
+    g_shared[2] = m.mr[0];
+    g_shared[0] = 100 + uint64_t(s);
+    for (;;) yield();
+}
+bool wait_for(volatile uint64_t& v, uint64_t want) {
+    for (uint64_t t0 = now(); now() - t0 < 2 * g_info->clock_hz; yield()) if (v == want) return true;
+    return false;
+}
+
+// 來回 n 次，回傳一共花了多少時鐘
+uint64_t round_trips(uint32_t ep, int n, uint32_t adds, bool& ok) { // adds：伺服器會在 MR1 加多少
+    Msg m;
+    uint64_t t0 = now();
+    for (int i = 0; i < n; ++i) {
+        m.tag = 7;
+        m.mr[0] = uint64_t(i);
+        raw(Op::Call, ep, m);
+        if (m.mr[0] != uint64_t(i) + adds) ok = false;
+    }
+    return now() - t0;
+}
+void report_ipc(const char* what, uint64_t ticks, int n) { // emulator/tests 用這兩行之間的指令數算每次多少
+    print("[init] ipc ");
+    print(what);
+    print(" ");
+    print_dec(uint64_t(n));
+    print(" round trips, ");
+    print_dec(ticks * 1000000 / (g_info->clock_hz / 1000) / uint64_t(n));
+    print(" ns each\n");
+}
+// 用格子的編號當 badge，伺服器會加到每個字上
+uint32_t badged(uint32_t ep) {
+    uint32_t s = g_slot++;
+    return call(kSelfCNode, Method::Mint, s, 0, ep, W | abi::kGrant, s) == Status::Ok ? s : 0;
+}
+
+void run_ipc() {
+    reset();
+    Msg m;
+    g_ep = make(Type::Endpoint);
+    Child server = spawn(t_server, 0);
+    uint32_t me = badged(g_ep);
+    m.tag = 7;
+    for (int i = 0; i < 7; ++i) m.mr[i] = uint64_t(i) << 40 | 7;
+    bool ok = server.thread && me && ipc(Op::Call, me, m) == Status::Ok;
+    for (int i = 0; i < 7; ++i) ok = ok && m.mr[i] == (uint64_t(i) << 40 | 7) + me;
+    check("call and reply carry seven words and a badge", ok);
+
+    // 一萬次來回；兩條路徑都量，結果要一樣
+    Msg off, on;
+    off.mr[0] = 1;
+    uint64_t fast = round_trips(me, 10000, me, ok);
+    report_ipc("fast", fast, 10000);
+    raw(Op::DebugIpc, 0, off);
+    uint64_t slow = round_trips(me, 10000, me, ok);
+    report_ipc("slow", slow, 10000);
+    raw(Op::DebugIpc, 0, on);
+    check("20000 round trips", ok);
+
+    // 該擋的
+    m = Msg{};
+    g_ep_ro = g_slot++;
+    call(kSelfCNode, Method::Mint, g_ep_ro, 0, g_ep, R, 0);
+    Msg fake;
+    fake.tag = uint64_t(0xFFFFFFFE) << 32; // 假的故障訊息
+    check("ipc errors are reported", ipc(Op::Call, g_ep_ro, m) == Status::BadRights && ipc(Op::Recv, me, m) == Status::BadRights && ipc(Op::Send, 0, m) == Status::BadCap &&
+                                         ipc(Op::Send, kSelfThread, m) == Status::BadOp && ipc(Op::Send, me, fake) == Status::BadArg && ipc(Op::Reply, 0, m) == Status::Aborted &&
+                                         ipc(Op::TryRecv, g_ep, m) == Status::WouldBlock);
+
+    // 伺服器在另一個位址空間：每次都要換頁表
+    reset();
+    g_ep = make(Type::Endpoint);
+    uint32_t as = make(Type::AddressSpace), code = page_at(kWork, R | W), code2 = g_slot++, t = make(Type::Thread);
+    memcpy(reinterpret_cast<void*>(kWork), server_start, size_t(server_end - server_start));
+    ok = as && code && t && call(kSelfCNode, Method::Copy, code2, 0, code) == Status::Ok && map(as, code2, 0x20000, R | X) == Status::Ok &&
+         call(t, Method::Configure, kSelfCNode, as, 0) == Status::Ok && call(t, Method::SetPriority, 63) == Status::Ok &&
+         call(t, Method::SetRegs, 0x20000, 0, g_ep) == Status::Ok && call(t, Method::Resume) == Status::Ok;
+    if (ok) {
+        report_ipc("cross-space fast", round_trips(g_ep, 10000, 1, ok), 10000);
+        raw(Op::DebugIpc, 0, off);
+        report_ipc("cross-space slow", round_trips(g_ep, 10000, 1, ok), 10000);
+        raw(Op::DebugIpc, 0, on);
+    }
+    check("20000 round trips to another address space", ok);
+
+    // 兩個客戶用不同的 badge；同級的第三條（我）照樣輪得到
+    reset();
+    g_ep = make(Type::Endpoint);
+    uint32_t a = badged(g_ep), b = badged(g_ep);
+    for (int i = 0; i < 4; ++i) g_shared[i] = 0;
+    ok = a == g_ep + 1 && b == g_ep + 2 && spawn(t_server, 0, 0).thread && spawn(t_client, a, 1).thread && spawn(t_client, b, 2).thread;
+    uint64_t t0 = now(), mine = 0;
+    while (now() - t0 < g_info->clock_hz / 5) ++mine;
+    check("two clients and a busy bystander", ok && g_shared[1] > 100 && g_shared[2] > 100 && mine > 1000 && g_shared[3] == 0);
+
+    // 送的人先到、收的人先到；不等的版本
+    reset();
+    g_ep = make(Type::Endpoint);
+    g_shared[0] = 0;
+    m = Msg{};
+    ok = ipc(Op::TrySend, g_ep, m) == Status::WouldBlock;
+    Child s = spawn(t_once, uint64_t(Op::Send));
+    ok = ok && s.wait(ThreadState::SendWait) && g_shared[0] == 0 && ipc(Op::Recv, g_ep, m) == Status::Ok && m.mr[0] == 5 && wait_for(g_shared[0], 100);
+    call(kSelfCNode, Method::Delete, s.thread);
+    g_shared[0] = 0;
+    s = spawn(t_once, uint64_t(Op::Recv), 1);
+    m = Msg{};
+    m.mr[0] = 77;
+    ok = ok && s.wait(ThreadState::RecvWait) && ipc(Op::TrySend, g_ep, m) == Status::Ok && wait_for(g_shared[0], 100) && g_shared[2] == 77;
+    check("send and receive in either order", ok);
+
+    // 權能轉送：把一頁記憶體交給我，我這邊本來沒有它
+    reset();
+    g_ep = make(Type::Endpoint);
+    uint32_t frame = make(Type::Frame, 12), box = g_slot++;
+    g_shared[0] = 0;
+    s = spawn(t_once, uint64_t(Op::Call), 0);
+    ok = s.wait(ThreadState::SendWait) && call(kSelfThread, Method::SetRecvSlot, box) == Status::Ok;
+    m = Msg{};
+    ok = ok && ipc(Op::Recv, g_ep, m) == Status::Ok && !(m.tag & kTagCap) && m.mr[0] == 5; // 沒帶權能的訊息
+    // 反過來：回覆時帶一個給它。它沒準備格子 → 收不到，訊息照到
+    m = Msg{};
+    m.tag = kTagCap | 7;
+    m.mr[0] = 9;
+    m.mr[6] = frame;
+    ok = ok && ipc(Op::Reply, 0, m) == Status::Ok && wait_for(g_shared[0], 100) && g_shared[2] == 9;
+    call(kSelfCNode, Method::Delete, s.thread);
+    // 請另一條執行緒送給我
+    static uint32_t s_frame;
+    s_frame = frame;
+    s = spawn([](uint64_t) {
+        for (;;) {
+            Msg x;
+            x.tag = kTagCap | 7;
+            x.mr[6] = s_frame;
+            ipc(Op::Send, g_ep, x);
+        }
+    }, 0, 1);
+    ok = ok && ipc(Op::Recv, g_ep, m) == Status::Ok && (m.tag & kTagCap) && m.mr[6] == box && map(kSelfAs, box, kWork, R | W) == Status::Ok;
+    if (ok) *reinterpret_cast<volatile uint64_t*>(kWork) = 1;
+    ok = ok && ipc(Op::Recv, g_ep, m) == Status::Ok && !(m.tag & kTagCap) && m.mr[6] == 0; // 格子滿了：第二個放不進去
+    // 原來的主人撤銷 → 轉送出去的也沒了，對映一起拿掉
+    ok = ok && call(kSelfCNode, Method::Revoke, frame) == Status::Ok && call(kSelfAs, Method::Map, box, kWork, R, 0) == Status::BadCap;
+    call(kSelfThread, Method::SetRecvSlot, 0);
+    check("capabilities travel with messages and can be revoked", ok);
+
+    // 晚點再回：把呼叫者存成 Reply 權能，先服務別人
+    reset();
+    g_ep = make(Type::Endpoint);
+    g_reply_slot = g_slot++;
+    g_shared[0] = 0;
+    s = spawn(t_once, uint64_t(Op::Call));
+    Msg slot;
+    slot.mr[0] = g_reply_slot;
+    ok = ipc(Op::Recv, g_ep, m) == Status::Ok && ipc(Op::SaveReply, 0, slot) == Status::Ok && ipc(Op::TryRecv, g_ep, m) == Status::WouldBlock &&
+         s.state() == ThreadState::ReplyWait && g_shared[0] == 0;
+    m = Msg{};
+    m.mr[0] = 21;
+    ok = ok && ipc(Op::Reply, g_reply_slot, m) == Status::Ok && wait_for(g_shared[0], 100) && g_shared[2] == 21 && ipc(Op::Reply, g_reply_slot, m) == Status::BadCap;
+    check("replies can be saved for later", ok);
+
+    // 對方消失時不會永遠等下去：端點沒了、Reply 權能被丟掉、伺服器被銷毀
+    ok = true;
+    for (int way = 0; way < 3; ++way) {
+        reset();
+        g_ep = make(Type::Endpoint);
+        g_reply_slot = g_slot++;
+        g_shared[0] = 0;
+        Child srv;
+        if (way == 2) srv = spawn([](uint64_t) { Msg x; ipc(Op::Recv, g_ep, x); g_shared[3] = 1; for (;;) yield(); }, 0, 1);
+        g_shared[3] = 0;
+        s = spawn(t_once, uint64_t(Op::Call));
+        if (way == 0) ok = ok && s.wait(ThreadState::SendWait) && call(kSelfCNode, Method::Delete, g_ep) == Status::Ok;
+        if (way == 1) {
+            slot = Msg{};
+            slot.mr[0] = g_reply_slot;
+            ok = ok && ipc(Op::Recv, g_ep, m) == Status::Ok && ipc(Op::SaveReply, 0, slot) == Status::Ok && call(kSelfCNode, Method::Delete, g_reply_slot) == Status::Ok;
+        }
+        if (way == 2) ok = ok && wait_for(g_shared[3], 1) && call(kSelfCNode, Method::Delete, srv.thread) == Status::Ok;
+        ok = ok && wait_for(g_shared[0], 100 + uint64_t(Status::Aborted));
+    }
+    check("waiting ends when the other side disappears", ok);
+}
+
 // 放最後：優先權降下去就升不回來（不能給比自己高的）
 void run_priorities() {
     reset();
@@ -308,6 +532,7 @@ extern "C" [[noreturn]] void zeton_main(const InitInfo* info) {
     else {
         run();
         run_faults();
+        run_ipc();
         run_priorities();
         print(g_bad ? "[init] FAILED\n" : "[init] all ok\n");
     }

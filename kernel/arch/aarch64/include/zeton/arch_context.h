@@ -3,7 +3,7 @@
 #include <stdint.h>
 extern "C" void zeton_guard_fail();
 namespace zeton::arch {
-struct Context {
+struct alignas(16) Context {
     uint64_t x[31];
     uint64_t sp, elr, spsr; // sp = SP_EL0（kmod 和使用者程式都用它；SP_EL1 只給例外處理）
 };

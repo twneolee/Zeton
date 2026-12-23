@@ -135,7 +135,7 @@ zeton_arch_drop_low:
     ret
 
 // ---- 例外向量表（2 KB 對齊，16 個入口各 0x80 bytes）----
-// kmod 用 SP_EL0 執行，例外自動換到 SP_EL1 的堆疊。kind：0 同步、1 IRQ、2 FIQ、3 SError；
+// kmod 用 SP_EL0 執行，例外自動換到 SP_EL1：它指著目前執行緒 TCB 裡的 Context 尾端。kind：0 同步、1 IRQ、2 FIQ、3 SError；
 // +4 = 處理例外的途中又出例外（用 SP_EL1 時）；+8 = 從使用者模式來
 .macro VEC kind
     .balign 0x80
@@ -177,7 +177,10 @@ zeton_vector_common:
     mov     x0, sp                  // arch::Context*
     mrs     x2, esr_el1
     mrs     x3, far_el1
-    bl      zeton_arch_trap         // (Context*, kind, esr, far)
+    ldr     x4, =trap_work_top
+    mov     sp, x4
+    bl      zeton_arch_trap         // (Context*, kind, esr, far) → 要繼續的那條執行緒的 Context*
+    mov     sp, x0                  // 還原完加回去，SP_EL1 就停在它的 Context 尾端：下次進核心直接存進 TCB
     ldp     x2, x3, [sp, #256]
     msr     elr_el1, x2
     msr     spsr_el1, x3
@@ -201,6 +204,15 @@ zeton_vector_common:
     add     sp, sp, #272
     eret
     .ltorg
+
+// void zeton_set_trap_frame(Context*)：第一次設定 SP_EL1（用 SP_EL0 執行時）
+    .global zeton_set_trap_frame
+zeton_set_trap_frame:
+    add     x0, x0, #272
+    msr     spsel, #1
+    mov     sp, x0
+    msr     spsel, #0
+    ret
 
 // int zeton_guarded_call(void (*fn)(), JumpBuf*)
     .global zeton_guarded_call
@@ -247,6 +259,9 @@ kernel_stack:
     .skip 64 * 1024
 kernel_stack_top:
 trap_stack:                         // 例外處理用自己的堆疊（核心堆疊爆掉時也印得出來）
-    .skip 16 * 1024
+    .skip 16 * 1024 - 512
+    .global trap_work_top
+trap_work_top:                      // 處理例外、系統呼叫的堆疊從這裡往下。上面那 512 bytes 放「沒有執行緒可以存」時的暫存器：
+    .skip 512                       // 剛開機、處理途中又出例外（ARM）
     .global trap_stack_top
 trap_stack_top:

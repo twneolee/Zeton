@@ -6,7 +6,6 @@
 // AI supervisor（ai/yang、yin、taiji）透過同樣機制監看模組，發現故障時卸載、修正並重新載入。
 #pragma once
 #include <zeton/boot_info.h>
-#include <zeton/ipc.h>
 #include <zeton/scxml/chart.h>
 
 namespace zeton::module {
@@ -21,7 +20,7 @@ struct Descriptor {
     const char* load_error;
     const char* good_scxml;      // 最後一份成功載入的原文（supervisor 修復時用）
     uint64_t good_size;
-    ipc::EndpointId endpoint;
+    uint32_t endpoint;
     State state;
     uint32_t fault_count;
     bool frozen;                 // 動作執行到一半故障：狀態圖停在那裡，重新載入才會再動

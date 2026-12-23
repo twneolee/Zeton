@@ -56,19 +56,15 @@ zeton_arch_switch_root:
 
 // 例外與中斷。sscratch 換出例外堆疊，再馬上放回去：處理途中又出例外時從頂端重新開始（一定停機，蓋掉沒關係）
     .balign 4
-zeton_trap:
-    csrrw   sp, sscratch, sp        // sp = 例外堆疊頂，sscratch = 原來的 sp
+zeton_trap:                         // gp 留著使用者的值：核心用 -mno-relax 編譯，不靠它
+    csrrw   sp, sscratch, sp        // sp = 目前執行緒 TCB 裡的 Context 尾端，sscratch = 原來的 sp
+    sd      t0, 40-272(sp)
+    csrrw   t0, sscratch, sp        // sscratch 換回去，拿到原來的 sp
     addi    sp, sp, -272
-    sd      t0, 40(sp)
-    csrr    t0, sscratch
-    sd      t0, 16(sp)              // 原來的 sp
-    addi    t0, sp, 272
-    csrw    sscratch, t0
-    ld      t0, 40(sp)
+    sd      t0, 16(sp)
     sd      x1, 8(sp)
     sd      x3, 24(sp)
     sd      x4, 32(sp)
-    sd      x5, 40(sp)
     sd      x6, 48(sp)
     sd      x7, 56(sp)
     sd      x8, 64(sp)
@@ -99,14 +95,14 @@ zeton_trap:
     sd      t0, 256(sp)
     csrr    t0, sstatus
     sd      t0, 264(sp)
-    .option push
-    .option norelax
-    la      gp, __global_pointer$
-    .option pop
     mv      a0, sp                  // arch::Context*
     csrr    a1, scause
     csrr    a2, stval
-    call    zeton_arch_trap
+    la      sp, trap_work_top
+    call    zeton_arch_trap         // 回傳要繼續的那條執行緒的 Context*
+    mv      sp, a0
+    addi    t0, sp, 272
+    csrw    sscratch, t0            // 下次進核心直接存進它的 TCB
     ld      t0, 256(sp)
     csrw    sepc, t0
     ld      t0, 264(sp)
@@ -197,6 +193,9 @@ kernel_stack:
     .skip 64 * 1024
 kernel_stack_top:
 trap_stack:                         // 例外處理用自己的堆疊（核心堆疊爆掉時也印得出來）
-    .skip 16 * 1024
+    .skip 16 * 1024 - 512
+    .global trap_work_top
+trap_work_top:                      // 處理例外、系統呼叫的堆疊從這裡往下。上面那 512 bytes 放「沒有執行緒可以存」時的暫存器：
+    .skip 512                       // 剛開機、處理途中又出例外（ARM）
     .global trap_stack_top
 trap_stack_top:

@@ -18,6 +18,7 @@ void tlb_sync_new();                    // 新增對映後呼叫：讓 CPU 看�
 [[noreturn]] void halt_forever();
 void cpu_relax();
 void ctx_print(const Context& c);       // panic 時印暫存器
+void set_trap_frame(Context* c);        // 下次進核心把暫存器存到這裡；之後由 entry.S 在每次離開核心時更新
 
 // ---- 主控台輸入 ----
 void early_console_rx_irq();            // 收到字時發中斷

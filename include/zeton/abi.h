@@ -15,7 +15,9 @@ namespace zeton::abi {
 constexpr uint64_t kUserBase = 0x10000;            // 以下永遠不對映（抓空指標）
 constexpr uint64_t kUserTop = 0x4000000000ull;     // 256 GB
 
-enum class Op : uint8_t { Call = 0, ReplyRecv = 1, Send = 2, Recv = 3, TrySend = 4, TryRecv = 5, Reply = 6, SaveReply = 7, Yield = 8, DebugPutc = 15 };
+enum class Op : uint8_t { Call = 0, ReplyRecv = 1, Send = 2, Recv = 3, TrySend = 4, TryRecv = 5, Reply = 6, SaveReply = 7, Yield = 8, DebugIpc = 14, DebugPutc = 15 };
+// SaveReply：MR1 = 放 Reply 權能的格（要是空的）。Reply：權能編號 0 = 回覆目前的呼叫者，不然是那個 Reply 權能
+// DebugIpc（開發版）：MR1 = 1 關掉 IPC 的快速路徑、0 打開
 
 enum class Status : uint8_t { Ok, BadCap, BadRights, BadOp, BadArg, NoMemory, SlotBusy, WouldBlock, Aborted, Again, NoTable };
 // NoTable：中間層頁表還沒有；MR1 = 缺第幾層（用 MapTable 補一張，再試一次）
@@ -55,6 +57,7 @@ enum class Method : uint32_t {
     SetPriority,          // 1–63，不能比呼叫者自己高
     Resume,
     Suspend,
+    SetRecvSlot,          // 格：收到的權能放哪裡（要是空的才收得到）；0 = 不收
     // AddressSpace
     MapTable = 48,        // PageTable 的格, 虛擬位址 → 裝在第幾層
     Map,                  // Frame 的格, 虛擬位址, 權利（R、W、X；不能同時 W 和 X）, MapKind

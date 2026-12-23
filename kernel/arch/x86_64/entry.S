@@ -88,8 +88,12 @@ isr_common:                                 // 已經在堆疊上：向量、錯
     push    %r15
     pushq   $2                              // 清掉使用者可能設了的 DF、AC（AC 會讓 SMAP 失效）、NT
     popfq
-    mov     %rsp, %rdi                      // arch::Context*；共 22 個字，堆疊剛好 16 對齊
-    call    zeton_arch_trap
+    mov     %rsp, %rdi                      // arch::Context*：就在目前執行緒的 TCB 裡
+    lea     trap_work_top(%rip), %rsp
+    call    zeton_arch_trap                 // 回傳要繼續的那條執行緒的 Context*
+    mov     %rax, %rsp
+    add     $176, %rax
+    mov     %rax, zeton_tss+36(%rip)        // IST1：下次進核心直接存進它的 TCB（SYSCALL 也用這個值）
     pop     %r15
     pop     %r14
     pop     %r13
@@ -114,7 +118,7 @@ isr_common:                                 // 已經在堆疊上：向量、錯
     .balign 16
 zeton_syscall_entry:
     mov     %rsp, user_rsp(%rip)
-    lea     trap_stack_top(%rip), %rsp
+    mov     zeton_tss+36(%rip), %rsp
     pushq   $0x2B
     pushq   user_rsp(%rip)
     push    %r11
@@ -177,7 +181,10 @@ kernel_stack:
     .skip 64 * 1024
 kernel_stack_top:
 trap_stack:                         // 例外處理用自己的堆疊（核心堆疊爆掉時也印得出來）
-    .skip 16 * 1024
+    .skip 16 * 1024 - 512
+    .global trap_work_top
+trap_work_top:                      // 處理例外、系統呼叫的堆疊從這裡往下。上面那 512 bytes 放「沒有執行緒可以存」時的暫存器：
+    .skip 512                       // 剛開機、處理途中又出例外（ARM）
     .global trap_stack_top
 trap_stack_top:
     .skip 8 * 1024                          // NMI、#DF、#MC：可能打斷正在處理的例外，再給一個堆疊

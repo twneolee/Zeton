@@ -1,4 +1,5 @@
 // Zeton — riscv64 架構實作：16550 UART（MMIO，位址由 BootInfo.platform 給）；韌體表格沒寫 UART 時經 SBI 輸出
+#include <zeton/ipc.h>
 #include <zeton/arch.h>
 #include <zeton/klog.h>
 #include <zeton/paging.h>
@@ -74,6 +75,8 @@ void port_out(uint16_t, unsigned, uint32_t) {}
 void drop_low_mappings(uint64_t) {}
 void tlb_sync_new() { asm volatile("sfence.vma" ::: "memory"); } // RISC-V 允許快取「不存在」的項目
 
+void set_trap_frame(Context* c) { asm volatile("csrw sscratch, %0" ::"r"(c + 1)); }
+
 void cpu_relax() { asm volatile("nop"); }
 
 [[noreturn]] void halt_forever() {
@@ -82,15 +85,12 @@ void cpu_relax() { asm volatile("nop"); }
 
 } // namespace zeton::arch
 
-extern "C" void zeton_arch_trap(zeton::arch::Context* c, uint64_t cause, uint64_t tval) {
+static_assert(sizeof(zeton::arch::Context) == 272); // entry.S 寫死的
+[[gnu::noinline]] static void handle(zeton::arch::Context* c, uint64_t cause, uint64_t tval) {
     using namespace zeton;
     if (cause >> 63) {
         zeton_arch_irq(cause & 0xFF);
-        return sched::leave(*c);
-    }
-    if (cause == 8) { // 使用者的 ecall
-        c->pc += 4;
-        return trap_syscall(*c);
+        return sched::leave();
     }
     FaultInfo f{Fault::Other, false, "exception", cause, tval};
     switch (cause) {
@@ -102,6 +102,15 @@ extern "C" void zeton_arch_trap(zeton::arch::Context* c, uint64_t cause, uint64_
     case 7: case 15: f.kind = Fault::Write; f.name = "store fault"; break;
     }
     trap_fault(*c, f);
+}
+
+extern "C" zeton::arch::Context* zeton_arch_trap(zeton::arch::Context* c, uint64_t cause, uint64_t tval) {
+    if (cause == 8) { // 使用者的 ecall
+        c->pc += 4;
+        return zeton::ipc::enter(*c);
+    }
+    handle(c, cause, tval);
+    return &zeton::g_root.current->ctx;
 }
 
 void zeton::arch::ctx_print(const Context& c) {

@@ -69,6 +69,15 @@ template <class... A> Status invoke(Msg* out, uint32_t cap, Method method, A... 
 }
 template <class... A> Status call(uint32_t cap, Method method, A... args) { return invoke(nullptr, cap, method, args...); }
 
+// IPC：訊息在 m（送出去的會被收到的蓋掉）。badge：是誰送來的
+inline Status ipc(Op op, uint32_t cap, Msg& m, uint32_t* badge = nullptr) {
+    uint64_t d;
+    do d = raw(op, cap, m); while (Status(d & 0xFF) == Status::Again);
+    if (badge) *badge = uint32_t(d >> 32);
+    return Status(d & 0xFF);
+}
+constexpr uint64_t kTagCap = 8; // 帶一個權能：送出時 MR7 = 自己的格；收到時 MR7 = 放在哪一格
+
 inline void yield() { Msg m; raw(Op::Yield, 0, m); }
 
 inline void print(const char* s) { // 開發版的主控台：一次送 8 個字

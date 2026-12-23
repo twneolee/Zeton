@@ -1,12 +1,15 @@
 // Zeton — aarch64 架構實作：PL011 UART（位址由 BootInfo.platform 給）
+#include <zeton/ipc.h>
 #include <zeton/arch.h>
 #include <zeton/klog.h>
 #include <zeton/mm.h>
+#include <zeton/root.h>
 #include <zeton/thread.h>
 #include <zeton/trap.h>
 
 void zeton_arch_irq(); // irq.cpp
 extern "C" char zeton_empty_table[];
+extern "C" void zeton_set_trap_frame(zeton::arch::Context*);
 extern "C" void zeton_arch_drop_low(uint64_t delta);
 
 namespace {
@@ -94,6 +97,8 @@ void port_out(uint16_t, unsigned, uint32_t) {}
 void drop_low_mappings(uint64_t delta) { zeton_arch_drop_low(delta); }
 void tlb_sync_new() { asm volatile("dsb ishst\n isb"); }
 
+void set_trap_frame(Context* c) { zeton_set_trap_frame(c); }
+
 void cpu_relax() { asm volatile("yield"); }
 
 [[noreturn]] void halt_forever() {
@@ -103,13 +108,13 @@ void cpu_relax() { asm volatile("yield"); }
 } // namespace zeton::arch
 
 // entry.S 的向量表呼叫；kind 的意思見那裡
-extern "C" void zeton_arch_trap(zeton::arch::Context* c, uint64_t kind, uint64_t esr, uint64_t far) {
+static_assert(sizeof(zeton::arch::Context) == 272); // entry.S 寫死的
+[[gnu::noinline]] static void handle(zeton::arch::Context* c, uint64_t kind, uint64_t esr, uint64_t far) {
     using namespace zeton;
     if ((kind & ~8ul) == 1) { // 從核心或使用者模式來的 IRQ
         zeton_arch_irq();
-        return sched::leave(*c);
+        return sched::leave();
     }
-    if (kind == 8 && (esr >> 26 & 0x3F) == 0x15) return trap_syscall(*c); // SVC；ELR 已經指到下一條
     static const char* const names[] = {"sync exception", "unexpected IRQ", "FIQ", "SError"};
     FaultInfo f{Fault::Other, (kind & 7) != 0, names[kind & 3], esr, far};
     if ((kind & 3) == 0) switch (esr >> 26 & 0x3F) {
@@ -123,6 +128,12 @@ extern "C" void zeton_arch_trap(zeton::arch::Context* c, uint64_t kind, uint64_t
         case 0x24: case 0x25: f.kind = esr & 1 << 6 ? Fault::Write : Fault::Read; f.name = "data abort"; break;
         }
     trap_fault(*c, f);
+}
+
+extern "C" zeton::arch::Context* zeton_arch_trap(zeton::arch::Context* c, uint64_t kind, uint64_t esr, uint64_t far) {
+    if (kind == 8 && (esr >> 26 & 0x3F) == 0x15) return zeton::ipc::enter(*c); // SVC；ELR 已經指到下一條
+    handle(c, kind, esr, far);
+    return &zeton::g_root.current->ctx;
 }
 
 void zeton::arch::ctx_print(const Context& c) {

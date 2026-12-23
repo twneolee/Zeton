@@ -98,7 +98,7 @@ void board_draw(bool all) {
         t.b[t.n] = 0;
         draw_row(row++, t.b, kDim);
         ++row;
-        draw_row(row++, "service            status        state                    events   restarts", kDim);
+        draw_row(row++, "service         status      state                   events  restarts", kDim);
     }
     for (int id = 0; id < g_count; ++id) {
         const Entry& e = table().e[id];
@@ -120,10 +120,11 @@ void board_draw(bool all) {
         }
         Line l;
         auto pad = [&](size_t col) { while (l.n < col) l.b[l.n++] = ' '; };
-        l.s(g_services[id].name); pad(19);
-        l.s(life_state(id)); pad(33); // 它那份 z-service 圖目前的 state
-        l.s(alive ? state : "-"); pad(58);
-        l.d(status_of(id).events); pad(67);
+        state[23] = 0; // 每欄固定寬度，共 68 個字：640 寬的畫面放得下 69 個
+        l.s(g_services[id].name); pad(16);
+        l.s(life_state(id)); pad(28); // 它那份 z-service 圖目前的 state
+        l.s(alive ? state : "-"); pad(52);
+        l.d(status_of(id).events); pad(60);
         l.d(e.restarts);
         l.b[l.n] = 0;
         draw_row(row++, l.b, alive ? kGood : e.state == State::Off ? kDim : e.state == State::Starting ? kWarn : kBad);

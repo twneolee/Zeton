@@ -66,6 +66,7 @@ void cpu_init() { // VBAR、SCTLR 在 entry.S 設好
     asm volatile("isb");
 }
 
+unsigned asid_bits() { return g_asid16 ? 16 : 0; }
 // 位址空間編號就是 ASID。只有 8 位元 ASID 的 CPU：編號會撞，切換時整個清掉
 void activate_aspace(uint64_t root_pa, uint32_t id) {
     uint64_t root = root_pa ? root_pa : mm::v2p(zeton_empty_table);

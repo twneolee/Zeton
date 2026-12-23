@@ -16,7 +16,7 @@
 #     init 會從使用者空間印出「ok 編號 - 名稱」，正常開機的情境都要全部通過
 #         x86_64-usblog、x86_64-usblog-crash、x86_64-usblog-noserial   用 mkusb.sh 的映像從 USB 開機（docs/實機測試.md）：20 秒後自己重開機，
 #             loader 把日誌寫進隨身碟；-crash 是 kernel 故意讀空指標；-noserial 是沒有序列埠的 PC。最後從映像裡把日誌讀出來檢查
-#     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PCID、PAN…）
+#     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PAN…；TCG 沒有 PCID，那要跑 scripts/test-bochs.sh）
 # 先建置：scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
 #   Ubuntu／Debian：apt install qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64
 #   macOS：brew install qemu

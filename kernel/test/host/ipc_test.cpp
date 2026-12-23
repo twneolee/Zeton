@@ -5,11 +5,16 @@
 // 2. 不變量：佇列和狀態對得上、欠回覆的關係兩邊一致、死掉的端點上沒有人。
 // 3. 訊息：收到的一定是某人送出、還沒被收過的那一則，七個字都對。
 // 4. 訊號（人送的、計時器、中斷線）：發出去的不會多也不會少；計時器不提早，到期一定有鬧鐘。
+// 6. 執行緒每次改狀態，都和 kernel/thread.scxml 的直譯結果一樣；圖上每一條轉移也都真的走過。
 // 5. 故障：訊息內容正確；處理者說重來時，故障的人每個暫存器都和當時一樣。
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <map>
+#include <memory>
 #include <random>
+#include <sstream>
 #include <set>
 #include <unordered_map>
 #include <vector>
@@ -19,6 +24,7 @@
 #include <zeton/klog.h>
 #include <zeton/mm.h>
 #include <zeton/root.h>
+#include <zeton/scxml/chart.h>
 
 using namespace zeton;
 using cap::CapSlot;
@@ -66,6 +72,33 @@ arch::Context* zeton::trap_syscall(arch::Context& c) { // 和 core/trap.cpp 的�
 static uint64_t g_step, g_seed;
 #define CHECK(c) do { if (!(c)) { printf("失敗 種子 %llu 第 %llu 步（快速路徑%s）：%s（第 %d 行）\n", (unsigned long long)g_seed, (unsigned long long)g_step, g_root.no_fast_ipc ? "關" : "開", #c, __LINE__); std::abort(); } } while (0)
 
+// ---- 執行緒的狀態圖：每條執行緒一份，核心改成什麼就送什麼事件 ----
+struct ThreadChart { std::vector<uint8_t> mem = std::vector<uint8_t>(96 << 10); scxml::Arena arena; scxml::Chart* c; };
+static std::string g_spec;
+static std::map<void*, std::unique_ptr<ThreadChart>> g_charts;
+static std::map<std::pair<int, int>, uint64_t> g_walked; // (來源 state, 第幾條) → 次數
+static const char* const kStateNames[] = {"inactive", "ready", "running", "send_wait", "recv_wait", "reply_wait", "faulted"};
+static void chart_for(Thread* t) { // 新的執行緒
+    auto x = std::make_unique<ThreadChart>();
+    x->arena = {x->mem.data(), x->mem.size(), 0};
+    x->c = scxml::Chart::create(x->arena);
+    scxml::Hooks h;
+    h.trace = [](void*, int, scxml::Trace k, uint16_t a, uint16_t b, const char*) { if (k == scxml::Trace::Transition) ++g_walked[{a, b}]; };
+    const char* err = nullptr;
+    if (!x->c->load(g_spec.data(), g_spec.size(), x->arena, 0, h, &err)) { printf("失敗：thread.scxml：%s\n", err ? err : "?"); std::abort(); }
+    x->c->start();
+    g_charts[&t->state] = std::move(x);
+}
+void zeton::thread_state_changes(void* cell, ThreadState from, ThreadState to) {
+    auto it = g_charts.find(cell);
+    if (it == g_charts.end() || from == to) return; // kmod：從頭到尾不是在跑就是在佇列裡
+    it->second->c->send(kStateNames[int(to)]);
+    if (!it->second->c->is(kStateNames[int(to)])) {
+        printf("失敗 種子 %llu 第 %llu 步：thread.scxml 沒有 %s → %s\n", (unsigned long long)g_seed, (unsigned long long)g_step, kStateNames[int(from)], kStateNames[int(to)]);
+        std::abort();
+    }
+}
+
 constexpr int kThreads = 8, kEps = 3, kNotes = 3, kLines = 2;
 constexpr uint64_t kThreadAt = 16, kEpAt = 32, kBadged = 40, kAsAt = 60, kFree = 70, kFrames = 100, kNoteAt = 110, kNoteBadged = 114, kControl = 3, kLineAt = 120; // 格子
 static CapSlot g_top;
@@ -91,6 +124,7 @@ struct Run {
     void make_thread(int i) {
         CHECK(cap::retype(at(2), Type::Thread, 0, &g_top, kThreadAt + i, 1) == Status::Ok || at(kThreadAt + i)->type == Type::Thread);
         Thread* t = thr(i);
+        chart_for(t);
         CHECK(thread::configure(t, at(1), at(kAsAt + i % 3), fault_ep()) == Status::Ok);
         frozen.erase(t);
         CHECK(thread::set_regs(t, 0x400000, 0x500000, 0) == Status::Ok);
@@ -266,7 +300,7 @@ struct Run {
         case 0: case 1: case 2: g_now += 40 + rnd(100); break;
         case 3: if (t && (t->state == ThreadState::Inactive || t->state == ThreadState::Faulted)) { if (t->state == ThreadState::Faulted) thread::set_regs(t, 0x400000, 0x500000, 0), expects[t] = false, frozen.erase(t); thread::resume(t); } break;
         case 4: if (t && t->state != ThreadState::Faulted) thread::stop(t, ThreadState::Inactive); break; // 和 Suspend 一樣：故障的維持故障
-        case 5: if (t) thread::stop(t, ThreadState::Faulted); break;
+        case 5: if (t && t->faulting) thread::stop(t, ThreadState::Inactive); break; // 故障後等人處理時被 Suspend
         case 6: if (t) frozen.erase(t); while (cap::del(at(kThreadAt + i)) == Status::Again) {} break;
         case 7: { // 端點：執行緒的 fault_ep 也是它的權能，要撤銷才會全部消失
             int e = int(rnd(kEps));
@@ -346,7 +380,7 @@ struct Run {
         for (int p = 0; p < 64; ++p) for (Thread* t = g_root.ready[p].head; t; t = t->next) { CHECK(t->state == ThreadState::Ready && queued.insert(t).second); add(uint64_t(index(t)) << 16 | uint64_t(p)); }
         for (int i = 0; i < kThreads; ++i) {
             Thread* t = thr(i);
-            add(t ? uint64_t(t->state) + 1 : 0);
+            add(t ? uint64_t(ThreadState(t->state)) + 1 : 0);
             if (!t) continue;
             const bool waits = t->state == ThreadState::SendWait || t->state == ThreadState::RecvWait;
             CHECK(waits == bool(t->waiting_on) && (!waits || queued.count(t)));
@@ -402,6 +436,7 @@ int main(int argc, char** argv) {
     setvbuf(stdout, nullptr, _IONBF, 0);
     uint64_t steps = argc > 1 ? strtoull(argv[1], nullptr, 0) : 300000;
     g_seed = argc > 2 ? strtoull(argv[2], nullptr, 0) : 1;
+    { std::ifstream f(argc > 3 ? argv[3] : "kernel/thread.scxml"); std::stringstream s; s << f.rdbuf(); g_spec = s.str(); }
     static Run a, b;
     a.go(steps, true);
     b.go(steps, false);
@@ -410,5 +445,9 @@ int main(int argc, char** argv) {
     printf("通過 %llu 步 × 2（種子 %llu）：快速路徑 %llu 次、收到 %llu 則、轉送權能 %llu 個、中斷的等待 %llu 次、換人 %llu 次；訊號 %llu（計時器 %llu、中斷線 %llu）、故障 %llu（繼續 %llu）\n", (unsigned long long)steps, (unsigned long long)g_seed,
            (unsigned long long)a.hits, (unsigned long long)a.received, (unsigned long long)a.caps, (unsigned long long)a.aborted, (unsigned long long)a.switches,
            (unsigned long long)a.signals, (unsigned long long)a.timers, (unsigned long long)a.lines, (unsigned long long)a.faults, (unsigned long long)a.retried);
+    size_t edges = 0;
+    for (size_t p = 0; (p = g_spec.find("<transition ", p)) != std::string::npos; ++p) ++edges;
+    printf("  thread.scxml：%zu 條轉移走過 %zu 條\n", edges, g_walked.size());
+    if (steps >= 20000 && g_walked.size() != edges) { printf("失敗：有轉移從來沒走過\n"); return 1; }
     return a.hits < steps / 100 || b.hits;
 }

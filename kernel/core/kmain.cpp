@@ -116,6 +116,9 @@ ZETON_STATE_TEXT(kernel, traps) void st_traps() {
     klog::puts(" ready, first timer interrupt after ");
     klog::dec((t - t0) * 1000000 / p.clock_hz);
     klog::puts(" us\n");
+    klog::puts("[mm] address space ids: ");
+    if (unsigned n = arch::asid_bits()) { klog::dec(n); klog::puts(" bits\n"); }
+    else klog::puts("none, TLB flushed on every switch\n");
 }
 
 // 韌體給的記憶體地圖，實機上最常出問題的地方：完整寫進日誌檔，不印在螢幕上

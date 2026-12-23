@@ -1,6 +1,7 @@
 // Zeton — x86_64 架構實作：COM1 序列埠早期主控台
 #include <zeton/ipc.h>
 #include <zeton/arch.h>
+#include <zeton/arch_pcid.h>
 #include <zeton/klog.h>
 #include <zeton/root.h>
 #include <zeton/thread.h>
@@ -54,15 +55,19 @@ void early_console_rx_irq() { if (COM1) outb(COM1 + 1, 0x01); } // MCR 的 OUT2 
 int early_console_getc() { return COM1 && (inb(COM1 + 5) & 1) ? inb(COM1) : -1; }
 void sync_icache(const void*, uint64_t) {} // x86 的指令快取自己會跟上
 
-void activate_aspace(uint64_t root_pa, uint32_t) { // 沒有用 PCID：換 CR3 會清掉所有非 Global 的項目
-    asm volatile("mov %0, %%cr3" ::"r"(root_pa ? root_pa : g_root.page_root) : "memory");
+static Pcid g_pcid;
+unsigned asid_bits() { return g_pcid.on ? 12 : 0; }
+void activate_aspace(uint64_t root_pa, uint32_t id) {
+    asm volatile("mov %0, %%cr3" ::"r"(g_pcid.cr3(root_pa ? root_pa : g_root.page_root, id)) : "memory");
 }
-void tlb_flush_page(uint32_t, uint64_t va, bool active) {
+// 有些 CPU（Alder Lake 等）開了 PCID 後，INVLPG 清不掉 Global 的項目。這裡只清使用者的頁，它們都不是 Global
+void tlb_flush_page(uint32_t id, uint64_t va, bool active) {
     if (active) asm volatile("invlpg (%0)" ::"r"(va) : "memory");
+    else g_pcid.defer(id);
 }
-void tlb_flush_aspace(uint32_t, bool active) {
-    if (!active) return;
-    uint64_t v;
+void tlb_flush_aspace(uint32_t id, bool active) {
+    if (!active) return g_pcid.defer(id);
+    uint64_t v; // 讀出來的 bit 63 是 0：寫回去就會清掉目前這個編號
     asm volatile("mov %%cr3, %0\n mov %0, %%cr3" : "=r"(v)::"memory");
 }
 uint32_t port_in(uint16_t port, unsigned width) {
@@ -130,6 +135,8 @@ void cpu_init() {
     cr = (cr | 1u << 9) & ~(1ull << 16 | 1ull << 8); // OSFXSR；關 FSGSBASE（FS、GS base 還不跟著執行緒換）、PCE
     asm volatile("mov %0, %%cr4" ::"r"(cr));
     cpuid(1, 0, a, b, c, d);
+    // PCID：這時 CR3 是暫時頁表，低 12 位元是 0（開的時候規定要是 0）
+    if (c & 1u << 17) { cr |= 1u << 17; asm volatile("mov %0, %%cr4" ::"r"(cr)); g_pcid.on = true; }
     if (d & 1u << 16) wrmsr(0x277, (rdmsr(0x277) & ~0xFF00ull) | 0x0100); // PAT 第 1 項 = WC（framebuffer）
     if (max >= 7) {
         cpuid(7, 0, a, b, c, d);

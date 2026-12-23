@@ -11,7 +11,7 @@
 > 階段三（AI 層）的設計大綱：`docs/Zeton-階段三-AI層設計.md`
 > 系統熱更新（換 z-init、換核心、存檔；A/B 只在開發版）的設計（草稿）：`docs/Zeton-系統熱更新設計.md`
 >
-> 最後整理：2026-12-23（進度到階段一 S6、服務名稱定案為 `z-` 前綴、修正前後不一致的地方）。之前：2026-12-22（英文名改為 Zeton、QEMU 實測、階段一設計）；2026-12-15（推演的流程圖已轉成 SCXML，見 §5）。12-15 的重整：併入 ZeroN 推演（微核心分層、服務拓撲、z-debugd、ArchHal、開機時序、跨平台執行、只支援 64 位元），並把「設計目標」與「目前做到哪」分開寫。
+> 最後整理：2026-12-23（進度到階段一 S9、服務名稱定案為 `z-` 前綴、修正前後不一致的地方）。之前：2026-12-22（英文名改為 Zeton、QEMU 實測、階段一設計）；2026-12-15（推演的流程圖已轉成 SCXML，見 §5）。12-15 的重整：併入 ZeroN 推演（微核心分層、服務拓撲、z-debugd、ArchHal、開機時序、跨平台執行、只支援 64 位元），並把「設計目標」與「目前做到哪」分開寫。
 >
 > 標記：**✅ 已做**、**🔶 部分**、**⬜ 規劃**。設計目標與現況不同的地方，寫在 §13〈待定與差異〉。
 
@@ -381,7 +381,7 @@ J.A.R.V.I.S/
   - 實機還沒試。工具已經準備好（2026-12-23）：USB 映像 `os/scripts/mkusb.sh`，日誌顯示在螢幕上並寫回隨身碟，步驟見 `os/docs/實機測試.md`。
 - ✅ 階段一 S0（2026-12-23）：BootInfo v2（硬體資訊由 loader 解析 ACPI／DTB）、RISC-V 從 S-mode 開機、位址改 64 位元精確、QEMU 自動測試（8 種情境）。
 - ✅ 階段一 S1（2026-12-23）：kernel 執行在高位址 `0xFFFF_FFFF_8020_0000`、用自己的頁表。程式碼不可寫、資料不可執行、空指標和堆疊爆掉都會故障，並印出是哪個 state。QEMU 32 種情境、網頁版與原生模擬器三架構都通過。
-- 🔶 分頁、higher-half ✅；開機期頁框配置器 ✅（之後由 Untyped 取代）；ASID ✅（ARM64）；x86 的 PCID、RISC-V 的 ASID 還沒用，排在 IPC 改寫組語之前補上（階段一設計 §5.3）。
+- 🔶 分頁、higher-half ✅；開機期頁框配置器 ✅（之後由 Untyped 取代）；位址空間編號 ✅（x86 的 PCID、ARM64 和 RISC-V 的 ASID；硬體沒有就照舊清 TLB，階段一設計 §5.3）。
 - 🔶 例外入口（GDT/IDT、向量表）、中斷、計時器 ✅；Deadline 排程器 ⬜。
 - ✅ 階段一 S2（2026-12-23）：中斷控制器（APIC、GICv2／v3、PLIC）和計時器接好，idle 時 CPU 真的睡。模組的動作故障時只丟掉那次動作、指出 `模組.state`，由 AI supervisor 重新載入那個模組，其他照常；超過 3 次就放棄。QEMU 51 種情境、網頁版與原生模擬器三架構都通過。
 - ✅ 階段一 S3（2026-12-23）：權能（Untyped、CNode、Retype、Copy／Mint／Move／Delete／Revoke）。開機後剩下的 RAM 全部變成 Untyped 權能。主機端隨機測試一百萬步，每步和模型比對；三架構在 QEMU 與模擬器的真 RAM 上也走過一遍。使用者程式從 S4 起可以呼叫。
@@ -390,6 +390,7 @@ J.A.R.V.I.S/
 - ✅ 階段一 S6（2026-12-23）：訊號（Notification）、執行緒計時器、故障訊息、裝置中斷交給使用者空間。程式故障時，負責的程式會收到「在哪裡、為什麼」，可以修好再讓它從原地繼續；主控台按鍵已經由 z-init 用中斷接收。快速路徑只多 1 條指令。z-init 的檢查增加到 34 項。
 - ✅ 階段一 S7（2026-12-23）：服務框架。每支服務是獨立的程式、自己的位址空間、自己的狀態圖；當掉時報出在哪個 state，由 z-init 重啟，30 秒內第 4 次就放棄。直譯器只有一份、唯讀共用。`<invoke>` 能在進入 state 時啟動服務、離開時收掉。螢幕上有服務看板。
 - ✅ 階段一 S8（2026-12-23）：主、備兩隻 z-init。主的故障或卡住，備的接手，其他服務不重啟。在隨機的位置弄死主的 300 次，三架構都撐得住。z-init 自己也由狀態圖驅動：角色一張，每支服務一張。檢查增加到 53 項。
+- ✅ 階段一 S9（2026-12-23）：換位址空間時不必再清 TLB（PCID／ASID）。執行緒的狀態寫成 `kernel/thread.scxml`，測試時和核心逐步對答案。「做完的樣子」逐句有自動測試（階段一設計 §12.2）。階段一只剩實機測試。
 - ✅ 第一次進入使用者空間；z-init（Root Task）監督服務、有備援。
 - 🔶 Capability 權能樹 ✅；Fastpath IPC（1+7 暫存器）✅；Notification ✅。
 - ⬜ 多核：Zeton 自己叫醒其他核（ARM 用 PSCI CPU_ON；模擬器兩版都已支援 1–4 顆）。
@@ -433,6 +434,7 @@ J.A.R.V.I.S/
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
 | QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、z-init 的自我檢查、服務和主／備 z-init 的壓力測試、從 USB 開機並存日誌（共 81 種）；日誌在 `os/build/qemu-test/` |
+| Bochs 自動測試 | `os/scripts/test-bochs.sh`（Linux） | x86_64 在有 PCID 的模擬 CPU 上開機、z-init 的檢查全過；QEMU 的模擬 CPU 沒有 PCID |
 | kernel 主機端測試 | `os/kernel/test/host/run.sh [步數]` | 權能的隨機測試（預設一百萬步），位址空間、執行緒、排程的隨機測試（二十五萬步）；另用 ASan／UBSan 各跑一部分 |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |

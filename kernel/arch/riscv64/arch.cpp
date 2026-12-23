@@ -53,21 +53,35 @@ void early_console_rx_irq() {
 }
 int early_console_getc() { return UART && (UART[5] & 1) ? UART[0] : -1; }
 void early_console_remap(void* regs) { UART = static_cast<volatile uint8_t*>(regs); }
+static unsigned g_asid_bits;
+static uint64_t satp() { uint64_t v; asm volatile("csrr %0, satp" : "=r"(v)); return v; }
 void cpu_init() { // stvec 在 entry.S 設好
     asm volatile("csrc sstatus, %0" ::"r"(1ul << 18 | 3ul << 13)); // SUM = 0：核心不能碰使用者頁；FS = 0：碰浮點就是非法指令
     asm volatile("csrw scounteren, %0" ::"r"(2ul)); // 使用者可以讀 time
+    uint64_t was, got; // ASID 有幾個位元：全部寫 1，讀回來看留下幾個
+    asm volatile("csrr %0, satp\n csrw satp, %2\n csrr %1, satp\n csrw satp, %0\n sfence.vma" : "=&r"(was), "=&r"(got) : "r"(satp() | 0xFFFFull << 44) : "memory");
+    unsigned bits = 0;
+    for (uint64_t v = got >> 44 & 0xFFFF; v & 1; v >>= 1) ++bits;
+    g_asid_bits = bits >= 10 ? bits : 0;
 }
 
-// 沒有用 ASID（寬度可能是 0）：換 satp 時清掉所有非 Global 的項目
-void activate_aspace(uint64_t root_pa, uint32_t) {
+// 位址空間編號就是 ASID。寬度由硬體決定（可以是 0）：不到 10 位元就不用，換 satp 時清掉所有非 Global 的項目
+unsigned asid_bits() { return g_asid_bits; }
+void activate_aspace(uint64_t root_pa, uint32_t id) {
     if (!root_pa) root_pa = g_root.page_root;
+    if (g_asid_bits) { // 改頁表的人已經照編號清過了，這裡不用再清
+        asm volatile("csrw satp, %0" ::"r"(kSatpSv39 | uint64_t(id) << 44 | root_pa >> 12) : "memory");
+        return;
+    }
     asm volatile("sfence.vma\n csrw satp, %0\n sfence.vma x0, %1" ::"r"(kSatpSv39 | root_pa >> 12), "r"(0ul) : "memory");
 }
-void tlb_flush_page(uint32_t, uint64_t va, bool active) {
-    if (active) asm volatile("sfence.vma %0" ::"r"(va) : "memory");
+void tlb_flush_page(uint32_t id, uint64_t va, bool active) {
+    if (g_asid_bits) asm volatile("sfence.vma %0, %1" ::"r"(va), "r"(uint64_t(id)) : "memory");
+    else if (active) asm volatile("sfence.vma %0" ::"r"(va) : "memory");
 }
-void tlb_flush_aspace(uint32_t, bool active) {
-    if (active) asm volatile("sfence.vma x0, %0" ::"r"(0ul) : "memory");
+void tlb_flush_aspace(uint32_t id, bool active) {
+    if (g_asid_bits) asm volatile("sfence.vma x0, %0" ::"r"(uint64_t(id)) : "memory");
+    else if (active) asm volatile("sfence.vma x0, %0" ::"r"(0ul) : "memory");
 }
 void sync_icache(const void*, uint64_t) { asm volatile("fence.i" ::: "memory"); }
 uint32_t port_in(uint16_t, unsigned) { return 0; }

@@ -43,6 +43,7 @@ void wait_for_interrupt();
 
 // ---- 使用者的位址空間 ----
 void activate_aspace(uint64_t root_pa, uint32_t id); // root_pa = 0：只留核心
+unsigned asid_bits();                   // 硬體的編號有幾個位元可用；0 = 沒有用，每次切換都清 TLB
 // active：這個位址空間正在用。沒在用的，切換時本來就會清的架構不用做事
 void tlb_flush_page(uint32_t id, uint64_t va, bool active);
 void tlb_flush_aspace(uint32_t id, bool active);

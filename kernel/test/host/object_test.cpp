@@ -10,6 +10,7 @@
 #include <set>
 #include <tuple>
 #include <vector>
+#include <zeton/arch_pcid.h>
 #include <zeton/aspace.h>
 #include <zeton/klog.h>
 #include <zeton/mm.h>
@@ -41,6 +42,12 @@ static uint64_t g_step = 0, g_seed = 1, g_now = 0, g_alarm = ~0ull, g_active_roo
 // ---- 假的硬體：TLB 記得它看過的翻譯，沒有清就會留著 ----
 struct TlbEntry { uint64_t pa; uint32_t id; };
 static std::map<std::pair<uint32_t, uint64_t>, uint64_t> g_tlb; // (編號, 虛擬頁) → 實體頁；和 ARM 一樣，切換時不清
+// 同時再模擬一顆有 PCID 的 x86：只有正在用的編號查得到、清得到，其他的靠換過去時清。
+// QEMU 的 TCG 沒有 PCID，這條路只有這裡和實機測得到
+static std::map<std::pair<uint32_t, uint64_t>, uint64_t> g_tlb86;
+static arch::Pcid g_pcid;
+static uint64_t g_cr3 = 0, g_kept = 0, g_dropped = 0;
+static void drop86(uint32_t id) { std::erase_if(g_tlb86, [&](auto& e) { return e.first.first == id; }); }
 arch::Context* zeton::trap_syscall(arch::Context&) { return nullptr; }
 extern "C" void zeton_guard_fail() {}
 namespace zeton::arch {
@@ -52,9 +59,22 @@ void set_trap_frame(Context*) {}
 void irq_mask(uint32_t) {}
 void irq_unmask(uint32_t) {}
 bool irq_usable(uint32_t) { return true; }
-void activate_aspace(uint64_t root, uint32_t) { g_active_root = root; }
-void tlb_flush_page(uint32_t id, uint64_t va, bool) { g_tlb.erase({id, va}); }
-void tlb_flush_aspace(uint32_t id, bool) { std::erase_if(g_tlb, [&](auto& e) { return e.first.first == id; }); }
+void activate_aspace(uint64_t root, uint32_t id) {
+    g_active_root = root;
+    uint64_t v = g_pcid.cr3(root, id);
+    ++(v & Pcid::kKeep ? g_kept : g_dropped);
+    if (!(v & Pcid::kKeep)) drop86(v & 0xFFF);
+    g_cr3 = v & ~Pcid::kKeep;
+}
+void tlb_flush_page(uint32_t id, uint64_t va, bool active) {
+    g_tlb.erase({id, va});
+    CHECK(active == ((g_cr3 & 0xFFF) == id));
+    if (active) g_tlb86.erase({id, va}); else g_pcid.defer(id);
+}
+void tlb_flush_aspace(uint32_t id, bool active) {
+    std::erase_if(g_tlb, [&](auto& e) { return e.first.first == id; });
+    if (active) drop86(id); else g_pcid.defer(id);
+}
 }
 
 static std::mt19937_64 rng;
@@ -127,6 +147,10 @@ static void check_all() {
             g_tlb[{ref & 1023, v}] = l.first;                  // CPU 可能已經看過它
         }
         for (auto& [k, pa] : g_tlb) if (k.first == (ref & 1023)) { auto l = leaves.find(k.second); CHECK(l != leaves.end() && l->second.first == pa); } // 舊的翻譯都清掉了
+        if ((g_cr3 & 0xFFF) == (ref & 1023)) { // x86 只看得到正在用的那個
+            for (auto& [k, pa] : g_tlb86) if (k.first == (ref & 1023)) { auto l = leaves.find(k.second); CHECK(l != leaves.end() && l->second.first == pa); }
+            for (auto [v, l] : leaves) g_tlb86[{ref & 1023, v}] = l.first;
+        }
     }
     for (uint64_t t : tables) CHECK(table_caps.count(t));
     std::erase_if(g_tlb, [&](auto& e) { return !g_root.aspaces[e.first.first].root; });
@@ -205,6 +229,7 @@ int main(int argc, char** argv) {
     g_root.slice = 100;
     sched::init();
     g_root.current->ctx.rbx = 0xC0DE;
+    g_pcid.on = true;
 
     directed();
     for (g_step = 1; g_step <= steps; ++g_step) {
@@ -281,5 +306,5 @@ int main(int argc, char** argv) {
     static const char* const n[] = {"retype", "對映", "裝頁表", "解除", "複製／移動", "刪除", "撤銷", "設定執行緒", "resume", "yield", "換人"};
     printf("通過 %llu 步（種子 %llu）：", (unsigned long long)steps, (unsigned long long)g_seed);
     for (int i = 0; i < 11; ++i) printf("%s %llu ", n[i], (unsigned long long)g_done[i]);
-    printf("\n");
+    printf("PCID 換過去時留著 %llu 次、清掉 %llu 次\n", (unsigned long long)g_kept, (unsigned long long)g_dropped);
 }

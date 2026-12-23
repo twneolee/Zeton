@@ -54,6 +54,7 @@
 - `Thread::slow`：下次 `ReplyRecv` 不能走快速路徑（有訊號沒收，或欠的是故障的回覆）。新增會影響收訊息的功能時，設這個旗標就好，不用在快速路徑加檢查
 - 中斷線（`kernel/core/irq.cpp`）：遮住 → 訊號 → 驅動 `IrqAck`。綁定的 Notification 是 `KernelRoot::irq_table` 裡的真權能，撤銷得到
 - 指令數由 J.A.R.V.I.S 的 `emulator/tests/zeton-mm.test.mjs` 量，超過 220 就失敗
+- 執行緒每次改狀態都要是 `kernel/thread.scxml` 上的一條轉移，主機端測試會對；改狀態機先改圖
 - `KernelRoot` 裡大的表放最後，常用欄位才能一條指令讀到
 
 ## 模組模型

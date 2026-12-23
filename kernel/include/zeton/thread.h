@@ -16,9 +16,22 @@ using abi::ThreadState;
 
 namespace ipc { struct Endpoint; }
 
+// 每次改狀態都是 kernel/thread.scxml 上的一條轉移。主機端測試定義 ZETON_CHECK_THREAD_STATE，攔下每一次指定來對答案
+#ifdef ZETON_CHECK_THREAD_STATE
+struct Thread;
+void thread_state_changes(void* cell, ThreadState from, ThreadState to);
+struct ThreadStateCell {
+    ThreadState v;
+    operator ThreadState() const { return v; }
+    ThreadState operator=(ThreadState to) { thread_state_changes(this, v, to); return v = to; }
+};
+#else
+using ThreadStateCell = ThreadState;
+#endif
+
 struct Thread {                 // 1 KB
     uint8_t type, version;      // 物件開頭都有（設計 §3.1）
-    ThreadState state;
+    ThreadStateCell state;
     uint8_t prio;
     uint32_t id;                // 日誌用
     Thread *next, *prev;        // 就緒佇列，或端點上的佇列

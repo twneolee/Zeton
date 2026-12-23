@@ -15,8 +15,8 @@ _start:
     call    zeton_early_map
     test    %rax, %rax
     jz      9f
-    mov     %cr4, %rcx                      // 關 PGE：清掉韌體的 global TLB 項目
-    and     $~0x80, %rcx
+    mov     %cr4, %rcx                      // 關 PGE：清掉韌體的 global TLB 項目；PCIDE 也關，cpu_init 再開
+    and     $~0x20080, %rcx
     mov     %rcx, %cr4
     mov     %rax, %cr3
     movabs  $1f, %rax

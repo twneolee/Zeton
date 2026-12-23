@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  執行緒的狀態（設計 §9）。這是規格，不是核心在跑的東西：核心用 enum ThreadState 實作（core/thread.cpp、ipc.cpp），
+  主機端測試（kernel/test/host/ipc_test.cpp）替每條執行緒跑一份這張圖，核心每改一次狀態就對一次答案。
+  圖上沒有的轉移、從來沒走過的轉移，測試都算失敗。事件名稱 = 核心改成哪個狀態。
+-->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="thread" initial="inactive">
+  <state id="inactive">                                 <!-- 剛建立、被 Suspend、位址空間被撤銷 -->
+    <transition event="ready" target="ready"/>          <!-- Resume -->
+  </state>
+  <state id="ready">                                    <!-- 在就緒佇列 -->
+    <transition event="running" target="running"/>      <!-- 排程器選中 -->
+    <transition event="inactive" target="inactive"/>    <!-- Suspend -->
+  </state>
+  <state id="running">
+    <transition event="ready" target="ready"/>          <!-- 時間片用完、被搶、Yield -->
+    <transition event="send_wait" target="send_wait"/>  <!-- Call／Send（或故障訊息）沒人在等 -->
+    <transition event="recv_wait" target="recv_wait"/>  <!-- Recv 沒有訊息 -->
+    <transition event="reply_wait" target="reply_wait"/><!-- Call（或故障訊息）對方收下了 -->
+    <transition event="faulted" target="faulted"/>      <!-- 故障，沒有人處理 -->
+    <transition event="inactive" target="inactive"/>    <!-- 位址空間被撤銷 -->
+  </state>
+  <state id="send_wait">
+    <transition event="ready" target="ready"/>          <!-- Send 被收下，或端點沒了（Aborted） -->
+    <transition event="reply_wait" target="reply_wait"/><!-- Call 被收下 -->
+    <transition event="faulted" target="faulted"/>      <!-- 故障訊息送不出去：端點沒了 -->
+    <transition event="inactive" target="inactive"/>
+  </state>
+  <state id="recv_wait">
+    <transition event="running" target="running"/>      <!-- 快速路徑：直接切過來 -->
+    <transition event="ready" target="ready"/>          <!-- 收到訊息、訊號，或端點沒了 -->
+    <transition event="inactive" target="inactive"/>
+  </state>
+  <state id="reply_wait">
+    <transition event="running" target="running"/>      <!-- 快速路徑：直接切過來 -->
+    <transition event="ready" target="ready"/>          <!-- 收到回覆，或該回覆的人沒了 -->
+    <transition event="faulted" target="faulted"/>      <!-- 處理故障的人說不救，或沒了 -->
+    <transition event="inactive" target="inactive"/>
+  </state>
+  <state id="faulted">                                  <!-- 停著；暫存器是故障當時的 -->
+    <transition event="inactive" target="inactive"/>    <!-- Suspend，或重新設定暫存器 -->
+  </state>
+</scxml>

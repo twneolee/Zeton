@@ -1,5 +1,6 @@
 // Zeton — 例外與中斷的共用部分（說明見 zeton/trap.h）
 #include <zeton/ipc.h>
+#include <zeton/irq.h>
 #include <zeton/klog.h>
 #include <zeton/module.h>
 #include <zeton/root.h>
@@ -89,13 +90,9 @@ void trap_irq(uint32_t irq) {
     if (irq == kTimerIrq) {
         g_root.timer_irqs = g_root.timer_irqs + 1;
         sched::on_timer();
+    } else if (irq::fired(irq)) { // 交給使用者空間的驅動了
     } else if (irq && irq == g_root.console_irq) {
-        for (int ch; (ch = arch::early_console_getc()) >= 0;) {
-            uint32_t next = (g_ring_in + 1) % kRing;
-            if (next == g_ring_out) continue; // 滿了就丟；還是要讀完，中斷線才會放開
-            g_ring[g_ring_in] = uint8_t(ch);
-            g_ring_in = next;
-        }
+        for (int ch; (ch = arch::early_console_getc()) >= 0;) trap::console_feed(ch);
     } else {
         g_root.stray_irqs = g_root.stray_irqs + 1;
         arch::irq_mask(irq);
@@ -121,6 +118,14 @@ bool run_guarded(const char* module, const char* state, void (*fn)()) {
 
 bool wake_pending() { return g_root.wake; }
 void clear_wake() { g_root.wake = 0; }
+
+void console_feed(int ch) {
+    g_root.wake = 1;
+    uint32_t next = (g_ring_in + 1) % kRing;
+    if (next == g_ring_out) return; // 滿了就丟
+    g_ring[g_ring_in] = uint8_t(ch);
+    g_ring_in = next;
+}
 
 int console_char() {
     if (g_ring_out == g_ring_in) return -1;

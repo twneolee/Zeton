@@ -16,6 +16,7 @@ set(KERNEL_CORE_SOURCES
   core/klog.cpp
   core/framebuffer.cpp
   core/ipc.cpp
+  core/irq.cpp
   core/module_manager.cpp
   core/statemap.cpp
   core/kheap.cpp

@@ -184,6 +184,17 @@ Status retype(CapSlot* ut, Type t, unsigned size_bits, CapSlot* dst, uint64_t st
 Status copy(CapSlot* dst, CapSlot* src, unsigned budget) { return derive(dst, src, kAllRights, 0, budget); }
 Status mint(CapSlot* dst, CapSlot* src, uint8_t rights, uint32_t badge, unsigned budget) { return derive(dst, src, rights, badge, budget); }
 
+Status add_child(CapSlot* parent, CapSlot* dst, Type t, uint64_t object, unsigned budget) {
+    if (!budget || !reap(budget)) return Status::Again;
+    if (dst->type != Type::Null) return Status::SlotBusy;
+    if (parent->depth >= kMaxDepth) return Status::NoMemory;
+    dst->object = object;
+    dst->type = t;
+    dst->rights = kAllRights;
+    insert_child(parent, dst);
+    return Status::Ok;
+}
+
 Status move(CapSlot* dst, CapSlot* src, unsigned budget) {
     if (!budget || !reap(budget)) return Status::Again;
     if (!src || !dst || src->type == Type::Null) return Status::BadCap;

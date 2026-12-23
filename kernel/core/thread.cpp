@@ -48,10 +48,19 @@ int top_prio() { // 沒有就 -1
 
 bool can_run(const Thread* t) { return t == &g_kmod || t->vspace.type == abi::Type::AddressSpace; }
 
-void arm() { // 同級有人在等，才需要在時間片結束時醒來
-    Thread* t = g_root.current;
-    if (t == &g_kmod || !g_root.ready[t->prio].head) return;
-    if (g_root.alarm > g_root.slice_end) sched::set_alarm(g_root.slice_end);
+void arm() { // 最近的計時器；同級有人在等，才需要在時間片結束時醒來
+    const Thread* t = g_root.current;
+    uint64_t want = g_root.timers ? g_root.timers->timer_at : kNever;
+    if (t != &g_kmod && g_root.ready[t->prio].head && g_root.slice_end < want) want = g_root.slice_end;
+    if (want != kNever) sched::set_alarm(want);
+}
+
+void timer_remove(Thread* t) {
+    if (!t->timer_at) return;
+    (t->timer_prev ? t->timer_prev->timer_next : g_root.timers) = t->timer_next;
+    if (t->timer_next) t->timer_next->timer_prev = t->timer_prev;
+    t->timer_next = t->timer_prev = nullptr;
+    t->timer_at = 0;
 }
 } // namespace
 
@@ -68,13 +77,20 @@ bool is_kmod(const Thread* t) { return t == &g_kmod; }
 Thread* current() { return g_root.current; }
 
 void set_alarm(uint64_t deadline) {
+    if (deadline >= g_root.alarm) return;
     g_root.alarm = deadline;
     arch::set_alarm(deadline);
 }
 
 void on_timer() {
-    g_root.alarm = kNever;
-    if (g_root.current && g_root.current != &g_kmod && arch::now() >= g_root.slice_end) g_root.resched = 1;
+    g_root.alarm = kNever; // 還沒到期的，離開核心時 arm 會再設
+    const uint64_t t = arch::now();
+    if (g_root.current && g_root.current != &g_kmod && t >= g_root.slice_end) g_root.resched = 1;
+    while (Thread* w = g_root.timers) {
+        if (w->timer_at > t) break;
+        timer_remove(w);
+        if (w->ntfn.type == abi::Type::Notification) ipc::signal(reinterpret_cast<ipc::Notification*>(w->ntfn.object), w->timer_bits);
+    }
 }
 void yield() { g_root.resched = 1; }
 void kick() { set_alarm(arch::now()); }
@@ -134,7 +150,10 @@ void stop(Thread* t, ThreadState why) {
     if (t->state == ThreadState::Ready) pull(t);
     if (t->state == ThreadState::SendWait || t->state == ThreadState::RecvWait || t->state == ThreadState::ReplyWait) {
         ipc::cancel(t);
-        arch::ctx_d(t->ctx) = uint64_t(abi::Status::Aborted); // 之後又 Resume 的話，那次呼叫就是被打斷了
+        if (t->faulting) { // 沒有人會回覆了；暫存器是故障現場，留給人看
+            t->faulting = false;
+            why = ThreadState::Faulted;
+        } else arch::ctx_d(t->ctx) = uint64_t(abi::Status::Aborted); // 之後又 Resume 的話，那次呼叫就是被打斷了
     }
     t->state = why; // 正在跑的：sched::leave 會換人
 }
@@ -148,12 +167,14 @@ void ready_front(Thread* t) { push(t, true); }
 
 void destroyed(Thread* t) {
     stop(t, ThreadState::Inactive);
+    timer_remove(t);
     ipc::drop_caller(t);
     if (g_root.current == t) g_root.current = nullptr;
     if (g_root.init_thread == t) { g_root.init_thread = nullptr; g_root.init_lost = 1; g_root.wake = 1; }
     cap::drop(&t->cspace); // 最多再銷毀一個 CNode（排進佇列）、一個位址空間：不會一層層遞迴
     cap::drop(&t->vspace);
     cap::drop(&t->fault_ep);
+    cap::drop(&t->ntfn);
 }
 
 void fault(Thread* t, arch::Context& c, const FaultInfo& f) {
@@ -161,6 +182,11 @@ void fault(Thread* t, arch::Context& c, const FaultInfo& f) {
     t->fault_pc = arch::ctx_pc(c);
     t->fault_addr = f.addr;
     t->fault_code = f.code;
+    using abi::FaultKind;
+    static const FaultKind abi_kinds[] = {FaultKind::Page, FaultKind::Page, FaultKind::Page, FaultKind::Illegal, FaultKind::Other, FaultKind::Break, FaultKind::Arith, FaultKind::Fpu};
+    t->fault_kind = abi_kinds[uint32_t(f.kind)];
+    t->fault_access = f.kind <= Fault::Exec ? uint8_t(f.kind) + 1 : 0;
+    if (ipc::send_fault(t)) return; // 有人負責：由它決定要不要說
     klog::puts("[fault] thread ");
     klog::dec(t->id);
     klog::puts(": ");
@@ -174,8 +200,44 @@ void fault(Thread* t, arch::Context& c, const FaultInfo& f) {
     klog::puts("  code=");
     klog::hex(f.code);
     klog::puts("\n");
-    stop(t, ThreadState::Faulted); // 有故障端點時送 IPC：S6
+    give_up(t);
+}
+
+void give_up(Thread* t) {
+    t->faulting = false;
+    stop(t, ThreadState::Faulted);
     if (t == g_root.init_thread) { g_root.init_lost = 1; g_root.wake = 1; }
+}
+
+cap::Status bind(Thread* t, cap::CapSlot* src) {
+    using cap::Status;
+    if (cap::busy()) return Status::Again;
+    if (!src) { cap::drop(&t->ntfn); return Status::Ok; }
+    if (src->type != abi::Type::Notification) return Status::BadCap;
+    if (!(src->rights & cap::kRead)) return Status::BadRights;
+    auto* n = reinterpret_cast<ipc::Notification*>(src->object);
+    if (n->bound) return n->bound == t ? Status::Ok : Status::SlotBusy;
+    cap::drop(&t->ntfn);
+    Status s = cap::copy(&t->ntfn, src);
+    if (s != Status::Ok) return s;
+    n->bound = t;
+    if (n->word) ipc::signal(n, 0); // 綁定以前就有的
+    return s;
+}
+
+cap::Status set_timer(Thread* t, uint64_t at, uint64_t bits) {
+    if (at && (!bits || t->ntfn.type != abi::Type::Notification)) return cap::Status::BadArg;
+    timer_remove(t);
+    if (!at) return cap::Status::Ok;
+    Thread *prev = nullptr, *next = g_root.timers;
+    while (next && next->timer_at <= at) prev = next, next = next->timer_next;
+    t->timer_at = at;
+    t->timer_bits = bits;
+    t->timer_prev = prev;
+    t->timer_next = next;
+    (prev ? prev->timer_next : g_root.timers) = t;
+    if (next) next->timer_prev = t;
+    return cap::Status::Ok; // 鬧鐘在離開核心時設
 }
 
 cap::Status configure(Thread* t, cap::CapSlot* cnode, cap::CapSlot* as, cap::CapSlot* ep) {
@@ -183,6 +245,7 @@ cap::Status configure(Thread* t, cap::CapSlot* cnode, cap::CapSlot* as, cap::Cap
     if (t->state != ThreadState::Inactive && t->state != ThreadState::Faulted) return Status::SlotBusy;
     if (!cnode || cnode->type != abi::Type::CNode || !as || as->type != abi::Type::AddressSpace) return Status::BadCap;
     if (ep && ep->type != abi::Type::Endpoint) return Status::BadCap;
+    if (ep && !(ep->rights & cap::kWrite)) return Status::BadRights;
     if (t->cspace.type != abi::Type::Null || t->vspace.type != abi::Type::Null || t->fault_ep.type != abi::Type::Null) {
         cap::drop(&t->cspace); // 舊的可能要清很久（整張 CNode），來源也可能跟著消失：請呼叫者重來一次
         cap::drop(&t->vspace);

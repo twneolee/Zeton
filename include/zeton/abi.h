@@ -15,9 +15,18 @@ namespace zeton::abi {
 constexpr uint64_t kUserBase = 0x10000;            // 以下永遠不對映（抓空指標）
 constexpr uint64_t kUserTop = 0x4000000000ull;     // 256 GB
 
-enum class Op : uint8_t { Call = 0, ReplyRecv = 1, Send = 2, Recv = 3, TrySend = 4, TryRecv = 5, Reply = 6, SaveReply = 7, Yield = 8, DebugIpc = 14, DebugPutc = 15 };
+enum class Op : uint8_t { Call = 0, ReplyRecv = 1, Send = 2, Recv = 3, TrySend = 4, TryRecv = 5, Reply = 6, SaveReply = 7, Yield = 8, DebugGetc = 13, DebugIpc = 14, DebugPutc = 15 };
 // SaveReply：MR1 = 放 Reply 權能的格（要是空的）。Reply：權能編號 0 = 回覆目前的呼叫者，不然是那個 Reply 權能
+// Send、TrySend 對 Notification：設定訊號，不等。權能有 badge 就是那些位元，沒有就由 MR1 指定（所以要發出去的都該加 badge）
+// DebugGetc（開發版）：MR1 = 主控台收到的字，沒有是 ~0
 // DebugIpc（開發版）：MR1 = 1 關掉 IPC 的快速路徑、0 打開
+
+// 核心送出的訊息，tag 的 label。使用者送不出 0xFFFFFFF0 以上的，所以假造不了
+constexpr uint32_t kLabelSignal = 0xFFFFFFFF; // MR1 = 訊號位元（取走就清掉）
+constexpr uint32_t kLabelFault = 0xFFFFFFFE;  // MR1 = FaultKind、MR2 = pc、MR3 = 存取位址、MR4 = 1 讀 2 寫 3 執行、MR5 = 架構原始代碼
+enum class FaultKind : uint8_t { Page = 1, Illegal, Break, Arith, Fpu, Other };
+// 回覆故障訊息時的 label：暫存器都不變，從原指令重來／從 MR1 的位址繼續。其他的：不救了，停在 Faulted
+constexpr uint32_t kFaultRetry = 0, kFaultResumeAt = 1, kFaultStop = 2;
 
 enum class Status : uint8_t { Ok, BadCap, BadRights, BadOp, BadArg, NoMemory, SlotBusy, WouldBlock, Aborted, Again, NoTable };
 // NoTable：中間層頁表還沒有；MR1 = 缺第幾層（用 MapTable 補一張，再試一次）
@@ -58,6 +67,8 @@ enum class Method : uint32_t {
     Resume,
     Suspend,
     SetRecvSlot,          // 格：收到的權能放哪裡（要是空的才收得到）；0 = 不收
+    BindNotification,     // Notification 的格（要有 R；0 = 解除）：在 Endpoint 上收的時候，有訊號也會醒
+    SetTimer,             // 到期時間（時鐘的原始值；0 = 取消）, 訊號位元：到時對綁定的 Notification 發訊號，一次
     // AddressSpace
     MapTable = 48,        // PageTable 的格, 虛擬位址 → 裝在第幾層
     Map,                  // Frame 的格, 虛擬位址, 權利（R、W、X；不能同時 W 和 X）, MapKind
@@ -65,6 +76,11 @@ enum class Method : uint32_t {
     // IoPort（x86）
     PortIn = 64,          // port, 寬度 1／2／4 → 值
     PortOut,              // port, 寬度, 值
+    // IrqControl
+    IrqGet = 72,          // 中斷號, 目的格（自己的權能表） → IrqHandler；一條線同時只有一份。拿到時是遮住的
+    // IrqHandler
+    IrqBind,              // Notification 的格（要有 W）, 訊號位元（權能有 badge 就用 badge）
+    IrqAck,               // 解除遮罩。中斷來了核心就遮住那條線，處理完才 Ack
 };
 
 enum class MapKind : uint8_t { Default = 0, WriteCombine = 1 }; // Default：RAM 可快取、裝置不快取
@@ -89,7 +105,8 @@ struct InitInfo {
     uint32_t fb_width, fb_height, fb_stride, fb_format;
     uint32_t free_first, free_last;    // 空的格子（含頭尾）
     uint32_t image_first, image_last;  // init 自己的頁表、程式、堆疊的權能
-    uint32_t untyped_count, _pad;
+    uint32_t untyped_count;
+    uint32_t console_irq;              // 0 = 主控台沒有中斷
     UntypedInfo untyped[1];            // 接著有 untyped_count 筆
 };
 constexpr uint32_t kInitInfoPages = 4;

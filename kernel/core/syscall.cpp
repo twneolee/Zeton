@@ -2,6 +2,7 @@
 // 核心從不讀寫使用者的記憶體：參數、結果全部走暫存器，所以沒有「檢查完又被改掉」的問題。
 #include <zeton/aspace.h>
 #include <zeton/ipc.h>
+#include <zeton/irq.h>
 #include <zeton/klog.h>
 #include <zeton/root.h>
 #include <zeton/thread.h>
@@ -62,7 +63,7 @@ Status thread_op(const Call& k, Method m) {
         uint64_t pc = arch::ctx_pc(t->ctx), sp = arch::ctx_sp(t->ctx);
         k.ret(1, pc);
         k.ret(2, sp);
-        k.ret(3, uint64_t(t->state));
+        k.ret(3, uint64_t(t->faulting ? ThreadState::Faulted : t->state));
         return Status::Ok;
     }
     case Method::SetPriority:
@@ -82,6 +83,12 @@ Status thread_op(const Call& k, Method m) {
         if (k.arg(1) && !cap::slot(&t->cspace, k.arg(1))) return Status::BadArg;
         t->recv_slot = uint32_t(k.arg(1));
         return Status::Ok;
+    case Method::BindNotification: {
+        CapSlot* n = k.arg(1) ? k.at(k.arg(1)) : nullptr;
+        if (k.arg(1) && !n) return Status::BadCap;
+        return thread::bind(t, n);
+    }
+    case Method::SetTimer: return thread::set_timer(t, k.arg(1), k.arg(2));
     default: return Status::BadOp;
     }
 }
@@ -114,6 +121,18 @@ Status io_port(const Call& k, Method m) {
     return Status::Ok;
 }
 
+Status irq_op(const Call& k, Method m) {
+    if (!(k.target->rights & cap::kWrite)) return Status::BadRights;
+    if (k.target->type == Type::IrqControl) {
+        CapSlot* dst = k.at(k.arg(2));
+        if (m != Method::IrqGet) return Status::BadOp;
+        return dst ? irq::get(k.target, k.arg(1), dst) : Status::BadArg;
+    }
+    const auto n = uint32_t(k.target->object);
+    if (m == Method::IrqBind) return irq::bind(n, k.at(k.arg(1)), k.arg(2));
+    return m == Method::IrqAck ? irq::ack(n) : Status::BadOp;
+}
+
 Status invoke(const Call& k) {
     if (!k.target || k.target->type == Type::Null) return Status::BadCap;
     auto m = Method(arch::ctx_mr(k.c, 0) >> 32);
@@ -123,7 +142,9 @@ Status invoke(const Call& k) {
     case Type::Thread: return thread_op(k, m);
     case Type::AddressSpace: return address_space(k, m);
     case Type::IoPort: return io_port(k, m);
-    default: return Status::BadOp; // Notification：S6
+    case Type::IrqControl:
+    case Type::IrqHandler: return irq_op(k, m);
+    default: return Status::BadOp;
     }
 }
 } // namespace
@@ -148,6 +169,13 @@ void syscall(arch::Context& c) {
         r = ipc::slow(self, Op(d & 0xFF), uint32_t(d >> 32));
         // 等到了訊息的人，D 已經由對方寫好；還在等的人，等到時再寫
         if (r == Status::Ok && Op(d & 0xFF) != Op::Send && Op(d & 0xFF) != Op::TrySend && Op(d & 0xFF) != Op::Reply && Op(d & 0xFF) != Op::SaveReply) return;
+        break;
+    }
+    case Op::DebugGetc: { // 讀到的也給 kmod 一份：它照樣印出每個模組在哪個 state
+        int ch = arch::early_console_getc();
+        if (ch >= 0) trap::console_feed(ch);
+        arch::ctx_mr(c, 1) = uint64_t(int64_t(ch));
+        r = Status::Ok;
         break;
     }
     case Op::DebugIpc: g_root.no_fast_ipc = uint32_t(arch::ctx_mr(c, 1) & 1); r = Status::Ok; break;

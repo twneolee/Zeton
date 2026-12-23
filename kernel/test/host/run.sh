@@ -14,7 +14,7 @@ done
 [ -n "$CXX" ] || { echo "需要 clang++ 或 g++"; exit 1; }
 build() { local cxx=$1 out=$2; shift 2; local k="$OS/kernel/core" # 最後的參數是額外旗標
   local src
-  case "$out" in cap*) src=("$k/cap.cpp" "$HERE/cap_test.cpp") ;; ipc*) src=("$k"/{cap,aspace,thread,objects,ipc,syscall}.cpp "$HERE/ipc_test.cpp") ;; *) src=("$k"/{cap,aspace,thread,objects,ipc}.cpp "$HERE/object_test.cpp") ;; esac
+  case "$out" in cap*) src=("$k/cap.cpp" "$HERE/cap_test.cpp") ;; ipc*) src=("$k"/{cap,aspace,thread,objects,ipc,irq,syscall}.cpp "$HERE/ipc_test.cpp") ;; *) src=("$k"/{cap,aspace,thread,objects,ipc,irq}.cpp "$HERE/object_test.cpp") ;; esac
   $cxx -std=c++20 -g -Wall -Wextra "$@" -I"$OS/include" -I"$OS/kernel/include" -I"$OS/kernel/arch/x86_64/include" "${src[@]}" -o "$OUT/$out"; }
 build "$CXX" cap -O2
 build "$CXX" object -O2

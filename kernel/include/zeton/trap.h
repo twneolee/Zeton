@@ -35,6 +35,7 @@ bool run_guarded(const char* module, const char* state, void (*fn)());
 // kmod 的主迴圈用：上次 clear_wake 之後有沒有中斷進來。關著中斷時看，才不會漏掉
 bool wake_pending();
 void clear_wake();
+void console_feed(int ch);          // 主控台收到一個字（關著中斷呼叫）
 int console_char();                 // 主控台收到的字；沒有是 -1
 
 } // namespace trap

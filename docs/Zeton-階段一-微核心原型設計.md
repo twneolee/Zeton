@@ -3,7 +3,7 @@
 > 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 1 階段：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（init）。每一步先做 x86_64，再做 ARM64、RISC-V 64，三個都過才算完成。
 >
 > - 文中的 `os/…` 是 Zeton 版本庫的根目錄（2026-12-23 獨立成 `twneolee/Zeton`；在 J.A.R.V.I.S 裡是 submodule `os/`）。
-> - 寫於 2026-12-22，基準 commit `6e3f3e9`（J.A.R.V.I.S）。**進度：S0–S5 完成（2026-12-23）**，S6 起還沒開始。
+> - 寫於 2026-12-22，基準 commit `6e3f3e9`（J.A.R.V.I.S）。**進度：S0–S6 完成（2026-12-23）**，S7 起還沒開始。
 > - 2026-12-23 併入 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求（文中的 R1–R16）：程式自帶 SCXML、狀態頁、服務看板、主／備 init、熱更新的三條規則、平台順序。
 > - 2026-12-23 補上：主／備 init 的防護（§10.5）、服務名稱不加前綴（§10.1）、PCID／ASID 的順序（§5.3）、實機測試（§12.1）。
 > - 程式裡的識別字已從 `wuji` 改成 `zeton`（2026-12-22）。
@@ -272,10 +272,14 @@ S2 的規則：
 
 - **不用固定的 tick〔定〕**：鬧鐘設在「目前時間片結束」和「最近的執行緒計時器」裡較早的那個。idle 時沒事就真的睡（`hlt`／`wfi`），現在的忙碌輪詢改掉。
 - 主機命令信箱（trace 裝置）沒有中斷，`kmod` 在有這個裝置時每 10 ms 醒來看一次；沒有這個裝置就一直睡到有中斷。
-- S2 起主控台收到字會發中斷，`kmod` 印出每個模組目前的 state；S6 把這條中斷交給使用者空間。
+- 主控台收到字會發中斷。S6 起 init 拿走這條線：中斷 → 訊號 → init 讀字並印出來，`kmod` 再印出每個模組目前的 state。沒有 init 時由 `kmod` 直接處理。
 - PLIC 的 context 每顆 hart 不同，開機的也不一定是 hart 0：loader 用 `RISCV_EFI_BOOT_PROTOCOL` 問開機的是哪顆，再從 DTB 的 `interrupts-extended`（或 ACPI 的 RINTC）找出 context，放在 `irqchip_base[2]`。
 - 沒有描述 PLIC 的機器（QEMU 8.x 的 ACPI）只有計時器中斷，照樣能開。
 - 裝置中斷：核心**遮住那條線、送 EOI、對綁定的 Notification 發訊號**。驅動處理完呼叫 `IrqHandler.Ack` 才解除遮罩。驅動當掉時，中斷線維持遮住，不會拖垮系統。
+- S6 的規則：
+  - 一條線同時只有一份 `IrqHandler`（可以複製）。最後一份消失時線收回來，主控台那條還給 `kmod`。`Bind` 以前不能 `Ack`。
+  - 驅動照「讀乾淨 → `Ack` → 再讀一次」的順序：上緣觸發的線（x86 的 0–15）遮著時來的中斷會不見。
+  - RISC-V 的 PLIC 用「優先權 0」遮線，不能關掉來源的開關：沒有開的來源，PLIC 會忽略「完成」，那條線之後就再也不會有中斷。
 
 ## 7. 權能與核心物件
 
@@ -338,7 +342,7 @@ struct CapSlot {            // 64 bytes，一條 cache line
 | CNode | `Copy`、`Mint`、`Move`、`Delete`、`Revoke` |
 | Thread | `Configure(CNode, AddressSpace, 故障端點)`、`SetRegs`、`GetRegs`、`SetPriority`、`Resume`、`Suspend`、`BindNotification`、`SetTimer(到期時間, 位元)`、`SetRecvSlot` |
 | AddressSpace | `MapTable(PageTable, va)`、`Map(Frame, va, 權限, 快取種類)`、`Unmap(Frame 或 PageTable)`。缺中間層頁表時 `Map` 回 `NoTable` 和缺第幾層 |
-| IrqControl／IrqHandler | `Get(irq, 目的格)`／`Bind(Notification)`、`Ack` |
+| IrqControl／IrqHandler | `Get(irq, 目的格)`／`Bind(Notification, 位元)`、`Ack` |
 | IoPort | `In(port, 寬度)`、`Out(port, 寬度, 值)` |
 
 - 執行緒不能設定比自己高的優先權。
@@ -399,6 +403,7 @@ tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
 | 6 | `Reply` | 只回覆，不等 | — | 對 Reply 權能：回覆那個人 |
 | 7 | `SaveReply` | 把目前的呼叫者存成 Reply 權能，之後再回 | — | — |
 | 8 | `Yield` | （不看權能） | | |
+| 13 | `DebugGetc` | （不看權能；只有開發版）主控台收到的字放在 MR1，沒有是 ~0 | | |
 | 14 | `DebugIpc` | （不看權能；只有開發版）MR1 = 1 關掉快速路徑，量測和對答案用 | | |
 | 15 | `DebugPutc` | （不看權能；只有開發版） | | |
 
@@ -433,6 +438,10 @@ tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
 ### 8.4 Notification 與等待兩種來源
 
 - 訊號的 badge 會被 OR 進 64 位元的字，所以 badge 用一個位元代表一個來源；`Recv` 一次取走全部。
+- 沒有 badge 的 Notification 權能，由送的人用 MR1 指定位元（64 個都能用）；發給別人的都要加 badge。`Bind`、`Send` 都照這個規則。
+- 在 Notification 上 `Recv` 不會放棄欠著的回覆，所以處理請求到一半可以等中斷。
+- 執行緒計時器：`SetTimer` 給時鐘的原始值，到期時對綁定的 Notification 發訊號，一次。核心用一條照時間排好的串列，插入要走過比它早到期的那些。
+- 訊號比端點上排隊的請求先收。
 - 一個 Notification 可以綁到一條執行緒。綁定後，這條執行緒在 Endpoint 上 `Recv` 時，有訊號也會醒來（tag 的 label = 0xFFFFFFFF，MR1 = 訊號位元）。驅動就能只用一條執行緒同時等請求和中斷。
 
 ### 8.5 故障訊息
@@ -441,9 +450,18 @@ tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
 
 | MR1 | MR2 | MR3 | MR4 | MR5 |
 |---|---|---|---|---|
-| 種類：1 頁故障、2 非法指令、3 斷點／單步、4 除法或對齊、5 用了 FP | PC | 存取位址 | 1 讀、2 寫、3 執行 | 架構原始代碼（ESR、scause、錯誤碼） |
+| 種類：1 頁故障、2 非法指令、3 斷點／單步、4 除法或對齊、5 用了 FP、6 其他 | PC | 存取位址 | 1 讀、2 寫、3 執行 | 架構原始代碼（ESR、scause、錯誤碼） |
 
-處理者可以補上對映後 `Reply`，執行緒從原指令重來；也可以用 `SaveReply` 先留著慢慢查。debugd（階段二）就建立在這上面。每條執行緒設定故障端點時，用的是帶不同 badge 的權能，收到的人就知道是誰故障；badge 是建立者鑄造的，故障的程式改不了。
+處理者可以補上對映後 `Reply`，執行緒從原指令重來；也可以用 `SaveReply` 先留著慢慢查。回覆的 label 決定怎麼繼續，故障的人其他暫存器都不變：
+
+| label | 結果 |
+|---|---|
+| 0 | 從原指令重來 |
+| 1 | 從 MR1 的位址繼續（跳過斷點用） |
+| 其他 | 不救，停在 `Faulted` |
+
+處理者消失、端點或 Reply 權能沒了，也是停在 `Faulted`，不會自己又跑起來。要重新使用一條等著處理的執行緒，先 `Suspend` 再 `SetRegs`。故障端點的權能要有 W。
+debugd（階段二）就建立在這上面。每條執行緒設定故障端點時，用的是帶不同 badge 的權能，收到的人就知道是誰故障；badge 是建立者鑄造的，故障的程式改不了。
 
 ### 8.6 SCXML 的 `<send>` 怎麼對應〔定〕
 
@@ -650,8 +668,8 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | `kernel/core/cap.cpp`、`cap_boot.cpp` | 權能的全部操作（不碰硬體，主機端可測）；開機時把剩下的 RAM 變成 Untyped（S3 完成） |
 | `kernel/core/{thread,aspace,objects,syscall,init}.cpp` | 執行緒與排程、位址空間、物件的建立與銷毀、系統呼叫、啟動 init（S4 完成） |
 | `os/include/zeton/abi.h` | 核心和使用者程式共用的約定（S4 完成） |
-| `kernel/core/ipc.cpp` | Endpoint、快速與一般路徑、權能轉送、Reply 權能（S5 完成） |
-| `kernel/core/notification.cpp` | Notification（S6） |
+| `kernel/core/ipc.cpp` | Endpoint、快速與一般路徑、權能轉送、Reply 權能（S5 完成）；Notification、故障訊息（S6 完成） |
+| `kernel/core/irq.cpp` | 中斷線交給使用者空間（S6 完成）；計時器在 `thread.cpp` |
 | `kernel/core/{syscall,irq,elf,root}.cpp` | 分派、中斷、init 載入 |
 | `kernel/core/trap.cpp`、`kernel/arch/*/irq.cpp`、`arch_context.h` | 例外與中斷的分派；中斷控制器、計時器；暫存器現場（S2 完成） |
 | 改：`trace.cpp` | Register 送實體位址；裝置位址改走 MMIO 視窗 |
@@ -662,10 +680,10 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 
 | 層 | 做法 | 抓什麼 |
 |---|---|---|
-| 主機端 | `os/kernel/test/host/run.sh`：純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量。IPC（`ipc_test.cpp`）另外檢查佇列、誰欠誰回覆、每則訊息只收到一次而且內容和 badge 正確 | 邏輯錯、記憶體錯 |
+| 主機端 | `os/kernel/test/host/run.sh`：純邏輯（Untyped、權能串列、排程、IPC 狀態機）用主機 clang 加 ASan／UBSan 編譯；隨機操作序列，每步檢查 §7.2 的不變量。IPC（`ipc_test.cpp`）另外檢查佇列、誰欠誰回覆、每則訊息只收到一次而且內容和 badge 正確；訊號不多不少、計時器不提早、故障後繼續時暫存器和當時一樣 | 邏輯錯、記憶體錯 |
 | 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣 | 快速路徑的捷徑錯 |
 | 模擬器 | `node --test`：網頁版 x86_64、ARM64；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
-| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 init、7 種 kernel 犯錯、6 種模組犯錯，合計 57 種。正常開機的情境都要 init 的 27 項自我檢查全過。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
+| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 init、7 種 kernel 犯錯、6 種模組犯錯，合計 57 種。正常開機的情境都要 init 的 34 項自我檢查全過；按兩次鍵，兩次都要走到 init（第二次才看得出中斷線有沒有放開）。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；PCID、SMAP、PAN、ASID 真的打開時的錯 |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
 - 主／備 init：在主 init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
@@ -695,7 +713,7 @@ S6 做完就在一台 x86_64 PC 上用 USB 隨身碟開機，不等到 S9。中�
 | S3 ✅ | 權能、Untyped、CNode、Retype、Revoke | 主機端隨機測試一百萬步無錯 |
 | S4 ✅ | 執行緒、排程、使用者模式、init.elf | init 從使用者空間印出第一行；使用者程式碰不到核心位址 |
 | S5 ✅ | Endpoint、一般路徑、Fastpath、權能轉送 | §10.6 第 1、2、5 項；開關 Fastpath 結果一樣 |
-| S6 | Notification、故障 IPC、執行緒計時器、中斷到使用者空間 | 第 7 項 |
+| S6 ✅ | Notification、故障 IPC、執行緒計時器、中斷到使用者空間 | 第 7 項 |
 | 實機 | S6 之後：x86_64 PC 用 USB 開機（§12.1） | 開到 idle，init 自我檢查全過 |
 | S7 | 服務框架：程式自帶 SCXML、狀態頁、停點、`scxml-check`、載入獨立 ELF、重啟服務、看板；服務表從這一步就用 §10.5 的格式（檢查碼、固定格號） | 第 3、4、6、8、9 項；螢幕看得到每支程式的 state |
 | S8 | 主／備 init、接手時的防護 | 第 10 項＋隨機注入故障＋改壞服務表 |

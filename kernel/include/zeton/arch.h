@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <zeton/boot_info.h>
-#include <zeton/arch_context.h> // Context（暫存器現場）、JumpBuf、ctx_pc、ctx_irqs_on、ctx_unwind、
+#include <zeton/arch_context.h> // Context（暫存器現場）、JumpBuf、ctx_pc、ctx_set_pc、ctx_irqs_on、ctx_unwind、
                                  // ctx_is_user、ctx_init_user、ctx_d、ctx_mr（i = 0 是 tag）
 
 namespace zeton::arch {
@@ -30,6 +30,7 @@ const char* irq_init(const PlatformInfo& p);
 const char* irq_name();                 // 中斷控制器／計時器的名稱（日誌用）
 void irq_mask(uint32_t irq);
 void irq_unmask(uint32_t irq);
+bool irq_usable(uint32_t irq);          // 有這條線，而且可以交給驅動（不是核心自己的計時器）
 void irq_enable();
 void irq_disable();
 uint64_t now();                         // 時鐘的原始值，頻率是 PlatformInfo::clock_hz

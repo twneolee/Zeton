@@ -10,6 +10,7 @@ struct alignas(16) Context {
 };
 struct JumpBuf { uint64_t r[7]; }; // rbx rbp r12–r15 rsp
 inline uint64_t ctx_pc(const Context& c) { return c.rip; }
+inline void ctx_set_pc(Context& c, uint64_t pc) { c.rip = pc; }
 inline bool ctx_irqs_on(const Context& c) { return c.rflags & 1 << 9; }
 inline void ctx_unwind(Context& c, JumpBuf* jb) {
     c.rip = reinterpret_cast<uint64_t>(&zeton_guard_fail);

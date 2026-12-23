@@ -18,12 +18,25 @@ struct Endpoint {               // 64 bytes
 };
 static_assert(sizeof(Endpoint) <= 64);
 
+// 64 個訊號位元，發的人不等。前半和 Endpoint 一樣，排隊的都是要收的人
+struct Notification : Endpoint {
+    Thread* bound;              // 綁定的執行緒（它的 ntfn 是指到這裡的權能）
+    uint64_t word;              // 還沒有人收的
+};
+static_assert(sizeof(Notification) <= 64);
+
 constexpr uint64_t kTagCap = 8;                       // tag 的第 3 位元：帶一個權能
 constexpr uint64_t kReservedLabel = 0xFFFFFFF0;       // 這個以上的 label 只有核心能用
 
 // 系統呼叫的入口：先試快速路徑，不行就走 trap_syscall。回傳接著要跑的那條的 Context
 arch::Context* enter(arch::Context& c);
 cap::Status slow(Thread* self, abi::Op op, uint32_t cap_index); // 狀態由呼叫者寫進 D；Status::Again 以外都算做完
+
+// 發訊號：有人在 Notification 上等就叫醒第一個；不然綁定的執行緒正在 Endpoint 上收，就叫醒它；都沒有就記著
+void signal(Notification* n, uint64_t bits);
+void unbound(Notification* n);                        // 有一個 Notification 權能沒了：可能是綁定的那個
+// 目前這條執行緒故障了：替它對故障端點做一次 Call。false = 沒有設故障端點
+bool send_fault(Thread* t);
 
 void created(cap::CapSlot* s);
 void destroyed(Endpoint* ep);                         // 排隊的人都拿到 Aborted

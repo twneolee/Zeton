@@ -34,6 +34,11 @@ inline void copy_message(arch::Context& to, arch::Context& from) {
 
 // 把訊息交給 to，連同帶著的權能
 void transfer(Thread* from, Thread* to, uint32_t badge) {
+    if (from->faulting) {
+        const uint64_t m[8] = {uint64_t(abi::kLabelFault) << 32 | 5, uint64_t(from->fault_kind), from->fault_pc, from->fault_addr, from->fault_access, from->fault_code, 0, 0};
+        for (int i = 0; i < 8; ++i) arch::ctx_mr(to->ctx, i) = m[i];
+        return finish(to, Status::Ok, badge);
+    }
     copy_message(to->ctx, from->ctx);
     uint64_t& tag = arch::ctx_mr(to->ctx, 0);
     if (tag & kTagCap) {
@@ -53,6 +58,22 @@ void link(Thread* client, Thread* server) {
     server->caller = client;
 }
 
+void link_slow(Thread* client, Thread* server) {
+    link(client, server);
+    if (client->faulting) server->slow = true; // 回覆它不是抄暫存器
+}
+
+void put_signal(Thread* t, uint64_t word) {
+    arch::ctx_mr(t->ctx, 0) = uint64_t(abi::kLabelSignal) << 32 | 1;
+    arch::ctx_mr(t->ctx, 1) = word;
+    for (int i = 2; i < 8; ++i) arch::ctx_mr(t->ctx, i) = 0;
+    finish(t, Status::Ok);
+}
+Notification* pending(const Thread* t) { // 綁定的 Notification，而且有訊號還沒收
+    auto* n = t->ntfn.type == Type::Notification ? reinterpret_cast<Notification*>(t->ntfn.object) : nullptr;
+    return n && n->word ? n : nullptr;
+}
+
 void block(Thread* t, ThreadState why) { t->state = why; } // 目前這條；離開核心時會換人
 
 // 對方馬上會被等：排到同級的最前面，直接接手，時間片也接著用
@@ -67,7 +88,7 @@ Status send(Thread* self, Endpoint* e, uint32_t badge, bool calling, bool wait) 
         unqueue(r);
         transfer(self, r, badge);
         if (calling) {
-            link(self, r);
+            link_slow(self, r);
             block(self, ThreadState::ReplyWait);
             wake_next(r);
         } else thread::ready(r);
@@ -83,13 +104,19 @@ Status send(Thread* self, Endpoint* e, uint32_t badge, bool calling, bool wait) 
 
 Status recv(Thread* self, Endpoint* e, bool wait) {
     drop_caller(self); // 還欠著回覆就又來收：不會回了
+    self->slow = false;
+    if (Notification* n = pending(self)) { // 訊號先收
+        put_signal(self, n->word);
+        n->word = 0;
+        return Status::Ok;
+    }
     if (e->head && !e->receiving) {
         Thread* s = e->head;
         unqueue(s);
         transfer(s, self, s->badge); // 狀態和 badge 直接寫進 self 的 D
         if (s->calling) {
             s->state = ThreadState::ReplyWait;
-            link(s, self);
+            link_slow(s, self);
         } else {
             finish(s, Status::Ok);
             thread::ready(s);
@@ -102,9 +129,30 @@ Status recv(Thread* self, Endpoint* e, bool wait) {
     return Status::Ok;
 }
 
+// 在 Notification 上收。欠著的回覆不受影響：處理請求到一半可以等中斷
+Status recv_signal(Thread* self, Notification* n, bool wait) {
+    if (n->word) {
+        put_signal(self, n->word);
+        n->word = 0;
+        return Status::Ok;
+    }
+    if (!wait) return Status::WouldBlock;
+    enqueue(n, self, true);
+    block(self, ThreadState::RecvWait);
+    return Status::Ok;
+}
+
 // 回覆 client（它在 ReplyWait，已經和 self 或 Reply 權能斷開）
 void answer(Thread* self, Thread* client, bool then_wait) {
-    transfer(self, client, 0);
+    if (client->faulting) { // 暫存器是故障現場，訊息只決定要不要繼續
+        const uint64_t label = arch::ctx_mr(self->ctx, 0) >> 32, pc = arch::ctx_mr(self->ctx, 1);
+        client->faulting = false;
+        if (label > abi::kFaultResumeAt || (label == abi::kFaultResumeAt && pc >= abi::kUserTop)) {
+            client->state = ThreadState::Faulted; // 已經離開所有的佇列
+            return thread::give_up(client);
+        }
+        if (label == abi::kFaultResumeAt) arch::ctx_set_pc(client->ctx, pc);
+    } else transfer(self, client, 0);
     if (then_wait) wake_next(client);
     else thread::ready(client);
 }
@@ -117,6 +165,10 @@ Thread* take_caller(Thread* self) {
 }
 
 void abort(Thread* t) {
+    if (t->faulting) { // 負責它的人不見了
+        t->state = ThreadState::Faulted;
+        return thread::give_up(t);
+    }
     finish(t, Status::Aborted);
     thread::ready(t);
 }
@@ -150,7 +202,7 @@ void abort(Thread* t) {
         if (!(ec.rights & cap::kWrite) || !to || !e->receiving) [[unlikely]] return nullptr;
     } else {
         to = self->caller;
-        if (!(ec.rights & cap::kRead) || !to || (e->head && !e->receiving)) [[unlikely]] return nullptr;
+        if (!(ec.rights & cap::kRead) || !to || self->slow || (e->head && !e->receiving)) [[unlikely]] return nullptr;
     }
     // 對方要是所有能跑的裡面最優先的（同級可以），而且真的能跑
     const uint64_t rivals = r.ready_bits >> to->prio; // 1 = 只有同級的在等
@@ -216,7 +268,20 @@ Status slow(Thread* self, Op op, uint32_t index) {
         answer(self, client, false);
         return Status::Ok;
     }
-    if (!s || s->type != Type::Endpoint) return s && s->type != Type::Null && s->type != Type::Endpoint ? Status::BadOp : Status::BadCap;
+    if (!s || s->type == Type::Null) return Status::BadCap;
+    if (s->type == Type::Notification) {
+        auto* n = reinterpret_cast<Notification*>(s->object);
+        if (op == Op::Send || op == Op::TrySend) {
+            const uint64_t bits = s->badge ? s->badge : arch::ctx_mr(c, 1);
+            if (!(s->rights & cap::kWrite)) return Status::BadRights;
+            if (!bits) return Status::BadArg;
+            signal(n, bits);
+            return Status::Ok;
+        }
+        if (op != Op::Recv && op != Op::TryRecv) return Status::BadOp;
+        return s->rights & cap::kRead ? recv_signal(self, n, op == Op::Recv) : Status::BadRights;
+    }
+    if (s->type != Type::Endpoint) return Status::BadOp;
     if ((op != Op::Recv && op != Op::TryRecv && op != Op::ReplyRecv && !(s->rights & cap::kWrite)) ||
         ((op == Op::Recv || op == Op::TryRecv || op == Op::ReplyRecv) && !(s->rights & cap::kRead))) return Status::BadRights;
     auto* e = reinterpret_cast<Endpoint*>(s->object);
@@ -227,14 +292,40 @@ Status slow(Thread* self, Op op, uint32_t index) {
     case Op::Recv: return recv(self, e, true);
     case Op::TryRecv: return recv(self, e, false);
     case Op::ReplyRecv: {
-        if (Thread* client = take_caller(self)) answer(self, client, !(e->head && !e->receiving));
+        if (Thread* client = take_caller(self)) answer(self, client, !(e->head && !e->receiving) && !pending(self));
         return recv(self, e, true); // 帶來的權能可能讓 e 消失嗎？不會：這一步只複製，不刪除
     }
     default: return Status::BadOp;
     }
 }
 
-void created(CapSlot* s) { *reinterpret_cast<uint8_t*>(s->object) = uint8_t(Type::Endpoint); }
+void signal(Notification* n, uint64_t bits) {
+    Thread* t = n->head;
+    if (!t && n->bound && n->bound->state == ThreadState::RecvWait && n->bound->waiting_on->type == uint8_t(Type::Endpoint)) t = n->bound;
+    bits |= n->word;
+    if (!t) {
+        n->word = bits;
+        if (n->bound) n->bound->slow = true;
+        return;
+    }
+    n->word = 0;
+    unqueue(t);
+    put_signal(t, bits);
+    thread::ready(t);
+}
+
+void unbound(Notification* n) {
+    if (n->bound && n->bound->ntfn.type == Type::Null) n->bound = nullptr;
+}
+
+bool send_fault(Thread* t) {
+    if (t->fault_ep.type != Type::Endpoint) return false;
+    t->faulting = true;
+    send(t, reinterpret_cast<Endpoint*>(t->fault_ep.object), t->fault_ep.badge, true, true);
+    return true;
+}
+
+void created(CapSlot* s) { *reinterpret_cast<uint8_t*>(s->object) = uint8_t(s->type); }
 
 void destroyed(Endpoint* e) {
     while (Thread* t = e->head) {

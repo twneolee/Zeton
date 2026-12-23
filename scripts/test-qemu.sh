@@ -105,8 +105,19 @@ PY
         local a b; a=$(awk '{print $14+$15}' "/proc/$pid/stat"); sleep 2; b=$(awk '{print $14+$15}' "/proc/$pid/stat"); busy=$(((b - a) / 2))
       fi
       if ! grep -aqE 'console=4' "$log"; then # SBI 主控台沒有中斷
-        local n; n=$(grep -ac 'active=boot_fb' "$log"); printf x >&9
-        keys=bad; for _ in 1 2 3 4 5 6 7 8 9 10; do sleep 0.2; [ "$(grep -ac 'active=boot_fb' "$log")" -gt "$n" ] && { keys=ok; break; }; done
+# 按兩次：第一次之後中斷線要重新放開，第二次才會來。init 印出收到的字，kmod 印出各模組的 state
+        local n ch code; keys=ok
+        for ch in x:120 y:121; do
+          n=$(grep -ac 'active=boot_fb' "$log"); code=${ch#*:}; printf %s "${ch%:*}" >&9
+          local got=""
+          for _ in 1 2 3 4 5 6 7 8 9 10; do
+            sleep 0.2
+            [ "$(grep -ac 'active=boot_fb' "$log")" -gt "$n" ] || continue
+            case "$name" in *-noinit) ;; *) grep -aq "\[init\] key $code" "$log" || continue ;; esac
+            got=1; break
+          done
+          [ -n "$got" ] || keys=bad
+        done
       fi
     fi ;;
   esac
@@ -138,7 +149,7 @@ PY
     if ! grep -aq '\[init\] all ok' "$log" || grep -aq '^not ok' "$log"; then echo "失敗 $name：init 的自我檢查沒有全過（$log）"; grep -aE '^not ok|init' "$log" | tail -n 5; return 1; fi ;;
   esac
   if ! grep -aqE "$want" "$log"; then echo "失敗 $name：硬體資訊不對"; grep -aE '\[plat\]|platform:' "$log"; echo "  應該符合：$want"; return 1; fi
-  [ $keys = bad ] && { echo "失敗 $name：主控台中斷沒有反應"; return 1; }
+  [ $keys = bad ] && { echo "失敗 $name：按鍵的中斷沒有走到 init 和 kmod"; return 1; }
   [ -n "$busy" ] && [ "$busy" -gt 25 ] && { echo "失敗 $name：idle 時還用掉 $busy% CPU，沒有真的睡"; return 1; }
   echo "通過 $name（$((t / 2)) 秒，idle ${busy:-?}% CPU，按鍵 $keys）$(grep -a "us, longest" "$log" | tr -d "\r" | sed "s/.*selftest\]/ /")  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
 }

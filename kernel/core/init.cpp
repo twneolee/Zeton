@@ -179,7 +179,8 @@ const char* start(const BootInfo& bi, bool* missing) {
     static_assert(sizeof(abi::InitInfo) <= kPageSize && sizeof(abi::InitInfo) % sizeof(abi::UntypedInfo) == 0);
     auto* info = reinterpret_cast<abi::InitInfo*>(page[0]);
     info->magic = abi::kInitInfoMagic;
-    info->version = 1;
+    info->version = 2;
+    info->console_irq = bi.platform.console_irq;
     info->arch = bi.arch;
     info->clock_hz = bi.platform.clock_hz;
     info->acpi_rsdp = bi.acpi_rsdp;

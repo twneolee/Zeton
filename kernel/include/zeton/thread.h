@@ -30,8 +30,14 @@ struct Thread {                 // 1 KB
     uint32_t badge;             // SendWait：送的時候用的權能的 badge
     uint32_t recv_slot;         // 收到的權能放哪一格；0 = 不收
     bool calling;               // SendWait：是 Call
+    bool faulting;              // SendWait、ReplyWait：核心替它送的故障訊息，不是它自己送的。暫存器是當時的現場，不能動
+    bool slow;                  // 下次 ReplyRecv 不能走快速路徑：有訊號沒收，或欠的是故障的回覆。多設沒關係，一般路徑會清掉
+    abi::FaultKind fault_kind;
+    uint8_t fault_access;
     uint64_t fault_pc, fault_addr, fault_code;
-    cap::CapSlot cspace, vspace, fault_ep; // 真的權能：在衍生串列上，撤銷得到
+    uint64_t timer_at, timer_bits; // 0 = 沒有設
+    Thread *timer_next, *timer_prev;
+    cap::CapSlot cspace, vspace, fault_ep, ntfn; // 真的權能：在衍生串列上，撤銷得到
     arch::Context ctx;
 };
 static_assert(sizeof(Thread) <= 1024);
@@ -49,7 +55,7 @@ void handoff(Thread* from, Thread* to); // IPC 快速路徑：current 已經換�
 void on_timer();
 void yield();
 void kick();                    // kmod 用：剛讓執行緒就緒，盡快發生一次中斷來換人
-void set_alarm(uint64_t deadline); // kmod 睡覺前用
+void set_alarm(uint64_t deadline); // 最晚這時候要有一次計時器中斷（已經設得更早就不動）
 
 } // namespace sched
 
@@ -64,6 +70,9 @@ void fault(Thread* t, arch::Context& c, const FaultInfo& f); // 使用者程式�
 cap::Status configure(Thread* t, cap::CapSlot* cnode, cap::CapSlot* as, cap::CapSlot* ep);
 cap::Status set_regs(Thread* t, uint64_t pc, uint64_t sp, uint64_t arg);
 cap::Status resume(Thread* t);
+cap::Status bind(Thread* t, cap::CapSlot* ntfn); // nullptr = 解除
+cap::Status set_timer(Thread* t, uint64_t at, uint64_t bits);
+void give_up(Thread* t);        // 故障了，沒有人救：停在 Faulted
 } // namespace thread
 
 // 系統呼叫（core/syscall.cpp）

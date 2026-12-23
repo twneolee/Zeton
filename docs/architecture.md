@@ -41,6 +41,9 @@
 ## IPC（`kernel/core/ipc.cpp`、`include/zeton/ipc.h`）
 - 系統呼叫都從 `ipc::enter` 進來：先試快速路徑（`Call`、`ReplyRecv` 而且對方已經在等），做不到就什麼都不改，交給 `trap_syscall`
 - 兩條路的結果必須一樣；改了任何一邊都要跑 `kernel/test/host/run.sh`（`ipc_test.cpp` 對答案）
+- Notification 的前半和 Endpoint 一樣，共用佇列；故障訊息是核心替那條執行緒做的一次 `Call`（`Thread::faulting`：它的暫存器是現場，不能抄也不能寫）
+- `Thread::slow`：下次 `ReplyRecv` 不能走快速路徑（有訊號沒收，或欠的是故障的回覆）。新增會影響收訊息的功能時，設這個旗標就好，不用在快速路徑加檢查
+- 中斷線（`kernel/core/irq.cpp`）：遮住 → 訊號 → 驅動 `IrqAck`。綁定的 Notification 是 `KernelRoot::irq_table` 裡的真權能，撤銷得到
 - 指令數由 J.A.R.V.I.S 的 `emulator/tests/zeton-mm.test.mjs` 量，超過 220 就失敗
 - `KernelRoot` 裡大的表放最後，常用欄位才能一條指令讀到
 

@@ -50,14 +50,18 @@ const char* irq_init(const PlatformInfo& p) {
     return nullptr;
 }
 
+// 遮住 = 優先權 0，不是關掉開關位元：沒有開的來源，PLIC 會忽略「完成」，而我們是遮住以後才完成的——
+// 那條線就永遠停在處理中，再也不會有中斷
 void irq_mask(uint32_t n) {
-    if (n && n < g_sources) g_enable[n / 32] = g_enable[n / 32] & ~(1u << (n & 31));
+    if (n && n < g_sources && g_prio) g_prio[n] = 0;
 }
 void irq_unmask(uint32_t n) {
-    if (!n || n >= g_sources) return;
+    if (!n || n >= g_sources || !g_prio) return;
     g_prio[n] = 1;
     g_enable[n / 32] = g_enable[n / 32] | 1u << (n & 31);
 }
+
+bool irq_usable(uint32_t n) { return g_prio && n && n < g_sources; }
 
 void irq_enable() { asm volatile("csrsi sstatus, 2"); }
 void irq_disable() { asm volatile("csrci sstatus, 2"); }

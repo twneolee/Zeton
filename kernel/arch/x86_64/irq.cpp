@@ -78,6 +78,8 @@ void irq_unmask(uint32_t gsi) {
     io_wr(0x10 + 2 * gsi, (kGsiBase + gsi) | (gsi >= 16 ? 0xA000 : 0)); // ISA（0–15）：上緣、高態；PCI：電位、低態
 }
 
+bool irq_usable(uint32_t gsi) { return gsi < g_gsis; }
+
 void irq_enable() { asm volatile("sti"); }
 void irq_disable() { asm volatile("cli"); }
 void wait_for_interrupt() { asm volatile("sti; hlt; cli"); } // sti 之後的一條指令執行完才會收中斷，不會漏

@@ -9,6 +9,7 @@ struct alignas(16) Context {
 };
 struct JumpBuf { uint64_t r[14]; }; // ra sp s0–s11
 inline uint64_t ctx_pc(const Context& c) { return c.pc; }
+inline void ctx_set_pc(Context& c, uint64_t pc) { c.pc = pc; }
 inline bool ctx_irqs_on(const Context& c) { return c.sstatus & 1 << 5; } // SPIE = 進來以前的 SIE
 inline void ctx_unwind(Context& c, JumpBuf* jb) {
     c.pc = reinterpret_cast<uint64_t>(&zeton_guard_fail);

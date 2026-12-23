@@ -1,5 +1,5 @@
 // Zeton — init：使用者空間的第一支程式
-// 目前（階段一 S5）做完一輪自我檢查就停下來；監督服務、看板在 S7，主／備在 S8。
+// 目前（階段一 S6）做完一輪自我檢查，就等主控台的按鍵（中斷 → 訊號 → 這裡）；監督服務、看板在 S7，主／備在 S8。
 // 結果一行一項：「ok 3 - 名稱」，測試程式（scripts/test-qemu.sh、emulator/tests）只認這個格式。
 #include <stddef.h>
 #include <zeton/sys.h>
@@ -510,6 +510,176 @@ void run_ipc() {
     check("waiting ends when the other side disappears", ok);
 }
 
+// ---- 訊號、計時器、故障、中斷線 ----
+constexpr uint64_t kSignalTag = uint64_t(abi::kLabelSignal) << 32 | 1, kFaultTag = uint64_t(abi::kLabelFault) << 32 | 5;
+uint32_t g_note = 0;
+
+Status signal(uint32_t cap, uint64_t bits = 0) {
+    Msg m;
+    m.mr[0] = bits;
+    return ipc(Op::Send, cap, m);
+}
+uint32_t with_badge(uint32_t cap, uint32_t badge, uint8_t rights) {
+    uint32_t s = g_slot++;
+    return call(kSelfCNode, Method::Mint, s, 0, cap, rights, badge) == Status::Ok ? s : 0;
+}
+
+void run_signals() {
+    // 沒人在等就記著，收的時候一次拿走；有人在等就叫醒它
+    reset();
+    g_ep = make(Type::Notification); // t_once 在 g_ep 上做事
+    uint32_t b4 = with_badge(g_ep, 4, W);
+    Msg m;
+    bool ok = ipc(Op::TryRecv, g_ep, m) == Status::WouldBlock && signal(b4) == Status::Ok && signal(b4) == Status::Ok && signal(g_ep, 1ull << 40) == Status::Ok &&
+              ipc(Op::Recv, g_ep, m) == Status::Ok && m.tag == kSignalTag && m.mr[0] == (1ull << 40 | 4) && ipc(Op::TryRecv, g_ep, m) == Status::WouldBlock;
+    ok = ok && signal(g_ep) == Status::BadArg && ipc(Op::Recv, b4, m) == Status::BadRights && ipc(Op::Call, g_ep, m) == Status::BadOp;
+    g_shared[0] = 0;
+    Child s = spawn(t_once, uint64_t(Op::Recv));
+    ok = ok && s.wait(ThreadState::RecvWait) && signal(b4) == Status::Ok && wait_for(g_shared[0], 100) && g_shared[2] == 4;
+    check("signals add up and wake a waiter", ok);
+
+    // 綁定之後，一條執行緒同時等請求和訊號
+    reset();
+    g_ep = make(Type::Endpoint);
+    g_note = make(Type::Notification);
+    ok = call(kSelfThread, Method::BindNotification, g_note) == Status::Ok && signal(g_note, 8) == Status::Ok && ipc(Op::Recv, g_ep, m) == Status::Ok && m.tag == kSignalTag && m.mr[0] == 8;
+    s = spawn([](uint64_t) { // 先送一個請求，再發一個訊號
+        Msg x;
+        x.mr[0] = 5;
+        ipc(Op::Call, g_ep, x);
+        signal(g_note, 16);
+        for (;;) yield();
+    }, 0);
+    ok = ok && s.thread && call(s.thread, Method::BindNotification, g_note) == Status::SlotBusy;
+    m = Msg{};
+    ok = ok && ipc(Op::Recv, g_ep, m) == Status::Ok && m.mr[0] == 5 && ipc(Op::ReplyRecv, g_ep, m) == Status::Ok && m.tag == kSignalTag && m.mr[0] == 16;
+    check("one thread waits for requests and signals", ok);
+
+    // 計時器：不會早到，也不會晚太多；等的時候 CPU 是閒的
+    const uint64_t ms = g_info->clock_hz / 1000;
+    uint64_t t0 = now();
+    ok = call(kSelfThread, Method::SetTimer, t0 + 30 * ms, 2) == Status::Ok && ipc(Op::Recv, g_note, m) == Status::Ok && m.mr[0] == 2;
+    uint64_t took = now() - t0;
+    ok = ok && took >= 30 * ms && took < 500 * ms;
+    ok = ok && call(kSelfThread, Method::SetTimer, now() + 20 * ms, 2) == Status::Ok && call(kSelfThread, Method::SetTimer, 0) == Status::Ok; // 取消
+    for (t0 = now(); now() - t0 < 40 * ms;) {}
+    ok = ok && ipc(Op::TryRecv, g_note, m) == Status::WouldBlock && call(kSelfThread, Method::SetTimer, 1, 2) == Status::Ok && ipc(Op::Recv, g_note, m) == Status::Ok; // 過去的時間：馬上
+    ok = ok && call(kSelfThread, Method::SetTimer, 1, 0) == Status::BadArg && call(kSelfThread, Method::BindNotification, 0) == Status::Ok && call(kSelfThread, Method::SetTimer, 1, 2) == Status::BadArg;
+    check("timers", ok);
+}
+
+// 故障後繼續：每個暫存器都要和當時一樣，區域變數留在暫存器裡就看得出來
+void t_needs_page(uint64_t a) {
+    uint64_t x = a * 3, y = a ^ 0x55, z = a + 7;
+    asm volatile("" : "+r"(x), "+r"(y), "+r"(z));
+    uint64_t v = *reinterpret_cast<volatile uint64_t*>(a);
+    asm volatile("" : "+r"(x), "+r"(y), "+r"(z));
+    g_shared[1] = x == a * 3 && y == (a ^ 0x55) && z == a + 7;
+    g_shared[0] = v + 1;
+    for (;;) yield();
+}
+Child spawn_watched(void (*fn)(uint64_t), uint64_t arg, uint32_t fault_ep) {
+    Child c = spawn(fn, arg, 0, 1); // 先用低優先權建立：設好故障端點以前不能跑
+    if (!c.thread || call(c.thread, Method::Suspend) != Status::Ok || call(c.thread, Method::Configure, kSelfCNode, kSelfAs, fault_ep) != Status::Ok ||
+        call(c.thread, Method::SetPriority, 63) != Status::Ok || call(c.thread, Method::Resume) != Status::Ok) c.thread = 0;
+    return c;
+}
+
+void run_fault_ipc() {
+    constexpr uint64_t kHole = kWork + 0x40000; // 還沒對映
+    Msg m;
+    uint32_t badge = 0;
+    // 缺頁：收到訊息、補一頁、請它重來
+    reset();
+    g_ep = make(Type::Endpoint);
+    uint32_t ep = with_badge(g_ep, 77, W), page = make(Type::Frame, 12);
+    g_shared[0] = 0;
+    g_shared[1] = 0;
+    Child c = spawn_watched(t_needs_page, kHole + 16, ep);
+    bool ok = c.thread && ipc(Op::Recv, g_ep, m, &badge) == Status::Ok && m.tag == kFaultTag && badge == 77 && m.mr[0] == uint64_t(abi::FaultKind::Page) && m.mr[2] == kHole + 16 &&
+              m.mr[3] == 1 && m.mr[1] == c.pc() && c.state() == ThreadState::Faulted && g_shared[0] == 0;
+    ok = ok && map(kSelfAs, page, kHole, R | W) == Status::Ok;
+    if (ok) *reinterpret_cast<volatile uint64_t*>(kHole + 16) = 41;
+    m = Msg{};
+    ok = ok && ipc(Op::Reply, 0, m) == Status::Ok && wait_for(g_shared[0], 42) && g_shared[1] == 1;
+    check("a page fault is repaired and retried", ok);
+
+    // 斷點：從下一條繼續（除錯器會這樣做）；不救的話就停著
+    reset();
+    g_ep = make(Type::Endpoint);
+    g_shared[0] = 0;
+    c = spawn_watched(t_break, 0, g_ep);
+    ok = c.thread && ipc(Op::Recv, g_ep, m) == Status::Ok && m.mr[0] == uint64_t(abi::FaultKind::Break);
+    uint64_t pc = m.mr[1];
+    if (g_info->arch != 0) pc += 4; // x86 的 int3 執行完才停，pc 已經在下一條
+    m = Msg{};
+    m.tag = uint64_t(abi::kFaultResumeAt) << 32 | 1;
+    m.mr[0] = pc;
+    ok = ok && ipc(Op::Reply, 0, m) == Status::Ok && wait_for(g_shared[0], 99);
+    reset();
+    g_ep = make(Type::Endpoint);
+    g_shared[0] = 0;
+    c = spawn_watched(t_privileged, 0, g_ep);
+    ok = ok && c.thread && ipc(Op::Recv, g_ep, m) == Status::Ok && m.mr[0] != uint64_t(abi::FaultKind::Page);
+    m = Msg{};
+    m.tag = uint64_t(abi::kFaultStop) << 32;
+    ok = ok && ipc(Op::Reply, 0, m) == Status::Ok && c.state() == ThreadState::Faulted;
+    for (int i = 0; i < 20; ++i) yield();
+    check("faults can be skipped or left stopped", ok && c.state() == ThreadState::Faulted && g_shared[0] == 0);
+
+    // 負責的人不見了：故障的人停著，不會自己又跑起來
+    reset();
+    g_ep = make(Type::Endpoint);
+    g_shared[0] = 0;
+    c = spawn_watched(t_read, 0, g_ep);
+    ok = c.thread && ipc(Op::Recv, g_ep, m) == Status::Ok;
+    uint32_t save = g_slot++;
+    m = Msg{};
+    m.mr[0] = save;
+    ok = ok && ipc(Op::SaveReply, 0, m) == Status::Ok && call(kSelfCNode, Method::Delete, save) == Status::Ok;
+    for (int i = 0; i < 20; ++i) yield();
+    check("a fault without a handler stays stopped", ok && c.state() == ThreadState::Faulted && call(c.thread, Method::Resume) == Status::SlotBusy);
+}
+
+void run_irq_caps() {
+    reset();
+    constexpr uint32_t kControl = abi::kSlotIrqControl;
+    const uint32_t line = g_info->console_irq, h = g_slot++, h2 = g_slot++, n = make(Type::Notification), ro = with_badge(n, 0, R);
+    bool ok = call(kControl, Method::IrqGet, 100000, h) == Status::BadArg &&
+              (g_info->arch == 0 || call(kControl, Method::IrqGet, g_info->arch == 1 ? 27 : 0, h) == Status::BadArg); // 核心自己的計時器／不存在的 0 號
+    if (line) {
+        ok = ok && call(kControl, Method::IrqGet, line, h) == Status::Ok && call(kControl, Method::IrqGet, line, h2) == Status::SlotBusy && call(h, Method::IrqAck) == Status::BadArg &&
+             call(h, Method::IrqBind, ro, 1) == Status::BadRights && call(h, Method::IrqBind, n, 0) == Status::BadArg && call(h, Method::IrqBind, n, 1) == Status::Ok && call(h, Method::IrqAck) == Status::Ok;
+        ok = ok && call(kSelfCNode, Method::Delete, h) == Status::Ok && call(kControl, Method::IrqGet, line, h2) == Status::Ok && call(kSelfCNode, Method::Revoke, kControl) == Status::Ok &&
+             call(h2, Method::IrqAck) == Status::BadCap;
+    }
+    check("interrupt lines are handed out once", ok);
+}
+
+// 主控台的驅動：中斷 → 訊號 → 讀字。最後才進來，不會離開
+void serve_console() {
+    reset();
+    const uint32_t h = g_slot++, n = make(Type::Notification);
+    if (!g_info->console_irq || call(abi::kSlotIrqControl, Method::IrqGet, g_info->console_irq, h) != Status::Ok || call(h, Method::IrqBind, n, 1) != Status::Ok) return;
+    auto drain = [] {
+        for (;;) {
+            Msg m;
+            raw(Op::DebugGetc, 0, m);
+            if (int64_t(m.mr[0]) < 0) return;
+            print("[init] key ");
+            print_dec(m.mr[0]);
+            print("\n");
+        }
+    };
+    for (;;) {
+        Msg m;
+        drain();
+        call(h, Method::IrqAck);
+        drain(); // 遮著的時候才到的字，上緣觸發的線不會再通知一次
+        if (ipc(Op::Recv, n, m) != Status::Ok) return;
+    }
+}
+
 // 放最後：優先權降下去就升不回來（不能給比自己高的）
 void run_priorities() {
     reset();
@@ -533,8 +703,12 @@ extern "C" [[noreturn]] void zeton_main(const InitInfo* info) {
         run();
         run_faults();
         run_ipc();
+        run_signals();
+        run_fault_ipc();
+        run_irq_caps();
         run_priorities();
         print(g_bad ? "[init] FAILED\n" : "[init] all ok\n");
+        serve_console();
     }
     stop_self(kSelfThread);
 }

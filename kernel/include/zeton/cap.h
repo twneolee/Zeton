@@ -52,6 +52,9 @@ Status move(CapSlot* dst, CapSlot* src, unsigned budget = kBudget);
 Status del(CapSlot* s, unsigned budget = kBudget);    // 後代不刪，改掛到它的上一層
 Status revoke(CapSlot* s, unsigned budget = kBudget); // 刪掉所有後代。s 自己也被連帶刪掉時回 Aborted
 
+// 放一個不是從記憶體切出來的物件（IrqHandler），當成 parent 的後代
+Status add_child(CapSlot* parent, CapSlot* dst, Type t, uint64_t object, unsigned budget = kBudget);
+
 // 開機時放一個沒有祖先的權能（s 要是空的）
 void put_root(CapSlot* s, Type t, uint64_t object, unsigned size_bits, uint8_t flags = 0);
 

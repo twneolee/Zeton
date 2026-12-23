@@ -4,12 +4,13 @@
 #pragma once
 #include <zeton/aspace.h>
 #include <zeton/boot_info.h>
+#include <zeton/irq.h>
 #include <zeton/thread.h>
 
 namespace zeton {
 
 constexpr uint64_t kRootMagic = 0x544F4F524E45545Aull; // "ZETNROOT"
-constexpr uint32_t kRootVersion = 5;
+constexpr uint32_t kRootVersion = 6;
 
 struct KernelRoot {
     uint64_t magic;
@@ -41,9 +42,12 @@ struct KernelRoot {
     uint32_t no_fast_ipc;       // 測試、量測用
     volatile uint32_t init_lost; // init 死了：kmod 要通知 kernel.scxml
     Thread* init_thread;
+    Thread* timers;             // 設了計時器的執行緒，先到期的在前面
     // ---- 大的表放最後：前面的欄位離開頭 2 KB 以內，RISC-V 一條指令就讀得到 ----
     Queue ready[64];
     aspace::Entry aspaces[aspace::kIds]; // 位址空間（zeton/aspace.h）；0 不用
+    uint32_t irq_taken[irq::kMax / 32];  // 哪些中斷線已經交出去（zeton/irq.h）
+    cap::CapSlot irq_table[irq::kMax];   // 每條線綁定的 Notification；extra = 訊號位元
 };
 
 extern KernelRoot g_root;

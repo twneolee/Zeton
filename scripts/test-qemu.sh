@@ -12,6 +12,7 @@
 #         <架構>-stress       服務重啟 1000 次、<invoke> 1000 次、在隨機的位置弄死主 z-init 300 次（平常是 50、50、20）
 #         <架構>-bothdead     主、備 z-init 都死：kernel 印出兩隻的故障、進 degraded
 #         <架構>-chart        開機檔換一份 z-demo.scxml：用新的；-badchart：缺了程式要的 state，退回內建的；-badxml：services.xml 壞掉，用內建清單
+#         <架構>-initchart    z-init 自己的兩張圖換成開機檔的；-badinit：換成壞掉的，要退回內建的
 #     init 會從使用者空間印出「ok 編號 - 名稱」，正常開機的情境都要全部通過
 #         x86_64-usblog、x86_64-usblog-crash、x86_64-usblog-noserial   用 mkusb.sh 的映像從 USB 開機（docs/實機測試.md）：20 秒後自己重開機，
 #             loader 把日誌寫進隨身碟；-crash 是 kernel 故意讀空指標；-noserial 是沒有序列埠的 PC。最後從映像裡把日誌讀出來檢查
@@ -28,7 +29,7 @@ BREW="$(brew --prefix 2>/dev/null || echo /usr/local)/share/qemu"
 fw() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; }
 
 KERNEL_OK='\[kern\] init complete, idle'
-CHECKS=52   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
+CHECKS=53   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
   esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$arch/esp"; return 1; }
@@ -51,6 +52,9 @@ PY
     *-bothdead) echo 1 > "$esp/Zeton/services/die" ;;
     *-chart) sed 's/label="pong"/label="replaced chart"/' "$ROOT/services/demo/z-demo.scxml" > "$esp/Zeton/services/z-demo.scxml" ;;
     *-badchart) sed 's/<state id="crash"\/>//; s/<transition event="crash" target="crash"\/>//' "$ROOT/services/demo/z-demo.scxml" > "$esp/Zeton/services/z-demo.scxml" ;;
+    *-initchart) for c in z-init z-service; do sed 's/<!-- .* -->//' "$ROOT/services/init/$c.scxml" | sed '/^<!--/,/-->/d' > "$esp/Zeton/services/$c.scxml"; done ;;
+    *-badinit) echo '<scxml version="1.0" name="z-init" initial="boot"><state id="boot"/>' > "$esp/Zeton/services/z-init.scxml"
+      sed 's/"held"/"kept"/g' "$ROOT/services/init/z-service.scxml" > "$esp/Zeton/services/z-service.scxml" ;;
     *-badxml) echo '<services version="1"><service name="z-demo" ' > "$esp/Zeton/services.xml" ;;
     *-caps) python3 - "$esp/Zeton/modules/kernel.scxml" <<'PY' || return 1
 import re, sys
@@ -163,6 +167,8 @@ PY
     *-bothdead) grep -aq 'z-init is gone' "$log" && grep -aq 'DEGRADED' "$log" && [ "$(grep -ac '\[fault\] thread .*exec\|\[fault\] thread .*write' "$log")" -ge 2 ] || { echo "失敗 $name：兩隻 z-init 都死了，kernel 沒有進 degraded 或沒印出原因"; tail -n 8 "$log"; return 1; } ;;
     *-chart) grep -aq 'z-demo chart: replaced' "$log" && grep -aq '\[z-demo\] replaced chart' "$log" || { echo "失敗 $name：沒有用替換的圖"; return 1; } ;;
     *-badchart) grep -aq 'z-demo chart: built-in (missing state: crash)' "$log" || { echo "失敗 $name：缺 state 的圖應該退回內建的"; return 1; } ;;
+    *-initchart) grep -aq 'using services/z-init.scxml' "$log" && grep -aq 'using services/z-service.scxml' "$log" || { echo "失敗 $name：z-init 沒有用替換的圖"; return 1; } ;;
+    *-badinit) grep -aq 'services/z-init.scxml: .*built-in' "$log" && grep -aq 'services/z-service.scxml: missing state: held; using the built-in' "$log" || { echo "失敗 $name：壞掉的圖應該退回內建的"; return 1; } ;;
     *-badxml) grep -aq 'services.xml: .*built-in list' "$log" || { echo "失敗 $name：壞掉的 services.xml 應該改用內建的"; return 1; } ;;
     *-stress) grep -aq 'restarted z-demo 1000 times' "$log" && grep -aq 'random point 300 times' "$log" || { echo "失敗 $name：次數不對"; tail -n 5 "$log"; return 1; } ;;
   esac
@@ -198,7 +204,7 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
     if (f.length !== 1) { console.log('隨身碟裡有 ' + f.length + ' 個日誌'); process.exit(1); }
     writeFileSync('$d/log-00.txt', f[0].node.data);" || { echo "失敗 $name（$t 秒，$log）"; tail -n 5 "$log" 2>/dev/null; return 1; }
   local want=('kernel.elf:' '\[mm\]|\[trap\]') w
-  if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' '0x0000000010200000  boot-files' 'ok 52 - ' '\[z-init\] all ok' 'init complete, idle'); fi
+  if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' '0x0000000010200000  boot-files' 'ok 53 - ' '\[z-init\] all ok' 'init complete, idle'); fi
   for w in "${want[@]}"; do grep -aqE "$w" "$d/log-00.txt" || { echo "失敗 $name：日誌裡沒有「$w」（$d/log-00.txt）"; return 1; }; done
   echo "通過 $name（$t 秒）隨身碟裡的日誌 $(wc -l < "$d/log-00.txt") 行：$(head -1 "$d/log-00.txt" | tr -d '\r')"
 }
@@ -206,7 +212,7 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
 if [ $# -eq 0 ]; then
   set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb riscv64-dtb-smp
   for a in x86_64 aarch64 riscv64; do
-    set -- "$@" "$a-occupied" "$a-caps" "$a-noinit" "$a-stress" "$a-bothdead" "$a-chart" "$a-badchart" "$a-badxml"
+    set -- "$@" "$a-occupied" "$a-caps" "$a-noinit" "$a-stress" "$a-bothdead" "$a-chart" "$a-badchart" "$a-badxml" "$a-initchart" "$a-badinit"
     for t in write_text write_rodata write_alias exec_data null guard stack; do set -- "$@" "$a-test_$t"; done
     for t in null stack illegal helper loop irqoff; do set -- "$@" "$a-mod_$t"; done
   done

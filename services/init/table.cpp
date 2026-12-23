@@ -98,8 +98,8 @@ bool sound(const Entry& e) {
 }
 void begin(int id, Phase p) {
     Entry& e = table().e[id];
+    if (e.phase == Phase::None && e.tries < 255) ++e.tries; // 收回接著啟動，算同一次
     e.phase = p;
-    if (e.tries < 255) ++e.tries;
     seal(e);
     svc::fence();
 }

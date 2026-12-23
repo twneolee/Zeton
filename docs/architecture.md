@@ -42,6 +42,7 @@
 - z-init 照 `services.xml` 啟動服務；每支是獨立的 ELF、自己的位址空間、自己的狀態圖。寫法見 `zeton/service.h`，範例是 `services/demo`
 - 直譯器只有一份（`libscxml.img`，在 z-init.elf 裡），唯讀映射到每支服務的 `0x3F_0000_0000`，經開頭的函式表呼叫（`zeton/scxml/api.h`）。改了表的順序或結構要加 `kApiVersion`
 - 每支服務有 4 頁不屬於它自己：狀態頁、除錯頁、兩條事件通道。服務死了還在，z-init 用狀態頁和 statemap 說出當在哪個 state
+- z-init 自己也是圖驅動：`z-init.scxml`（主／備）一張、`z-service.scxml` 每支服務一份。改流程先改圖，動作在 `main.cpp`、`life.cpp`
 - z-init 用到的權能格全部是固定的（`services/init/init.h`），服務重啟、備援接手都不靠記憶體裡記的東西
 - 服務表每一筆有檢查碼；動手前先寫「準備」和第幾次。備援接手時，做到一半或檢查碼不對的先隔離
 - 主的 62 級、備的 63 級。執行緒物件留著重用，重建的備援才會是 63 級

@@ -1,4 +1,4 @@
-// Zeton z-init — 啟動、停止、故障、重啟、<invoke>，和主的主迴圈
+// Zeton z-init — 服務的建立、回收、故障訊息、<invoke>，和主的主迴圈。每支服務現在該做什麼由 life.cpp 的圖決定
 #include "init.h"
 
 namespace zeton::zi {
@@ -22,12 +22,13 @@ bool push_to(int id, svc::RingOp op, uint64_t data, const char* name) {
     ring_bell(base(id) + kServiceNote);
     return true;
 }
+} // namespace
 void tell_owner(int owner, svc::RingOp op, int handle) {
     if (owner) push_to(owner - 1, op, uint64_t(handle), nullptr);
 }
 
 // 停下來、把它的東西全部收回。做到一半重做一次也沒關係
-void teardown(int id) {
+void service_teardown(int id) {
     const uint32_t b = base(id);
     call(b + kThread, Method::Suspend);
     call(kSelf, Method::Delete, kReply + uint32_t(id));
@@ -35,6 +36,7 @@ void teardown(int id) {
     call(kSelf, Method::Revoke, b + kUt);
 }
 
+namespace {
 bool usable(int id) { // 啟動以前就看得出來的問題
     const Service& s = g_services[id];
     if (!s.elf) { g_why = "no ELF file"; return false; }
@@ -95,11 +97,6 @@ int child_of(int parent, uint64_t handle) {
         if (entry(i).owner == parent + 1 && entry(i).handle == handle && entry(i).state != State::Off) return i;
     return -1;
 }
-void stop_children(int id) {
-    for (int i = 0; i < g_count; ++i)
-        if (entry(i).owner == id + 1) stop_service(i, State::Off);
-}
-
 // 故障的 pc 在哪個 state 的程式裡
 void locate(int id, uint64_t pc, char (&out)[80]) {
     size_t n = 0;
@@ -121,24 +118,9 @@ void locate(int id, uint64_t pc, char (&out)[80]) {
     out[n] = 0;
 }
 
-// 又壞了一次：重啟，或放棄。30 秒內第 4 次就放棄
-void punish(int id) {
-    Entry& e = entry(id);
-    const uint64_t t = now();
-    if (!e.faults || t - e.window > 30 * g_info->clock_hz) { e.window = t; e.faults = 0; }
-    ++e.faults;
-    const int owner = e.owner, handle = e.handle;
-    const bool give_up = e.faults > 3;
-    if (!give_up) ++e.restarts;
-    seal(e);
-    if (!give_up && start_service(id, owner, handle)) return;
-    if (give_up) Line().s("[z-init] ").s(g_services[id].name).s(": faulted 4 times in 30 s, giving up").end();
-    stop_service(id, State::Abandoned);
-    tell_owner(owner, svc::RingOp::InvokeError, handle);
-}
-
 void on_fault(int id, const Msg& m) {
     LastFault& f = g_last;
+    f = LastFault{};
     f.id = id;
     f.kind = m.mr[0];
     f.pc = m.mr[1];
@@ -149,17 +131,9 @@ void on_fault(int id, const Msg& m) {
     if (abi::FaultKind(f.kind) == abi::FaultKind::Break && debug_of(id).enabled && status_of(id).stopped != svc::Stop::None) { // 停點：留著不回，直到有人說繼續
         Msg s;
         s.mr[0] = kReply + uint32_t(id);
-        if (ipc(Op::SaveReply, 0, s) == Status::Ok) { entry(id).state = State::Held; seal(entry(id)); return; }
+        f.stop = ipc(Op::SaveReply, 0, s) == Status::Ok;
     }
-    if (!g_quiet) {
-        static const char* const kinds[] = {"?", "page fault", "illegal instruction", "breakpoint", "arithmetic fault", "FPU used", "fault"};
-        static const char* const access[] = {"", " read ", " write ", " exec "};
-        Line l;
-        l.s("[z-init] ").s(g_services[id].name).s(" fault: ").s(kinds[f.kind < 7 ? f.kind : 0]).s(access[f.access & 3]);
-        if (f.access & 3) l.h(f.addr);
-        l.s("  in ").s(f.where).s("  (state ").s(f.state).s(", event ").s(f.event[0] ? f.event : "-").s(")  pc=").h(f.pc).s("  #").d(entry(id).restarts + 1).end();
-    }
-    punish(id);
+    life_event(id, "fault");
 }
 
 void on_ready(int id, const Msg& m) {
@@ -168,12 +142,10 @@ void on_ready(int id, const Msg& m) {
         Line().s("[z-init] ").s(g_services[id].name).s(": refused, version mismatch").end();
         r.tag = uint64_t(1) << 32;
         ipc(Op::Reply, 0, r);
-        const int owner = entry(id).owner, handle = entry(id).handle;
-        stop_service(id, State::Refused);
-        tell_owner(owner, svc::RingOp::InvokeError, handle);
+        life_refuse(id);
         return;
     }
-    if (entry(id).state == State::Starting) { entry(id).state = State::Running; seal(entry(id)); }
+    life_event(id, "ready");
     ipc(Op::Reply, 0, r);
 }
 
@@ -183,11 +155,13 @@ void pump(int id) { // 服務送來的事件、請求
         switch (svc::pop(from_service(id), e)) {
         case svc::Pop::Empty: return;
         case svc::Pop::Broken:
-            Line().s("[z-init] ").s(g_services[id].name).s(": its event channel is corrupted").end();
-            return punish(id);
+            g_last = LastFault{};
+            g_last.id = id;
+            g_last.channel = true;
+            return life_event(id, "fault");
         case svc::Pop::Ok: break;
         }
-        const int owner = entry(id).owner, handle = entry(id).handle;
+        const int owner = entry(id).owner;
         switch (e.op) {
         case svc::RingOp::ToParent:
             if (owner) push_to(owner - 1, svc::RingOp::Event, 0, e.name);
@@ -199,20 +173,18 @@ void pump(int id) { // 服務送來的事件、請求
             const int c = find_service(e.name);
             const char* why = nullptr;
             if (e.data >= 8 || c < 0 || !(g_services[id].may_invoke >> c & 1)) why = "not allowed by services.xml";
-            else if (entry(c).state != State::Off && entry(c).state != State::Refused) why = entry(c).state == State::Abandoned ? "given up" : "already running";
-            else if (!start_service(c, id + 1, int(e.data))) why = "cannot start";
-            if (!why) break;
+            else if (!life_in(c, "off")) why = life_in(c, "gave_up") ? "given up" : "already running";
+            else { life_start(c, id + 1, int(e.data)); break; } // 起不來的話，它的圖會通知叫它的人
             if (!g_quiet) Line().s("[z-init] ").s(g_services[id].name).s(" invokes ").s(e.name).s(": ").s(why).end();
             push_to(id, svc::RingOp::InvokeError, e.data, nullptr);
             break;
         }
         case svc::RingOp::Cancel:
-            if (int c = child_of(id, e.data); c >= 0) stop_service(c, State::Off);
+            if (int c = child_of(id, e.data); c >= 0) life_stop(c, false);
             break;
         case svc::RingOp::Done:
             if (!owner) break; // 開機就啟動的：留著，看板上看得到它結束了
-            stop_service(id, State::Off);
-            tell_owner(owner, svc::RingOp::InvokeDone, handle);
+            life_stop(id, true);
             return;
         default: break;
         }
@@ -220,6 +192,9 @@ void pump(int id) { // 服務送來的事件、請求
     ring_bell(kNote); // 還有：下一輪再來，別人才輪得到（自己的訊號不帶服務編號，所以下面 step 會全部看一次）
 }
 
+} // namespace
+void service_pump(int id) { pump(id); }
+namespace {
 void drain_console() {
     for (;;) {
         Msg m;
@@ -246,62 +221,45 @@ void copy_status(int id, char (&state)[64], char (&event)[48]) {
 }
 bool send_event(int id, const char* ev) { return push_to(id, svc::RingOp::Event, 0, ev); }
 
-bool start_service(int id, int owner, int handle) {
+bool service_build(int id, bool* refused) {
     Entry& e = entry(id);
     heartbeat();
-    stop_children(id);
-    begin(id, Phase::Start);
-    if (table().poison == uint32_t(id) + 1) *reinterpret_cast<volatile int*>(g_info->magic - abi::kInitInfoMagic) = 1; // 測試：這支服務會害死 z-init
-    teardown(id);
+    service_teardown(id);
     for (int i = 0; i < 4; ++i) clear_page(&outside<uint8_t>(id, i));
-    e.owner = uint8_t(owner);
-    e.handle = uint8_t(handle);
     ++e.generation;
     seal(e);
-    if (!usable(id)) {
-        Line().s("[z-init] ").s(g_services[id].name).s(": refused, ").s(g_why).end();
-        teardown(id);
-        e.owner = 0;
-        finish(id, State::Refused);
-        return false;
-    }
+    *refused = !usable(id);
+    if (*refused) return false;
     g_why = "cannot start the thread";
-    if (!build(id, e.generation, owner != 0)) {
-        Line().s("[z-init] ").s(g_services[id].name).s(": cannot start, ").s(g_why).end();
-        teardown(id);
-        e.owner = 0;
-        finish(id, State::Off);
-        return false;
+    if (build(id, e.generation, e.owner != 0)) return true;
+    service_teardown(id);
+    return false;
+}
+
+void report_fault(int id) {
+    static const char* const kinds[] = {"?", "page fault", "illegal instruction", "breakpoint", "arithmetic fault", "FPU used", "fault"};
+    static const char* const access[] = {"", " read ", " write ", " exec "};
+    const LastFault& f = g_last;
+    Line l;
+    l.s("[z-init] ").s(g_services[id].name).s(" fault: ");
+    if (f.channel) l.s("its event channel is corrupted");
+    else if (f.lost) l.s("while no z-init was watching");
+    else {
+        l.s(kinds[f.kind < 7 ? f.kind : 0]).s(access[f.access & 3]);
+        if (f.access & 3) l.h(f.addr);
+        l.s("  in ").s(f.where).s("  (state ").s(f.state).s(", event ").s(f.event[0] ? f.event : "-").s(")  pc=").h(f.pc);
     }
-    finish(id, State::Starting);
-    return true;
-}
-
-void stop_service(int id, State after) {
-    stop_children(id);
-    begin(id, Phase::Stop);
-    teardown(id);
-    entry(id).owner = 0;
-    finish(id, after);
-}
-
-void restart(int id) {
-    Entry& e = entry(id);
-    e.faults = 0;
-    e.tries = 0;
-    seal(e);
-    start_service(id, e.owner, e.handle);
+    l.s("  #").d(entry(id).restarts + 1).end();
 }
 
 bool resume(int id) {
     Msg r, m;
-    if (entry(id).state != State::Held || invoke(&r, base(id) + kThread, Method::GetRegs) != Status::Ok) return false;
+    if (!life_in(id, "held") || invoke(&r, base(id) + kThread, Method::GetRegs) != Status::Ok) return false;
     // x86 的 int3 執行完才停；其他架構停在那條指令上，要跳過去
     m.tag = uint64_t(abi::kFaultResumeAt) << 32 | 1;
     m.mr[0] = r.mr[0] + (g_info->arch ? 4 : 0);
     if (ipc(Op::Reply, kReply + uint32_t(id), m) != Status::Ok) return false;
-    entry(id).state = State::Running;
-    seal(entry(id));
+    life_event(id, "debug.resume");
     return true;
 }
 
@@ -324,50 +282,6 @@ void take_console() {
     drain_console(); // 遮著的時候才到的字，上緣觸發的線不會再通知一次
 }
 
-// ---- 接手 ----
-// 表的內容不直接相信。檢查碼不對，或停在「準備」的那一筆就是可疑的：害死前一隻的多半就是它。先停住、不碰，其他照常
-void adopt_services() {
-    uint32_t suspects = 0;
-    for (int id = 0; id < g_count; ++id) {
-        Entry& e = entry(id);
-        const bool good = sound(e);
-        if (good && e.phase == Phase::None) {
-            if (e.owner && entry(e.owner - 1).state == State::Off) e.owner = 0, seal(e);
-            continue;
-        }
-        ++suspects;
-        call(base(id) + kThread, Method::Suspend);
-        const uint8_t tries = good ? e.tries : 1;
-        const uint32_t restarts = good ? e.restarts : 0, generation = good ? e.generation : uint32_t(now());
-        const uint8_t owner = good ? e.owner : 0, handle = good ? e.handle : 0;
-        e = Entry{};
-        e.tries = tries;
-        e.restarts = restarts;
-        e.generation = generation;
-        e.owner = owner;
-        e.handle = handle;
-        e.state = tries >= 2 ? State::Abandoned : State::Quarantined; // 只給一次機會：再害死一隻就不碰了
-        seal(e);
-        if (!g_quiet) Line().s("[z-init] ").s(g_services[id].name).s(good ? ": was being changed when z-init died, " : ": its table entry is damaged, ").s(tries >= 2 ? "giving up" : "quarantined").end();
-    }
-    table().quarantined = suspects;
-}
-
-// 有了新的備援才做
-void rebuild_quarantined() {
-    for (int id = 0; id < g_count; ++id) {
-        Entry& e = entry(id);
-        if (e.state == State::Quarantined) {
-            if (g_services[id].on_invoke && !e.owner) stop_service(id, State::Off); // 沒有人在等它了
-            else { ++e.restarts; seal(e); start_service(id, e.owner, e.handle); }
-        } else if (e.state == State::Starting || e.state == State::Running) { // 故障的訊息跟著前一隻不見了
-            Msg r;
-            if (invoke(&r, base(id) + kThread, Method::GetRegs) != Status::Ok || ThreadState(r.mr[2]) == ThreadState::Faulted) punish(id);
-        }
-    }
-    for (int id = 0; id < g_count; ++id) pump(id); // 前一隻還沒處理的
-}
-
 // ---- 主迴圈 ----
 void heartbeat() { table().beat[g_me] = table().beat[g_me] + 1; }
 void set_tick(uint64_t us) {
@@ -386,7 +300,7 @@ void step() {
             heartbeat();
             call(kInstance[g_me].thread, Method::SetTimer, now() + g_period, kSigTick);
             static uint64_t last = 0;
-            if (now() - last >= 100 * ms()) { last = now(); check_peer(); board_draw(); }
+            if (now() - last >= 100 * ms()) { last = now(); check_peer(); life_tick(); board_draw(); }
         }
         if (bits & kSigConsole) take_console();
         for (int id = 0; id < g_count; ++id)

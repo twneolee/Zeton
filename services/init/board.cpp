@@ -41,8 +41,6 @@ void draw_row(uint32_t row, const char* s, uint32_t color) {
     g_color[row] = color;
 }
 
-const char* const kNames[] = {"off", "starting", "running", "stopped", "quarantined", "given up", "refused"};
-
 // 從裝置的 Untyped 一路對半切，切出蓋住 [lo, hi) 的 2 MB 頁框
 bool cover(uint32_t slot, uint64_t at, unsigned bits, uint64_t lo, uint64_t hi, uint32_t& next, uint32_t& frames) {
     if (at >= hi || at + (1ull << bits) <= lo) return true;
@@ -109,11 +107,11 @@ void board_draw(bool all) {
         const uint32_t st = uint32_t(e.state) < 7 ? uint32_t(e.state) : 0;
         const bool alive = e.state == State::Running || e.state == State::Held;
         if (!g_fb) {
-            uint64_t h = st * 1000003ull;
+            uint64_t h = st * 1000003ull + uint64_t(reinterpret_cast<uintptr_t>(life_state(id)));
             for (const char* p = alive ? state : ""; *p; ++p) h = h * 131 + uint8_t(*p);
             if (h != shown[id] && !g_quiet && table().phase >= 100) {
                 Line l;
-                l.s("[z-init] ").s(g_services[id].name).s(": ").s(kNames[st]);
+                l.s("[z-init] ").s(g_services[id].name).s(": ").s(life_state(id));
                 if (alive) l.s(", state ").s(state);
                 l.end();
             }
@@ -123,7 +121,7 @@ void board_draw(bool all) {
         Line l;
         auto pad = [&](size_t col) { while (l.n < col) l.b[l.n++] = ' '; };
         l.s(g_services[id].name); pad(19);
-        l.s(kNames[st]); pad(33);
+        l.s(life_state(id)); pad(33); // 它那份 z-service 圖目前的 state
         l.s(alive ? state : "-"); pad(58);
         l.d(status_of(id).events); pad(67);
         l.d(e.restarts);

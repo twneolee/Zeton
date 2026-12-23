@@ -1,0 +1,53 @@
+<!-- z-init 照顧的每支服務各跑一份：一支服務的一生（設計：階段一 §10.8）。動作在 life.cpp。
+     圖的位置不是事實，服務表才是：接手的 z-init 從 adopt 開始，照服務表重新判斷 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-service" initial="adopt">
+  <state id="adopt">                        <!-- 看服務表：第一次開機，還是接手來的 -->
+    <transition event="table.new" target="waiting"/>
+    <transition event="table.running" target="running"/>
+    <transition event="table.suspect" target="quarantined"/>
+    <transition event="table.gave_up" target="gave_up"/>
+    <transition event="table.off" target="off"/>
+  </state>
+  <state id="off">                          <!-- 沒人叫它（invoke 才啟動的） -->
+    <transition event="cmd.start" target="waiting"/>
+  </state>
+  <state id="waiting">                      <!-- 等 after 寫的那幾支 -->
+    <transition event="deps.ready" target="starting"/>
+    <transition event="cmd.stop" target="off"/>
+  </state>
+  <state id="starting">                     <!-- 從原檔建立；5 秒內要 ready -->
+    <transition event="ready" target="running"/>
+    <transition event="fault" target="inspecting"/>
+    <transition event="error.* timeout" target="stopping"/>
+    <transition event="cmd.stop" target="retiring"/>
+  </state>
+  <state id="running">
+    <transition event="fault" target="inspecting"/>
+    <transition event="cmd.restart" target="stopping"/>
+    <transition event="cmd.stop" target="retiring"/>
+  </state>
+  <state id="inspecting">                   <!-- 記下停在哪個 state；有 z-debugd 就等它抄現場 -->
+    <transition event="debug.hold" target="held"/>
+    <transition event="debug.done timeout" target="stopping"/>
+    <transition event="cmd.stop" target="retiring"/>
+  </state>
+  <state id="held">                         <!-- 停著給 GDB 看 -->
+    <transition event="debug.resume" target="running"/>
+    <transition event="debug.done cmd.restart" target="stopping"/>
+    <transition event="cmd.stop" target="retiring"/>
+  </state>
+  <state id="stopping">                     <!-- 驅動先停裝置，再回收記憶體，算次數 -->
+    <transition event="done" target="starting"/>
+    <transition event="limit error.*" target="gave_up"/>
+  </state>
+  <state id="retiring">                     <!-- 收掉，不再啟動 -->
+    <transition event="done" target="off"/>
+    <transition event="error.*" target="gave_up"/>
+  </state>
+  <state id="quarantined">                  <!-- 先停住，有了新備援才重建 -->
+    <transition event="backup.ready" target="stopping"/>
+  </state>
+  <state id="gave_up">
+    <transition event="cmd.restart" target="stopping"/>
+  </state>
+</scxml>

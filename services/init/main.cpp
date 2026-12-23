@@ -43,22 +43,74 @@ uint32_t g_passed = 0, g_failed = 0; // 服務表準備好以前先記在自己�
 bool g_have_table = false;
 
 // ---- 角色 ----
-alignas(16) uint8_t g_heap[24 << 10];
+alignas(16) uint8_t g_heap[32 << 10];
 scxml::Arena g_arena{g_heap, sizeof g_heap, 0};
 scxml::Chart* g_role;
+char g_top[16], g_where[40];
+Where g_doing;
+bool g_busy = false;
 
-void on_enter(void*, int, const char* state) { if (!g_quiet) Line().s("[z-init] #").d(uint64_t(g_me)).s(" ").s(state).end(); }
-bool role_init() {
+const char* const kStates[] = {"boot", "standby", "takeover", "suspend", "check", "reclaim", "primary", "backup", "services", "supervise", "alone", nullptr};
+void post(const char* ev) { scxml::api().post(g_role, ev); }
+
+// 動作送事件、圖決定去向
+void suspend() { // 它也許只是卡住：先停掉，才不會有兩個主的
+    call(kInstance[1 - g_me].thread, Method::Suspend);
+    table().takeovers = table().takeovers + 1;
+    post("done");
+}
+void check() { check_table(); post("done"); }
+void reclaim() {
+    teardown_peer();
+    if (call(kInstance[g_me].thread, Method::BindNotification, kNote) != Status::Ok) say("[z-init] WARNING: cannot take over the signals\n");
+    set_tick(100000);
+    if (g_info->console_irq) take_console();
+    board_init();
+    post("done");
+}
+void backup() {
+    if (build_peer()) return post("done");
+    Line().s("[z-init] WARNING: running without a standby: ").s(g_why).end();
+    post("error.peer");
+}
+void services() { life_services(); post("done"); }
+void alone() { life_services(); }
+
+void on_enter(void*, int, const char* state) {
+    static const struct { const char* state; void (*fn)(); } actions[] = {{"suspend", suspend}, {"check", check}, {"reclaim", reclaim}, {"backup", backup}, {"services", services}, {"alone", alone}};
+    auto put = [](char* d, size_t cap, const char* a, const char* b) {
+        size_t n = 0;
+        for (; *a && n < cap - 2; ++a) d[n++] = *a;
+        if (*b) d[n++] = '.';
+        for (; *b && n < cap - 1; ++b) d[n++] = *b;
+        d[n] = 0;
+    };
+    const bool top = eq(state, "takeover") || eq(state, "primary"), alone = eq(state, "boot") || eq(state, "standby");
+    if (top || alone) put(g_top, sizeof g_top, state, "");
+    put(g_where, sizeof g_where, g_top, top || alone ? "" : state);
+    show_where(g_doing.name, g_doing.state);
+    if (!top && !g_quiet) Line().s("[z-init] #").d(uint64_t(g_me)).s(" ").s(g_where).end();
+    for (const auto& a : actions) if (eq(a.state, state)) a.fn();
+}
+bool role_load(const char* text, size_t size) {
     scxml::Hooks h;
-    h.on_enter = [](void* c, int i, const char* st) { if (!eq(st, "boot")) on_enter(c, i, st); };
+    h.on_enter = on_enter;
+    g_arena.used = 0;
+    g_why = "out of memory";
     g_role = scxml::api().create(&g_arena);
-    if (!g_role || !scxml::api().load(g_role, zi_chart_begin, size_t(zi_chart_end - zi_chart_begin), &g_arena, 0, &h, &g_why)) return false;
+    return g_role && scxml::api().load(g_role, text, size, &g_arena, 0, &h, &g_why) && has_states(g_role, kStates, &g_why);
+}
+// 換過的圖只有開機的第一隻會用；備的一律用內建的。不然一張壞圖會先後害死兩隻
+bool role_init(bool first) {
+    const FileInfo* f = first ? find_file("services/z-init.scxml") : nullptr;
+    const bool external = f && role_load(reinterpret_cast<const char*>(file_data(f)), f->size);
+    if (external) say("[z-init] using services/z-init.scxml\n");
+    else {
+        if (f) Line().s("[z-init] services/z-init.scxml: ").s(g_why).s("; using the built-in one").end();
+        if (!role_load(zi_chart_begin, size_t(zi_chart_end - zi_chart_begin))) return false;
+    }
     scxml::api().start(g_role);
     return true;
-}
-void role(const char* ev) {
-    scxml::api().post(g_role, ev);
-    scxml::api().process(g_role);
 }
 
 // 所有共用的東西切自這幾塊，只切一次；之後重啟、接手都只用固定的格子
@@ -87,9 +139,6 @@ bool map_outside() {
             if (!map_copy(g_own, 0, kOutside + id * 4 + i, kOutsideVa + id * 0x10000 + i * kPage, R | W)) return false;
     return true;
 }
-bool bind_main() {
-    return call(kInstance[g_me].thread, Method::BindNotification, kNote) == Status::Ok;
-}
 
 [[noreturn]] void supervise() {
     accept();
@@ -108,21 +157,25 @@ bool bind_main() {
     if (g_info->magic != abi::kInitInfoMagic) { g_why = "bad magic"; give_up("InitInfo"); }
     self_test();
     if (!space_init() || !carve() || !lib_create() || !map_lib(g_own, 0) || !share_table()) give_up("cannot start");
-    if (!role_init()) give_up("z-init.scxml");
     table_reset();
     table().passed = g_passed;
     table().failed = g_failed;
     read_services();
     services_init();
-    if (!map_outside() || !bind_main()) give_up("cannot start");
+    if (!map_outside() || call(kInstance[g_me].thread, Method::BindNotification, kNote) != Status::Ok) give_up("cannot start");
+    if (!role_init(true) || !life_init(true)) give_up("built-in statechart");
     set_tick(100000);
-    if (!build_peer()) Line().s("[z-init] WARNING: running without a standby: ").s(g_why).end();
-    role("first");
     console_init();
     board_init();
-    for (int id = 0; id < g_count; ++id)
-        if (!g_services[id].on_invoke && g_services[id].elf) start_service(id);
+    role("role.primary"); // → backup → services → supervise
     supervise();
+}
+
+const char* peer_where() { // 它死在哪裡：最後寫下來的。對方可能寫壞了，所以抄出來
+    static char t[64];
+    for (size_t i = 0; i < sizeof t; ++i) { const char c = static_cast<const volatile char*>(table().where[1 - g_me])[i]; t[i] = c >= ' ' && c < 127 ? c : 0; }
+    t[63] = 0;
+    return t;
 }
 
 // 備的：每 100 ms 醒來看主的有沒有在跳。回來就是主的不行了
@@ -147,7 +200,7 @@ void watch() {
         Msg m;
         if (ipc(Op::Recv, kPeerEp, m) != Status::Ok) continue;
         if (uint32_t(m.tag >> 32) == abi::kLabelFault) {
-            if (!g_quiet) Line().s("[z-init] the primary faulted: kind ").d(m.mr[0]).s(" addr=").h(m.mr[2]).s(" pc=").h(m.mr[1]).end();
+            if (!g_quiet) Line().s("[z-init] the primary faulted in ").s(peer_where()).s(": kind ").d(m.mr[0]).s(" addr=").h(m.mr[2]).s(" pc=").h(m.mr[1]).end();
             return role("peer.fault");
         }
         heartbeat();
@@ -161,8 +214,8 @@ void watch() {
         if (still >= 5) {
             Msg r; // 停在哪裡：查的時候只有這個線索
             invoke(&r, other, Method::GetRegs);
-            if (!g_quiet || !hit) Line().s("[z-init] the primary is stuck, pc=").h(r.mr[0]).s(" state=").d(r.mr[2]).end();
-            return role("peer.stuck");
+            if (!g_quiet || !hit) Line().s("[z-init] the primary is stuck in ").s(peer_where()).s(", pc=").h(r.mr[0]).s(" state=").d(r.mr[2]).end();
+            return role("peer.stalled");
         }
         uint64_t next = 100 * ms();
         if (!hit && (table().inject || table().storm_left)) next = (table().seed % 3000 + 100) * (ms() / 1000);
@@ -173,30 +226,36 @@ void watch() {
 
 [[noreturn]] void second() {
     if (!space_init() || !map_lib(g_own, 0) || !share_table()) give_up("standby cannot start");
-    if (!role_init()) give_up("z-init.scxml");
     g_quiet = table().storm_left;
     g_have_told = true;
     read_services();
-    if (!map_outside()) give_up("standby cannot start");
-    role("second");
-    watch();
-
-    // ---- 接手 ----
-    const uint32_t other = kInstance[1 - g_me].thread;
-    call(other, Method::Suspend);                 // 它也許只是卡住：先停掉，才不會有兩個主的
-    table().takeovers = table().takeovers + 1;
-    call(other, Method::BindNotification, 0);
-    if (!bind_main()) give_up("takeover");
-    adopt_services();
-    if (!build_peer()) Line().s("[z-init] WARNING: running without a standby: ").s(g_why).end();
-    role("done");
-    set_tick(100000);
-    if (g_info->console_irq) take_console();
-    board_init();
-    rebuild_quarantined();
+    // 接手以後要用的現在就準備好：真的要接手時，能失敗的事越少越好
+    if (!map_outside() || !role_init(false) || !life_init(false)) give_up("standby cannot start");
+    role("role.standby");
+    watch(); // 回來時已經走完 takeover → primary
     supervise();
 }
 } // namespace
+
+void role(const char* ev) {
+    post(ev);
+    if (g_busy) return;
+    g_busy = true;
+    scxml::api().process(g_role);
+    g_busy = false;
+}
+bool role_in(const char* state) { return scxml::api().is(g_role, state); }
+Where show_where(const char* name, const char* state) {
+    const Where was = g_doing;
+    g_doing = {name, state};
+    char* d = table().where[g_me];
+    size_t n = 0;
+    auto add = [&](const char* s) { for (; *s && n < 62; ++s) d[n++] = *s; };
+    add(g_where);
+    if (name) { add(" ("); add(name); add("."); add(state); add(")"); }
+    d[n] = 0;
+    return was;
+}
 
 void check(const char* name, bool good) {
     if (g_have_table) { g_passed = table().passed; g_failed = table().failed; }

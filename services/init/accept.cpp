@@ -58,6 +58,8 @@ void run_services() {
     restart(demo);
     check("four faults in a row and it is given up, until told otherwise", ok && idle());
 
+    check("z-init runs on its own statecharts", role_in("supervise") && life_in(demo, "running") && life_in(echo, "off"));
+
     const int n = stress() ? 1000 : 50;
     int i = 0;
     g_quiet = true;
@@ -68,7 +70,14 @@ void run_services() {
     }
     g_quiet = false;
     Line().s("[z-init] restarted z-demo ").d(uint64_t(i)).s(" times").end();
-    check("restarting reuses the same memory", i == n && idle());
+    ok = i == n && idle();
+    if (stress()) { // 啟動後一直不說準備好：5 秒後當成故障，重來一次就好了（要等，所以平常不做）
+        restart(demo);
+        call(base(demo) + kThread, Method::Suspend);
+        const uint32_t before = entry(demo).restarts;
+        ok = ok && !until([&] { return entry(demo).restarts != before; }, 4000) && until([&] { return entry(demo).restarts == before + 1; }, 3000) && idle();
+    }
+    check("restarting reuses the same memory", ok);
 
     // <invoke>
     ok = goes(demo, "use", "online") && entry(echo).state == State::Running && entry(echo).owner == demo + 1 && goes(demo, "talk", "answered") && goes(demo, "back", "idle") &&

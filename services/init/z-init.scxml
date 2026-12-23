@@ -1,10 +1,32 @@
-<!-- z-init 的角色。兩隻跑同一份程式：主的監督所有服務，備的看著主的 -->
+<!-- z-init 自己的角色（設計：階段一 §10.8）。動作在 main.cpp，做完送 done 或 error.*，去向由這張圖決定。
+     開機檔 services/z-init.scxml 可以換，但只有開機的第一隻會用：一張壞圖才不會先後害死兩隻 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-init" initial="boot">
-  <state id="boot">
-    <transition event="first" target="primary"/>
-    <transition event="second" target="standby"/>
+  <state id="boot">                         <!-- 讀 InitInfo、服務清單 -->
+    <transition event="role.primary" target="primary"/>
+    <transition event="role.standby" target="standby"/>
   </state>
-  <state id="standby"><transition event="peer.*" target="takeover"/></state> <!-- peer.fault、peer.stuck -->
-  <state id="takeover"><transition event="done" target="primary"/></state>
-  <state id="primary"/>
+  <state id="standby">                      <!-- 平常在睡，看主的心跳 -->
+    <transition event="peer.fault peer.stalled peer.handover" target="takeover"/>
+  </state>
+  <state id="takeover" initial="suspend">
+    <state id="suspend"><transition event="done" target="check"/></state>      <!-- 先停住舊的主 -->
+    <state id="check"><transition event="done" target="reclaim"/></state>      <!-- 核對服務表，隔離可疑的 -->
+    <state id="reclaim"><transition event="done" target="primary"/></state>    <!-- 回收舊的主 -->
+  </state>
+  <state id="primary" initial="backup">
+    <state id="backup">                     <!-- 建立新的備援 -->
+      <transition event="done" target="services"/>
+      <transition event="error.*" target="alone"/>
+    </state>
+    <state id="services">                   <!-- 啟動還沒跑的、重建被隔離的 -->
+      <transition event="done" target="supervise"/>
+      <transition event="peer.fault peer.stalled" target="backup"/>
+    </state>
+    <state id="supervise">
+      <transition event="peer.fault peer.stalled" target="backup"/>
+    </state>
+    <state id="alone">                      <!-- 沒有備援：照樣監督，10 秒後再試 -->
+      <transition event="retry" target="backup"/>
+    </state>
+  </state>
 </scxml>

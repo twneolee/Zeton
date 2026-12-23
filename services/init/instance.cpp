@@ -9,6 +9,7 @@ namespace zeton::zi {
 
 namespace {
 int peer() { return 1 - g_me; }
+} // namespace
 
 void teardown_peer() {
     const auto& p = kInstance[peer()];
@@ -19,7 +20,6 @@ void teardown_peer() {
     call(kSelf, Method::Revoke, p.ut);
     if (call(p.thread, Method::Suspend) != Status::Ok) call(kSelf, Method::Move, p.thread, 0, kSpareThread); // 核心建立的第一隻，執行緒在它自己的記憶體裡，剛剛一起沒了
 }
-} // namespace
 
 bool build_peer() {
     const int id = peer();
@@ -29,7 +29,7 @@ bool build_peer() {
     teardown_peer();
     Space s{p.space, p.ut, kInstanceSlots + uint32_t(id) * kSlotsPerInstance, kInstanceSlots + uint32_t(id + 1) * kSlotsPerInstance};
     uint64_t entry = 0;
-    if (!make(s, Type::AddressSpace, 0, p.space) || !load_elf(s, {file_data(file), file->size}, &entry, kInfoVa + 0x100000, kStackTop - 0x200000, 300)) return false;
+    if (!make(s, Type::AddressSpace, 0, p.space) || !load_elf(s, {file_data(file), file->size}, &entry, kInfoVa + 0x100000, kStackTop - 0x200000, 400)) return false;
     for (uint64_t i = 1; i <= kStackPages; ++i)
         if (!new_page(s, kStackTop - i * kPage, R | W, nullptr, 0)) return false;
     for (uint64_t i = abi::kInitInfoPages; i--;) { // 第一頁最後做：要寫用到哪一格
@@ -59,16 +59,22 @@ bool build_peer() {
 }
 
 void check_peer() {
-    static uint64_t last = 0, since = 0;
+    static uint64_t last = 0, since = 0, alone = 0;
+    if (role_in("alone")) { // 建不出備援：照樣監督，10 秒後再試
+        if (!alone) alone = now();
+        if (now() - alone > 10 * g_info->clock_hz && find_file("z-init.elf")) { alone = 0; role("retry"); }
+        return;
+    }
+    alone = 0;
     const uint64_t b = table().beat[peer()];
     if (b != last || !since) { last = b; since = now(); return; }
     Msg r;
     const bool dead = invoke(&r, kInstance[peer()].thread, Method::GetRegs) != Status::Ok || ThreadState(r.mr[2]) == ThreadState::Faulted;
     if (!dead && now() - since < 1000 * ms()) return;
     since = 0;
-    if (find_file("z-init.elf")) Line().s("[z-init] the standby ").s(dead ? "died" : "is stuck").s(", building a new one").end();
+    Line().s("[z-init] the standby ").s(dead ? "died" : "is stuck").s(", building a new one").end();
     table().rebuilt = table().rebuilt + 1;
-    if (!build_peer()) Line().s("[z-init] WARNING: running without a standby: ").s(g_why).end();
+    role(dead ? "peer.fault" : "peer.stalled");
 }
 
 } // namespace zeton::zi

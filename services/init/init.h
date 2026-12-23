@@ -146,6 +146,7 @@ struct Table {
     volatile uint32_t phase;      // 開機做到哪裡（accept.cpp；接手的人才知道要不要接著做）
     volatile uint32_t passed, failed; // 檢查的編號接著算
     volatile uint32_t rebuilt;    // 備的死過幾次
+    char where[2][64];            // 兩隻各自在哪個 state
     // ---- 只給測試用 ----
     volatile uint32_t poison;     // 啟動這支（編號 + 1）就害死主 z-init
     volatile uint32_t inject;     // 備的要對主的做什麼（accept.cpp）
@@ -164,18 +165,37 @@ svc::Status& status_of(int id);
 svc::Debug& debug_of(int id);
 void copy_status(int id, char (&state)[64], char (&event)[48]); // 對方可能正在寫壞它
 bool send_event(int id, const char* ev);
-bool start_service(int id, int owner = 0, int handle = 0);
-void stop_service(int id, State after);
-void restart(int id);             // 使用者要的重啟：次數歸零
-bool resume(int id);              // 從停點繼續
 int find_service(const char* name); // -1 = 沒有
-struct LastFault { int id; uint64_t kind, access, addr, pc; char where[80], state[64], event[48]; };
+struct LastFault {
+    int id;
+    uint64_t kind, access, addr, pc;
+    char where[80], state[64], event[48];
+    bool stop, channel, lost;     // 停點（不是當掉）；事件通道寫壞了；故障的訊息跟著前一隻 z-init 不見了
+};
 extern LastFault g_last;
+void report_fault(int id);
+bool service_build(int id, bool* refused); // 失敗：原因在 g_why；*refused = 這個檔不能用，再試也一樣
+void service_teardown(int id);
+void service_pump(int id);        // 處理它送來的事件、請求
+void tell_owner(int owner, svc::RingOp op, int handle);
+bool resume(int id);              // 從停點繼續
 void services_init();             // 端點、訊號、每支服務的記憶體。只做一次
 void console_init();
 void take_console();              // 接手以後
-void adopt_services();            // 接手：核對服務表，隔離可疑的
-void rebuild_quarantined();
+
+// ---- life.cpp：每支服務一份 z-service.scxml ----
+bool life_init(bool allow_external);
+void life_services();             // primary.services：還沒跑的跑起來、重建被隔離的
+void life_event(int id, const char* ev);
+bool life_in(int id, const char* state);
+const char* life_state(int id);
+void life_start(int id, int owner, int handle); // <invoke>
+void life_stop(int id, bool finished);          // finished：它自己走到 <final>
+void life_refuse(int id);         // 介面版本不合
+void life_tick();
+void restart(int id);             // 使用者要的重啟：次數歸零
+void check_table();               // 接手：核對服務表，可疑的先隔離
+bool has_states(const scxml::Chart* c, const char* const* want, const char** why);
 void step();                      // 等一件事、處理一件事
 void set_tick(uint64_t period_us);
 void heartbeat();
@@ -187,9 +207,14 @@ extern bool g_quiet;              // 驗收時大量重啟，不要每次都印
 
 // ---- instance.cpp ----
 bool build_peer();                // 建立另一隻（備），等它開始跳動
-void check_peer();                // 備的死了就重建
+void teardown_peer();
+void check_peer();                // 備的還在不在；不在就送事件給角色的圖
 
-// ---- main.cpp ----
+// ---- main.cpp：角色，z-init.scxml ----
+void role(const char* ev);
+bool role_in(const char* state);
+struct Where { const char *name, *state; };
+Where show_where(const char* name, const char* state); // 正在替哪支服務做什麼。寫在共享頁：我死了，備的才說得出死在哪裡。回傳原來的
 extern "C" [[noreturn]] void zi_spin(uint64_t); // 測試「卡住」用
 
 // ---- board.cpp ----

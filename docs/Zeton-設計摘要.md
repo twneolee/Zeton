@@ -388,7 +388,7 @@ J.A.R.V.I.S/
 - ✅ 階段一 S5（2026-12-23）：程式之間的同步 IPC。訊息可以帶一個權能，回覆可以留著晚點再回，對方消失時不會永遠等下去。單程（同一個位址空間）166／172／198 條指令（x86_64／aarch64／riscv64），目標是 200 以內；跨位址空間 207／220／237 條，還沒到。快慢兩條路徑用同一串隨機操作對過答案。z-init 的檢查增加到 27 項。
 - ✅ 階段一 S6（2026-12-23）：訊號（Notification）、執行緒計時器、故障訊息、裝置中斷交給使用者空間。程式故障時，負責的程式會收到「在哪裡、為什麼」，可以修好再讓它從原地繼續；主控台按鍵已經由 z-init 用中斷接收。快速路徑只多 1 條指令。z-init 的檢查增加到 34 項。
 - ✅ 階段一 S7（2026-12-23）：服務框架。每支服務是獨立的程式、自己的位址空間、自己的狀態圖；當掉時報出在哪個 state，由 z-init 重啟，30 秒內第 4 次就放棄。直譯器只有一份、唯讀共用。`<invoke>` 能在進入 state 時啟動服務、離開時收掉。螢幕上有服務看板。
-- ✅ 階段一 S8（2026-12-23）：主、備兩隻 z-init。主的故障或卡住，備的接手，其他服務不重啟。在隨機的位置弄死主的 300 次，三架構都撐得住。z-init 的檢查增加到 52 項。
+- ✅ 階段一 S8（2026-12-23）：主、備兩隻 z-init。主的故障或卡住，備的接手，其他服務不重啟。在隨機的位置弄死主的 300 次，三架構都撐得住。z-init 自己也由狀態圖驅動：角色一張，每支服務一張。檢查增加到 53 項。
 - ✅ 第一次進入使用者空間；z-init（Root Task）監督服務、有備援。
 - 🔶 Capability 權能樹 ✅；Fastpath IPC（1+7 暫存器）✅；Notification ✅。
 - ⬜ 多核：Zeton 自己叫醒其他核（ARM 用 PSCI CPU_ON；模擬器兩版都已支援 1–4 顆）。
@@ -430,7 +430,7 @@ J.A.R.V.I.S/
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
-| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、z-init 的自我檢查、服務和主／備 z-init 的壓力測試、從 USB 開機並存日誌（共 75 種）；日誌在 `os/build/qemu-test/` |
+| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、z-init 的自我檢查、服務和主／備 z-init 的壓力測試、從 USB 開機並存日誌（共 81 種）；日誌在 `os/build/qemu-test/` |
 | kernel 主機端測試 | `os/kernel/test/host/run.sh [步數]` | 權能的隨機測試（預設一百萬步），位址空間、執行緒、排程的隨機測試（二十五萬步）；另用 ASan／UBSan 各跑一部分 |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |

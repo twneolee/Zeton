@@ -369,8 +369,9 @@ J.A.R.V.I.S/
 - 🔶 分頁、higher-half ✅；開機期頁框配置器 ✅（之後由 Untyped 取代）；ASID ⬜。
 - 🔶 例外入口（GDT/IDT、向量表）、中斷、計時器 ✅；Deadline 排程器 ⬜。
 - ✅ 階段一 S2（2026-12-23）：中斷控制器（APIC、GICv2／v3、PLIC）和計時器接好，idle 時 CPU 真的睡。模組的動作故障時只丟掉那次動作、指出 `模組.state`，由 AI supervisor 重新載入那個模組，其他照常；超過 3 次就放棄。QEMU 51 種情境、網頁版與原生模擬器三架構都通過。
+- ✅ 階段一 S3（2026-12-23）：權能（Untyped、CNode、Retype、Copy／Mint／Move／Delete／Revoke）。開機後剩下的 RAM 全部變成 Untyped 權能。主機端隨機測試一百萬步，每步和模型比對；三架構在 QEMU 與模擬器的真 RAM 上也走過一遍。還沒有使用者程式能呼叫（S4）。
 - ⬜ 第一次進入使用者空間，init（Root Task）。
-- ⬜ Capability 權能樹、Fastpath IPC（1+7 暫存器）、Notification。
+- 🔶 Capability 權能樹 ✅；Fastpath IPC（1+7 暫存器）、Notification ⬜。
 - ⬜ 多核：Zeton 自己叫醒其他核（ARM 用 PSCI CPU_ON；模擬器兩版都已支援 1–4 顆）。
 - ⬜ 把模組從核心內移到使用者空間服務（§13）。
 - ⬜ 真正的 AI 模型 supervisor。
@@ -410,7 +411,8 @@ J.A.R.V.I.S/
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
-| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡（共 51 種）；日誌在 `os/build/qemu-test/` |
+| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能（共 54 種）；日誌在 `os/build/qemu-test/` |
+| kernel 主機端測試 | `os/kernel/test/host/run.sh [步數]` | 權能的隨機測試（預設一百萬步，另用 ASan／UBSan 跑十萬步） |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |
 | SCXML Editor | `cmake -S tools/scxml-editor -B tools/scxml-editor/build-mac -DCMAKE_BUILD_TYPE=Release && cmake --build …`（Windows 用 VS2022 開資料夾） | Mac：`Zeton SCXML Editor.app`；Windows：`scxml-editor.exe`；Linux：`scxml-editor`＋測試用 `scxml-editor-headless` |

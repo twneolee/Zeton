@@ -13,7 +13,11 @@
     <transition event="error.*" target="panic"/>
   </state>
   <state id="framebuffer"><transition event="done" target="ipc"/></state>
-  <state id="ipc"><transition event="done" target="modules"/></state>
+  <state id="ipc">
+    <!-- 物件：模組的端點、權能表與 Untyped -->
+    <transition event="done" target="modules"/>
+    <transition event="error.*" target="panic"/>
+  </state>
   <state id="modules"><transition event="done" target="statemap"/></state>
   <state id="statemap"><transition event="done" target="idle"/></state>
   <state id="idle"/>

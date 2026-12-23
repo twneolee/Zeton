@@ -5,6 +5,8 @@ set(KERNEL_CORE_SOURCES
   core/kmain.cpp
   core/early.cpp
   core/mm.cpp
+  core/cap.cpp
+  core/cap_boot.cpp
   core/selftest.cpp
   core/klog.cpp
   core/framebuffer.cpp

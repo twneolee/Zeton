@@ -24,6 +24,12 @@
 - 主控台按任何鍵會印出每個模組目前的 state
 - 測試用的犯錯動作在 `core/selftest.cpp`
 
+## 權能（`kernel/core/cap.cpp`、`include/zeton/cap.h`）
+- 開機後剩下的 RAM 由 `cap::boot_init` 變成 Untyped，放在 `g_root.root_cnode`（之後給 init）；核心自己只留 64 頁給頁表
+- 每個物件都從 Untyped 切出來；衍生關係是一條串列加深度，新的孩子插在父親正後面
+- 會改權能的操作一次最多做 64 份工作，做不完回 `Again`，再呼叫一次就會接著做
+- 測試：`kernel/test/host/run.sh`（隨機操作和模型比對）、`selftest.cpp` 的 `test_caps`（真的 RAM）
+
 ## 模組模型
 - 每個模組 = SCXML 狀態圖 + IPC 端點（之後加上可執行映像）
 - 模組只透過 IPC 溝通；SCXML `<send>` 轉成 `ipc::Message`

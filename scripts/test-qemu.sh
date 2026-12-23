@@ -7,6 +7,7 @@
 #         <架構>-test_<名稱>  kernel 故意犯錯（kernel/core/selftest.cpp）：要故障，而且指得出 state
 #         <架構>-mod_<名稱>   gfx 模組的動作故意犯錯：丟掉那次動作、重新載入 gfx，照樣開到 idle
 #             null stack illegal helper：犯一次錯就修好；loop：起始 state 就犯錯，修 3 次後放棄；irqoff：關著中斷犯錯，要停機
+#         <架構>-caps         在真的 RAM 上切、複製、撤銷權能（kernel/core/selftest.cpp 的 test_caps）
 #     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PCID、PAN…）
 # 先建置：os/scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
 #   Ubuntu／Debian：apt install qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64
@@ -37,6 +38,14 @@ PY
       ;;
     *-test_*) local st=${name#*-}
       printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="'"$st"'"><state id="'"$st"'"><transition event="done" target="idle"/></state><state id="idle"/></scxml>' > "$esp/Zeton/modules/kernel.scxml" ;;
+    *-caps) python3 - "$esp/Zeton/modules/kernel.scxml" <<'PY' || return 1
+import re, sys
+f = sys.argv[1]; s = open(f, encoding='utf-8').read()
+s, n = re.subn(r'(<state id="ipc">.*?target=")modules(".*?</state>)', r'\1test_caps\2\n  <state id="test_caps"><transition event="done" target="modules"/></state>', s, count=1, flags=re.S)
+assert n == 1
+open(f, 'w', encoding='utf-8').write(s)
+PY
+      ;;
     *-mod_*) local st=test_${name#*-mod_} init=boot_fb
       [ "$st" = test_loop ] && { st=test_null; init=test_null; }
       printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="gfx" initial="'$init'"><state id="boot_fb"><transition event="go" target="'$st'"/></state><state id="'$st'"/></scxml>' > "$esp/Zeton/modules/gfx.scxml"
@@ -117,19 +126,20 @@ PY
       fi
       [ -z "$bad" ] || { echo "失敗 $name：$bad（$log）"; tail -n 12 "$log"; return 1; }
       echo "通過 $name  $(grep -aE -m1 '\[trap\] (read|write|exec|illegal)' "$log" | tr -d '\r')"; return 0 ;;
+    *-caps) grep -aq '\[selftest\] caps ok' "$log" || { echo "失敗 $name"; grep -a 'selftest' "$log"; return 1; } ;;
     *-occupied) grep -aq 'relocating to' "$log" || { echo "失敗 $name：loader 沒有搬移"; return 1; } ;;
   esac
   if ! grep -aqE "$KERNEL_OK" "$log"; then echo "失敗 $name：沒開到 idle（$log）"; tail -n 5 "$log" "$OUT/$name.err"; return 1; fi
   if ! grep -aqE "$want" "$log"; then echo "失敗 $name：硬體資訊不對"; grep -aE '\[plat\]|platform:' "$log"; echo "  應該符合：$want"; return 1; fi
   [ $keys = bad ] && { echo "失敗 $name：主控台中斷沒有反應"; return 1; }
   [ -n "$busy" ] && [ "$busy" -gt 25 ] && { echo "失敗 $name：idle 時還用掉 $busy% CPU，沒有真的睡"; return 1; }
-  echo "通過 $name（$((t / 2)) 秒，idle ${busy:-?}% CPU，按鍵 $keys）  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
+  echo "通過 $name（$((t / 2)) 秒，idle ${busy:-?}% CPU，按鍵 $keys）$(grep -a "us, longest" "$log" | tr -d "\r" | sed "s/.*selftest\]/ /")  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
 }
 
 if [ $# -eq 0 ]; then
   set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb riscv64-dtb-smp
   for a in x86_64 aarch64 riscv64; do
-    set -- "$@" "$a-occupied"
+    set -- "$@" "$a-occupied" "$a-caps"
     for t in write_text write_rodata write_alias exec_data null guard stack; do set -- "$@" "$a-test_$t"; done
     for t in null stack illegal helper loop irqoff; do set -- "$@" "$a-mod_$t"; done
   done

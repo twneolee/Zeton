@@ -10,6 +10,7 @@
 // 資料放在 .zeton.data.kernel.<state> / .zeton.model.kernel，tools/statemap 會產生對照表。
 #include <zeton/arch.h>
 #include <zeton/boot_info.h>
+#include <zeton/cap_boot.h>
 #include <zeton/framebuffer.h>
 #include <zeton/ipc.h>
 #include <zeton/klog.h>
@@ -140,6 +141,7 @@ ZETON_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
 ZETON_STATE_TEXT(kernel, ipc) void st_ipc() {
     ipc::init();
     klog::line("ipc", "endpoint table ready");
+    if (!cap::boot_init(*g_boot)) report("error.memory"); // 剩下的 RAM 變成權能
 }
 
 ZETON_STATE_TEXT(kernel, modules) void st_modules() {

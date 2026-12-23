@@ -6,8 +6,10 @@
 
 namespace zeton {
 
+namespace cap { struct CapSlot; }
+
 constexpr uint64_t kRootMagic = 0x544F4F524E45545Aull; // "ZETNROOT"
-constexpr uint32_t kRootVersion = 2;
+constexpr uint32_t kRootVersion = 3;
 
 struct KernelRoot {
     uint64_t magic;
@@ -24,6 +26,9 @@ struct KernelRoot {
     volatile uint64_t stray_irqs;        // 沒有人認領的（收到就遮住那條線）
     uint32_t console_irq;       // 0 = 沒有
     volatile uint32_t wake;              // kmod 還沒看到的中斷
+    // ---- 權能（zeton/cap.h）----
+    cap::CapSlot* root_cnode;   // 要交給 init 的權能表：第 1 格是它自己、16 起是 Untyped
+    cap::CapSlot* dying;        // 正在銷毀的 CNode（用第 0 格的 dying_next 串起來）
 };
 
 extern KernelRoot g_root;

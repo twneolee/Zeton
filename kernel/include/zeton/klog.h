@@ -5,6 +5,14 @@
 
 namespace zeton::klog {
 
+// 這一段印完以前不讓 z-init 插進來：kmod 是最低優先權，一行分好幾次印會被切成兩半
+struct Whole {
+    bool on;
+    Whole();
+    ~Whole();
+};
+
+
 // 每個字送到：序列埠、logbox（有的話）、螢幕（實機除錯時，或停機以後）
 void puts(const char* s);
 void putc(char c);

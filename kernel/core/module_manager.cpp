@@ -112,6 +112,7 @@ void hook_log(void*, int chart, const char* label, const char* expr) {
 }
 
 void print_active(const Descriptor& d) {
+    klog::Whole w;
     klog::puts("[module] ");
     klog::puts(d.name);
     klog::puts("  active=");

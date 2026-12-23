@@ -547,15 +547,20 @@ void check_modules() {
         }
         closedir(d);
     }
-    want.push_back("kernel.statemap");
-    want.push_back("z-init.elf");
+    if (DIR* d = opendir((g_esp + "/Zeton/services").c_str())) { // 使用者空間的服務：名稱帶著 services/
+        while (dirent* e = readdir(d)) if (e->d_name[0] != '.') want.push_back(std::string("services/") + e->d_name);
+        closedir(d);
+    }
+    const size_t loose = want.size();
+    for (const char* f : {"kernel.statemap", "z-init.elf", "services.xml"}) want.push_back(f);
     if (g_bi->boot_module_count != want.size()) die("開機模組 %u 個，應該 %zu 個", g_bi->boot_module_count, want.size());
-    for (auto& n : want) {
+    for (size_t w = 0; w < want.size(); ++w) {
+        const std::string& n = want[w];
         const zeton::BootModule* m = nullptr;
         for (uint32_t i = 0; i < g_bi->boot_module_count; ++i)
             if (n == g_bi->modules[i].name) m = &g_bi->modules[i];
         if (!m) die("少了模組 %s", n.c_str());
-        auto bytes = slurp(g_esp + (n == "kernel.statemap" || n == "z-init.elf" ? "/Zeton/" : "/Zeton/modules/") + n);
+        auto bytes = slurp(g_esp + (w >= loose || n.rfind("services/", 0) == 0 ? "/Zeton/" : "/Zeton/modules/") + n);
         if (m->size != bytes.size() || std::memcmp(reinterpret_cast<void*>(m->base), bytes.data(), bytes.size()) != 0)
             die("模組 %s 內容不符", n.c_str());
         if (!covered(m->base, m->size, zeton::MemoryType::BootModules)) die("模組 %s 在記憶體地圖上不是 BootModules", n.c_str());
@@ -564,7 +569,7 @@ void check_modules() {
     uint64_t bi = reinterpret_cast<uint64_t>(g_bi);
     if (!covered(bi, sizeof(zeton::BootInfo), zeton::MemoryType::BootModules)) die("BootInfo 在記憶體地圖上不是 BootModules");
     if (!in_ranges(bi, sizeof(zeton::BootInfo))) die("BootInfo 不在交接的 cache 範圍裡");
-    std::printf("  modules: %u 個（含 kernel.statemap、z-init.elf）內容正確\n", g_bi->boot_module_count);
+    std::printf("  modules: %u 個（含 kernel.statemap、z-init.elf、services.xml、services/）內容正確\n", g_bi->boot_module_count);
 }
 
 } // namespace

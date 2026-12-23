@@ -52,7 +52,11 @@ void dec(uint64_t v) {
     puts(&buf[i]);
 }
 
+Whole::Whole() : on(arch::irq_save()) {}
+Whole::~Whole() { arch::irq_restore(on); }
+
 void line(const char* tag, const char* msg) {
+    Whole w;
     puts("[");
     puts(tag);
     puts("] ");

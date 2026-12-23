@@ -36,7 +36,15 @@
 - 優先權 1–63，同級 10 ms 輪流；0 級是 `kmod`。使用者程式一直忙碌時，核心裡的 SCXML 模組會等到它睡
 - `init::start` 只用一般的權能操作替 init 建東西；InitInfo（唯讀頁）告訴它拿到哪些 Untyped
 - 使用者程式：`libs/sys`（系統呼叫包裝、進入點、連結腳本）、`services/init`；只能用整數
-- 出錯的執行緒停在 `Faulted`，日誌印 `[fault] thread N: …`；init 死了 → `root.lost` → `degraded`
+- 出錯的執行緒停在 `Faulted`，日誌印 `[fault] thread N: …`；有故障端點的由負責的人處理，核心不印。主、備 z-init 都死了 → `root.lost` → `degraded`
+
+## 服務（`services/init/`、`libs/service/`、`include/zeton/service_abi.h`）
+- z-init 照 `services.xml` 啟動服務；每支是獨立的 ELF、自己的位址空間、自己的狀態圖。寫法見 `zeton/service.h`，範例是 `services/demo`
+- 直譯器只有一份（`libscxml.img`，在 z-init.elf 裡），唯讀映射到每支服務的 `0x3F_0000_0000`，經開頭的函式表呼叫（`zeton/scxml/api.h`）。改了表的順序或結構要加 `kApiVersion`
+- 每支服務有 4 頁不屬於它自己：狀態頁、除錯頁、兩條事件通道。服務死了還在，z-init 用狀態頁和 statemap 說出當在哪個 state
+- z-init 用到的權能格全部是固定的（`services/init/init.h`），服務重啟、備援接手都不靠記憶體裡記的東西
+- 服務表每一筆有檢查碼；動手前先寫「準備」和第幾次。備援接手時，做到一半或檢查碼不對的先隔離
+- 主的 62 級、備的 63 級。執行緒物件留著重用，重建的備援才會是 63 級
 
 ## IPC（`kernel/core/ipc.cpp`、`include/zeton/ipc.h`）
 - 系統呼叫都從 `ipc::enter` 進來：先試快速路徑（`Call`、`ReplyRecv` 而且對方已經在等），做不到就什麼都不改，交給 `trap_syscall`

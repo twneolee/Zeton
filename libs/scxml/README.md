@@ -1,4 +1,4 @@
-# libs/scxml — freestanding SCXML 直譯器（kernel 用）
+# libs/scxml — freestanding SCXML 直譯器（loader、kernel、使用者空間的服務）
 
 kernel 裡執行每個模組的 W3C SCXML 狀態圖。不用例外、RTTI、標準函式庫，記憶體全部來自呼叫者給的 `Arena`。
 
@@ -6,7 +6,10 @@ kernel 裡執行每個模組的 W3C SCXML 狀態圖。不用例外、RTTI、標�
 include/zeton/scxml/arena.h   線性配置器
 include/zeton/scxml/xml.h     極簡 XML 解析
 include/zeton/scxml/chart.h   直譯器（Chart）
+include/zeton/scxml/api.h     使用者空間共用的那一份：固定位址、開頭是函式表
 src/xml.cpp  src/chart.cpp
+shared/                       共用映像 libscxml.img 的表和 linker script（不能有可寫的資料，有就建置失敗）
+test/run_chart.cpp            主機端：跑一張圖印 trace，J.A.R.V.I.S 的 emulator/tests/scxml-cpp.test.mjs 拿來和 JS 版比對
 ```
 
 ## 支援範圍
@@ -17,7 +20,8 @@ src/xml.cpp  src/chart.cpp
 - 內部 / 外部佇列、`done.state.<id>`、`error.execution`
 - `cond` 只支援 `In('id')`、`!In('id')`、`true`、`false`（kernel 沒有 ECMAScript）
 - 上限：每張圖 64 個 state（configuration 是 64 位元 bitset）、128 條轉移、佇列 32
-- 不支援（回報 `error.execution`）：`<assign>` `<script>` `<foreach>`、datamodel 運算式；`<history>` `<invoke>` 載入時拒絕
+- `<invoke id type src>`：宿主給了 `on_invoke` 才支援（kernel 沒給，載入時拒絕）。`<param>`、`srcexpr`、`autoforward` 等一律拒絕載入，不會悄悄忽略；每張圖最多 16 個
+- 不支援（回報 `error.execution`）：`<assign>` `<script>` `<foreach>`、datamodel 運算式；`<history>` 載入時拒絕
 
 ## 與 JS 直譯器一致
 

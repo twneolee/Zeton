@@ -26,7 +26,6 @@ Zeton/
 │  ├─ duet/                  Zeton DUET：BIOS 機器上建出 UEFI 再開 loader（boot0、boot1f32 完成；第三段進行中）
 │  └─ scxml/                 loader.scxml、bootmgr.scxml：loader 與開機管理程式（\EFI\Zeton\bootmgr.efi）的流程（內嵌；ESP 上的優先）
 ├─ libs/sys/                 使用者程式的系統呼叫包裝、進入點、連結腳本
-├─ services/init/            z-init.elf：使用者空間的第一支程式
 ├─ kernel/
 │  ├─ kernel.scxml           kernel 自己的開機狀態圖（每個 state 對映自己的 section）
 │  ├─ include/zeton/          kernel 介面：arch / klog / framebuffer / ipc / module / statemap_lookup
@@ -35,8 +34,11 @@ Zeton/
 │     ├─ x86_64/             entry.S、序列埠、linker.ld（已實作）
 │     ├─ aarch64/            entry.S（例外向量）、PL011、linker.ld（已實作，可在模擬器開機）
 │     └─ riscv64/            entry.S、MMIO UART、linker.ld（已實作，可在模擬器開機）
-├─ libs/scxml/               freestanding SCXML 直譯器（kernel 用，與模擬器 JS 版逐行一致）
-├─ services/                 微服務（每個都有自己的 .scxml）
+├─ libs/scxml/               freestanding SCXML 直譯器（與模擬器 JS 版逐行一致）；shared/ 是使用者空間大家共用的那一份
+├─ libs/service/             寫一支服務用的函式庫（說明在 include/zeton/service.h 開頭）
+├─ services/                 微服務（每個都有自己的 .scxml）；services.xml 是服務清單
+│  ├─ init/                  z-init：使用者空間的第一支程式，啟動、監督、重啟其他服務；有主、備兩隻
+│  ├─ demo/、echo/、old/     驗收用的測試服務，也是寫服務的範例
 │  ├─ gfx/                   顯示：GOP framebuffer → 各顯示卡驅動
 │  └─ net/                   網路堆疊
 ├─ ai/                       AI 子系統
@@ -44,7 +46,7 @@ Zeton/
 │  ├─ yin/                 陰：AI 群組 2，可與陽互換角色
 │  └─ taiji/               太極：第三模型，平衡陰陽兩組、熱抽換故障 AI 模組
 ├─ scripts/                  build、run-qemu、mkdisk-duet（BIOS 機器用的 OpenDuet 硬碟映像）、mkusb（實機測試用的 USB 映像，見 docs/實機測試.md）
-├─ tools/                    主機端工具：statemap（state ↔ 位址表）、elf2efi（ELF → PE32+）、mkdisk（硬碟映像）
+├─ tools/                    主機端工具：statemap（state ↔ 位址表）、elf2efi（ELF → PE32+）、scxml-check（比對圖和程式）、mkdisk（硬碟映像）
 └─ docs/                     設計文件（清單見 docs/README.md）
 ```
 

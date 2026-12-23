@@ -168,7 +168,7 @@ PY
   esac
   if ! grep -aqE "$KERNEL_OK" "$log"; then echo "失敗 $name：沒開到 idle（$log）"; tail -n 5 "$log" "$OUT/$name.err"; return 1; fi
   case "$name" in *-noinit) ;; *)
-    if ! grep -aq '\[z-init\] all ok' "$log" || grep -aq '^not ok' "$log" || [ "$(grep -acE '^ok [0-9]+ - ' "$log")" -ne $CHECKS ]; then echo "失敗 $name：init 的自我檢查沒有全過（$log）"; grep -aE '^not ok|init' "$log" | tail -n 5; return 1; fi ;;
+    if ! grep -aq '\[z-init\] all ok' "$log" || grep -aqE '^not ok|WARNING: running without a standby' "$log" || [ "$(grep -acE '^ok [0-9]+ - ' "$log")" -ne $CHECKS ]; then echo "失敗 $name：init 的自我檢查沒有全過（$log）"; grep -aE '^not ok|WARNING|init' "$log" | tail -n 5; return 1; fi ;;
   esac
   if ! grep -aqE "$want" "$log"; then echo "失敗 $name：硬體資訊不對"; grep -aE '\[plat\]|platform:' "$log"; echo "  應該符合：$want"; return 1; fi
   [ $keys = bad ] && { echo "失敗 $name：按鍵的中斷沒有走到 z-init 和 kmod"; return 1; }

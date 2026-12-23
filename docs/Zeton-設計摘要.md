@@ -387,7 +387,9 @@ J.A.R.V.I.S/
 - ✅ 階段一 S4（2026-12-23）：第一支使用者程式 z-init 跑起來了。執行緒、64 級優先權＋10 ms 時間片、各自的位址空間、系統呼叫。z-init 自己做 18 項檢查：碰不到核心、特權指令被擋、忙碌的執行緒輪流跑、撤銷後記憶體能重用。沒有 z-init 或 z-init 當掉時進 `degraded`，其他照常。
 - ✅ 階段一 S5（2026-12-23）：程式之間的同步 IPC。訊息可以帶一個權能，回覆可以留著晚點再回，對方消失時不會永遠等下去。單程（同一個位址空間）166／172／198 條指令（x86_64／aarch64／riscv64），目標是 200 以內；跨位址空間 207／220／237 條，還沒到。快慢兩條路徑用同一串隨機操作對過答案。z-init 的檢查增加到 27 項。
 - ✅ 階段一 S6（2026-12-23）：訊號（Notification）、執行緒計時器、故障訊息、裝置中斷交給使用者空間。程式故障時，負責的程式會收到「在哪裡、為什麼」，可以修好再讓它從原地繼續；主控台按鍵已經由 z-init 用中斷接收。快速路徑只多 1 條指令。z-init 的檢查增加到 34 項。
-- 🔶 第一次進入使用者空間 ✅，z-init（Root Task）的監督工作 ⬜。
+- ✅ 階段一 S7（2026-12-23）：服務框架。每支服務是獨立的程式、自己的位址空間、自己的狀態圖；當掉時報出在哪個 state，由 z-init 重啟，30 秒內第 4 次就放棄。直譯器只有一份、唯讀共用。`<invoke>` 能在進入 state 時啟動服務、離開時收掉。螢幕上有服務看板。
+- ✅ 階段一 S8（2026-12-23）：主、備兩隻 z-init。主的故障或卡住，備的接手，其他服務不重啟。在隨機的位置弄死主的 300 次，三架構都撐得住。z-init 的檢查增加到 52 項。
+- ✅ 第一次進入使用者空間；z-init（Root Task）監督服務、有備援。
 - 🔶 Capability 權能樹 ✅；Fastpath IPC（1+7 暫存器）✅；Notification ✅。
 - ⬜ 多核：Zeton 自己叫醒其他核（ARM 用 PSCI CPU_ON；模擬器兩版都已支援 1–4 顆）。
 - ⬜ 把模組從核心內移到使用者空間服務（§13）。
@@ -409,7 +411,7 @@ J.A.R.V.I.S/
 | 名稱 | ZeroN（撞名） | **Zeton（無極）**，定案 |
 | 語言 | Rust（no_std） | **C++20**，定案（2026-12-23 再比較過：核心維持 C++；使用者空間服務各自是獨立 ELF，階段二可以逐支考慮 Rust） |
 | 平台 | ARM64＋RISC-V 優先 | **三架構**，順序 x86_64 → ARM64 → RISC-V 64，完成度保持一致，定案 |
-| 模組在哪裡跑 | 全部是使用者空間服務 | 使用者模式已經有了（S4），目前只有 z-init 在使用者空間；原有的 6 個模組還跑在核心裡。目標是階段二把其中 5 個移到使用者空間，只留 `kernel.scxml` 跑開機，SCXML 直譯器只由 z-init 帶一份，各服務共用程式碼、各自跑自己的圖（2026-12-23 定案，階段一設計 §10.7） |
+| 模組在哪裡跑 | 全部是使用者空間服務 | 使用者模式已經有了（S4），目前 z-init 和三支測試服務在使用者空間（S7）；原有的 6 個模組還跑在核心裡。目標是階段二把其中 5 個移到使用者空間，只留 `kernel.scxml` 跑開機，SCXML 直譯器只由 z-init 帶一份，各服務共用程式碼、各自跑自己的圖（2026-12-23 定案，階段一設計 §10.7） |
 | 服務名稱前綴 | `z-`（Zero） | **沿用 `z-`**，定案（2026-12-23，取代同一天稍早的「不加前綴」）：`z-npud`、`z-agentd`、`z-debugd`…，放在 `\Zeton\services\`。init 改成 `z-init`；還在核心裡的 gfx、net、taiji、yang、yin 也現在就改成 `z-gfx`、`z-netd`、`z-taiji`、`z-yang`、`z-yin`。程式已經改好（2026-12-23，`bdce590`），範圍見`docs/Zeton-交接-程式改名-z前綴.md` |
 | x86_64 的 IPC 暫存器 | 沒討論 | 階段一設計 §8.1 |
 | 核心規模 | ~1.5 萬行 | 目標相同 |
@@ -428,7 +430,7 @@ J.A.R.V.I.S/
 | ARM64 wasm 核心 | `emulator/native/arm64/build-wasm.sh`（LLVM clang 含 wasm32） | `emulator/web/js/cpu/arm/a64-wasm.js`（單核）、`a64-wasm-smp.js`（多核：shared memory＋TLS）（產物進 git） |
 | RISC-V wasm 核心 | `emulator/native/riscv64/build-wasm.sh`（編的是 `vm-native/src/rv/` 同一份 C） | `emulator/web/js/cpu/riscv/rv64-wasm.js`（產物進 git；忘了重編測試會失敗） |
 | QEMU 開機 | `os/scripts/run-qemu.ps1 -Arch x86_64\|aarch64\|riscv64`（Mac：`run-qemu.sh <arch>`） | q35+OVMF／virt+AAVMF／virt+OpenSBI+EDK2，序列埠到主控台（2026-12-22 三架構都在 Linux 的 QEMU 8.2.2 實測過；這兩個腳本本身在 Mac／Windows 還沒試） |
-| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、z-init 的自我檢查、從 USB 開機並存日誌（共 60 種）；日誌在 `os/build/qemu-test/` |
+| QEMU 自動測試 | `os/scripts/test-qemu.sh`（可以只給情境名稱） | 三架構開到 idle、硬體資訊正確、位址被占用會搬、故意犯錯會故障、模組故障會自動重載、idle 真的睡、權能、z-init 的自我檢查、服務和主／備 z-init 的壓力測試、從 USB 開機並存日誌（共 75 種）；日誌在 `os/build/qemu-test/` |
 | kernel 主機端測試 | `os/kernel/test/host/run.sh [步數]` | 權能的隨機測試（預設一百萬步），位址空間、執行緒、排程的隨機測試（二十五萬步）；另用 ASan／UBSan 各跑一部分 |
 | 模擬器 | `cd emulator; npm start`／`npm test` | `http://localhost:8081`，零相依、免建置 |
 | vm-native | Mac：`vm-native/build-mac.sh`；Windows：CMake + VS2022 | `vm-native`、`test-core` |

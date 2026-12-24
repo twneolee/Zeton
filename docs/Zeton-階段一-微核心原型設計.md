@@ -145,21 +145,28 @@ struct PlatformInfo {            // 64 bytes
   <state id="console"><transition event="done" target="memory"/></state>
   <state id="memory">
     <transition event="done" target="traps"/>
-    <transition event="error.*" target="panic"/>
+    <transition event="error.*" target="panic"/> <!-- error.wx：有記憶體可寫又可執行 -->
   </state>
   <state id="traps">
+    <!-- 中斷控制器、計時器；1 秒內沒收到計時器中斷送 error.timer -->
     <transition event="done" target="framebuffer"/>
-    <transition event="error.*" target="panic"/>
+    <transition event="error.*" target="panic"/> <!-- error.irq：中斷控制器不能用；error.timer：1 秒內沒有計時器中斷 -->
   </state>
   <state id="framebuffer"><transition event="done" target="ipc"/></state>
-  <state id="ipc"><transition event="done" target="modules"/></state>
+  <state id="ipc">
+    <!-- 物件：模組的端點、權能表與 Untyped -->
+    <transition event="done" target="modules"/>
+    <transition event="error.*" target="panic"/> <!-- error.memory：記憶體不夠 -->
+  </state>
   <state id="modules"><transition event="done" target="statemap"/></state>
   <state id="statemap"><transition event="done" target="root"/></state>
   <state id="root">
-    <transition event="done" target="idle"/>
-    <transition event="error.*" target="degraded"/>
+    <!-- 使用者空間的第一支程式 init -->
+    <transition event="done" target="idle"/> <!-- z-init 開始跑了 -->
+    <transition event="error.*" target="degraded"/> <!-- error.root：z-init 起不來；error.root.missing：沒有 z-init.elf -->
   </state>
-  <state id="idle"><transition event="root.lost" target="degraded"/></state>
+  <state id="idle"><transition event="root.lost" target="degraded"/></state> <!-- 兩隻 z-init 都死了 -->
+  <!-- init 起不來或死了：模組、主機命令還活著，方便查問題 -->
   <state id="degraded"/>
   <final id="panic"/>
 </scxml>
@@ -678,31 +685,34 @@ z-init 和其他程式一樣，流程畫在圖上，程式只補每個 state 的
 ```xml
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-init" initial="boot">
   <state id="boot">                         <!-- 讀 InitInfo、服務清單 -->
-    <transition event="role.primary" target="primary"/>
-    <transition event="role.standby" target="standby"/>
+    <transition event="role.primary" target="primary"/> <!-- 當主的 -->
+    <transition event="role.standby" target="standby"/> <!-- 當備援 -->
   </state>
   <state id="standby">                      <!-- 平常在睡，看主的心跳 -->
-    <transition event="peer.fault peer.stalled peer.handover" target="takeover"/>
+    <transition event="peer.fault peer.stalled peer.handover" target="takeover"/> <!-- 主的當掉／卡住／交棒 -->
   </state>
   <state id="takeover" initial="suspend">
-    <state id="suspend"><transition event="done" target="check"/></state>      <!-- 先停住舊的主 -->
-    <state id="check"><transition event="done" target="reclaim"/></state>      <!-- 核對服務表，隔離可疑的 -->
-    <state id="reclaim"><transition event="done" target="primary"/></state>    <!-- 回收舊的主 -->
+    <!-- 先停住舊的主 -->
+    <state id="suspend"><transition event="done" target="check"/></state> <!-- 停住了 -->
+    <!-- 核對服務表，隔離可疑的 -->
+    <state id="check"><transition event="done" target="reclaim"/></state> <!-- 核對完 -->
+    <!-- 回收舊的主 -->
+    <state id="reclaim"><transition event="done" target="primary"/></state> <!-- 接手完成，變成主的 -->
   </state>
   <state id="primary" initial="backup">
     <state id="backup">                     <!-- 建立新的備援 -->
-      <transition event="done" target="services"/>
-      <transition event="error.*" target="alone"/>
+      <transition event="done" target="services"/> <!-- 備援好了 -->
+      <transition event="error.*" target="alone"/> <!-- 建不出來 -->
     </state>
     <state id="services">                   <!-- 啟動還沒跑的、重建被隔離的 -->
-      <transition event="done" target="supervise"/>
-      <transition event="peer.fault peer.stalled" target="backup"/>
+      <transition event="done" target="supervise"/> <!-- 都啟動了 -->
+      <transition event="peer.fault peer.stalled" target="backup"/> <!-- 備援當掉／卡住 -->
     </state>
     <state id="supervise">
-      <transition event="peer.fault peer.stalled" target="backup"/>
+      <transition event="peer.fault peer.stalled" target="backup"/> <!-- 備援當掉／卡住 -->
     </state>
     <state id="alone">                      <!-- 沒有備援：照樣監督，10 秒後再試 -->
-      <transition event="retry" target="backup"/>
+      <transition event="retry" target="backup"/> <!-- 10 秒到了 -->
     </state>
   </state>
 </scxml>
@@ -713,53 +723,53 @@ z-init 和其他程式一樣，流程畫在圖上，程式只補每個 state 的
 ```xml
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-service" initial="adopt">
   <state id="adopt">                        <!-- 看服務表：第一次開機，還是接手來的 -->
-    <transition event="table.new" target="waiting"/>
-    <transition event="table.running" target="running"/>
-    <transition event="table.suspect" target="quarantined"/>
-    <transition event="table.gave_up" target="gave_up"/>
-    <transition event="table.off" target="off"/>
+    <transition event="table.new" target="waiting"/> <!-- 第一次開機 -->
+    <transition event="table.running" target="running"/> <!-- 接手，服務正常 -->
+    <transition event="table.suspect" target="quarantined"/> <!-- 接手，紀錄可疑 -->
+    <transition event="table.gave_up" target="gave_up"/> <!-- 之前就放棄了 -->
+    <transition event="table.off" target="off"/> <!-- 沒有啟動過 -->
   </state>
   <state id="off">                          <!-- 沒人叫它（invoke 才啟動的） -->
-    <transition event="cmd.start" target="waiting"/>
+    <transition event="cmd.start" target="waiting"/> <!-- 有人叫它 -->
   </state>
   <state id="waiting">                      <!-- 等 after 寫的那幾支 -->
-    <transition event="deps.ready" target="starting"/>
-    <transition event="cmd.stop" target="off"/>
+    <transition event="deps.ready" target="starting"/> <!-- 前面的好了 -->
+    <transition event="cmd.stop" target="off"/> <!-- 不用了 -->
   </state>
   <state id="starting">                     <!-- 從原檔建立；5 秒內要 ready -->
-    <transition event="ready" target="running"/>
-    <transition event="fault" target="inspecting"/>
-    <transition event="error.* timeout" target="stopping"/>
-    <transition event="cmd.stop" target="retiring"/>
+    <transition event="ready" target="running"/> <!-- 服務說準備好了 -->
+    <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
+    <transition event="error.* timeout" target="stopping"/> <!-- 建不起來／5 秒沒好 -->
+    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
   <state id="running">
-    <transition event="fault" target="inspecting"/>
-    <transition event="cmd.restart" target="stopping"/>
-    <transition event="cmd.stop" target="retiring"/>
+    <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
+    <transition event="cmd.restart" target="stopping"/> <!-- 要求重啟 -->
+    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
   <state id="inspecting">                   <!-- 記下停在哪個 state；有 z-debugd 就等它抄現場 -->
-    <transition event="debug.hold" target="held"/>
-    <transition event="debug.done timeout" target="stopping"/>
-    <transition event="cmd.stop" target="retiring"/>
+    <transition event="debug.hold" target="held"/> <!-- 有人在看 -->
+    <transition event="debug.done timeout" target="stopping"/> <!-- 抄完現場／等太久 -->
+    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
   <state id="held">                         <!-- 停著給 GDB 看 -->
-    <transition event="debug.resume" target="running"/>
-    <transition event="debug.done cmd.restart" target="stopping"/>
-    <transition event="cmd.stop" target="retiring"/>
+    <transition event="debug.resume" target="running"/> <!-- 繼續執行 -->
+    <transition event="debug.done cmd.restart" target="stopping"/> <!-- 看完了／要求重啟 -->
+    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
   <state id="stopping">                     <!-- 驅動先停裝置，再回收記憶體，算次數 -->
-    <transition event="done" target="starting"/>
-    <transition event="limit error.*" target="gave_up"/>
+    <transition event="done" target="starting"/> <!-- 收好了 -->
+    <transition event="limit error.*" target="gave_up"/> <!-- 30 秒內超過 3 次／收不回來 -->
   </state>
   <state id="retiring">                     <!-- 收掉，不再啟動 -->
-    <transition event="done" target="off"/>
-    <transition event="error.*" target="gave_up"/>
+    <transition event="done" target="off"/> <!-- 收好了 -->
+    <transition event="error.*" target="gave_up"/> <!-- 收不回來 -->
   </state>
   <state id="quarantined">                  <!-- 先停住，有了新備援才重建 -->
-    <transition event="backup.ready" target="stopping"/>
+    <transition event="backup.ready" target="stopping"/> <!-- 有新備援了 -->
   </state>
   <state id="gave_up">
-    <transition event="cmd.restart" target="stopping"/>
+    <transition event="cmd.restart" target="stopping"/> <!-- 手動救回 -->
   </state>
 </scxml>
 ```

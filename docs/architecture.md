@@ -20,7 +20,7 @@
 - entry.S 把暫存器存成 `arch::Context` → `trap_fault`／`trap_irq`；處理時全程關中斷、用自己的堆疊
 - 模組的動作經 `trap::run_guarded` 執行：故障 → 印 `模組.state` → 丟掉動作、凍結狀態圖 → `#_supervisor` 收到 `trap.fault` → 重新載入
 - 其他故障（kernel 自己、關著中斷時、NMI／SError）→ 印暫存器後停機
-- kmod（`kmain.cpp` 的 `kmod_loop`）沒事就 `hlt`／`wfi`；沒有固定 tick，要醒才 `arch::set_alarm`
+- bdm（`kmain.cpp` 的 `bdm_loop`）沒事就 `hlt`／`wfi`；沒有固定 tick，要醒才 `arch::set_alarm`
 - 主控台按任何鍵會印出每個模組目前的 state
 - 測試用的犯錯動作在 `core/selftest.cpp`
 
@@ -33,7 +33,7 @@
 ## 使用者空間（`include/zeton/abi.h`、`kernel/core/{thread,aspace,syscall,init}.cpp`）
 - 核心是事件式的：進核心時暫存器直接存進目前執行緒的 TCB，回去時從 `g_root.current` 還原，換執行緒不用抄。除了 IPC 快速路徑，離開核心都會走 `sched::leave`
 - 核心從不讀寫使用者的記憶體；參數、結果全部走暫存器
-- 優先權 1–63，同級 10 ms 輪流；0 級是 `kmod`。使用者程式一直忙碌時，核心裡的 SCXML 模組會等到它睡
+- 優先權 1–63，同級 10 ms 輪流；0 級是 `bdm`。使用者程式一直忙碌時，核心裡的 SCXML 模組會等到它睡
 - `init::start` 只用一般的權能操作替 init 建東西；InitInfo（唯讀頁）告訴它拿到哪些 Untyped
 - 使用者程式：`libs/sys`（系統呼叫包裝、進入點、連結腳本）、`services/init`；只能用整數
 - 出錯的執行緒停在 `Faulted`，日誌印 `[fault] thread N: …`；有故障端點的由負責的人處理，核心不印。主、備 z-init 都死了 → `root.lost` → `degraded`
@@ -80,7 +80,7 @@
 ## 熱重載與 AI supervisor
 - `module::reload(index, 原文)`：先在新的 `Chart` 上載入，成功才取代（重新登記 trace、從初始狀態開始），失敗保留舊的；
   成功的原文成為「最後一份正常版本」（`restore()` 用）。arena 尚不回收舊的狀態圖
-- 主機命令信箱（trace 裝置 +0x08..+0x14）：Reload、Event；kmod 每 10 ms 醒來看一次（這個裝置沒有中斷）
+- 主機命令信箱（trace 裝置 +0x08..+0x14）：Reload、Event；bdm 每 10 ms 醒來看一次（這個裝置沒有中斷）
 - `<send target="#_supervisor">` → `supervisor::on_event` 排入佇列，等所有狀態圖穩定後在 `run_pending` 處理
   （送出者當下還在執行，不能立刻重新載入它）
 - supervisor：故障 → `report_fault` → 依 taiji 狀態選值班的 monitor（yang_monitors → yang，yin_monitors → yin）

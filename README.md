@@ -38,7 +38,7 @@ Zeton/
 ├─ libs/service/             寫一支服務用的函式庫（說明在 include/zeton/service.h 開頭）
 ├─ services/                 微服務（每個都有自己的 .scxml）；services.xml 是服務清單
 │  ├─ init/                  z-init：使用者空間的第一支程式，啟動、監督、重啟其他服務；有主、備兩隻
-│  ├─ debugd/                z-debugd：序列埠、核心日誌、飛行紀錄轉給除錯面板
+│  ├─ debugd/                z-debugd：序列埠、核心日誌、GDB、停點、飛行紀錄轉給除錯面板
 │  ├─ demo/、echo/、old/、peer/ 驗收用的測試服務，也是寫服務的範例
 │  ├─ gfx/                   顯示：GOP framebuffer → 各顯示卡驅動
 │  └─ net/                   網路堆疊

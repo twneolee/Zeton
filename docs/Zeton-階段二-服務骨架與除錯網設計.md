@@ -455,7 +455,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 
 ### 6.2 `bdm`：只留在開發版，z-init 載入後失效〔定〕（2026-12-23 使用者決定）
 
-**`bdm`**（Boot Debug Monitor，開機除錯）是核心裡最低優先權的執行緒。現在它還兼著跑沒搬出去的 5 個模組；P3 把模組搬走後，就是下表的樣子。它不是服務，不加 `z-`。
+**`bdm`**（Boot Debug Monitor，開機除錯）現在是核心裡最低優先權的執行緒，還兼著跑沒搬出去的 5 個模組。P3 把模組搬走後，它變成 `kernel.scxml` 叫起的一張子圖，就是下表的樣子。它不是服務，不加 `z-`。
 
 | | 開發版 | 出貨版 |
 |---|---|---|
@@ -463,11 +463,35 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 | z-init 載入後 | `bdm` **失效**，不再執行 | — |
 | z-init 載入失敗（`degraded`） | `bdm` 繼續有效，可以看停在哪個 state、送事件重試 | 只在螢幕和序列埠印出原因 |
 
-- **失效的時間點**：z-init 回報 `ready`、`kernel.scxml` 進到 `idle` 之後。失效時依序：不再收命令 → 放掉 trace 裝置，由 z-init 收著，等 z-debugd 啟動再交給它 → 執行緒結束，不再排程。
-- **失效後不會再活過來**，兩隻 z-init 都死了也一樣（見下面的 `root.lost`）。所以熱更換核心時沒有 `bdm` 的狀態要交接；新核心接手時，它的 `bdm` 一開始就是失效的。
+- **失效的時間點**：z-init 回報 `ready`、`kernel.scxml` 進到 `idle` 之後。失效時依序：不再收命令 → 放掉 trace 裝置，由 z-init 收著，等 z-debugd 啟動再交給它 → 子圖收掉，不再執行。
+- **失效後不會再活過來**，兩隻 z-init 都死了也一樣（見下面的 `root.lost`）。所以熱更換核心時沒有 `bdm` 的狀態要交接；新核心接手時直接在 `idle`，不經過 `boot`，自然就沒有 `bdm`。
 - `bdm` 裡只剩 `kernel.scxml`。5 個模組在兩種版本都搬出去，不留在開發版的 `bdm` 裡，否則兩種版本跑的東西不一樣，測了也不算數。
 - 出貨版在編譯時拿掉 `bdm`、trace、命令信箱，不是用設定關掉。
-- idle 是另一條只會睡的核心執行緒，兩種版本都有。
+- **用 `<invoke>` 掛在 `kernel.scxml` 上〔定〕**（2026-12-25）。什麼時候有效、什麼時候失效，全部由圖決定，程式裡不另外判斷：
+
+```xml
+<scxml name="kernel" initial="boot" …>
+  <state id="boot" initial="console">
+    <invoke id="bdm" type="scxml" src="bdm.scxml"/>     <!-- 進入 boot 就有，離開就收掉 -->
+    <state id="console">…</state>  …  <state id="root">
+      <transition event="done" target="idle"/>          <!-- z-init 準備好：離開 boot，bdm 失效 -->
+      <transition event="error.*" target="degraded"/>
+    </state>
+    <state id="degraded"><transition event="retry" target="root"/></state>   <!-- 還在 boot 裡，bdm 繼續有效 -->
+  </state>
+  <state id="idle"/>
+  <final id="panic"/>
+</scxml>
+```
+
+  - 用的是「同一支程式裡的子圖」（`type="scxml"`，階段一 §8.7）。不能用 `zeton:service`：那要由 z-init 啟動，而 `bdm` 在 z-init 之前就要用。
+  - `bdm.scxml` 用 `<parallel>` 分成互不相干的幾區：收命令、送 trace。按鍵和計時以後由 z-debugd、z-init 做（§5.1、下面的 K8）。收掉時的動作是放掉 trace 裝置。
+  - 兩張圖在同一條執行緒上輪流跑，所以 `bdm` 只能在兩步之間做事；某一步的動作卡死時它幫不上忙，要用模擬器停整台機器。
+  - `idle` 之後，這條執行緒就只會睡，它就是 idle 執行緒，不必另外建一條。
+  - 核心的直譯器宿主要補 `on_invoke`、`on_cancel`，只收 `type="scxml"`；`zeton:service` 照舊拒絕載入。
+  - **出貨版沒有 `bdm`**：建置時從同一份 `kernel.scxml` 自動拿掉 `<invoke>` 那一行，不另外維護一份圖。不能留著讓它載入失敗：那會送出 `error.invoke.bdm`，被 `error.*` 接住，結果是停機。
+  - 已用 `libs/scxml` 在主機端跑過上面的圖：正常開機在進 `idle` 前收掉、`error.root` 進 `degraded` 時還在、重試成功後收掉、`panic` 時收掉。
+- idle 執行緒兩種版本都有，就是上面那條。
 - z-debugd 還沒接手 trace 的那一小段，面板暫時沒有更新；服務的飛行紀錄照記，接手後補得回來。
 - **實機收日誌後自動重開機**（`docs/實機測試.md`，現在由 `bdm` 計時 20 秒）：改由 z-init 計時，時間到再請核心把日誌收尾、重開機（K8）。核心自己當掉時的自動重開機不變，仍由核心處理。z-init 兩隻都死時走下一項，同樣要先收尾日誌；這種開機在開發版也會重開，不停住。
 - `root.lost`（兩隻 z-init 都死）改由核心直接處理，不再推動狀態圖：開發版印出兩隻 z-init 的現場後停住、保留記憶體給模擬器查；出貨版重開機。`degraded` 這個 state 只剩「開機時 z-init 起不來」一種情況。
@@ -762,7 +786,7 @@ struct TensorDesc {
 | P0 ✅ 2026-12-24 | `services.xml` 的 `<send>`、`after`、服務之間直接的事件通道（`libs/service`、留在服務外面的頁 S7 已做） | 兩支測試服務用 `<send>` 互傳；殺掉一支，另一支收到 `peer.down`、`peer.up`，通道照用 |
 | P1 ✅ 2026-12-24 | z-debugd：序列埠、核心日誌、trace 轉送、K6 | 模擬器面板看得到使用者空間服務的 state；殺掉 z-debugd，系統照常 |
 | P2 | GDB、停點命令、K1、K2、K4 | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state |
-| P3 | 5 個模組搬出去、`bdm` 改成 §6.2 的樣子、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 不再被排程；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
+| P3 | 5 個模組搬出去、`bdm` 改成 `kernel.scxml` 用 `<invoke>` 叫起的子圖（§6.2）、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 的子圖已經收掉；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
 | P4 | z-shell（序列埠） | §7 不需要裝置的指令全部能用 |
 | P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5；服務換版（§4.4） | `reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確；`update z-gfx` 換成會當的版本，自動退回，別的服務重啟次數是 0 |
 | P5b | 執行中加入、移除服務（§4.5） | 執行中加入一支清單裡沒有的測試服務，和現有服務互傳；不同意就什麼都沒變；會當的自動移除；加入、移除 1000 次用量不變；別的服務重啟次數是 0 |

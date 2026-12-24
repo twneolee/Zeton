@@ -158,7 +158,7 @@ static void check_all() {
     // 排程
     Thread* cur = g_root.current;
     CHECK(cur && cur->state == ThreadState::Running);
-    CHECK(sched::is_kmod(cur) || threads.count(cur));
+    CHECK(sched::is_bdm(cur) || threads.count(cur));
     std::set<Thread*> queued;
     int top = -1;
     for (int p = 0; p < 64; ++p) {
@@ -167,15 +167,15 @@ static void check_all() {
         Thread* prev = nullptr;
         for (Thread* t = q.head; t; prev = t, t = t->next) {
             CHECK(t->prev == prev && t->prio == p && t->state == ThreadState::Ready && queued.insert(t).second);
-            CHECK(sched::is_kmod(t) || threads.count(t));
+            CHECK(sched::is_bdm(t) || threads.count(t));
             top = p;
         }
         CHECK(q.tail == prev);
     }
     for (Thread* t : threads) CHECK((t->state == ThreadState::Ready) == bool(queued.count(t)) && (t->state != ThreadState::Running || t == cur));
     CHECK(top <= cur->prio);                               // 跑的一定是最優先的
-    if (!sched::is_kmod(cur) && top == cur->prio) CHECK(g_alarm <= g_root.slice_end); // 有同級在等，一定有鬧鐘
-    CHECK(g_active_root == (sched::is_kmod(cur) ? 0 : mm::v2p(reinterpret_cast<void*>(cur->vspace.object))) || (sched::is_kmod(cur) && !g_root.active_aspace));
+    if (!sched::is_bdm(cur) && top == cur->prio) CHECK(g_alarm <= g_root.slice_end); // 有同級在等，一定有鬧鐘
+    CHECK(g_active_root == (sched::is_bdm(cur) ? 0 : mm::v2p(reinterpret_cast<void*>(cur->vspace.object))) || (sched::is_bdm(cur) && !g_root.active_aspace));
 }
 
 static std::map<Thread*, uint64_t> g_mark; // 每條執行緒放一個記號在暫存器裡：換來換去要跟著它
@@ -184,8 +184,8 @@ static void leave() {
     sched::leave();
     const arch::Context& c = g_root.current->ctx;
     if (g_root.current != before) ++g_done[10];
-    if (!sched::is_kmod(g_root.current)) CHECK(c.rbx == g_mark[g_root.current] && arch::ctx_is_user(c));
-    else CHECK(c.rbx == 0xC0DE); // kmod
+    if (!sched::is_bdm(g_root.current)) CHECK(c.rbx == g_mark[g_root.current] && arch::ctx_is_user(c));
+    else CHECK(c.rbx == 0xC0DE); // bdm
 }
 
 // 舊的對映紀錄不能害到後來的人

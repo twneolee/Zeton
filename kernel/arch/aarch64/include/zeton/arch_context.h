@@ -5,7 +5,7 @@ extern "C" void zeton_guard_fail();
 namespace zeton::arch {
 struct alignas(16) Context {
     uint64_t x[31];
-    uint64_t sp, elr, spsr; // sp = SP_EL0（kmod 和使用者程式都用它；SP_EL1 只給例外處理）
+    uint64_t sp, elr, spsr; // sp = SP_EL0（bdm 和使用者程式都用它；SP_EL1 只給例外處理）
 };
 struct JumpBuf { uint64_t r[13]; }; // x19–x30 sp
 inline uint64_t ctx_pc(const Context& c) { return c.elr; }

@@ -113,7 +113,7 @@ PY
   local limit=$LIMIT init_done='\[z-init\] (all ok|FAILED)|DEGRADED|\[z-init\] #[01] .*cannot start'
   case "$name" in *-mod_*) done_re="$KERNEL_OK|BOOT FAILED|\[kern\] halted" ;; *-bothdead) init_done='DEGRADED' ;; *-stress) limit=$((LIMIT * 4)) ;; esac
   while kill -0 $pid 2>/dev/null && [ $t -lt $((limit * 2)) ] && ! grep -aqE "$done_re" "$log" 2>/dev/null; do sleep 0.5; t=$((t + 1)); done
-  # kmod 印出 idle 時 z-init 還在做驗收（它在等服務，CPU 有空）：等它做完。kernel 自己停掉的情境不用等
+  # bdm 印出 idle 時 z-init 還在做驗收（它在等服務，CPU 有空）：等它做完。kernel 自己停掉的情境不用等
   case "$name" in *-test_*|*-mod_*) ;; *)
     while kill -0 $pid 2>/dev/null && [ $t -lt $((limit * 2)) ] && grep -aqE "$KERNEL_OK" "$log" && ! grep -aqE "$init_done" "$log"; do sleep 0.5; t=$((t + 1)); done ;; esac
   sleep 0.3
@@ -124,7 +124,7 @@ PY
         local a b; a=$(awk '{print $14+$15}' "/proc/$pid/stat"); sleep 2; b=$(awk '{print $14+$15}' "/proc/$pid/stat"); busy=$(((b - a) / 2))
       fi
       if ! grep -aqE 'console=4' "$log"; then # SBI 主控台沒有中斷
-# 按兩次：第一次之後中斷線要重新放開，第二次才會來。init 印出收到的字，kmod 印出各模組的 state
+# 按兩次：第一次之後中斷線要重新放開，第二次才會來。init 印出收到的字，bdm 印出各模組的 state
         local n ch code; keys=ok
         for ch in x:120 y:121; do
           n=$(grep -ac 'active=boot_fb' "$log"); code=${ch#*:}; printf %s "${ch%:*}" >&9
@@ -177,7 +177,7 @@ PY
     if ! grep -aq '\[z-init\] all ok' "$log" || grep -aqE '^not ok|WARNING: running without a standby' "$log" || [ "$(grep -acE '^ok [0-9]+ - ' "$log")" -ne $CHECKS ]; then echo "失敗 $name：init 的自我檢查沒有全過（$log）"; grep -aE '^not ok|WARNING|init' "$log" | tail -n 5; return 1; fi ;;
   esac
   if ! grep -aqE "$want" "$log"; then echo "失敗 $name：硬體資訊不對"; grep -aE '\[plat\]|platform:' "$log"; echo "  應該符合：$want"; return 1; fi
-  [ $keys = bad ] && { echo "失敗 $name：按鍵的中斷沒有走到 z-init 和 kmod"; return 1; }
+  [ $keys = bad ] && { echo "失敗 $name：按鍵的中斷沒有走到 z-init 和 bdm"; return 1; }
   [ -n "$busy" ] && [ "$busy" -gt 25 ] && { echo "失敗 $name：idle 時還用掉 $busy% CPU，沒有真的睡"; return 1; }
   echo "通過 $name（$((t / 2)) 秒，idle ${busy:-?}% CPU，按鍵 $keys）$(grep -a "us, longest" "$log" | tr -d "\r" | sed "s/.*selftest\]/ /")  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
 }

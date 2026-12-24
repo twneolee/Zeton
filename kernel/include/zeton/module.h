@@ -43,7 +43,7 @@ void report_fault(uint32_t index, const char* reason);
 bool reload(uint32_t index, const char* new_scxml, uint64_t size, const char** error = nullptr);
 bool restore(uint32_t index);           // 重新載入最後一份正常版本
 
-// kmod 主迴圈呼叫：處理主機命令信箱（注入事件、熱重載）。有處理到命令回傳 true
+// bdm 主迴圈呼叫：處理主機命令信箱（注入事件、熱重載）。有處理到命令回傳 true
 bool poll();
 void print_all();                       // 印出每個模組目前的 state
 

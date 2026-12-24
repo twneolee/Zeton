@@ -67,7 +67,7 @@ Status thread_op(const Call& k, Method m) {
         return Status::Ok;
     }
     case Method::SetPriority:
-        if (!k.arg(1) || k.arg(1) > 63) return Status::BadArg; // 0 級只給 kmod
+        if (!k.arg(1) || k.arg(1) > 63) return Status::BadArg; // 0 級只給 bdm
         if (k.arg(1) > k.self->prio) return Status::BadRights;
         if (t->state == ThreadState::Ready) {
             thread::stop(t, ThreadState::Inactive);
@@ -171,7 +171,7 @@ void syscall(arch::Context& c) {
         if (r == Status::Ok && Op(d & 0xFF) != Op::Send && Op(d & 0xFF) != Op::TrySend && Op(d & 0xFF) != Op::Reply && Op(d & 0xFF) != Op::SaveReply) return;
         break;
     }
-    case Op::DebugGetc: { // 讀到的也給 kmod 一份：它照樣印出每個模組在哪個 state
+    case Op::DebugGetc: { // 讀到的也給 bdm 一份：它照樣印出每個模組在哪個 state
         int ch = arch::early_console_getc();
         if (ch >= 0) trap::console_feed(ch);
         arch::ctx_mr(c, 1) = uint64_t(int64_t(ch));

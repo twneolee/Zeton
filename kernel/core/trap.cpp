@@ -19,7 +19,7 @@ struct Guard {
 };
 Guard* g_guard = nullptr;
 
-// 主控台收到的字：中斷放進來、kmod 拿走，一邊只改一個索引
+// 主控台收到的字：中斷放進來、bdm 拿走，一邊只改一個索引
 constexpr uint32_t kRing = 64;
 volatile uint8_t g_ring[kRing];
 volatile uint32_t g_ring_in = 0, g_ring_out = 0;

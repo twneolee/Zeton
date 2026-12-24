@@ -87,7 +87,7 @@ ZETON_STATE_TEXT(kernel, memory) void st_memory() {
     if (a.bad) report("error.wx");
 }
 
-// 中斷控制器、計時器；真的收到一次計時器中斷才算好。之後 kmod 一直開著中斷執行
+// 中斷控制器、計時器；真的收到一次計時器中斷才算好。之後 bdm 一直開著中斷執行
 ZETON_STATE_TEXT(kernel, traps) void st_traps() {
     const PlatformInfo& p = g_boot->platform;
     trap::init(p);
@@ -172,7 +172,7 @@ ZETON_STATE_TEXT(kernel, modules) void st_modules() {
     klog::puts(trace::enabled() ? " (trace on)\n" : "\n");
 }
 
-// 啟動使用者空間的第一支程式。它比 kmod 優先，所以馬上就會開始跑
+// 啟動使用者空間的第一支程式。它比 bdm 優先，所以馬上就會開始跑
 ZETON_STATE_TEXT(kernel, root) void st_root() {
     bool missing = false;
     arch::irq_disable(); // 從這裡起動到的東西，中斷裡也會用（排程佇列、權能）
@@ -218,8 +218,8 @@ ZETON_STATE_ACTION(kernel, statemap, st_statemap)
 ZETON_STATE_ACTION(kernel, root, st_root)
 ZETON_STATE_ACTION(kernel, degraded, st_degraded)
 
-// kmod：核心裡唯一會被中斷的程式。處理主機命令和主控台按鍵，沒事就睡
-[[noreturn]] void kmod_loop() {
+// bdm：核心裡唯一會被中斷的程式。處理主機命令和主控台按鍵，沒事就睡
+[[noreturn]] void bdm_loop() {
     // 收日誌的開機：跑 20 秒（init 的自我檢查幾秒就做完），然後自己重開機
     uint64_t finish_at = klog::collecting() ? arch::now() + 20 * g_boot->platform.clock_hz : 0;
     if (finish_at) klog::puts("[log] this boot collects a log: restarting in 20 s\n");
@@ -314,5 +314,5 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
     }
 
     klog::line("kern", "init complete, idle");
-    kmod_loop();
+    bdm_loop();
 }

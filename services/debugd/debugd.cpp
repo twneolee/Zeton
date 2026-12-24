@@ -57,7 +57,7 @@ void print_log() {
     zt::post("console.lost");
 }
 void read_keys() {
-    for (;;) { // 經核心讀：kmod 也要知道有人按鍵（P3 模組搬走後改成自己讀）
+    for (;;) { // 經核心讀：bdm 也要知道有人按鍵（P3 模組搬走後改成自己讀）
         sys::Msg m;
         sys::raw(abi::Op::DebugGetc, 0, m);
         if (int64_t(m.mr[0]) < 0) return;

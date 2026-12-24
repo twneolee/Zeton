@@ -23,7 +23,7 @@ bool g_screen = false, g_file_only = false;
 
 void emit(const char* s, uint32_t n) {
     if (g_file_only) return logbox_write(g_box, s, n);
-    bool on = arch::irq_save(); // kmod 印到一半會被 init 打斷，下面這些要一次做完
+    bool on = arch::irq_save(); // bdm 印到一半會被 init 打斷，下面這些要一次做完
     for (uint32_t i = 0; i < n; ++i) g_shared.text[g_count++ % kRing] = s[i];
     g_ctl.count = g_count;
     if (g_box) logbox_write(g_box, s, n);

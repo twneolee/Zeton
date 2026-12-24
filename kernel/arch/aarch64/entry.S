@@ -135,7 +135,7 @@ zeton_arch_drop_low:
     ret
 
 // ---- 例外向量表（2 KB 對齊，16 個入口各 0x80 bytes）----
-// kmod 用 SP_EL0 執行，例外自動換到 SP_EL1：它指著目前執行緒 TCB 裡的 Context 尾端。kind：0 同步、1 IRQ、2 FIQ、3 SError；
+// bdm 用 SP_EL0 執行，例外自動換到 SP_EL1：它指著目前執行緒 TCB 裡的 Context 尾端。kind：0 同步、1 IRQ、2 FIQ、3 SError；
 // +4 = 處理例外的途中又出例外（用 SP_EL1 時）；+8 = 從使用者模式來
 .macro VEC kind
     .balign 0x80

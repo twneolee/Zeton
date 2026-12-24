@@ -1,7 +1,7 @@
 // Zeton — 例外與中斷（設計 §6）
 //
 // 各架構的入口（entry.S）把暫存器存成 arch::Context，再呼叫 trap_fault／trap_irq。
-// 核心裡只有 kmod（kmain 的主迴圈和它執行的 SCXML 動作）會被中斷；處理例外、中斷的程式全程關中斷，
+// 核心裡只有 bdm（kmain 的主迴圈和它執行的 SCXML 動作）會被中斷；處理例外、中斷的程式全程關中斷，
 // 而且用自己的堆疊，所以核心堆疊爆掉時也能處理。
 #pragma once
 #include <stdint.h>
@@ -32,7 +32,7 @@ void init(const PlatformInfo& p);   // 記下主控台的中斷號
 // 執行模組的動作。故障時印出位置、丟掉這次動作並回傳 false（kernel 自己的動作不走這裡：故障就停機）
 bool run_guarded(const char* module, const char* state, void (*fn)());
 
-// kmod 的主迴圈用：上次 clear_wake 之後有沒有中斷進來。關著中斷時看，才不會漏掉
+// bdm 的主迴圈用：上次 clear_wake 之後有沒有中斷進來。關著中斷時看，才不會漏掉
 bool wake_pending();
 void clear_wake();
 void console_feed(int ch);          // 主控台收到一個字（關著中斷呼叫）

@@ -10,7 +10,7 @@ namespace zeton {
 
 namespace {
 constexpr uint64_t kNever = ~0ull;
-Thread g_kmod; // 不是從 Untyped 來的；階段二 kmod 消失後就沒有了
+Thread g_bdm; // 不是從 Untyped 來的；階段二 bdm 消失後就沒有了
 
 void push(Thread* t, bool front) {
     Queue& q = g_root.ready[t->prio];
@@ -46,12 +46,12 @@ int top_prio() { // 沒有就 -1
     return n;
 }
 
-bool can_run(const Thread* t) { return t == &g_kmod || t->vspace.type == abi::Type::AddressSpace; }
+bool can_run(const Thread* t) { return t == &g_bdm || t->vspace.type == abi::Type::AddressSpace; }
 
 void arm() { // 最近的計時器；同級有人在等，才需要在時間片結束時醒來
     const Thread* t = g_root.current;
     uint64_t want = g_root.timers ? g_root.timers->timer_at : kNever;
-    if (t != &g_kmod && g_root.ready[t->prio].head && g_root.slice_end < want) want = g_root.slice_end;
+    if (t != &g_bdm && g_root.ready[t->prio].head && g_root.slice_end < want) want = g_root.slice_end;
     if (want != kNever) sched::set_alarm(want);
 }
 
@@ -79,7 +79,7 @@ void print_fault(const Thread* t) {
 }
 
 // z-init 有主、備兩隻，共用 root 權能表；認得出「z-init 的執行緒」靠的就是這張表。
-// 有一條停下來時才檢查：一條能跑的都沒有了，就沒有人能再做任何事，通知 kmod。要看過整張表，但很少發生
+// 有一條停下來時才檢查：一條能跑的都沒有了，就沒有人能再做任何事，通知 bdm。要看過整張表，但很少發生
 bool is_init(const Thread* t) { return t->cspace.type == abi::Type::CNode && g_root.root_cnode && t->cspace.object == g_root.root_cnode->object; }
 void init_stopped() {
     if (g_root.init_lost) return;
@@ -100,13 +100,13 @@ void init_stopped() {
 namespace sched {
 
 void init() {
-    g_kmod.type = uint8_t(abi::Type::Thread);
-    g_kmod.state = ThreadState::Running;
-    g_root.current = &g_kmod;
+    g_bdm.type = uint8_t(abi::Type::Thread);
+    g_bdm.state = ThreadState::Running;
+    g_root.current = &g_bdm;
     g_root.alarm = kNever;
-    arch::set_trap_frame(&g_kmod.ctx);
+    arch::set_trap_frame(&g_bdm.ctx);
 }
-bool is_kmod(const Thread* t) { return t == &g_kmod; }
+bool is_bdm(const Thread* t) { return t == &g_bdm; }
 Thread* current() { return g_root.current; }
 
 void set_alarm(uint64_t deadline) {
@@ -118,7 +118,7 @@ void set_alarm(uint64_t deadline) {
 void on_timer() {
     g_root.alarm = kNever; // 還沒到期的，離開核心時 arm 會再設
     const uint64_t t = arch::now();
-    if (g_root.current && g_root.current != &g_kmod && t >= g_root.slice_end) g_root.resched = 1;
+    if (g_root.current && g_root.current != &g_bdm && t >= g_root.slice_end) g_root.resched = 1;
     while (Thread* w = g_root.timers) {
         if (w->timer_at > t) break;
         timer_remove(w);
@@ -156,14 +156,14 @@ void leave() {
     }
     Thread* n;
     for (;;) {
-        n = g_root.ready[top_prio()].head; // kmod 不是在跑就是在佇列裡，所以一定找得到
+        n = g_root.ready[top_prio()].head; // bdm 不是在跑就是在佇列裡，所以一定找得到
         pull(n);
         if (can_run(n)) break;
         n->state = ThreadState::Inactive;
     }
     n->state = ThreadState::Running;
     g_root.current = n;
-    aspace::activate(n == &g_kmod ? nullptr : &n->vspace); // kmod 不留著使用者的位址空間：野指標才抓得到
+    aspace::activate(n == &g_bdm ? nullptr : &n->vspace); // bdm 不留著使用者的位址空間：野指標才抓得到
     start_slice(t ? t->prio : -1, n, n == direct);
 }
 
@@ -193,7 +193,7 @@ void stop(Thread* t, ThreadState why) {
 
 void ready(Thread* t) {
     push(t, false);
-    if (g_root.current && t->prio == g_root.current->prio && g_root.current != &g_kmod) arm();
+    if (g_root.current && t->prio == g_root.current->prio && g_root.current != &g_bdm) arm();
 }
 
 void ready_front(Thread* t) { push(t, true); }

@@ -14,7 +14,7 @@ void put16(uint16_t v) { put(uint8_t(v)); put(uint8_t(v >> 8)); }
 void put32(uint32_t v) { put16(uint16_t(v)); put16(uint16_t(v >> 16)); }
 void put64(uint64_t v) { put32(uint32_t(v)); put32(uint32_t(v >> 32)); }
 void puts(const char* s) { while (s && *s) put(uint8_t(*s++)); }
-// z-debugd 也寫這個裝置，而且隨時會插進來：一筆要一次寫完。反過來不用防，kmod 是最低優先權，插不進它中間
+// z-debugd 也寫這個裝置，而且隨時會插進來：一筆要一次寫完。反過來不用防，bdm 是最低優先權，插不進它中間
 struct Whole {
     const bool on = arch::irq_save();
     ~Whole() { arch::irq_restore(on); }

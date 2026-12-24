@@ -3,7 +3,7 @@
 // 核心是事件式的：進核心時，entry.S 把暫存器直接存進目前執行緒 TCB 的 ctx，處理完從 g_root.current 的 ctx 還原。
 // 換執行緒只要改 current，不用抄暫存器。
 //
-// 64 級優先權，數字大的先跑；同級輪流，一次 10 ms。0 級只有 kmod（核心裡跑 SCXML 模組的那條）。
+// 64 級優先權，數字大的先跑；同級輪流，一次 10 ms。0 級只有 bdm（核心裡跑 SCXML 模組的那條）。
 // 沒有固定的 tick：同級還有別人在等時才設鬧鐘。
 #pragma once
 #include <zeton/arch.h>
@@ -59,15 +59,15 @@ struct Queue { Thread *head, *tail; };
 
 namespace sched {
 
-void init();                    // 把目前正在跑的當成 kmod
-bool is_kmod(const Thread* t);
+void init();                    // 把目前正在跑的當成 bdm
+bool is_bdm(const Thread* t);
 Thread* current();
 // 每次要離開核心時呼叫：需要換人就換掉 g_root.current
 void leave();
 void handoff(Thread* from, Thread* to); // IPC 快速路徑：current 已經換成 to，時間片和鬧鐘跟著換
 void on_timer();
 void yield();
-void kick();                    // kmod 用：剛讓執行緒就緒，盡快發生一次中斷來換人
+void kick();                    // bdm 用：剛讓執行緒就緒，盡快發生一次中斷來換人
 void set_alarm(uint64_t deadline); // 最晚這時候要有一次計時器中斷（已經設得更早就不動）
 
 } // namespace sched

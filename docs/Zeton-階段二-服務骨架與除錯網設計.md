@@ -489,12 +489,16 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 
 ```xml
 <scxml name="bdm" initial="waiting" …>
-  <state id="waiting"><transition event="timer.poll" target="checking"/></state>   <!-- 命令信箱沒有中斷，每 10 ms 看一次 -->
-  <state id="checking">
+  <state id="waiting"> <!-- 等時間到：命令信箱沒有中斷，只能定時去看 -->
+    <transition event="timer.poll" target="checking"/> <!-- 每 10 ms -->
+  </state>
+  <state id="checking"> <!-- 看信箱：主機有沒有送命令來 -->
     <transition event="host.command" target="serving"/> <!-- 有命令 -->
     <transition event="host.empty" target="waiting"/> <!-- 沒有命令 -->
   </state>
-  <state id="serving"><transition event="done error.*" target="waiting"/></state> <!-- 做完／命令看不懂 -->
+  <state id="serving"> <!-- 做命令：送事件、熱重載 -->
+    <transition event="done error.*" target="waiting"/> <!-- 做完／命令看不懂 -->
+  </state>
 </scxml>
 ```
 

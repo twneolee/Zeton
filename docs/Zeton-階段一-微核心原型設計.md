@@ -142,33 +142,39 @@ struct PlatformInfo {            // 64 bytes
 
 ```xml
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="console">
-  <state id="console"><transition event="done" target="memory"/></state>
-  <state id="memory">
+  <state id="console"> <!-- 主控台：序列埠可以印字 -->
+    <transition event="done" target="memory"/>
+  </state>
+  <state id="memory"> <!-- 檢查記憶體：可寫的都不能執行 -->
     <transition event="done" target="traps"/>
     <transition event="error.*" target="panic"/> <!-- error.wx：有記憶體可寫又可執行 -->
   </state>
-  <state id="traps">
-    <!-- 中斷控制器、計時器；1 秒內沒收到計時器中斷送 error.timer -->
+  <state id="traps"> <!-- 中斷與計時器：等到第一次計時器中斷才算過 -->
     <transition event="done" target="framebuffer"/>
     <transition event="error.*" target="panic"/> <!-- error.irq：中斷控制器不能用；error.timer：1 秒內沒有計時器中斷 -->
   </state>
-  <state id="framebuffer"><transition event="done" target="ipc"/></state>
-  <state id="ipc">
-    <!-- 物件：模組的端點、權能表與 Untyped -->
+  <state id="framebuffer"> <!-- 畫面：沒有螢幕也繼續 -->
+    <transition event="done" target="ipc"/>
+  </state>
+  <state id="ipc"> <!-- 權能：剩下的記憶體變成權能 -->
     <transition event="done" target="modules"/>
     <transition event="error.*" target="panic"/> <!-- error.memory：記憶體不夠 -->
   </state>
-  <state id="modules"><transition event="done" target="statemap"/></state>
-  <state id="statemap"><transition event="done" target="root"/></state>
-  <state id="root">
-    <!-- 使用者空間的第一支程式 init -->
+  <state id="modules"> <!-- 模組：啟動還在核心裡的 5 個 -->
+    <transition event="done" target="statemap"/>
+  </state>
+  <state id="statemap"> <!-- state 對照表：試查幾個已知位址，當掉時才查得出 state -->
+    <transition event="done" target="root"/>
+  </state>
+  <state id="root"> <!-- 叫起 z-init：交出記憶體和硬體 -->
     <transition event="done" target="idle"/> <!-- z-init 開始跑了 -->
     <transition event="error.*" target="degraded"/> <!-- error.root：z-init 起不來；error.root.missing：沒有 z-init.elf -->
   </state>
-  <state id="idle"><transition event="root.lost" target="degraded"/></state> <!-- 兩隻 z-init 都死了 -->
-  <!-- init 起不來或死了：模組、主機命令還活著，方便查問題 -->
-  <state id="degraded"/>
-  <final id="panic"/>
+  <state id="idle"> <!-- 開機完成：沒有動作，之後有事才動 -->
+    <transition event="root.lost" target="degraded"/> <!-- 兩隻 z-init 都死了 -->
+  </state>
+  <state id="degraded"/> <!-- 降級：核心、模組、主機命令還活著，方便查問題 -->
+  <final id="panic"/> <!-- 停機：印出原因和停在哪個 state -->
 </scxml>
 ```
 
@@ -699,34 +705,37 @@ z-init 和其他程式一樣，流程畫在圖上，程式只補每個 state 的
 
 ```xml
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-init" initial="boot">
-  <state id="boot">                         <!-- 讀 InitInfo、服務清單 -->
+  <state id="boot"> <!-- 開機：讀 InitInfo、服務清單 -->
     <transition event="role.primary" target="primary"/> <!-- 當主的 -->
     <transition event="role.standby" target="standby"/> <!-- 當備援 -->
   </state>
-  <state id="standby">                      <!-- 平常在睡，看主的心跳 -->
+  <state id="standby"> <!-- 待命：每 100 ms 看主的心跳 -->
     <transition event="peer.fault peer.stalled peer.handover" target="takeover"/> <!-- 主的當掉／卡住／交棒 -->
   </state>
-  <state id="takeover" initial="suspend">
-    <!-- 先停住舊的主 -->
-    <state id="suspend"><transition event="done" target="check"/></state> <!-- 停住了 -->
-    <!-- 核對服務表，隔離可疑的 -->
-    <state id="check"><transition event="done" target="reclaim"/></state> <!-- 核對完 -->
-    <!-- 回收舊的主 -->
-    <state id="reclaim"><transition event="done" target="primary"/></state> <!-- 接手完成，變成主的 -->
+  <state id="takeover" initial="suspend"> <!-- 接手 -->
+    <state id="suspend"> <!-- 停住舊的：不會有兩隻同時作主 -->
+      <transition event="done" target="check"/> <!-- 停住了 -->
+    </state>
+    <state id="check"> <!-- 核對服務表：可疑的先隔離 -->
+      <transition event="done" target="reclaim"/> <!-- 核對完 -->
+    </state>
+    <state id="reclaim"> <!-- 回收舊的：收回它的記憶體 -->
+      <transition event="done" target="primary"/> <!-- 接手完成，變成主的 -->
+    </state>
   </state>
-  <state id="primary" initial="backup">
-    <state id="backup">                     <!-- 建立新的備援 -->
+  <state id="primary" initial="backup"> <!-- 當主的 -->
+    <state id="backup"> <!-- 建立備援：再叫起一隻 z-init -->
       <transition event="done" target="services"/> <!-- 備援好了 -->
       <transition event="error.*" target="alone"/> <!-- 建不出來 -->
     </state>
-    <state id="services">                   <!-- 啟動還沒跑的、重建被隔離的 -->
+    <state id="services"> <!-- 啟動服務：啟動還沒跑的、重建被隔離的 -->
       <transition event="done" target="supervise"/> <!-- 都啟動了 -->
       <transition event="peer.fault peer.stalled" target="backup"/> <!-- 備援當掉／卡住 -->
     </state>
-    <state id="supervise">
+    <state id="supervise"> <!-- 監督：平常都停在這裡 -->
       <transition event="peer.fault peer.stalled" target="backup"/> <!-- 備援當掉／卡住 -->
     </state>
-    <state id="alone">                      <!-- 沒有備援：照樣監督，10 秒後再試 -->
+    <state id="alone"> <!-- 沒有備援：照樣監督，10 秒後再試 -->
       <transition event="retry" target="backup"/> <!-- 10 秒到了 -->
     </state>
   </state>
@@ -737,53 +746,53 @@ z-init 和其他程式一樣，流程畫在圖上，程式只補每個 state 的
 
 ```xml
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-service" initial="adopt">
-  <state id="adopt">                        <!-- 看服務表：第一次開機，還是接手來的 -->
+  <state id="adopt"> <!-- 從哪裡開始：看服務表，第一次開機還是接手來的 -->
     <transition event="table.new" target="waiting"/> <!-- 第一次開機 -->
     <transition event="table.running" target="running"/> <!-- 接手，服務正常 -->
     <transition event="table.suspect" target="quarantined"/> <!-- 接手，紀錄可疑 -->
     <transition event="table.gave_up" target="gave_up"/> <!-- 之前就放棄了 -->
     <transition event="table.off" target="off"/> <!-- 沒有啟動過 -->
   </state>
-  <state id="off">                          <!-- 沒人叫它（invoke 才啟動的） -->
+  <state id="off"> <!-- 不啟動：沒人叫它（invoke 才啟動的） -->
     <transition event="cmd.start" target="waiting"/> <!-- 有人叫它 -->
   </state>
-  <state id="waiting">                      <!-- 等 after 寫的那幾支 -->
+  <state id="waiting"> <!-- 等待：等 after 寫的那幾支 -->
     <transition event="deps.ready" target="starting"/> <!-- 前面的好了 -->
     <transition event="cmd.stop" target="off"/> <!-- 不用了 -->
   </state>
-  <state id="starting">                     <!-- 從原檔建立；5 秒內要 ready -->
+  <state id="starting"> <!-- 啟動：從原檔建立，5 秒內要 ready -->
     <transition event="ready" target="running"/> <!-- 服務說準備好了 -->
     <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
     <transition event="error.* timeout" target="stopping"/> <!-- 建不起來／5 秒沒好 -->
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
-  <state id="running">
+  <state id="running"> <!-- 執行中 -->
     <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
     <transition event="cmd.restart" target="stopping"/> <!-- 要求重啟 -->
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
-  <state id="inspecting">                   <!-- 記下停在哪個 state；有 z-debugd 就等它抄現場 -->
+  <state id="inspecting"> <!-- 查看故障：記下停在哪個 state；有 z-debugd 就等它抄現場 -->
     <transition event="debug.hold" target="held"/> <!-- 有人在看 -->
     <transition event="debug.done timeout" target="stopping"/> <!-- 抄完現場／等太久 -->
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
-  <state id="held">                         <!-- 停著給 GDB 看 -->
+  <state id="held"> <!-- 停給 GDB 看：也可以直接重啟 -->
     <transition event="debug.resume" target="running"/> <!-- 繼續執行 -->
     <transition event="debug.done cmd.restart" target="stopping"/> <!-- 看完了／要求重啟 -->
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
-  <state id="stopping">                     <!-- 驅動先停裝置，再回收記憶體，算次數 -->
+  <state id="stopping"> <!-- 回收：驅動先停裝置，再回收記憶體，算次數 -->
     <transition event="done" target="starting"/> <!-- 收好了 -->
     <transition event="limit error.*" target="gave_up"/> <!-- 30 秒內超過 3 次／收不回來 -->
   </state>
-  <state id="retiring">                     <!-- 收掉，不再啟動 -->
+  <state id="retiring"> <!-- 收掉：不再啟動 -->
     <transition event="done" target="off"/> <!-- 收好了 -->
     <transition event="error.*" target="gave_up"/> <!-- 收不回來 -->
   </state>
-  <state id="quarantined">                  <!-- 先停住，有了新備援才重建 -->
+  <state id="quarantined"> <!-- 隔離：接手時可疑的，先停住，有了新備援才重建 -->
     <transition event="backup.ready" target="stopping"/> <!-- 有新備援了 -->
   </state>
-  <state id="gave_up">
+  <state id="gave_up"> <!-- 放棄：30 秒內超過 3 次，等人處理 -->
     <transition event="cmd.restart" target="stopping"/> <!-- 手動救回 -->
   </state>
 </scxml>

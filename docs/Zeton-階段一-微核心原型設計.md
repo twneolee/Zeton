@@ -125,7 +125,7 @@ struct PlatformInfo {            // 64 bytes
 | 2 | entry.S（高位址） | 核心堆疊、例外向量、（x86）GDT／IDT／TSS | 停機 |
 | 3 | `kmain` | 檢查 BootInfo、早期主控台 | 印原因、停機 |
 | 4 | `mm::init` | 掃記憶體地圖，建**正式頁表**，切換，拿掉低位址的恆等對映 | 印原因、停機 |
-| 5 | `module::load_all` | 解析 SCXML | 沒有 kernel.scxml 就照內建順序 |
+| 5 | `module::load_all` | 解析 SCXML | 沒有 kernel.scxml，或讀不懂，就用內建在核心裡的同一張圖（2026-12-25 定案；程式還沒改，現在是另外寫死一份順序） |
 | 6 | `kernel.scxml` | §4.4 | 看狀態圖 |
 
 第 1–4 步不由狀態圖驅動：狀態圖的原文放在 BootInfo 的模組記憶體裡，要有正式頁表才讀得到。這一段的觀察方式是早期主控台和模擬器的 StageObserver。statemap 在第 4 步之後立刻載入，之後任何一步故障都指得出 state。

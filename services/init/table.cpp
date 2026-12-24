@@ -53,8 +53,20 @@ bool parse(const char* text, size_t len, const char** why) {
     for (auto* e = root->first_child; e; e = e->next_sibling) {
         if (!eq(a.xml_local(e->tag), "service")) continue;
         for (auto* c = e->first_child; c; c = c->next_sibling) {
+            if (eq(a.xml_local(c->tag), "need")) {
+                *why = "<need> knows console, trace and klog, for one service each";
+                static const struct { const char* name; uint8_t bit; } known[] = {{"console", kNeedConsole}, {"trace", kNeedTrace}, {"klog", kNeedKlog}};
+                for (const auto* at = c->attrs; at; at = at->next) {
+                    uint8_t bit = 0;
+                    for (const auto& k : known) if (eq(at->name, k.name)) bit = k.bit;
+                    for (int i = 0; i < g_count; ++i) if (g_services[i].need & bit) return false;
+                    if (!bit || !eq(at->value, "1")) return false;
+                    g_services[id].need |= bit;
+                }
+                continue;
+            }
             const bool send = eq(a.xml_local(c->tag), "send");
-            *why = "only <invoke> and <send> are supported inside <service>"; // 看不懂就說，不要當作沒寫
+            *why = "only <need>, <invoke> and <send> are supported inside <service>"; // 看不懂就說，不要當作沒寫
             if (!send && !eq(a.xml_local(c->tag), "invoke")) return false;
             const char* to = a.xml_attr(c, "to");
             const int t = to ? find(to) : -1;

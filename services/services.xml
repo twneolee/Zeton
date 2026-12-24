@@ -1,8 +1,12 @@
 <!-- 服務清單：誰會啟動、優先權多少、誰可以用 <invoke> 叫起誰、誰可以直接送事件給誰（<send>，單向）。順序就是服務編號。沒寫的就沒有。
      放在 ESP 的 \Zeton\services.xml；讀不懂時 z-init 用內建的這一份。
      after="z-a z-b"：那幾支跑起來以後才啟動（只決定順序，之後它們當掉不影響）。
+     <need>：要哪些核心或硬體的東西；console（序列埠）、trace、klog 各只能給一支。
      start="invoke"：開機時不啟動，用到才載入 -->
 <services version="1">
+  <service name="z-debugd" priority="60"> <!-- 沒有它系統照樣能跑，所以別的服務不用 after 它 -->
+    <need console="1" trace="1" klog="1"/>
+  </service>
   <service name="z-demo" priority="20">
     <invoke to="z-echo"/>
     <invoke to="z-old"/>

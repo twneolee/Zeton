@@ -107,6 +107,8 @@ struct InitInfo {
     uint32_t image_first, image_last;  // init 自己的頁表、程式、堆疊的權能
     uint32_t untyped_count;
     uint32_t console_irq;              // 0 = 主控台沒有中斷
+    uint32_t console_kind, trace;      // ConsoleKind，0 = 沒有序列埠可以交出去；trace：1 = 有 SCXML trace 裝置（模擬器）
+    uint64_t console_base;             // UART 暫存器的實體位址，或 I/O port
     UntypedInfo untyped[1];            // 接著有 untyped_count 筆
 };
 constexpr uint32_t kInitInfoPages = 5;       // 最後一頁是 FileInfo
@@ -114,10 +116,26 @@ constexpr uint32_t kMaxUntyped = ((kInitInfoPages - 1) * 4096 - sizeof(InitInfo)
 // z-init 要用的開機檔：z-init.elf、services.xml、services/ 底下的。每頁一個 Frame 權能，格子連續；name 是空的 = 沒有了
 struct FileInfo {
     char name[48];
-    uint64_t size;
+    uint64_t size, phys;               // 實體上連續：模擬器用實體位址讀 SCXML 原文
     uint32_t slot, pages;
 };
 constexpr uint32_t kMaxFiles = 4096 / sizeof(FileInfo);
-static_assert(sizeof(FileInfo) == 64);
+static_assert(sizeof(FileInfo) == 72);
+
+// ---- 核心交給 z-init、再轉給 z-debugd 的（階段二 §5.1）----
+constexpr uint32_t kSlotKernel = 4096;       // 這格起
+constexpr uint32_t kSlotKlog = kSlotKernel, kKlogPages = 9; // 核心日誌：第一頁 KlogCtl（可寫），後面是內容（唯讀）
+constexpr uint32_t kSlotConsole = kSlotKernel + 16;         // 序列埠：x86 是 IoPort，其他是裝置 Frame
+constexpr uint32_t kSlotTrace = kSlotKernel + 17;           // trace 裝置的 Frame
+// 核心把日誌都寫進這個環。taken = 0：核心自己印到序列埠；1：有人（z-debugd）負責印。
+// 那個人落後太多、死掉、或核心要停機時，核心從 printed 接著印，所以不會漏
+struct KlogCtl {
+    uint64_t magic;                          // kKlogMagic
+    uint32_t size;                           // 內容幾個 byte（2 的次方）
+    volatile uint32_t count;                 // 核心寫過幾個字（一直往上加）
+    volatile uint32_t printed;               // 印到第幾個：誰在印誰更新
+    volatile uint32_t taken;
+};
+constexpr uint64_t kKlogMagic = 0x474F4C4B5F54455Aull; // "ZET_KLOG"
 
 } // namespace zeton::abi

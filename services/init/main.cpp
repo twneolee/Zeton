@@ -64,7 +64,7 @@ void reclaim() {
     teardown_peer();
     if (call(kInstance[g_me].thread, Method::BindNotification, kNote) != Status::Ok) say("[z-init] WARNING: cannot take over the signals\n");
     set_tick(100000);
-    if (g_info->console_irq) take_console();
+    if (g_info->console_irq && console_owner() < 0) take_console();
     board_init();
     post("done");
 }
@@ -122,14 +122,14 @@ bool carve() {
         if (!u.device && u.size_bits > best) { best = u.size_bits; from = u.slot; }
     }
     const Space s{0, from, 0, 0};
-    bool ok = make(s, Type::Untyped, kInstanceBits, kInstance[1].ut) && make(s, Type::Untyped, 20, kSharedUt);
+    bool ok = make(s, Type::Untyped, kInstanceBits, kInstance[1].ut) && make(s, Type::Untyped, 21, kSharedUt);
     for (int i = 0; ok && i < kMaxServices; ++i) ok = make(s, Type::Untyped, kServiceBits, base(i) + kUt);
     const Space shared{0, kSharedUt, 0, 0};
     return ok && make(shared, Type::Thread, 0, kInstance[1].thread) && make(shared, Type::Thread, 0, kSpareThread) && make(shared, Type::Frame, 12, kTablePage);
 }
 
 bool share_table() {
-    if (!map_copy(g_own, 0, kTablePage, kTableVa, R | W)) return false;
+    if (!map_copy(g_own, 0, kTablePage, kTableVa, R | W) || !map_copy(g_own, 0, abi::kSlotKlog, kKlogCtlVa, R | W)) return false;
     g_have_table = true;
     return true;
 }

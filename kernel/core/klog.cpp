@@ -2,27 +2,35 @@
 #include <zeton/arch.h>
 #include <zeton/framebuffer.h>
 #include <zeton/klog.h>
+#include <zeton/abi.h>
+#include <zeton/mm.h>
 
 namespace zeton::klog {
 
 namespace {
-// 最近的日誌留一份在這裡：螢幕晚一點才能用，停機時也要補印
-constexpr uint32_t kRecent = 8192;
-char g_recent[kRecent];
-uint32_t g_count = 0;
+// 最近的日誌留一份在這裡：螢幕晚一點才能用，停機時也要補印；z-debugd 也從這裡讀（zeton/abi.h 的 KlogCtl）
+constexpr uint32_t kRing = (abi::kKlogPages - 1) * 4096, kRecent = 8192; // kRecent：螢幕補印多少
+struct alignas(4096) Shared {
+    alignas(4096) abi::KlogCtl ctl;
+    alignas(4096) char text[kRing];
+} g_shared;
+abi::KlogCtl& g_ctl = g_shared.ctl;
+uint32_t g_count = 0;   // 自己記一份：共用的那個別人寫得到，不能信
+bool g_mine = false;    // 停機了，或 z-init 都不在了：不再等別人印
 LogBox* g_box = nullptr;
 uint64_t g_hz = 0;
 bool g_screen = false, g_file_only = false;
 
 void emit(const char* s, uint32_t n) {
     if (g_file_only) return logbox_write(g_box, s, n);
-    for (uint32_t i = 0; i < n; ++i) arch::early_console_putc(s[i]); // 慢，所以不關中斷
     bool on = arch::irq_save(); // kmod 印到一半會被 init 打斷，下面這些要一次做完
-    for (uint32_t i = 0; i < n; ++i) g_recent[g_count++ % kRecent] = s[i];
+    for (uint32_t i = 0; i < n; ++i) g_shared.text[g_count++ % kRing] = s[i];
+    g_ctl.count = g_count;
     if (g_box) logbox_write(g_box, s, n);
     if (g_screen)
         for (uint32_t i = 0; i < n; ++i) fb::text_putc(s[i]);
     arch::irq_restore(on);
+    flush();
 }
 
 void wait_seconds(uint64_t s) {
@@ -30,6 +38,32 @@ void wait_seconds(uint64_t s) {
     for (uint64_t t0 = arch::now(); arch::now() - t0 < s * g_hz;) arch::cpu_relax();
 }
 } // namespace
+
+// 還沒印的印到序列埠。序列埠慢，所以一次一個字、中間開中斷
+void flush() {
+    for (;;) {
+        const bool on = arch::irq_save();
+        uint32_t at = g_ctl.printed, left = g_count - at;
+        if (left > kRing) { left = kRing; at = g_count - kRing; }
+        const bool mine = g_mine || !g_ctl.taken || left > kRing / 2;
+        if (left && mine) {
+            g_ctl.printed = at + 1;
+            arch::early_console_putc(g_shared.text[at % kRing]);
+        }
+        arch::irq_restore(on);
+        if (!left || !mine) return;
+    }
+}
+void reclaim() {
+    g_mine = true;
+    g_ctl.taken = 0;
+    flush();
+}
+uint64_t share() {
+    g_ctl.magic = abi::kKlogMagic;
+    g_ctl.size = kRing;
+    return mm::v2p(&g_shared);
+}
 
 void puts(const char* s) {
     uint32_t n = 0;
@@ -84,12 +118,13 @@ void file_only(bool on) { g_file_only = on && g_box; }
 
 void to_screen() {
     if (g_screen || !fb::text_start()) return;
-    for (uint32_t i = g_count > kRecent ? g_count - kRecent : 0; i < g_count; ++i) fb::text_putc(g_recent[i % kRecent]);
+    for (uint32_t i = g_count > kRecent ? g_count - kRecent : 0; i < g_count; ++i) fb::text_putc(g_shared.text[i % kRing]);
     g_screen = true;
 }
 
 [[noreturn]] void die() {
     arch::irq_disable();
+    reclaim();
     to_screen();
     if (g_box) {
         puts("[log] restarting in 20 s to save this log\n");
@@ -142,6 +177,7 @@ uint32_t show_pages(bool draw, uint32_t total) {
 void finish() {
     puts("[log] boot finished, showing the whole log page by page, then restarting to save it\n");
     logbox_state(g_box, LogState::Idle);
+    reclaim();
     show_pages(true, show_pages(false, 0));
     arch::reboot();
     puts("[log] this machine cannot restart by itself: press the reset button\n");

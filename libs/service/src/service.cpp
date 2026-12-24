@@ -38,6 +38,7 @@ svc::EventRing& g_in = *reinterpret_cast<svc::EventRing*>(svc::kInVa);
 svc::EventRing& g_out = *reinterpret_cast<svc::EventRing*>(svc::kOutVa);
 svc::EventRing& from_peer(uint32_t k) { return *reinterpret_cast<svc::EventRing*>(svc::kPeerVa + k * 0x2000); }
 svc::EventRing& to_peer(uint32_t k) { return *reinterpret_cast<svc::EventRing*>(svc::kPeerVa + k * 0x2000 + 0x1000); }
+svc::Flight& g_flight = *reinterpret_cast<svc::Flight*>(svc::kFlightVa);
 uint32_t peers() { return g_boot.peer_count <= svc::kMaxPeers ? g_boot.peer_count : 0; }
 uint32_t g_seen[svc::kMaxPeers]; // 上次看到的 Debug::peers
 
@@ -47,6 +48,24 @@ template <size_t N> void put(char (&d)[N], const char* s) {
     for (; s && s[i] && i < N - 1; ++i) d[i] = s[i];
     d[i] = 0;
 }
+
+// ---- 飛行紀錄：死了還在，重啟後接著寫 ----
+void fly(uint8_t type, int chart, uint16_t a, uint16_t b, const char* text) {
+    uint32_t len = 0;
+    while (text && text[len] && len < 56) ++len;
+    svc::FlightRec r{type, uint8_t(chart), uint8_t(len), 0, a, b, sys::now()};
+    const uint64_t at = g_flight.head, end = at + sizeof r + (len + 7) / 8 * 8;
+    g_flight.reserve = end;
+    svc::fence();
+    auto put8 = [&](uint64_t o, uint8_t v) { *const_cast<volatile uint8_t*>(&g_flight.data[(at + o) % svc::Flight::kBytes]) = v; };
+    for (uint32_t i = 0; i < sizeof r; ++i) put8(i, reinterpret_cast<const uint8_t*>(&r)[i]);
+    for (uint32_t i = 0; i < len; ++i) put8(sizeof r + i, uint8_t(text[i]));
+    svc::fence();
+    g_flight.head = end;
+}
+
+void (*g_poll)() = nullptr;
+uint64_t g_poll_every = 0;
 
 // ---- 一張圖一個 session：0 是主圖，其他是 <invoke type="scxml"> 的子圖 ----
 constexpr int kSessions = 3;
@@ -140,8 +159,9 @@ void show_state() {
 // ---- 直譯器的 hooks。ctx = 第幾個 session ----
 int which(void* ctx) { return int(reinterpret_cast<intptr_t>(ctx)); }
 
-void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t, const char* text) {
+void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text) {
     const int s = which(ctx);
+    if (t <= Trace::Exec) fly(uint8_t(t), s, a, b, text);
     const char* id = t == Trace::Event || t == Trace::Error ? nullptr : scxml::api().state_id(g_s[s].chart, a);
     switch (t) {
     case Trace::Event:
@@ -389,6 +409,7 @@ void log(const char* text) {
     line[n] = 0;
     sys::print(line);
 }
+void poll(void (*fn)(), uint32_t ms) { g_poll = fn; g_poll_every = g_boot.clock_hz / 1000 * ms; }
 const char* event() { return g_status.event; }
 const char* from() { return g_now.peer >= 0 ? g_boot.peer[g_now.peer].name : ""; }
 uint64_t data() { return g_now.data; }
@@ -407,17 +428,25 @@ int run() {
         for (;;) sys::call(svc::kSlotThread, abi::Method::Suspend); // 不讓我們跑
     }
     load_main();
+    g_flight.head = g_flight.head / 8 * 8; // 上次可能寫到一半，或被寫壞
+    fly(svc::kFlightStart, 0, uint16_t(g_status.chart_from), 0, nullptr);
     g_status.magic = svc::kStatusMagic;
     scxml::api().start(g_s[0].chart);
     run_charts();
+    if (g_poll) {
+        sys::call(svc::kSlotThread, abi::Method::BindNotification, svc::kSlotNote);
+        sys::call(svc::kSlotThread, abi::Method::SetTimer, sys::now() + g_poll_every, svc::kBitTimer);
+    }
     for (;;) {
         ++g_status.beats;
         look_at_peers();
         drain();
         drain_peers();
         run_charts();
+        if (g_poll) { g_poll(); run_charts(); }
         sys::Msg m;
         sys::ipc(abi::Op::Recv, svc::kSlotNote, m);
+        if (m.mr[0] & svc::kBitTimer) sys::call(svc::kSlotThread, abi::Method::SetTimer, sys::now() + g_poll_every, svc::kBitTimer);
     }
 }
 } // namespace zt

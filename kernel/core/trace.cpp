@@ -1,3 +1,4 @@
+#include <zeton/arch.h>
 #include <zeton/kheap.h>
 #include <zeton/mm.h>
 #include <zeton/trace.h>
@@ -13,6 +14,11 @@ void put16(uint16_t v) { put(uint8_t(v)); put(uint8_t(v >> 8)); }
 void put32(uint32_t v) { put16(uint16_t(v)); put16(uint16_t(v >> 16)); }
 void put64(uint64_t v) { put32(uint32_t(v)); put32(uint32_t(v >> 32)); }
 void puts(const char* s) { while (s && *s) put(uint8_t(*s++)); }
+// z-debugd 也寫這個裝置，而且隨時會插進來：一筆要一次寫完。反過來不用防，kmod 是最低優先權，插不進它中間
+struct Whole {
+    const bool on = arch::irq_save();
+    ~Whole() { arch::irq_restore(on); }
+};
 void commit() { *reinterpret_cast<volatile uint32_t*>(g_base + kCommitReg) = 1; }
 } // namespace
 
@@ -26,6 +32,7 @@ bool enabled() { return g_base != nullptr; }
 
 void chart_register(int chart, const void* text, uint32_t size, const char* name) {
     if (!g_base) return;
+    const Whole w;
     put(uint8_t(Type::Register));
     put(uint8_t(chart));
     put64(mm::v2p(text)); // 模擬器直接讀 RAM：要實體位址
@@ -36,6 +43,7 @@ void chart_register(int chart, const void* text, uint32_t size, const char* name
 
 void chart_event(int chart, scxml::Trace type, uint16_t a, uint16_t b, const char* text) {
     if (!g_base) return;
+    const Whole w;
     put(uint8_t(type)); // scxml::Trace 與 trace::Type 的值相同（2..7）
     put(uint8_t(chart));
     switch (type) {

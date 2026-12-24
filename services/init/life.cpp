@@ -245,7 +245,22 @@ void life_refuse(int id) {
     g_life[id].refused = true;
     life_event(id, "error.version");
 }
+// 負責印日誌的那支卡住了：沒有故障，但有字等著而一直沒往前
+void check_printer() {
+    static uint32_t last = 0;
+    static int still = 0; // 數看了幾次，不看時鐘：自己忙很久、整台機器被暫停時不會誤判。每 100 ms 看一次
+    const int id = console_owner();
+    const uint32_t at = klog().printed;
+    if (id < 0 || !life_in(id, "running") || !klog().taken || at == klog().count || at != last) { last = at; still = 0; return; }
+    if (++still < 10) return;
+    still = 0;
+    g_last = LastFault{};
+    g_last.id = id;
+    g_last.stuck = true;
+    life_event(id, "fault");
+}
 void life_tick() {
+    check_printer();
     for (int id = 0; id < g_count; ++id) {
         Life& l = g_life[id];
         if (!l.deadline || now() < l.deadline) continue;

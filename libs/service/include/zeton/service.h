@@ -24,6 +24,7 @@ struct Binding {
 struct ChartText { const char *name, *begin, *end; };
 
 int run();
+void poll(void (*fn)(), uint32_t ms); // 每次醒來、而且至少每 ms 毫秒叫一次 fn（不經過狀態圖）。給要一直看東西的服務；main 裡先設好再 run
 void post(const char* event);        // 給自己的主圖一個外部事件（字串會抄走）
 bool send_parent(const char* event); // 給用 <invoke> 叫起我的那一方
 void log(const char* text);

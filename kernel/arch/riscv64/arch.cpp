@@ -38,6 +38,7 @@ void early_console_init(const PlatformInfo* p) {
     UART[2] = 0x07; // FIFO
 }
 
+bool early_console_direct() { return UART != 0; }
 void early_console_putc(char c) {
     if (c == '\n') early_console_putc('\r');
     if (g_sbi) { sbi_putchar(c); return; }

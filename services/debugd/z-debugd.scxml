@@ -1,0 +1,9 @@
+<!-- z-debugd：負責序列埠、核心日誌，把各服務的飛行紀錄轉給模擬器的面板（階段二 §5） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-debugd" initial="attach">
+  <state id="attach">                       <!-- 看拿到了什麼 -->
+    <transition event="console.ok" target="text"/>
+    <transition event="console.none" target="quiet"/>
+  </state>
+  <state id="text"><transition event="console.lost" target="quiet"/></state> <!-- 文字模式：核心日誌由這裡印到序列埠 -->
+  <state id="quiet"/>                       <!-- 沒有序列埠，或核心收回去了：只轉送飛行紀錄 -->
+</scxml>

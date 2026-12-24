@@ -32,7 +32,7 @@ E2
   echo c | xvfb-run -a bochs -q -f "$cpu.rc" >"$cpu-out.txt" 2>&1 &
   pid=$!; t=0
   while kill -0 $pid 2>/dev/null && [ $t -lt 180 ] && ! grep -aqE '\[z-init\] (all ok|FAILED)|DEGRADED|\[kern\] halted' "$log" 2>/dev/null; do sleep 1; t=$((t + 1)); done
-  sleep 1; pkill -f "bochs -q -f $cpu.rc"; wait $pid 2>/dev/null
+  sleep 1; pkill -f "^bochs-bin .*-f $cpu.rc"; wait $pid 2>/dev/null
   if grep -aq '\[z-init\] all ok' "$log" && [ "$(grep -acE '^ok [0-9]+ - ' "$log")" -eq "$CHECKS" ] && ! grep -aq '^not ok' "$log" && grep -aq 'address space ids: 12 bits' "$log"; then
     echo "通過 $cpu（$t 秒）$(grep -a 'ipc .*fast' "$log" | tr -d '\r' | sed 's/.*ipc \(.*\) 10000.* \([0-9]*\) ns.*/  \1 來回 \2/' | awk '{$NF=$NF/10 " 條指令"; printf " %s", $0}')"
   else echo "失敗 $cpu（$log）"; tail -n 6 "$log" "$cpu-bochs.txt"; bad=1; fi

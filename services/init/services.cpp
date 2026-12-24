@@ -50,10 +50,73 @@ void tell_owner(int owner, svc::RingOp op, int handle) {
     if (owner) push_to(owner - 1, op, uint64_t(handle), nullptr);
 }
 
+// ---- z-debugd 要的：序列埠、核心日誌、trace 裝置、大家的狀態頁和飛行紀錄 ----
+int console_owner() {
+    for (int i = 0; i < g_count; ++i) {
+        const Entry& e = entry(i);
+        if (g_services[i].need & kNeedConsole && g_info->console_kind && e.phase == Phase::None && (e.state == State::Starting || e.state == State::Running || e.state == State::Held)) return i;
+    }
+    return -1;
+}
+static void debug_take_back(int id) {
+    if (!g_services[id].need) return;
+    for (uint32_t i = 0; i < kDebugCopies; ++i) call(kSelf, Method::Delete, kDebugCopy + i);
+    if (g_services[id].need & kNeedConsole) {
+        klog().taken = 0;
+        Msg m;
+        raw(Op::DebugPutc, 0, m); // 核心把它還沒印的印完
+        call(kIrq, Method::IrqBind, kNote, kSigConsole);
+        call(kIrq, Method::IrqAck);
+    }
+}
+static bool debug_give(int id, Space& sp) {
+    const uint8_t need = g_services[id].need;
+    if (!need) return true;
+    uint32_t next = kDebugCopy;
+    auto copy = [&](uint32_t frame, uint64_t va, uint8_t rights) { return next < kDebugCopy + kDebugCopies && map_copy(sp, next++, frame, va, rights); };
+    static svc::DebugDir dir;
+    dir = svc::DebugDir{};
+    dir.magic = svc::kDirMagic;
+    dir.count = uint32_t(g_count);
+    for (int i = 0; i < g_count; ++i) {
+        if (!copy(kOutside + uint32_t(i) * 4, svc::kAllStatusVa + uint64_t(i) * kPage, R)) return false;
+        for (uint32_t k = 0; k < svc::kFlightPages; ++k)
+            if (!copy(kFlight + uint32_t(i) * svc::kFlightPages + k, svc::kAllFlightVa + uint64_t(i) * svc::kFlightPages * kPage + k * kPage, R)) return false;
+        const Service& s = g_services[i];
+        auto& e = dir.e[i];
+        for (int k = 0; k < 32; ++k) e.name[k] = s.name[k];
+        if (uint64_t at, size; s.elf && main_chart({file_data(s.elf), s.elf->size}, &at, &size)) { e.text[0] = s.elf->phys + at; e.size[0] = uint32_t(size); }
+        if (s.chart) { e.text[1] = s.chart->phys; e.size[1] = uint32_t(s.chart->size); }
+    }
+    if (need & kNeedKlog)
+        for (uint32_t k = 0; k < abi::kKlogPages; ++k)
+            if (!copy(abi::kSlotKlog + k, svc::kKlogVa + k * kPage, k ? R : R | W)) return false;
+    if (need & kNeedTrace && g_info->trace) {
+        if (!copy(abi::kSlotTrace, svc::kTraceVa, R | W)) return false;
+        dir.trace = 1;
+    }
+    if (need & kNeedConsole && need & kNeedKlog && g_info->console_kind) {
+        const uint32_t cn = base(id) + kCNode;
+        dir.console_kind = g_info->console_kind;
+        dir.console_base = g_info->console_base;
+        if (g_info->console_kind == 1) { if (call(cn, Method::Copy, svc::kSlotConsole, kSelf, abi::kSlotConsole) != Status::Ok) return g_why = "cannot give the serial port away", false; }
+        else {
+            dir.console_base &= kPage - 1;
+            if (!copy(abi::kSlotConsole, svc::kConsoleVa, R | W)) return false;
+        }
+        if (call(cn, Method::Copy, svc::kSlotConsoleIrq, kSelf, kIrq) == Status::Ok) { // 沒有中斷線也沒關係：它每 50 ms 會看一次
+            dir.console_irq = 1;
+            call(kIrq, Method::IrqBind, base(id) + kServiceNote, svc::kBitConsole);
+        }
+    }
+    return new_page(sp, svc::kDebugDirVa, R, reinterpret_cast<const uint8_t*>(&dir), sizeof dir);
+}
+
 // 停下來、把它的東西全部收回。做到一半重做一次也沒關係
 void service_teardown(int id) {
     const uint32_t b = base(id);
     call(b + kThread, Method::Suspend);
+    debug_take_back(id);
     call(kSelf, Method::Delete, kReply + uint32_t(id));
     for (uint32_t i = kOutsideCopy; i < kServiceNote; ++i) call(kSelf, Method::Delete, b + i); // 不是從它的記憶體切的：一格一格刪
     call(kSelf, Method::Revoke, b + kUt);
@@ -116,6 +179,9 @@ bool build(int id, uint32_t generation, bool invoked) {
     constexpr uint8_t rights[4] = {R | W, R, R | W, R | W}; // 狀態、除錯、進、出（通道兩邊都要寫自己的那個索引）
     for (uint32_t i = 0; i < 4; ++i)
         if (!map_copy(sp, b + kOutsideCopy + i, kOutside + uint32_t(id) * 4 + i, svc::kStatusVa + i * kPage, rights[i])) return false;
+    for (uint32_t i = 0; i < svc::kFlightPages; ++i)
+        if (!map_copy(sp, b + kFlightCopy + i, kFlight + uint32_t(id) * svc::kFlightPages + i, svc::kFlightVa + i * kPage, R | W)) return false;
+    if (!debug_give(id, sp)) return false;
     if (!map_lib(sp, b + kLibCopy)) return false;
     uint64_t top = svc::kStackTop;
 #if defined(__x86_64__)
@@ -284,6 +350,7 @@ void report_fault(int id) {
     Line l;
     l.s("[z-init] ").s(g_services[id].name).s(" fault: ");
     if (f.channel) l.s("its event channel is corrupted");
+    else if (f.stuck) l.s("it stopped printing the log");
     else if (f.lost) l.s("while no z-init was watching");
     else {
         l.s(kinds[f.kind < 7 ? f.kind : 0]).s(access[f.access & 3]);
@@ -309,6 +376,7 @@ void services_init() {
     const Space shared{0, kSharedUt, 0, 0};
     bool ok = make(shared, Type::Endpoint, 0, kEp) && make(shared, Type::Endpoint, 0, kPeerEp) && make(shared, Type::Notification, 0, kNote) && make(shared, Type::Notification, 0, kPeerNote);
     for (uint32_t i = 0; ok && i < uint32_t(g_count) * 4; ++i) ok = make(shared, Type::Frame, 12, kOutside + i);
+    for (uint32_t i = 0; ok && i < uint32_t(g_count) * svc::kFlightPages; ++i) ok = make(shared, Type::Frame, 12, kFlight + i);
     for (int i = 0; ok && i < g_count; ++i) ok = make(shared, Type::Notification, 0, base(i) + kServiceNote);
     for (int i = 0; ok && i < g_count; ++i)
         for (int k = 0; ok && k < g_count; ++k)

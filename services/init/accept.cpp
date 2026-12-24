@@ -18,7 +18,7 @@ void derail(int instance, uint64_t pc) { // 讓那隻從 pc 跑下去，不管�
 }
 constexpr uint64_t kNowhere = 8; // 空指標那一頁，跳過去就故障
 
-int demo, echo, old, peer;
+int demo, echo, old, peer, dbg;
 bool stress() { return find_file("services/stress"); }
 
 Entry& entry(int id) { return table().e[id]; }
@@ -34,6 +34,13 @@ bool crash(const char* event) {
     const uint32_t n = entry(demo).restarts;
     g_last = LastFault{};
     return send_event(demo, event) && until([&] { return entry(demo).restarts == n + 1 && in(demo, "idle"); }, 3000);
+}
+
+void kill(int id) { // 讓服務跳到空指標
+    const uint32_t t = base(id) + kThread;
+    call(t, Method::Suspend);
+    call(t, Method::SetRegs, kNowhere, svc::kStackTop - 64, 0);
+    call(t, Method::Resume);
 }
 
 void run_services() {
@@ -125,6 +132,35 @@ void run_services() {
     restart(demo);
     check("a service waits for the ones it comes after", ok && idle() && until([] { return in(peer, "together"); }, 3000));
 
+    if (dbg >= 0) { // 沒有序列埠可交的機器（RISC-V 的 SBI），從頭到尾都是核心在印
+        const uint32_t has = g_info->console_kind ? 1 : 0;
+        auto printing = [&] { return entry(dbg).state == State::Running && klog().taken == has && klog().printed == klog().count; };
+        const uint32_t d = entry(demo).generation, p = entry(peer).generation;
+        ok = until(printing, 3000);
+        kill(dbg);
+        ok = ok && until([&] { return entry(dbg).restarts == 1 && printing(); }, 3000);
+        check("z-debugd prints the log, and comes back when killed", ok);
+        if (has) { // 沒死，只是卡住：落後太多核心先補印，z-init 再把它重啟
+            ok = until([&] { return klog().printed == klog().count; }, 1000);
+            call(base(dbg) + kThread, Method::Suspend);
+            const uint32_t half = klog().size / 2, n = klog().count;
+            klog().printed = n - half - 1; // 假裝有這麼多沒印（真的印這麼多，日誌就不能看了）
+            Msg m;
+            raw(Op::DebugPutc, 0, m);
+            ok = ok && klog().printed == n - half;
+            klog().printed = n;
+            say("\n[z-init] z-debugd is suspended, this line has to wait\n");
+            ok = ok && klog().printed == n && until([&] { return entry(dbg).restarts == 2 && printing(); }, 4000);
+            restart(dbg); // 次數歸零
+            ok = ok && until(printing, 3000);
+        }
+        check("z-debugd is restarted when it is stuck", ok);
+        for (i = 0; i < 4 && entry(dbg).state != State::Abandoned; ++i) { const uint32_t n = entry(dbg).restarts; kill(dbg); until([&] { return entry(dbg).state == State::Abandoned || (entry(dbg).restarts != n && printing()); }, 3000); }
+        ok = entry(dbg).state == State::Abandoned && !klog().taken && klog().printed == klog().count && goes(demo, "serve", "caught") && goes(demo, "back", "idle");
+        restart(dbg);
+        check("everything goes on without z-debugd, the kernel prints the log", ok && until(printing, 3000) && entry(demo).generation == d && entry(peer).generation == p);
+    }
+
     // 五種停點
     static const struct { svc::Stop kind; const char *name, *event, *at, *then; } stops[] = {
         {svc::Stop::Event, "work", "work", "idle", "work"}, {svc::Stop::Exit, "work", "back", "", "idle"}, {svc::Stop::Transition, "idle", "work", "idle", "work"},
@@ -189,6 +225,7 @@ void accept() {
     echo = find_service("z-echo");
     old = find_service("z-old");
     peer = find_service("z-peer");
+    dbg = find_service("z-debugd");
     const uint32_t phase = table().phase;
     if (phase >= kDone) return;
     if (demo < 0 || echo < 0 || old < 0 || peer < 0 || !g_services[peer].elf || !g_services[demo].elf || !g_services[echo].elf || !g_services[old].elf) {

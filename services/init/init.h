@@ -31,7 +31,7 @@ constexpr uint32_t kSelf = abi::kSlotCNode;
 constexpr int kMaxServices = 16;
 
 // ---- 權能格：800 以前是核心給的（Untyped、開機檔）和自我檢查用的 ----
-constexpr uint32_t kSharedUt = 800;       // 1 MB：下面這些東西的記憶體，不屬於任何一隻 z-init
+constexpr uint32_t kSharedUt = 800;       // 2 MB：下面這些東西的記憶體，不屬於任何一隻 z-init
 constexpr uint32_t kEp = 801;             // 主的在這裡收：服務的請求、故障
 constexpr uint32_t kNote = 802;           // 主的訊號：計時器、主控台、服務有事
 constexpr uint32_t kPeerEp = 803;         // 備的在這裡收：主的故障
@@ -45,11 +45,13 @@ constexpr uint32_t kSplit = 846, kSplitEnd = 900;
 constexpr uint32_t kReply = 900;          // 停在停點的服務，它的回覆先存著
 constexpr uint32_t kOutside = 920;        // 每支服務 4 頁：狀態、除錯、進、出。服務死了還在
 constexpr uint32_t kChannel = 984, kMaxChannels = 32; // 服務之間的事件通道，一對一個方向一頁。也一樣死了還在
+constexpr uint32_t kFlight = abi::kSlotKernel + 64; // 每支服務 svc::kFlightPages 頁：飛行紀錄。也一樣死了還在
+constexpr uint32_t kDebugCopy = abi::kSlotKernel + 128, kDebugCopies = 128; // 只給 z-debugd 的對映
 constexpr uint32_t kServiceSlots = 1024, kSlotsPer = 128;
 constexpr uint32_t kInstanceSlots = 3072, kSlotsPerInstance = 512;
 
 // 每支服務的 128 格
-constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFaultEp = 40, kServiceNote = 41, kOwn = 42;
+constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kOwn = 46;
 // kServiceNote 不是從它的記憶體切的，重啟時不換：往來對象手上叫醒它的權能才會一直有效
 constexpr uint32_t base(int id) { return kServiceSlots + uint32_t(id) * kSlotsPer; }
 constexpr unsigned kServiceBits = 20;     // 每支服務 1 MB
@@ -67,6 +69,7 @@ constexpr uint64_t kTableVa = 0x21000000;
 constexpr uint64_t kOutsideVa = 0x22000000;    // + 服務編號 × 0x10000
 constexpr uint64_t kFilesVa = 0x24000000;
 constexpr uint64_t kFbVa = 0x28000000;
+constexpr uint64_t kKlogCtlVa = 0x2A000000;    // 核心日誌環的第一頁
 
 // 訊號
 constexpr uint64_t kSigTick = 1, kSigConsole = 2;
@@ -110,6 +113,7 @@ bool new_page(Space& s, uint64_t va, uint8_t rights, const uint8_t* data, size_t
 struct Elf { const uint8_t* p; uint64_t size; };
 bool load_elf(Space& s, Elf e, uint64_t* entry, uint64_t lo, uint64_t hi, unsigned max_pages);
 const void* elf_section(Elf e, const char* name, uint64_t* size); // 找不到 = nullptr
+bool main_chart(Elf e, uint64_t* at, uint64_t* size); // 內建狀態圖的原文在檔案裡的哪裡
 const FileInfo* find_file(const char* name, const char* name2 = "", const char* ext = "");
 const uint8_t* file_data(const FileInfo* f);
 bool lib_create();                // 第一次：把直譯器抄進大家共用的頁框
@@ -123,8 +127,10 @@ struct Service {                  // services.xml 的一筆
     uint16_t may_invoke;          // 可以叫起哪些（位元 = 編號）
     uint16_t may_send;            // 可以直接送事件給哪些
     uint16_t after;               // 這些跑起來以後才啟動
+    uint8_t need;                 // kNeed…
     const FileInfo *elf, *statemap, *chart;
 };
+constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4;
 extern Service g_services[kMaxServices];
 extern int g_count;
 void read_services();
@@ -176,7 +182,7 @@ struct LastFault {
     int id;
     uint64_t kind, access, addr, pc;
     char where[80], state[64], event[48];
-    bool stop, channel, lost;     // 停點（不是當掉）；事件通道寫壞了；故障的訊息跟著前一隻 z-init 不見了
+    bool stop, channel, lost, stuck; // 停點（不是當掉）；事件通道寫壞了；故障的訊息跟著前一隻 z-init 不見了；日誌停住不印
 };
 extern LastFault g_last;
 void report_fault(int id);
@@ -190,6 +196,8 @@ bool resume(int id);              // 從停點繼續
 void services_init();             // 端點、訊號、每支服務的記憶體。只做一次
 void console_init();
 void take_console();              // 接手以後
+int console_owner();              // 序列埠交給了哪支服務；-1 = 在自己手上
+inline abi::KlogCtl& klog() { return *reinterpret_cast<abi::KlogCtl*>(kKlogCtlVa); }
 
 // ---- life.cpp：每支服務一份 z-service.scxml ----
 bool life_init(bool allow_external);

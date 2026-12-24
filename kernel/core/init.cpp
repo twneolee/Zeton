@@ -158,6 +158,7 @@ uint32_t give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
         abi::FileInfo& f = out[n++];
         for (int k = 0; k < 47 && m.name[k]; ++k) f.name[k] = m.name[k];
         f.size = m.size;
+        f.phys = m.base;
         f.slot = slot;
         f.pages = uint32_t(pages);
         for (uint64_t p = 0; p < pages; ++p) {
@@ -166,6 +167,29 @@ uint32_t give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
         }
     }
     return slot;
+}
+// 核心日誌、序列埠、trace 裝置：z-init 轉給 z-debugd。序列埠核心自己也留著，沒有人接手時照樣印
+void give_debug(const BootInfo& bi, abi::InitInfo* info) {
+    const uint64_t log = klog::share();
+    for (uint32_t i = 0; i < abi::kKlogPages; ++i) {
+        cap::put_root(at(abi::kSlotKlog + i), Type::Frame, log + i * kPageSize, 12);
+        if (i) at(abi::kSlotKlog + i)->rights = cap::kRead | cap::kGrant;
+    }
+    if (arch::early_console_direct()) {
+        const PlatformInfo& p = bi.platform;
+        CapSlot* s = at(abi::kSlotConsole);
+        if (p.console == ConsoleKind::Pc16550) {
+            cap::put_root(s, Type::IoPort, p.console_base, 0);
+            s->extra = p.console_base + 7;
+        } else cap::put_root(s, Type::Frame, p.console_base & ~(kPageSize - 1), 12, cap::kFlagDevice);
+        info->console_kind = uint32_t(p.console);
+        info->console_base = p.console_base;
+    }
+    for (uint32_t i = 0; i < bi.memory_region_count; ++i)
+        if (bi.memory[i].type == MemoryType::TraceDevice) {
+            cap::put_root(at(abi::kSlotTrace), Type::Frame, bi.memory[i].base, 12, cap::kFlagDevice);
+            info->trace = 1;
+        }
 }
 } // namespace
 
@@ -207,7 +231,8 @@ const char* start(const BootInfo& bi, bool* missing) {
     static_assert(sizeof(abi::InitInfo) <= kPageSize && sizeof(abi::InitInfo) % sizeof(abi::UntypedInfo) == 0);
     auto* info = reinterpret_cast<abi::InitInfo*>(page[0]);
     info->magic = abi::kInitInfoMagic;
-    info->version = 3;
+    info->version = 4;
+    give_debug(bi, info);
     info->console_irq = bi.platform.console_irq;
     info->arch = bi.arch;
     info->clock_hz = bi.platform.clock_hz;

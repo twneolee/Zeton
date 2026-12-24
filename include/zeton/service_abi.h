@@ -5,7 +5,7 @@
 
 namespace zeton::svc {
 
-constexpr uint32_t kAbiVersion = 2;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道
+constexpr uint32_t kAbiVersion = 3;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄
 constexpr uint32_t kRingVersion = 1;   // EventRing
 
 // ---- 服務的位址空間：每支都一樣。直譯器在 scxml::kSharedBase ----
@@ -18,6 +18,12 @@ constexpr uint64_t kChartVa = 0x110000;   // 替換用的狀態圖，唯讀（Bo
 constexpr uint64_t kChartMax = 0x40000;
 constexpr uint64_t kPeerVa = 0x160000;    // 第 k 個往來對象：+ k × 0x2000 是對方送來的 EventRing，再 + 0x1000 是送過去的
 constexpr uint32_t kMaxPeers = 8;
+constexpr uint64_t kFlightVa = 0x170000;  // Flight，服務寫、z-debugd 讀
+constexpr uint32_t kFlightPages = 4;
+// 只有 z-debugd 有（services.xml 的 <need console trace klog>）
+constexpr uint64_t kDebugDirVa = 0x180000, kKlogVa = 0x181000, kConsoleVa = 0x18E000, kTraceVa = 0x18F000;
+constexpr uint64_t kAllStatusVa = 0x190000;  // + 服務編號 × 0x1000：大家的狀態頁，唯讀
+constexpr uint64_t kAllFlightVa = 0x1A0000;  // + 服務編號 × 0x4000：大家的飛行紀錄，唯讀
 constexpr uint64_t kImageMin = 0x400000, kStackTop = 0x40000000, kStackPages = 8; // 堆疊下面那頁不對映
 
 // ---- 服務自己的權能表（64 格）----
@@ -26,7 +32,12 @@ constexpr uint32_t kSlotNote = 2;         // 自己的 Notification（只能收�
 constexpr uint32_t kSlotInitNote = 3;     // 叫醒 z-init（只能送）
 constexpr uint32_t kSlotThread = 4;       // 自己這條執行緒
 constexpr uint32_t kSlotPeerNote = 5;     // 叫醒第 k 個往來對象（只能送）：5–12
+constexpr uint32_t kSlotConsole = 13;      // z-debugd：序列埠的 I/O port（x86）
+constexpr uint32_t kSlotConsoleIrq = 14;  // z-debugd：主控台的中斷線，只用來 Ack
 constexpr uint32_t kSlotFree = 16;        // 這格起自己用
+
+// 自己的 Notification 上的位元：1 = z-init、2 = 往來對象
+constexpr uint64_t kBitTimer = 4, kBitConsole = 8;
 
 // 對 kSlotInit 做 Call 的 label
 constexpr uint32_t kCallReady = 1;        // MR1 = kAbiVersion、MR2 = kRingVersion、MR3 = 直譯器介面版本。回覆 label 0 = 可以開始
@@ -151,6 +162,39 @@ inline Pop pop(EventRing& r, EventRing::Entry& out) {
 
 // 讀的人發現通道壞了：丟掉裡面全部的東西，從寫的人現在的位置接著用
 inline void skip_all(EventRing& r) { r.tail = r.head; fence(); }
+
+// ---- 飛行紀錄（階段二 §5.4）：一個一直往前寫的環，讀的人自己記位置，落後太多就會被蓋掉 ----
+// 服務自己寫的，壞掉的程式可能寫壞它：讀的人每一筆都要檢查
+struct FlightRec {                    // 後面接 len 個 byte 的名稱，補到 8 的倍數
+    uint8_t type;                     // kFlightStart，或 scxml::Trace 的值（2–7）
+    uint8_t chart, len, _pad;         // chart：0 = 主圖，其他是子圖
+    uint16_t a, b;                    // 意思和 scxml::Hooks::trace 相同；Start：a = 1 用替換的圖
+    uint64_t time;
+};
+static_assert(sizeof(FlightRec) == 16);
+constexpr uint8_t kFlightStart = 1;   // 一張圖載入好、還沒開始跑
+struct Flight {
+    static constexpr uint32_t kBytes = kFlightPages * 4096 - 64;
+    volatile uint64_t reserve;        // 正要寫到哪裡：先更新它才動內容，所以讀的人看得出讀到的有沒有被蓋掉
+    volatile uint64_t head;           // 寫好到哪裡
+    uint8_t _pad[48];
+    uint8_t data[kBytes];
+};
+static_assert(sizeof(Flight) == kFlightPages * 4096 && Flight::kBytes % 8 == 0);
+
+// z-init 寫給 z-debugd 的：有哪些服務、圖的原文在哪裡
+struct DebugDir {
+    uint64_t magic;                   // kDirMagic
+    uint32_t count, trace;            // trace：1 = kTraceVa 有 trace 裝置
+    uint32_t console_kind, console_irq; // ConsoleKind，0 = 沒有序列埠
+    uint64_t console_base;            // I/O port，或暫存器在 kConsoleVa 那一頁裡的位移
+    struct Entry {
+        char name[32];
+        uint64_t text[2];             // 原文的實體位址：0 = 內建、1 = 替換的；沒有是 0
+        uint32_t size[2];
+    } e[16];
+};
+constexpr uint64_t kDirMagic = 0x5249445F4755425Aull;    // "ZBUG_DIR"
 
 // ---- 服務說明：ELF 的 section .zeton.service。啟動以前就看得出能不能用 ----
 struct ServiceInfo {

@@ -44,6 +44,7 @@ void early_console_init(const PlatformInfo* p) {
     outb(COM1 + 4, 0x0B);
 }
 
+bool early_console_direct() { return COM1 != 0; }
 void early_console_putc(char c) {
     if (!COM1) return;
     if (c == '\n') early_console_putc('\r');

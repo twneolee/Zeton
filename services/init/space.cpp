@@ -127,6 +127,23 @@ const void* elf_section(Elf e, const char* name, uint64_t* size) {
     return nullptr;
 }
 
+bool main_chart(Elf e, uint64_t* at, uint64_t* size) { // section zt_charts 的第一筆：檔名、開頭、結尾（虛擬位址）
+    uint64_t n = 0;
+    auto* c = static_cast<const uint64_t*>(elf_section(e, "zt_charts", &n));
+    if (!c || n < 24 || (uint64_t(c) & 7)) return false;
+    const Ehdr* h = header(e);
+    if (h->phentsize != sizeof(Phdr) || h->phoff > e.size || (h->phoff & 7) || uint64_t(h->phnum) * sizeof(Phdr) > e.size - h->phoff) return false;
+    auto* ph = reinterpret_cast<const Phdr*>(e.p + h->phoff);
+    for (int i = 0; i < h->phnum; ++i) {
+        const Phdr& p = ph[i];
+        if (p.type != 1 || p.offset > e.size || p.filesz > e.size - p.offset || c[1] < p.vaddr || c[2] < c[1] || c[2] - p.vaddr > p.filesz) continue;
+        *at = p.offset + (c[1] - p.vaddr);
+        *size = c[2] - c[1];
+        return true;
+    }
+    return false;
+}
+
 // ---- 開機檔 ----
 namespace {
 const FileInfo* files() { return reinterpret_cast<const FileInfo*>(kInfoVa + (abi::kInitInfoPages - 1) * kPage); }

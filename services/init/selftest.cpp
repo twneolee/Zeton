@@ -190,7 +190,7 @@ void run() {
     check("bad capabilities are refused",
           call(0, Method::Retype) == Status::BadCap && call(4095, Method::Suspend) == Status::BadCap && call(1u << 30, Method::Suspend) == Status::BadCap &&
               call(kSelfThread, Method::Retype) == Status::BadOp && call(g_arena, Method::Suspend) == Status::BadOp &&
-              call(kSelfCNode, Method::Copy, 0, 4095, 1) == Status::BadCap && call(kSelfCNode, Method::Copy, 4096, 0, 1) == Status::BadArg);
+              call(kSelfCNode, Method::Copy, 0, 4095, 1) == Status::BadCap && call(kSelfCNode, Method::Copy, 8192, 0, 1) == Status::BadArg);
     Msg junk;
     check("unknown operations are refused", Status(raw(Op(99), 0, junk) & 0xFF) == Status::BadOp && Status(raw(Op::Call, 0, junk) & 0xFF) == Status::BadCap);
 

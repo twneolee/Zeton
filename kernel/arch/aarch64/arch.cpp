@@ -34,6 +34,7 @@ void early_console_init(const PlatformInfo* p) {
     UART[CR] = 0x301;          // UARTEN | TXE | RXE
 }
 
+bool early_console_direct() { return UART != 0; }
 void early_console_putc(char c) {
     if (!UART) return;
     if (c == '\n') early_console_putc('\r');

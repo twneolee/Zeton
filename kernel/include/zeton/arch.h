@@ -10,6 +10,7 @@ namespace zeton::arch {
 // 照 BootInfo.platform 開主控台；nullptr（BootInfo 不能用）時用各架構的慣例位址，至少印得出錯誤
 void early_console_init(const PlatformInfo* p);
 void early_console_putc(char c);
+bool early_console_direct();            // 有自己的 UART（不是沒有、也不是請韌體代印）：可以交給使用者空間
 void early_console_remap(void* regs);   // 換到正式頁表後，UART 暫存器的新位址
 
 void cpu_init();                        // 例外向量、保護功能（NX、WP、SMEP、SMAP…）；kmain 最先呼叫

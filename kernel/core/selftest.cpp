@@ -48,13 +48,13 @@ ZETON_STATE_TEXT(kernel, test_stack) void t_stack() { klog::dec(eat_stack(100000
 const char* caps_check() {
     using namespace cap;
     CapSlot *root = g_root.root_cnode, *ut = nullptr;
-    for (uint64_t i = 16; i < 4096; ++i)
+    for (uint64_t i = 16; i < 1ull << root->size_bits; ++i)
         if (CapSlot* s = slot(root, i); s->type == Type::Untyped && s->size_bits >= 24 && (!ut || s->size_bits < ut->size_bits)) ut = s;
     if (!ut) return "no 16 MiB untyped";
     // 交出去的 RAM 不能互相重疊，也不能碰到核心自己、開機檔、頁表、權能表
     const BootInfo& bi = *mm::boot();
     auto hits = [&](uint64_t lo, uint64_t hi, uint64_t skip) {
-        for (uint64_t i = 16; i < 4096; ++i) {
+        for (uint64_t i = 16; i < 1ull << root->size_bits; ++i) {
             CapSlot* s = slot(root, i);
             if (i != skip && s->type == Type::Untyped && s->object < hi && lo < s->object + (1ull << s->size_bits)) return true;
         }
@@ -63,7 +63,7 @@ const char* caps_check() {
     for (uint32_t i = 0; i < bi.memory_region_count; ++i)
         if (const MemoryRegion& r = bi.memory[i]; r.type != MemoryType::Usable && r.type != MemoryType::BootloaderReclaim && hits(r.base, r.base + r.pages * 4096, 0)) return "untyped covers reserved memory";
     if (hits(g_root.frame_lo, mm::v2p(reinterpret_cast<void*>(root->object)) + (sizeof(CapSlot) << root->size_bits), 0)) return "untyped covers kernel tables";
-    for (uint64_t i = 16; i < 4096; ++i)
+    for (uint64_t i = 16; i < 1ull << root->size_bits; ++i)
         if (CapSlot* s = slot(root, i); s->type == Type::Untyped && ((s->object & ((1ull << s->size_bits) - 1)) || hits(s->object, s->object + (1ull << s->size_bits), i))) return "untypeds overlap or are misaligned";
     auto at = [&](uint64_t i) { return slot(root, i); };
     constexpr uint64_t A = 4000;

@@ -358,7 +358,7 @@ struct CapSlot {            // 64 bytes，一條 cache line
 | 格 | 權能 |
 |---|---|
 | 0 | 空（永遠無效） |
-| 1、2、3 | 自己的 CNode（4096 格，256 KB）、Thread、AddressSpace |
+| 1、2、3 | 自己的 CNode（8192 格，512 KB；階段二 P1 加大）、Thread、AddressSpace |
 | 4 | IrqControl |
 | 5 | IoPort 0–0xFFFF（只有 x86_64） |
 | 6 | InitInfo 頁（唯讀） |
@@ -367,6 +367,7 @@ struct CapSlot {            // 64 bytes，一條 cache line
 | 9 | 空的。framebuffer 的位址在 InitInfo 裡，從涵蓋它的裝置 Untyped 切 |
 | 16 起 | 一般 Untyped、裝置 Untyped，接著是開機檔的 Frame（唯讀，每頁一格）：`z-init.elf`、`services.xml`、`services/` 底下的。名稱、大小、從哪一格開始寫在 InitInfo 最後一頁的 `FileInfo` 表 |
 | 800 起 | z-init 自己分配，每一格的用途固定（`services/init/init.h`） |
+| 4096 起 | 核心日誌環、序列埠、trace 裝置（階段二 P1，轉給 z-debugd） |
 
 - 第 8 格讓備援 z-init 在接手後，可以用 `Revoke` 把舊的那隻整個回收，不留垃圾。CNode 不在這塊裡面，所以回收時不會連共用的 CNode 一起消失。
 - 畫面在 `root` 完成後交給 z-init，核心不再畫；只有 panic 時核心會直接蓋過去。
@@ -785,12 +786,12 @@ z-init 和其他程式一樣，流程畫在圖上，程式只補每個 state 的
 
 ### 10.9 實作時的決定（S7、S8，2026-12-23）
 
-- **服務清單提前做**：`services.xml`（階段二 §4.1）的名稱、優先權、`start="invoke"`、`<invoke to>` 四項已經能用，因為 `<invoke>` 需要知道誰能叫誰。`send`、`after` 在階段二 P0 補上；`need`、`call` 還沒有，寫了會說看不懂並改用內建清單。
+- **服務清單提前做**：`services.xml`（階段二 §4.1）的名稱、優先權、`start="invoke"`、`<invoke to>` 四項已經能用，因為 `<invoke>` 需要知道誰能叫誰。`send`、`after` 在階段二 P0 補上；`need` 在 P1 補上（目前認得 `console`、`trace`、`klog`）；`call` 還沒有，寫了會說看不懂並改用內建清單。
 - **事件先經 z-init 轉送**：每支服務和 z-init 之間各有一對事件通道，`#_parent`、`#_<id>` 由 z-init 轉。服務之間直接的通道是階段二 P0（2026-12-24 完成）：`<send target="#z-x">` 不經過 z-init；清單上沒有就收到 `error.communication`。
 - **執行緒物件留著重用**：備的要是 63 級，但主的只有 62，照規則設不出比自己高的。所以重建備援時只換位址空間和暫存器，不重建執行緒物件；它的優先權是第一隻還在 63 級時設的。
 - **「卡住」用醒來的次數算，不看時鐘**：備的連續 5 次醒來（約 500 ms）都沒看到心跳才接手。整台機器被暫停時不會誤判。
 - **核心加了兩件事**：開機檔的頁框交給 z-init；「z-init 沒了」改成共用 root 權能表的執行緒**全都**停了才算。那時核心印出沒人處理的故障、把主控台的中斷線收回來，再進 `degraded`。
-- **驗收每次開機都做**：`services/init/accept.cpp` 真的把 `z-demo` 弄壞、把自己弄死，共 58 項（含原有的 34 項；第 47–51 項是階段二 P0 加的）。平常重啟 50 次、隨機弄死 20 次；開機檔有 `services/stress` 時做 1000 次、300 次。
+- **驗收每次開機都做**：`services/init/accept.cpp` 真的把 `z-demo` 弄壞、把自己弄死，共 61 項（含原有的 34 項；第 47–51 項是階段二 P0 加的、第 52–54 項是 P1 加的）。平常重啟 50 次、隨機弄死 20 次；開機檔有 `services/stress` 時做 1000 次、300 次。
 - **隨機注入故障不用模擬器**：由備的在隨機的時間點醒來，把主的執行緒改到壞掉的位址。備的優先權比較高，主的一定停在任意一條指令上，所以在 QEMU 三架構都能測。
 
 寫一支服務：一張圖、`ZT_ENTER`／`ZT_EXIT`／`ZT_ON`、`main`，再到 `CMakeLists.txt` 加一行 `zeton_service(…)`、`services.xml` 加一筆。範例是 `services/demo`。
@@ -871,7 +872,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣；有 PCID 的 TLB 模型裡，正在用的位址空間不能查到舊的翻譯 | 快速路徑的捷徑錯、該清的 TLB 沒清 |
 | 模擬器 | `node --test`：網頁版三架構，螢幕看板從像素認回文字；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
 | Bochs | `os/scripts/test-bochs.sh`：x86_64，兩種有 PCID 的 CPU，不經過 UEFI loader | CR3、CR4 用錯。它的 TLB 不分編號，該清沒清抓不到 |
-| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 z-init、7 種 kernel 犯錯、6 種模組犯錯；每個架構還有：重啟 1000 次＋隨機弄死 300 次、兩隻 z-init 都死、換狀態圖、換成壞掉的狀態圖、壞掉的 `services.xml`、換掉 z-init 自己的兩張圖（好的、壞的）；再加 x86_64 從 USB 開機並把日誌存回去的 3 種，合計 81 種。正常開機的情境都要 z-init 的 58 項檢查全過，少一項也算失敗；按兩次鍵，兩次都要走到 z-init（第二次才看得出中斷線有沒有放開）。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；SMAP、PAN、ASID 真的打開時的錯（QEMU 的 TCG 沒有 PCID） |
+| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 z-init、7 種 kernel 犯錯、6 種模組犯錯；每個架構還有：重啟 1000 次＋隨機弄死 300 次、兩隻 z-init 都死、換狀態圖、換成壞掉的狀態圖、壞掉的 `services.xml`、換掉 z-init 自己的兩張圖（好的、壞的）；再加 x86_64 從 USB 開機並把日誌存回去的 3 種，合計 81 種。正常開機的情境都要 z-init 的 61 項檢查全過，少一項也算失敗；按兩次鍵，兩次都要走到 z-init（第二次才看得出中斷線有沒有放開）。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；SMAP、PAN、ASID 真的打開時的錯（QEMU 的 TCG 沒有 PCID） |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
 - 主／備 z-init：在主 z-init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
@@ -904,9 +905,9 @@ S6 做完就在一台 x86_64 PC 上用 USB 隨身碟開機，不等到 S9。中�
 | z-init 能建立執行緒和位址空間 | 第 7、14–17 項 |
 | 用 IPC 互相呼叫 | 第 18–26 項；主機端的快慢路徑對答案 |
 | 收硬體中斷 | 第 27、28、33 項；按兩次鍵都要走到 z-init |
-| 每支程式由自己的 SCXML 驅動 | 第 35–37、41、43、44、52 項；`-chart`、`-badchart`、`-initchart`、`-badinit` |
+| 每支程式由自己的 SCXML 驅動 | 第 35–37、41、43、44、55 項；`-chart`、`-badchart`、`-initchart`、`-badinit` |
 | 當掉時只有它自己停，知道當在哪個 state，並重啟 | 第 38–40、42、46 項；`-stress` 重啟 1000 次 |
-| z-init 自己也有備援 | 第 53–58 項；`-stress` 隨機弄死 300 次、`-bothdead` |
+| z-init 自己也有備援 | 第 56–61 項；`-stress` 隨機弄死 300 次、`-bothdead` |
 | 螢幕上看得到每支程式目前的狀態 | 模擬器測試從畫面像素認回看板的文字 |
 
 **實機**（2026-12-24）：MacBook Air 2014 從 USB 開機，z-init 的 53 項檢查全過，而且用上了 PCID（`address space ids: 12 bits`），所以真的 TLB 在有編號時也走過這些檢查。8 GB 的 RAM 交出 8127 MiB。IPC 的實際時間見 §8.3。還沒量的：睡眠時的耗電。ARM、RISC-V 還沒有實機。

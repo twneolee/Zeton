@@ -307,8 +307,11 @@ stateDiagram-v2
 
 同一個序列埠上有核心日誌、服務日誌、z-shell、GDB 四種用途。讓 z-debugd 獨占，由它分配：
 
-- 平常是**文字模式**：輸出日誌，輸入的字送給 z-shell。
+- 平常是**文字模式**：輸出日誌，輸入的字送給 z-shell。z-shell（P4）做好以前，z-debugd 自己只認得一個命令 `gdb <服務>`。
 - z-shell 下 `gdb <服務>` 後變成 **GDB 模式**：日誌先存著，離開（gdb 的 `detach`）後補印。
+  - **存著的時候不能算卡住**。現在的規則是「有字等著又沒往前印」就重啟 z-debugd，落後半個環核心就自己印，兩個都會弄壞 GDB 連線。所以控制頁的 `taken` 多一個值 2：有人負責，但先不印。核心只有停機時才蓋過去；z-init 改看它的心跳。
+  - 環滿了就蓋掉最舊的，補印時說漏了幾個字。
+  - gdb 自己當掉、沒有說再見：停著時連按三次 Ctrl+C 就回到文字模式。
 - z-debugd 因此是第一支啟動的服務（設計摘要 §3.2），不依賴任何驅動。
 - z-debugd 沒起來時，核心和 z-init 照階段一用 `DebugPutc` 直接印。
 
@@ -330,6 +333,31 @@ stateDiagram-v2
 - 不用另外的系統呼叫：能不能接手，由「拿不拿得到控制頁的寫入權」決定，z-init 只給 `<need console klog>` 的那一支。
 
 ### 5.2 服務故障時的流程
+
+**z-debugd 有四張圖〔定〕**（2026-12-25；正本在 `docs/charts/`，白板 z-debugd 那三頁）。GDB、面板的停點、故障時抄現場都會停住同一支服務，放在一起會打架，所以分開：
+
+| 圖 | 幾份 | 管什麼 |
+|---|---|---|
+| `z-debugd` | 1 | 主圖：序列埠現在給誰用（文字、GDB、安靜） |
+| `z-gdb` | 用到才有，`gdb` state 用 `<invoke>` 叫起 | 和一個 gdb 的連線。以後走網路（§5.6）用同一張，只換傳位元組的那一段 |
+| `z-target` | 每支服務一份，用到才開 | 那支服務停著還是在跑、有沒有人在看。**所有要停住、要繼續的都經過這裡** |
+| `z-mailbox` | 1 | 面板送來的命令（§5.5） |
+
+z-init 和 z-target 之間的 event：
+
+| 方向 | event | 意思 |
+|---|---|---|
+| z-init → | `service.fault`、`service.trap` | 當掉了；停在停點、中斷點、走完一步 |
+| z-init → | `service.held`、`service.up`、`service.gone` | 停好了；在跑了；被重啟或收掉 |
+| → z-init | `debug.hold`、`debug.resume`、`debug.done`、`cmd.restart` | 停著別重啟；繼續；抄完了，照常重啟；重啟它 |
+
+- **停著還是在跑，以最後收到的 `service.held` 或 `service.up` 為準**。兩邊隔著通道，自己猜會猜錯。
+- **z-debugd 當掉**：z-init 先清掉它留在通道裡的命令，再送 `debug.gone`；停著的服務直接重啟。順序反過來，留下的 `debug.hold` 會讓服務永遠停著。
+- **z-debugd 重啟後先清掉所有停點**，不然服務一直停在沒有人知道的停點。
+- **Ctrl+C 停住正在等訊息的服務**：用 `Suspend`，它等的那次呼叫會回 `Aborted`，框架本來就會重送（和 z-init 換人接手時相同）。
+- z-init 和 z-debugd 自己不能停，`error.denied`。
+- `<send>` 多三種對象：`#_init`（告訴 z-init「這份圖照顧的那支服務」怎麼做，只有 z-debugd 能用）、`#_target`（現在選的那支服務的 `z-target`）、`#_watchers`（正在看它的人）。
+- **取消 `<invoke>` 時要先做子圖的 `onexit`**，W3C 的規定；現在 `libs/service` 直接丟掉子圖。`z-gdb` 靠它說「我走了」，不做的話服務會一直停著。
 
 ```mermaid
 sequenceDiagram
@@ -360,6 +388,7 @@ sequenceDiagram
 ### 5.3 GDB
 
 - 支援的封包：`?`、`g`／`G`、`m`／`M`、`c`、`s`、`Z0`／`z0`、`qSupported`、`qfThreadInfo`、`vCont`、`D`，加上 `monitor state`（印出目前的 state 和正在處理的事件）。
+- 中斷點只在繼續執行時才放進去，停下來就拿掉（gdb 本來就這樣做），所以跨過中斷點由 gdb 處理，z-debugd 不用另外做。
 - 一次看一支服務。符號由開發機上的 gdb 自己讀那支服務的 ELF，z-debugd 不解析。
 
 | 需要 | 怎麼做 |
@@ -388,6 +417,9 @@ sequenceDiagram
 - 原有的 `Reload`、`Event` 命令由 z-debugd 轉給 z-init、對應的服務。
 - **P1 做到的**（2026-12-24）：面板看得到每支服務主圖的 state 和事件，格式不變，模擬器只多認得「圖編號 64 起是服務」。在 P3 以前 `bdm` 也還在用 trace 裝置：它寫一筆時關中斷，z-debugd 的優先權又比它高，所以兩邊的紀錄不會混在一起。
 - 服務重啟得太快時，面板會跳過中間幾次，只保證最後的 state 正確。
+- **P2 的信箱**：P3 以前核心裡還有模組，信箱仍由 `bdm` 讀；找不到模組的命令，由它經一頁共用記憶體轉給 z-debugd，回答也從那裡拿。P3 以後 z-debugd 自己讀。換狀態圖的原文太大，不走這一頁，等 P3。
+- **兩個人同時看一支服務**：GDB 正在用時，面板的 `Continue` 回 `error.busy`；設停點可以，停住時兩邊都知道。
+- 看信箱是定時做的，不經過圖；真的有命令才送 `host.*` 進去，不然飛行紀錄會被洗掉。
 - 還沒做：命令信箱仍由 `bdm` 處理，所以對服務送事件、熱重載會回「找不到模組」（P2）；子圖的紀錄有記，還沒轉送。
 - trace 格式兩個版本庫都有一份，要和 J.A.R.V.I.S 的 `scxml-trace.js`、`rvboard.c`、`scxml-editor` 一起改。
 
@@ -504,12 +536,8 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 
 ```xml
 <scxml name="bdm" initial="waiting" …>
-  <state id="waiting"> <!-- 等時間到：命令信箱沒有中斷，只能定時去看 -->
-    <transition event="timer.poll" target="checking"/> <!-- 每 10 ms -->
-  </state>
-  <state id="checking"> <!-- 看信箱：主機有沒有送命令來 -->
+  <state id="waiting"> <!-- 等命令：每 10 ms 看一次信箱，有命令才進圖 -->
     <transition event="host.command" target="serving"/> <!-- 有命令 -->
-    <transition event="host.empty" target="waiting"/> <!-- 沒有命令 -->
   </state>
   <state id="serving"> <!-- 做命令：送事件、熱重載 -->
     <transition event="done error.*" target="waiting"/> <!-- 做完／命令看不懂 -->
@@ -517,8 +545,8 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 </scxml>
 ```
 
-  - **「CPU 醒來」不是事件**。中斷要先變成有名字的事件（這裡是 `timer.poll`）才送進圖；被別的中斷叫醒就再睡，圖不動。
-  - 程式放在 `bdm.cpp` 的 `class bdm`：`waiting()`、`checking()`、`serving()` 三個函式，不散在 `module`、`klog` 裡（階段一 §10.2）。
+  - **「CPU 醒來」不是事件，定時看信箱也不進圖**：一秒 100 次，會把面板洗掉。看到命令才送 `host.command`（2026-12-25 改；原本每次都送 `timer.poll`）。
+  - 程式放在 `bdm.cpp` 的 `class bdm`：`serving()` 一個函式，不散在 `module`、`klog` 裡（階段一 §10.2）。
   - 兩張圖在同一條執行緒上輪流跑，所以 `bdm` 只能在兩步之間做事；某一步的動作卡死時它幫不上忙，要用模擬器停整台機器。
   - `idle` 之後，這條執行緒就只會睡，它就是 idle 執行緒，不必另外建一條。
   - 核心的直譯器宿主要補 `on_invoke`、`on_cancel`，只收 `type="scxml"`；`zeton:service` 照舊拒絕載入。
@@ -821,7 +849,7 @@ struct TensorDesc {
 |---|---|---|
 | P0 ✅ 2026-12-24 | `services.xml` 的 `<send>`、`after`、服務之間直接的事件通道（`libs/service`、留在服務外面的頁 S7 已做） | 兩支測試服務用 `<send>` 互傳；殺掉一支，另一支收到 `peer.down`、`peer.up`，通道照用 |
 | P1 ✅ 2026-12-24 | z-debugd：序列埠、核心日誌、trace 轉送、K6 | 模擬器面板看得到使用者空間服務的 state；殺掉 z-debugd，系統照常 |
-| P2 | GDB、停點命令、K1、K2、K4 | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state |
+| P2 | GDB、停點命令、K1、K2、K4；流程照 §5.2 的四張圖和新的 `z-service` | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state；GDB 開著一分鐘、日誌超過一個環，連線不斷、z-debugd 沒有被重啟；停著時殺掉 z-debugd，服務會重啟、不會一直停著；gdb 不說再見就關掉，回得到文字模式 |
 | P3 | 5 個模組搬出去、`bdm` 改成 `kernel.scxml` 用 `<invoke>` 叫起的子圖（§6.2）、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 的子圖已經收掉；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
 | P4 | z-shell（序列埠） | §7 不需要裝置的指令全部能用 |
 | P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5；服務換版（§4.4） | `reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確；`update z-gfx` 換成會當的版本，自動退回，別的服務重啟次數是 0 |

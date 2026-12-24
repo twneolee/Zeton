@@ -1,6 +1,6 @@
-<!-- z-debugd：序列埠、日誌、GDB（階段二 §5）。attach、text、quiet 已經在跑，其他是 P2 的骨架 -->
+<!-- z-debugd：主圖：序列埠現在給誰用（階段二 §5.1）。attach、text、quiet 已經在跑 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-debugd" initial="attach">
-  <state id="attach"> <!-- 看拿到了什麼 -->
+  <state id="attach"> <!-- 看拿到了什麼：先清掉上一次留下的停點 -->
     <transition event="console.ok" target="text"/> <!-- 有序列埠 -->
     <transition event="console.none" target="quiet"/> <!-- 沒有序列埠 -->
   </state>
@@ -8,17 +8,12 @@
     <transition event="cmd.gdb" target="gdb"/> <!-- 下了 gdb 命令 -->
     <transition event="console.lost" target="quiet"/> <!-- 核心收回序列埠 -->
   </state>
-  <state id="gdb" initial="halted"> <!-- GDB 模式：日誌先存著 -->
-    <transition event="gdb.detach target.gone" target="flushing"/> <!-- 離開 GDB／那支服務被收掉 -->
+  <state id="gdb"> <!-- GDB 模式：序列埠給 z-gdb，日誌先存著 -->
+    <invoke id="gdb" type="scxml" src="z-gdb.scxml"/>
+    <transition event="done.invoke.gdb error.invoke.gdb" target="flushing"/> <!-- GDB 結束了／叫不起來 -->
     <transition event="console.lost" target="quiet"/> <!-- 核心收回序列埠 -->
-    <state id="halted"> <!-- 停住：看暫存器、記憶體 -->
-      <transition event="gdb.continue gdb.step" target="going"/> <!-- 繼續／走一步 -->
-    </state>
-    <state id="going"> <!-- 執行中：等它停下來 -->
-      <transition event="target.stopped gdb.interrupt" target="halted"/> <!-- 停在中斷點或當掉／按了 Ctrl+C -->
-    </state>
   </state>
-  <state id="flushing"> <!-- 補印：把存著的日誌印出來 -->
+  <state id="flushing"> <!-- 補印：存著的日誌；存不下的說漏了幾個字 -->
     <transition event="done" target="text"/>
     <transition event="console.lost" target="quiet"/> <!-- 核心收回序列埠 -->
   </state>

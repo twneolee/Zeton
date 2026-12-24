@@ -4,7 +4,7 @@ import xml.etree.ElementTree as ET
 N='{http://www.w3.org/2005/07/scxml}'; C={}
 for f in sorted(glob.glob(sys.argv[1]+'/*.scxml')):
     r=ET.parse(f).getroot(); n=r.get('name'); assert n==os.path.basename(f)[:-6]; C[n]=r
-HOST={'z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd'}; PEER={'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd']}
+HOST={'z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd'}; PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd']}
 match=lambda d,e: any(p=='*' or e==p.removesuffix('.*') or e.startswith(p.removesuffix('.*')+'.') for p in d.split())
 ev={n:[t.get('event') for t in r.iter(N+'transition')] for n,r in C.items()}
 bad=0
@@ -14,7 +14,7 @@ for n,r in C.items():
         if t.get('target') and t.get('target') not in ids: print(n,'沒有這個 state',t.get('target'));bad+=1
     for s in r.iter(N+'send'):
         e,t=s.get('event'),s.get('target')[1:]
-        to=PEER[n] if t=='_peer' else [HOST[n]] if t=='_parent' else [t]
+        to=PEER[n] if t=='_peer' else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
         for x in to:
             fam=[x]+[k for k,h in HOST.items() if h==x and n in PEER.get(k,[])]
             if not any(match(d,e) for y in fam for d in ev[y]): print(f'{n} 送 {e} 給 {x}，但沒人收');bad+=1

@@ -60,7 +60,7 @@ void goodstep(){ for(auto*s:S){ auto&g=good[s->chart]; for(auto&[st,e]:g) if(s->
    if(s->name=="z-usbd"&&st=="enumerating"){ if(!half){half=1;deliver("z-usbd","z-usbblkd",plugged?"storage.found":"storage.gone");drain();break;} half=0; }
    fire(s,e); drain(); break; } } }
 int main(int n,char**v){ string d=v[1]; auto add=[&](string name,string chart,string host,string peer){auto*s=new Svc;std::ifstream f(d+"/"+chart+".scxml");std::stringstream b;b<<f.rdbuf();s->src=b.str();s->name=name;s->chart=chart;s->host=host;s->peer=peer;S.push_back(s);by[name]=s;hosts.insert(host);};
- for(string c:{"z-devd","z-blkd","z-inputd","z-nicd","z-fsd","z-netd","z-gfx","z-shell","z-tensor-pool","z-debugd","z-usbd","z-usbblkd","z-tlsd"})add(c,c,c,"");
+ for(string c:{"z-devd","z-blkd","z-inputd","z-nicd","z-fsd","z-netd","z-gfx","z-shell","z-tensor-pool","z-usbd","z-usbblkd","z-tlsd"})add(c,c,c,"");
  add("z-nicd.1","z-nicd","z-nicd.1","");
  for(string p:{"z-blkd","z-usbblkd"}){add("z-volume@"+p,"z-volume","z-fsd","");add("z-disk@"+p,"z-disk","z-fsd",p);}
  for(string p:{"z-nicd","z-nicd.1"})add("z-link@"+p,"z-link","z-netd",p);

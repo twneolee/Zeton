@@ -170,7 +170,7 @@ struct PlatformInfo {            // 64 bytes
     <transition event="done" target="idle"/> <!-- z-init 開始跑了 -->
     <transition event="error.*" target="degraded"/> <!-- error.root：z-init 起不來；error.root.missing：沒有 z-init.elf -->
   </state>
-  <state id="idle"> <!-- 開機完成：沒有動作，之後有事才動 -->
+  <state id="idle"> <!-- 開機完成：平常都停在這裡，每次進核心做的事在 trap.scxml -->
     <transition event="root.lost" target="degraded"/> <!-- 兩隻 z-init 都死了 -->
   </state>
   <state id="degraded"/> <!-- 降級：核心、模組、主機命令還活著，方便查問題 -->
@@ -257,6 +257,10 @@ struct PlatformInfo {            // 64 bytes
 | 核心堆疊 | per-CPU 區／TSS.RSP0 | SP_EL1 | per-CPU 區 |
 | 特別處理 | #DF、NMI、#MC 用 IST；NMI 看 GS MSR 判斷要不要 `swapgs` | — | — |
 
+- **平常的流程畫在 `trap.scxml`〔定〕**（2026-12-25 使用者決定；圖在 `docs/charts/`）。`kernel.scxml` 開機後停在 `idle`，這張就是 `idle` 期間每次進核心走的那一趟：`user` → `syscall`／`timer`／`irq`／`fault` → `leaving` → `user`。
+  - 程式放在 `class trap`、`trap.cpp`，函式名稱就是 state 名稱：`trap::syscall()`、`trap::timer()`、`trap::irq()`、`trap::fault()`、`trap::leaving()`；`ipc`、`sched`、`cap` 是它用的工具。
+  - **不由直譯器跑**，圖是規格，主機端測試替每次進出核心對答案，做法和 `kernel/thread.scxml` 相同（§9）。因為一次 IPC 只有兩百多條指令，走一次圖要好幾倍。
+  - 所以面板上看到的是 `kernel` 停在 `idle`，不會看到這裡的 state。
 - 從使用者空間進來：暫存器存進目前執行緒的 TCB。
 - 從核心進來只有兩種合法情況：中斷了 `bdm`（存進 `bdm` 的 TCB），或核心自己出錯（panic）。
 
@@ -711,102 +715,14 @@ z-init 和其他程式一樣，流程畫在圖上，程式只補每個 state 的
 
 分開的理由：好幾支服務可能同時在不同階段，畫在同一張圖裡會變成一大堆組合。看板上每支服務的「正常、重啟中、隔離、放棄」就是它那份 `z-service` 目前的 state。
 
-**`z-init.scxml`**
+圖的正本在 `docs/charts/z-init.scxml`、`docs/charts/z-service.scxml`（2026-12-25 移過去，開發換上後跟著程式放在 `services/init/`）。函式名稱就是 state 名稱（§10.2）：
 
-```xml
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-init" initial="boot">
-  <state id="boot"> <!-- 開機：讀 InitInfo、服務清單 -->
-    <transition event="role.primary" target="primary"/> <!-- 當主的 -->
-    <transition event="role.standby" target="standby"/> <!-- 當備援 -->
-  </state>
-  <state id="standby"> <!-- 待命：每 100 ms 看主的心跳 -->
-    <transition event="peer.fault peer.stalled peer.handover" target="takeover"/> <!-- 主的當掉／卡住／交棒 -->
-  </state>
-  <state id="takeover" initial="suspend"> <!-- 接手 -->
-    <state id="suspend"> <!-- 停住舊的：不會有兩隻同時作主 -->
-      <transition event="done" target="check"/> <!-- 停住了 -->
-    </state>
-    <state id="check"> <!-- 核對服務表：可疑的先隔離 -->
-      <transition event="done" target="reclaim"/> <!-- 核對完 -->
-    </state>
-    <state id="reclaim"> <!-- 回收舊的：收回它的記憶體 -->
-      <transition event="done" target="primary"/> <!-- 接手完成，變成主的 -->
-    </state>
-  </state>
-  <state id="primary" initial="backup"> <!-- 當主的 -->
-    <state id="backup"> <!-- 建立備援：再叫起一隻 z-init -->
-      <transition event="done" target="services"/> <!-- 備援好了 -->
-      <transition event="error.*" target="alone"/> <!-- 建不出來 -->
-    </state>
-    <state id="services"> <!-- 啟動服務：啟動還沒跑的、重建被隔離的 -->
-      <transition event="done" target="supervise"/> <!-- 都啟動了 -->
-      <transition event="peer.fault peer.stalled" target="backup"/> <!-- 備援當掉／卡住 -->
-    </state>
-    <state id="supervise"> <!-- 監督：平常都停在這裡 -->
-      <transition event="peer.fault peer.stalled" target="backup"/> <!-- 備援當掉／卡住 -->
-    </state>
-    <state id="alone"> <!-- 沒有備援：照樣監督，10 秒後再試 -->
-      <transition event="retry" target="backup"/> <!-- 10 秒到了 -->
-    </state>
-  </state>
-</scxml>
-```
+| 圖 | 有函式的 state | 沒有函式、只等 event 的 |
+|---|---|---|
+| `z-init`：`class init` | `suspend`、`check`、`reclaim`、`backup`、`services`、`alone` | `boot`、`standby`、`supervise` |
+| `z-service`：`class service`，一支服務一個物件 | `adopt`、`waiting`、`starting`、`running`、`inspecting`、`held`、`stopping`、`retiring`、`quarantined`、`gave_up` | `off` |
 
-**`z-service.scxml`**
-
-```xml
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-service" initial="adopt">
-  <state id="adopt"> <!-- 從哪裡開始：看服務表，第一次開機還是接手來的 -->
-    <transition event="table.new" target="waiting"/> <!-- 第一次開機 -->
-    <transition event="table.running" target="running"/> <!-- 接手，服務正常 -->
-    <transition event="table.suspect" target="quarantined"/> <!-- 接手，紀錄可疑 -->
-    <transition event="table.gave_up" target="gave_up"/> <!-- 之前就放棄了 -->
-    <transition event="table.off" target="off"/> <!-- 沒有啟動過 -->
-  </state>
-  <state id="off"> <!-- 不啟動：沒人叫它（invoke 才啟動的） -->
-    <transition event="cmd.start" target="waiting"/> <!-- 有人叫它 -->
-  </state>
-  <state id="waiting"> <!-- 等待：等 after 寫的那幾支 -->
-    <transition event="deps.ready" target="starting"/> <!-- 前面的好了 -->
-    <transition event="cmd.stop" target="off"/> <!-- 不用了 -->
-  </state>
-  <state id="starting"> <!-- 啟動：從原檔建立，5 秒內要 ready -->
-    <transition event="ready" target="running"/> <!-- 服務說準備好了 -->
-    <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
-    <transition event="error.* timeout" target="stopping"/> <!-- 建不起來／5 秒沒好 -->
-    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
-  </state>
-  <state id="running"> <!-- 執行中 -->
-    <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
-    <transition event="cmd.restart" target="stopping"/> <!-- 要求重啟 -->
-    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
-  </state>
-  <state id="inspecting"> <!-- 查看故障：記下停在哪個 state；有 z-debugd 就等它抄現場 -->
-    <transition event="debug.hold" target="held"/> <!-- 有人在看 -->
-    <transition event="debug.done timeout" target="stopping"/> <!-- 抄完現場／等太久 -->
-    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
-  </state>
-  <state id="held"> <!-- 停給 GDB 看：也可以直接重啟 -->
-    <transition event="debug.resume" target="running"/> <!-- 繼續執行 -->
-    <transition event="debug.done cmd.restart" target="stopping"/> <!-- 看完了／要求重啟 -->
-    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
-  </state>
-  <state id="stopping"> <!-- 回收：驅動先停裝置，再回收記憶體，算次數 -->
-    <transition event="done" target="starting"/> <!-- 收好了 -->
-    <transition event="limit error.*" target="gave_up"/> <!-- 30 秒內超過 3 次／收不回來 -->
-  </state>
-  <state id="retiring"> <!-- 收掉：不再啟動 -->
-    <transition event="done" target="off"/> <!-- 收好了 -->
-    <transition event="error.*" target="gave_up"/> <!-- 收不回來 -->
-  </state>
-  <state id="quarantined"> <!-- 隔離：接手時可疑的，先停住，有了新備援才重建 -->
-    <transition event="backup.ready" target="stopping"/> <!-- 有新備援了 -->
-  </state>
-  <state id="gave_up"> <!-- 放棄：30 秒內超過 3 次，等人處理 -->
-    <transition event="cmd.restart" target="stopping"/> <!-- 手動救回 -->
-  </state>
-</scxml>
-```
+`z-service` 在 P2 多了和 z-debugd 之間的 event（階段二 §5.2）：`running` 收到 `debug.hold` 會停住；`held` 收到 `debug.gone` 會重啟；進到 `running`、`held`、收掉時各通知 z-debugd 一次。
 
 - **動作送事件、圖決定去向**，和 `kernel.scxml` 相同。例如 `stopping` 的動作回收記憶體、算次數，30 秒內超過 3 次就送 `limit`，否則送 `done`。
 - **事件從哪裡來**：故障 IPC、心跳檢查、計時器、服務說「好了」、z-debugd、z-shell 和 `<invoke>` 的請求，都先變成事件再推動圖。

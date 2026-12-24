@@ -46,6 +46,7 @@ class service {
     bool busy;              // 正在走這張圖：外面再有事件進來只排隊
     Cause cause;            // 為什麼要停下來
     bool refused, finished; // 這個檔不能用；它自己走到 <final>
+    bool trap;              // 停在停點、中斷點或走完一步，不是當掉
 
     void result(const char* ev) { scxml::api().raise(chart, ev); } // 動作的結果：比排隊中的外部事件先處理
 
@@ -84,6 +85,7 @@ class service {
         result("error.start");
     }
     ZT_ENTER(service, running) {
+        const bool was_held = entry(id).state == State::Held; // 從停著繼續；接手的 z-init 看到的也是
         if (entry(id).state != State::Running) {
             entry(id).state = State::Running;
             seal(entry(id));
@@ -91,18 +93,29 @@ class service {
         publish(id);
         for (int i = 0; i < g_count; ++i)
             if (g_services[i].after >> id & 1 && life_in(i, "waiting") && deps_ready(i)) life_event(i, "deps.ready");
+        if (was_held) service_wake(id); // 最後才放：它一跑起來就可能又停住
     }
-    ZT_ENTER(service, inspecting) { // 還沒有 z-debugd：自己看完就往下走
-        if (g_last.id == id && g_last.stop) { g_last.stop = false; return result("debug.hold"); }
-        if (!g_quiet) report_fault(id);
+    ZT_ENTER(service, inspecting) { // 讓 z-debugd 抄現場、決定要不要停著；它不在就自己看完往下走
+        trap = g_last.id == id && g_last.stop;
+        if (!trap && !g_quiet) report_fault(id);
         cause = Cause::Fault;
+        if (g_last.id == id && g_last.kept && tell_debugd(id, trap ? "service.trap" : "service.fault", g_last.kind)) {
+            deadline = now() + g_info->clock_hz / 2;
+            return;
+        }
+        if (trap) debug_of(id).enabled = 0; // 停點還開著，可是沒有人會叫它繼續
         result("debug.done");
     }
     ZT_ENTER(service, held) {
         entry(id).state = State::Held;
         seal(entry(id));
+        cause = Cause::None; // 停著給人看的，不算故障
+        Msg r; // 故障停著的不能再 Suspend：那等於不救它，存著的回覆就沒用了
+        if (invoke(&r, base(id) + kThread, Method::GetRegs) == Status::Ok && ThreadState(r.mr[2]) != ThreadState::Faulted) call(base(id) + kThread, Method::Suspend);
     }
     ZT_ENTER(service, stopping) {
+        if (trap && cause == Cause::Fault && !g_quiet && g_last.id == id) report_fault(id); // 停在斷點指令，沒有人要看：和當掉一樣
+        trap = false;
         stop_children(id);
         begin(id, Phase::Stop); // 接著的 starting 才寫「完成」：中間死掉的話，接手的人看得出做到一半
         publish(id);
@@ -157,6 +170,9 @@ class service {
         h.ctx = this;
         h.on_enter = [](void* self, int, const char* st) { static_cast<service*>(self)->enter(st); };
         h.on_exit = [](void* self, int, const char*) { static_cast<service*>(self)->deadline = 0; };
+        h.send = [](void* self, int, const char* ev, const char* to) { // 只有 #z-debugd。它不在、或說的就是它：不用告訴誰
+            if (eq(to, "#z-debugd")) tell_debugd(static_cast<service*>(self)->id, ev);
+        };
         *why = "out of memory";
         chart = scxml::api().create(&arena);
         return chart && scxml::api().load(chart, text, size, &arena, id, &h, why) && has_states(chart, kStates, why);
@@ -187,7 +203,7 @@ class service {
     void tick() {
         if (!deadline || now() < deadline) return;
         deadline = 0;
-        cause = Cause::Timeout;
+        if (!in("inspecting")) cause = Cause::Timeout; // z-debugd 太久沒回答：照原來的故障處理
         event("timeout");
     }
 
@@ -258,23 +274,44 @@ void life_stop(int id, bool finished) {
     g_life[id].stop(finished);
 }
 void restart(int id) { g_life[id].again(); }
+// 誰有權叫別人停住、繼續：只有 <need debug="1"> 的那支，而且只能送這幾個（services.cpp 的 pump 檢查過）
+void life_command(int id, const char* ev) { eq(ev, "cmd.restart") ? restart(id) : life_event(id, ev); }
+void life_debugd_gone(int dbg) {
+    for (int id = 0; id < g_count; ++id) if (id != dbg) life_event(id, "debug.gone");
+}
 void life_refuse(int id) { g_life[id].refuse(); }
+static void stuck(int id) {
+    g_last = LastFault{};
+    g_last.id = id;
+    g_last.stuck = true;
+    life_event(id, "fault");
+}
 // 負責印日誌的那支卡住了：沒有故障，但有字等著而一直沒往前
 void check_printer() {
     static uint32_t last = 0;
     static int still = 0; // 數看了幾次，不看時鐘：自己忙很久、整台機器被暫停時不會誤判。每 100 ms 看一次
     const int id = console_owner();
     const uint32_t at = klog().printed;
-    if (id < 0 || !life_in(id, "running") || !klog().taken || at == klog().count || at != last) { last = at; still = 0; return; }
+    if (id < 0 || !life_in(id, "running") || klog().taken != 1 || at == klog().count || at != last) { last = at; still = 0; return; }
     if (++still < 10) return;
     still = 0;
-    g_last = LastFault{};
-    g_last.id = id;
-    g_last.stuck = true;
-    life_event(id, "fault");
+    stuck(id);
+}
+// 負責除錯的那支沒有在動：平常看不出來也沒關係，可是有服務停著等它、或它佔著序列埠給 GDB 用時，要有人發現
+void check_debugd() {
+    static uint32_t last = 0;
+    static int still = 0;
+    const int id = service_needing(kNeedDebug);
+    bool matters = id >= 0 && klog().taken == 2;
+    for (int i = 0; i < g_count; ++i) matters |= life_in(i, "held");
+    if (id < 0 || !life_in(id, "running") || !matters || status_of(id).beats != last) { last = id < 0 ? 0 : status_of(id).beats; still = 0; return; }
+    if (++still < 10) return;
+    still = 0;
+    stuck(id);
 }
 void life_tick() {
     check_printer();
+    check_debugd();
     for (int id = 0; id < g_count; ++id) g_life[id].tick();
 }
 

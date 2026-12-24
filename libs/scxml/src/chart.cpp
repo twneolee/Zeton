@@ -399,6 +399,14 @@ void Chart::microstep(const int* ts, int n) {
     enter_states(ts, n);
 }
 
+void Chart::cancel() {
+    if (!running_) return;
+    busy_ = true; // <onexit> 裡 raise 的沒有人會處理，跟著丟掉
+    while (config_) exit_state(highest(config_));
+    running_ = busy_ = false;
+    ext_head_ = ext_tail_ = int_head_ = int_tail_ = 0;
+}
+
 void Chart::exit_state(int s) {
     for (const XmlElement* c = states_[s].el->first_child; c; c = c->next_sibling)
         if (str_eq(xml_local(c->tag), "onexit")) exec_block(c);

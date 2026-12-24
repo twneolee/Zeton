@@ -28,6 +28,18 @@ inline void ctx_init_user(Context& c, uint64_t pc, uint64_t sp, uint64_t arg) {
     c.ss = 0x2B;
     c.rflags = 0x202; // IF
 }
+// 除錯用的編號：rax rbx rcx rdx rsi rdi rbp rsp r8–r15 rip eflags
+constexpr int kRegs = 18, kRegPc = 16;
+inline uint64_t ctx_reg(const Context& c, int i) {
+    const uint64_t r[kRegs] = {c.rax, c.rbx, c.rcx, c.rdx, c.rsi, c.rdi, c.rbp, c.rsp, c.r8, c.r9, c.r10, c.r11, c.r12, c.r13, c.r14, c.r15, c.rip, c.rflags};
+    return r[i];
+}
+inline void ctx_set_reg(Context& c, int i, uint64_t v) {
+    uint64_t* const r[kRegs] = {&c.rax, &c.rbx, &c.rcx, &c.rdx, &c.rsi, &c.rdi, &c.rbp, &c.rsp, &c.r8, &c.r9, &c.r10, &c.r11, &c.r12, &c.r13, &c.r14, &c.r15, &c.rip, &c.rflags};
+    constexpr uint64_t kFlags = 0xCD5; // CF PF AF ZF SF DF OF；TF 由 SetStep 管，IF、IOPL 這些不准動
+    *r[i] = i == kRegs - 1 ? (c.rflags & ~kFlags) | (v & kFlags) : v;
+}
+inline bool ctx_step(Context& c, bool on) { c.rflags = on ? c.rflags | 1 << 8 : c.rflags & ~(1ull << 8); return true; } // TF
 // 系統呼叫的暫存器（zeton/abi.h）
 inline uint64_t& ctx_d(Context& c) { return c.rax; }
 inline uint64_t& ctx_mr(Context& c, int i) {

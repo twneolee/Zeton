@@ -22,9 +22,11 @@
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
   <state id="running"> <!-- 執行中 -->
+    <onentry><send event="service.up" target="#z-debugd"/></onentry>
     <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
     <transition event="cmd.restart" target="stopping"/> <!-- 要求重啟 -->
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
+    <transition event="debug.hold" target="held"/> <!-- 有人要它停住 -->
   </state>
   <state id="inspecting"> <!-- 查看故障：記下停在哪個 state；有 z-debugd 就等它抄現場 -->
     <transition event="debug.hold" target="held"/> <!-- 有人在看 -->
@@ -32,19 +34,24 @@
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
   <state id="held"> <!-- 停給 GDB 看：也可以直接重啟 -->
+    <onentry><send event="service.held" target="#z-debugd"/></onentry>
     <transition event="debug.resume" target="running"/> <!-- 繼續執行 -->
     <transition event="debug.done cmd.restart" target="stopping"/> <!-- 看完了／要求重啟 -->
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
+    <transition event="debug.gone" target="stopping"/> <!-- z-debugd 當掉，沒有人會叫它繼續 -->
   </state>
   <state id="stopping"> <!-- 回收：驅動先停裝置，再回收記憶體，算次數 -->
+    <onentry><send event="service.gone" target="#z-debugd"/></onentry>
     <transition event="done" target="starting"/> <!-- 收好了 -->
     <transition event="limit error.*" target="gave_up"/> <!-- 30 秒內超過 3 次／收不回來 -->
   </state>
   <state id="retiring"> <!-- 收掉：不再啟動 -->
+    <onentry><send event="service.gone" target="#z-debugd"/></onentry>
     <transition event="done" target="off"/> <!-- 收好了 -->
     <transition event="error.*" target="gave_up"/> <!-- 收不回來 -->
   </state>
   <state id="quarantined"> <!-- 隔離：接手時可疑的，先停住，有了新備援才重建 -->
+    <onentry><send event="service.gone" target="#z-debugd"/></onentry>
     <transition event="backup.ready" target="stopping"/> <!-- 有新備援了 -->
   </state>
   <state id="gave_up"> <!-- 放棄：30 秒內超過 3 次，等人處理 -->

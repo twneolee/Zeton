@@ -1,0 +1,32 @@
+<!-- z-mailbox：主機（模擬器面板、SCXML 編輯器）送來的命令（階段二 §5.5） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-mailbox" initial="idle">
+  <state id="idle"> <!-- 等命令：每 10 ms 看一次信箱，有命令才進圖 -->
+    <transition event="host.event" target="sending"/> <!-- 送一個事件給服務 -->
+    <transition event="host.stop.set" target="arming"/> <!-- 設停點 -->
+    <transition event="host.stop.clear" target="clearing"/> <!-- 拿掉停點 -->
+    <transition event="host.continue" target="continuing"/> <!-- 繼續 -->
+    <transition event="host.reload" target="reloading"/> <!-- 換狀態圖（P3） -->
+    <transition event="host.unknown" target="answering"/> <!-- 看不懂 -->
+  </state>
+  <state id="sending"> <!-- 送事件：放進那支服務的通道 -->
+    <transition event="done error.*" target="answering"/> <!-- 送了／沒有這支服務，或通道滿了 -->
+  </state>
+  <state id="arming"> <!-- 設停點：寫那支服務的除錯設定頁 -->
+    <transition event="done" target="answering"><send event="watch.on" target="#_target"/></transition>
+    <transition event="error.*" target="answering"/> <!-- error.unknown：沒有這支服務；error.denied：z-init、z-debugd 不能停 -->
+  </state>
+  <state id="clearing"> <!-- 拿掉停點 -->
+    <transition event="done" target="answering"><send event="watch.off" target="#_target"/></transition>
+    <transition event="error.*" target="answering"/> <!-- error.unknown：沒有這支服務 -->
+  </state>
+  <state id="continuing"> <!-- 繼續：先看它是不是停著 -->
+    <transition event="done" target="answering"><send event="cmd.continue" target="#_target"/></transition>
+    <transition event="error.*" target="answering"/> <!-- error.busy：GDB 正在用；error.running：沒有停著 -->
+  </state>
+  <state id="reloading"> <!-- 換狀態圖：請 z-init 換 -->
+    <transition event="reload.ok reload.failed timeout" target="answering"/> <!-- 換好了／讀不懂，留著舊的／5 秒沒回答 -->
+  </state>
+  <state id="answering"> <!-- 回答主機：成功或失敗的原因 -->
+    <transition event="done" target="idle"/>
+  </state>
+</scxml>

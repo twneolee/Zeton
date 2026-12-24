@@ -62,6 +62,11 @@ inline const Binding* bindings_end() { return __stop_zt_bindings; }
 #endif
 
 namespace zt {
+// 一張圖的物件（那個 class 的），執行動作時當 self。用 ZT_OBJECT 登記；不用全域建構子（.init_array 可寫，會讓唯讀區排錯位置）
+struct Object {
+    const char* module;
+    void* self;
+};
 // 這張圖走到這一步要執行的動作，一個一個交給 f
 template <class F> void each_action(const char* chart, On on, const char* state, const char* event, F f) {
     auto eq = [](const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; };
@@ -78,6 +83,8 @@ template <class F> void each_action(const char* chart, On on, const char* state,
 #define ZT_ENTER(mod, st) ZT_BIND_(mod, st, "", zt::On::Enter, st)
 #define ZT_EXIT(mod, st) ZT_BIND_(mod, st, "", zt::On::Exit, st##_exit)
 #define ZT_ON(mod, st, ev) ZT_BIND_(mod, st, ZT_S(ev), zt::On::Event, st##_on_##ev)
+
+#define ZT_OBJECT(mod, object) [[ZT_KEEP_("zt_objects")]] static constinit const zt::Object ZT_C(zt_object_, mod) = {#mod, &object};
 
 // 標籤只在這個檔裡看得到（沒有 .global）：一支程式的圖可以分在好幾個檔
 // ZT_CHART_DIR：建置時給，這支服務的原始碼目錄

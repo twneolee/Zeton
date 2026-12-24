@@ -39,7 +39,8 @@ struct KernelRoot {
     uint64_t alarm;             // 設好的鬧鐘，~0 = 沒有
     uint32_t resched;           // 離開核心時換同級的下一條
     Thread* handoff;            // IPC 直接接手的那條：時間片接著用，不重新算
-    uint32_t no_fast_ipc;       // 測試、量測用
+    uint32_t no_fast_ipc;       // 1：測試、量測用。2：steps 不是 0
+    uint32_t steps;             // 幾條執行緒正在單步
     volatile uint32_t init_lost; // z-init 全都死了：bdm 要通知 kernel.scxml
     Thread* timers;             // 設了計時器的執行緒，先到期的在前面
     // ---- 大的表放最後：前面的欄位離開頭 2 KB 以內，RISC-V 一條指令就讀得到 ----

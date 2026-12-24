@@ -5,7 +5,7 @@
 
 namespace zeton::svc {
 
-constexpr uint32_t kAbiVersion = 3;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄
+constexpr uint32_t kAbiVersion = 4;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫
 constexpr uint32_t kRingVersion = 1;   // EventRing
 
 // ---- 服務的位址空間：每支都一樣。直譯器在 scxml::kSharedBase ----
@@ -24,6 +24,9 @@ constexpr uint32_t kFlightPages = 4;
 constexpr uint64_t kDebugDirVa = 0x180000, kKlogVa = 0x181000, kConsoleVa = 0x18E000, kTraceVa = 0x18F000;
 constexpr uint64_t kAllStatusVa = 0x190000;  // + 服務編號 × 0x1000：大家的狀態頁，唯讀
 constexpr uint64_t kAllFlightVa = 0x1A0000;  // + 服務編號 × 0x4000：大家的飛行紀錄，唯讀
+constexpr uint64_t kAllDebugVa = 0x1E0000;   // + 服務編號 × 0x1000：大家的除錯設定頁，可寫
+constexpr uint64_t kWindowVa = 0x1F0000;     // 看目標記憶體的窗口，一格一頁
+constexpr uint32_t kWindows = 2;
 constexpr uint64_t kImageMin = 0x400000, kStackTop = 0x40000000, kStackPages = 8; // 堆疊下面那頁不對映
 
 // ---- 服務自己的權能表（64 格）----
@@ -35,12 +38,25 @@ constexpr uint32_t kSlotPeerNote = 5;     // 叫醒第 k 個往來對象（只�
 constexpr uint32_t kSlotConsole = 13;      // z-debugd：序列埠的 I/O port（x86）
 constexpr uint32_t kSlotConsoleIrq = 14;  // z-debugd：主控台的中斷線，只用來 Ack
 constexpr uint32_t kSlotFree = 16;        // 這格起自己用
+constexpr uint32_t kSlotTarget = 48;      // z-debugd：+ 服務編號，那支服務的執行緒（DebugOp::Attach 給的，它重啟後要再要一次）
 
 // 自己的 Notification 上的位元：1 = z-init、2 = 往來對象
 constexpr uint64_t kBitTimer = 4, kBitConsole = 8;
 
 // 對 kSlotInit 做 Call 的 label
 constexpr uint32_t kCallReady = 1;        // MR1 = kAbiVersion、MR2 = kRingVersion、MR3 = 直譯器介面版本。回覆 label 0 = 可以開始
+
+// 只有 <need debug="1"> 的服務能用。MR1 = DebugOp | 服務編號 << 8，MR2 起是參數。回覆 label 0 = 做了。
+// 停住、繼續、重啟不在這裡：那些是 event，經過兩邊的圖（RingOp::ToInit）
+constexpr uint32_t kCallDebug = 2;
+enum class DebugOp : uint8_t {
+    Attach = 1,       // 把它的執行緒給我（kSlotTarget + 編號）。沒在跑、也沒停著：失敗
+    Page,             // MR2 = 位址、MR3 = 第幾格窗口、MR4 = 1 要能寫 → 對映在 kWindowVa
+    Sync,             // MR2 = 第幾格窗口：那一頁的程式改過了
+    Event,            // MR2–MR7 = 事件名稱：送給它的主圖
+};
+// z-init → z-debugd：service.fault、service.trap、service.held、service.up、service.gone，data = 服務編號 | FaultKind << 8（只有前兩個有）
+// z-debugd → z-init（ToInit）：debug.hold、debug.resume、debug.done、cmd.restart，data = 服務編號。圖在 z-service.scxml、z-target.scxml
 
 struct Boot {
     uint64_t magic;                       // kBootMagic
@@ -74,11 +90,16 @@ struct Status {
 };
 constexpr uint64_t kStatusMagic = 0x544154535F43565Aull; // "ZVC_STAT"
 
-// z-init 寫、服務唯讀
+// z-init、z-debugd 寫，服務唯讀
+constexpr uint32_t kMaxStops = 16;
+struct StopAt {
+    Stop kind;                            // 停在哪一種；None = 沒用到這一格
+    char name[60];                        // 空的 = 每一個；Event 比事件名稱，其他比 state 名稱（Exec 不比）
+};
 struct Debug {
-    uint32_t enabled;
-    Stop kind;                            // 停在哪一種
-    char name[48];                        // 空的 = 每一個；Event 比事件名稱，其他比 state 名稱（Exec 不比）
+    volatile uint32_t enabled;            // 0 = 都不停
+    uint32_t _pad;
+    StopAt stop[kMaxStops];
     // 往來對象現在在不在：第幾代 × 2 + 在。變了才有事件（peer.up.<名稱>、peer.down.<名稱>）。
     // 寫「現在怎樣」而不是送事件：佇列滿了不會漏，z-init 換人接手重寫一次也沒關係
     volatile uint32_t peers[kMaxPeers];
@@ -95,6 +116,7 @@ enum class RingOp : uint8_t {
     Cancel,           // data = 編號
     Done,             // 主圖結束了
     Broken,           // 服務 → z-init：往來對象（data = 服務編號）那條通道被寫壞，已經丟掉裡面的東西
+    ToInit,           // z-debugd → z-init：<send target="#_init">，data = 哪一支服務
 };
 // 結果類的名稱只有自己和框架能送：別的服務送來的一律丟掉，不然可以假冒「對方死了」「這一步做完了」。
 // peer、error、done，和它們後面加點的（peer.down、error.x）；done2、errors 這種不算

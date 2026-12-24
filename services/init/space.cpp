@@ -52,7 +52,10 @@ bool make(const Space& s, Type t, unsigned bits, uint32_t slot) {
 bool map(Space& s, uint32_t frame, uint64_t va, uint8_t rights, uint64_t kind) {
     for (;;) {
         const Status r = call(s.space, Method::Map, frame, va, rights, kind);
-        if (r == Status::Ok) return true;
+        if (r == Status::Ok) {
+            if (s.where && frame >= s.base && frame < s.base + kSlotsPer) s.where[frame - s.base] = uint32_t(va / kPage) + 1;
+            return true;
+        }
         if (r != Status::NoTable) return fail("cannot map a page");
         if (s.next >= s.end) return fail("out of slots");
         const uint32_t t = s.next++;
@@ -186,7 +189,7 @@ bool map_lib(Space& s, uint32_t first_slot) { // 0 = 用 s 的下一格
 }
 
 bool space_init() {
-    g_own = {kInstance[g_me].space, kInstance[g_me].ut, g_info->image_last + 1, kInstanceSlots + uint32_t(g_me + 1) * kSlotsPerInstance};
+    g_own = {kInstance[g_me].space, kInstance[g_me].ut, g_info->image_last + 1, instance_slots(g_me) + kSlotsPerInstance};
     uint64_t va = kFilesVa;
     for (uint32_t i = 0; i < abi::kMaxFiles && files()[i].name[0]; ++i)
         for (uint32_t p = 0; p < files()[i].pages; ++p, va += kPage)

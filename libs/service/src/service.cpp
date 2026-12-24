@@ -14,6 +14,7 @@ using scxml::Arena, scxml::Chart, scxml::Trace;
 using svc::RingOp, svc::Stop;
 
 extern "C" const zt::ChartText __start_zt_charts[], __stop_zt_charts[];
+extern "C" [[gnu::weak]] const zt::Object __start_zt_objects[], __stop_zt_objects[];
 
 extern "C" void* memset(void* d, int c, size_t n) { auto* p = static_cast<volatile uint8_t*>(d); while (n--) *p++ = uint8_t(c); return d; }
 extern "C" void* memcpy(void* d, const void* s, size_t n) {
@@ -64,12 +65,17 @@ void fly(uint8_t type, int chart, uint16_t a, uint16_t b, const char* text) {
 }
 
 void (*g_poll)() = nullptr;
+bool (*g_take)(const char* ev, uint64_t data) = nullptr; // z-init 來的事件先給它看（zt::on_message）
+zt::Sent (*g_route)(int from, const char* target, const char* ev) = nullptr; // 圖上自訂的對象（zt::on_send）
 uint64_t g_poll_every = 0;
 
 // ---- 一張圖一個 session：0 是主圖，其他是 <invoke type="scxml"> 的子圖 ----
-constexpr int kSessions = 3;
-constexpr size_t kHeap[kSessions] = {64 << 10, 24 << 10, 24 << 10};
-alignas(16) uint8_t g_heap[(64 + 2 * 24) << 10];
+#ifndef ZT_SESSIONS // 除了主圖，最多同時幾份（CMakeLists.txt 的 SESSIONS）
+#define ZT_SESSIONS 2
+#endif
+constexpr int kSessions = 1 + ZT_SESSIONS;
+constexpr size_t kMainHeap = 64 << 10, kSubHeap = 24 << 10;
+alignas(16) uint8_t g_heap[kMainHeap + ZT_SESSIONS * kSubHeap];
 struct Session {
     Chart* chart;       // nullptr = 沒在用
     Arena arena;
@@ -166,13 +172,15 @@ bool tell_peer(const char* name, const char* ev, uint64_t data) {
 }
 void maybe_stop(Stop kind, const char* name) {
     if (!g_debug.enabled) [[likely]] return;
-    if (g_debug.kind != kind) return;
-    if (g_debug.name[0] && kind != Stop::Exec) {
+    for (const volatile svc::StopAt& s : g_debug.stop) {
+        if (s.kind != kind) continue;
         size_t i = 0;
-        for (; name && name[i] && name[i] == g_debug.name[i]; ++i) {}
-        if (!name || name[i] != g_debug.name[i]) return;
+        if (s.name[0] && kind != Stop::Exec) {
+            for (; name && i < sizeof s.name - 1 && name[i] && name[i] == s.name[i]; ++i) {}
+            if (!name || name[i] != s.name[i]) continue;
+        }
+        return stop_here(kind); // 符合好幾個也只停一次
     }
-    stop_here(kind);
 }
 
 void show_state() {
@@ -194,8 +202,8 @@ int which(void* ctx) { return int(reinterpret_cast<intptr_t>(ctx)); }
 
 void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text) {
     const int s = which(ctx);
-    if (t <= Trace::Exec) fly(uint8_t(t), s, a, b, text);
     const char* id = t == Trace::Event || t == Trace::Error ? nullptr : scxml::api().state_id(g_s[s].chart, a);
+    if (t <= Trace::Exec) fly(uint8_t(t), s, a, b, t == Trace::Enter ? id : text); // 進入的 state 也記名稱：給人看的
     switch (t) {
     case Trace::Event:
         put(g_status.event, text);
@@ -233,9 +241,11 @@ void on_send(void* ctx, int, const char* ev, const char* target) {
     if (eq(target, "#_parent")) {
         if (s) { post_to(g_s[s].parent, "", ev); ok = true; }
         else ok = zt::send_parent(ev);
+    } else if (const zt::Sent r = g_route ? g_route(s, target, ev) : zt::Sent::NotMine; r != zt::Sent::NotMine) {
+        ok = r == zt::Sent::Ok;
     } else if (target[0] == '#' && target[1] == '_') {
         for (int i = 1; i < kSessions && !ok; ++i)
-            if (g_s[i].chart && g_s[i].parent == s && eq(g_s[i].id, target + 2)) { post_to(i, "", ev); ok = true; }
+            if (g_s[i].chart && g_s[i].parent == s && *g_s[i].id && eq(g_s[i].id, target + 2)) { post_to(i, "", ev); ok = true; }
         for (int i = 0; i < 8 && !ok; ++i)
             if (g_remote[i].used && g_remote[i].owner == s && eq(g_remote[i].id, target + 2)) { ok = !refuse(svc::kMaxPeers, false, ev) && tell_init(RingOp::ToChild, uint64_t(i), ev); break; }
     }
@@ -253,7 +263,8 @@ void on_log(void*, int, const char* label, const char* expr) {
     zt::log(line);
 }
 
-void close(int s) { // 子圖收掉，連同它自己叫起來的
+void close(int s) { // 子圖收掉，連同它自己叫起來的。還沒走到 <final> 的要先做完 <onexit>（W3C）
+    scxml::api().cancel(g_s[s].chart);
     for (int i = 1; i < kSessions; ++i)
         if (g_s[i].chart && g_s[i].parent == s) close(i);
     for (int i = 0; i < 8; ++i)
@@ -264,11 +275,15 @@ void close(int s) { // 子圖收掉，連同它自己叫起來的
 bool open(int s, const char* text, size_t len, const char** error); // 前面的 hooks 要用到
 void drain();
 
-// 子圖的 class 還沒有人替它建物件（一張圖跑好幾份：最晚 P5 前補）。有動作就不收，免得悄悄不執行
-bool has_actions(int s, const char** why) {
+// 用 <invoke> 叫起的子圖：物件是 ZT_OBJECT 登記的那一個。圖有動作卻沒有物件就不收，免得悄悄不執行
+bool find_self(int s, const char** why) {
+    const char* name = scxml::api().name(g_s[s].chart);
+    g_s[s].self = nullptr;
+    for (const auto* o = __start_zt_objects; o != __stop_zt_objects; ++o) if (names::same_module(o->module, name)) g_s[s].self = o->self;
+    if (g_s[s].self) return true;
     for (const auto *b = zt::bindings_begin(), *end = zt::bindings_end(); b != end; ++b)
-        if (names::same_module(b->module, scxml::api().name(g_s[s].chart))) { *why = "a sub-chart cannot have actions yet"; return true; }
-    return false;
+        if (names::same_module(b->module, name)) { *why = "this sub-chart has actions but no ZT_OBJECT"; return false; }
+    return true;
 }
 
 void on_invoke(void* ctx, int, const char* id, const char* type, const char* src) {
@@ -281,7 +296,7 @@ void on_invoke(void* ctx, int, const char* id, const char* type, const char* src
                 const char* why = nullptr;
                 g_s[i].id = id;
                 g_s[i].parent = int8_t(s);
-                if (!open(i, c->begin, size_t(c->end - c->begin), &why) || has_actions(i, &why)) { put(g_status.note, why); g_s[i].chart = nullptr; break; }
+                if (!open(i, c->begin, size_t(c->end - c->begin), &why) || !find_self(i, &why)) { put(g_status.note, why); g_s[i].chart = nullptr; break; }
                 scxml::api().start(g_s[i].chart);
                 return;
             }
@@ -306,9 +321,7 @@ void on_cancel(void* ctx, int, const char* id) {
 }
 
 bool open(int s, const char* text, size_t len, const char** error) {
-    size_t off = 0;
-    for (int i = 0; i < s; ++i) off += kHeap[i];
-    g_s[s].arena = Arena{g_heap + off, kHeap[s], 0};
+    g_s[s].arena = s ? Arena{g_heap + kMainHeap + size_t(s - 1) * kSubHeap, kSubHeap, 0} : Arena{g_heap, kMainHeap, 0};
     scxml::Hooks h;
     h.ctx = reinterpret_cast<void*>(intptr_t(s));
     h.trace = on_trace;
@@ -372,7 +385,7 @@ void run_charts() { // 一張圖會送事件給另一張，所以跑到都沒事
                 const int parent = g_s[s].parent;
                 const char* id = g_s[s].id;
                 close(s);
-                post_to(parent, "done.invoke.", id);
+                if (*id) post_to(parent, "done.invoke.", id);
                 again = true;
             }
         }
@@ -429,7 +442,7 @@ void drain() {
         case svc::Pop::Broken: return; // z-init 寫壞的？它重啟我們時會整頁清掉
         case svc::Pop::Ok: break;
         }
-        if (e.op == RingOp::Event) post_to(0, "", e.name);
+        if (e.op == RingOp::Event) { if (!g_take || !g_take(e.name, e.data)) post_from(-1, e.data, "", e.name); }
         else if ((e.op == RingOp::InvokeDone || e.op == RingOp::InvokeError) && e.data < 8 && g_remote[e.data].used) {
             g_remote[e.data].used = false;
             post_to(g_remote[e.data].owner, e.op == RingOp::InvokeDone ? "done.invoke." : "error.invoke.", g_remote[e.data].id);
@@ -440,7 +453,32 @@ void drain() {
 } // namespace
 
 namespace zt {
-void post(const char* ev) { g_acting == 0 ? raise_to(0, "", ev) : post_to(0, "", ev); }
+void post(const char* ev) { g_acting >= 0 ? raise_to(g_acting, "", ev) : ::post_to(0, "", ev); }
+void post_to(int s, const char* ev) { if (s >= 0 && s < kSessions) ::post_to(s, "", ev); }
+int acting() { return g_acting; }
+uint32_t id() { return g_boot.id; }
+uint64_t clock_hz() { return g_boot.clock_hz; }
+bool in(int s, const char* state) { return s >= 0 && s < kSessions && g_s[s].chart && scxml::api().is(g_s[s].chart, state); }
+bool to_init(const char* ev, uint64_t data) { return tell_init(RingOp::ToInit, data, ev); }
+void on_message(bool (*fn)(const char*, uint64_t)) { g_take = fn; }
+void on_send(Sent (*fn)(int, const char*, const char*)) { g_route = fn; }
+int open(const char* file, void* self) {
+    for (const auto* c = __start_zt_charts; c < __stop_zt_charts; ++c) {
+        if (!eq(c->name, file)) continue;
+        for (int i = 1; i < kSessions; ++i) {
+            if (g_s[i].chart) continue;
+            const char* why = nullptr;
+            g_s[i].id = "";
+            g_s[i].parent = 0;
+            g_s[i].self = self;
+            if (!::open(i, c->begin, size_t(c->end - c->begin), &why)) { log(why); g_s[i].chart = nullptr; return -1; }
+            scxml::api().start(g_s[i].chart);
+            return i;
+        }
+    }
+    return -1;
+}
+void close(int s) { if (s > 0 && s < kSessions && g_s[s].chart) ::close(s); }
 bool send_parent(const char* ev) { return g_boot.invoked && !refuse(svc::kMaxPeers, false, ev) && tell_init(RingOp::ToParent, 0, ev); }
 void log(const char* text) {
     char line[160] = "[";

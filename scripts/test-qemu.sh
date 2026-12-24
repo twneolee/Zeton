@@ -17,6 +17,7 @@
 #     init 會從使用者空間印出「ok 編號 - 名稱」，正常開機的情境都要全部通過
 #         x86_64-usblog、x86_64-usblog-crash、x86_64-usblog-noserial   用 mkusb.sh 的映像從 USB 開機（docs/實機測試.md）：20 秒後自己重開機，
 #             loader 把日誌寫進隨身碟；-crash 是 kernel 故意讀空指標；-noserial 是沒有序列埠的 PC。最後從映像裡把日誌讀出來檢查
+#         <架構>-gdb          用真的 gdb 接上 z-debugd 除錯 z-demo（scripts/test-gdb.py）：停在某一行、單步、開著一分鐘、不說再見就關掉
 #     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PAN…；TCG 沒有 PCID，那要跑 scripts/test-bochs.sh）
 # 先建置：scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
 #   Ubuntu／Debian：apt install qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64
@@ -30,7 +31,7 @@ BREW="$(brew --prefix 2>/dev/null || echo /usr/local)/share/qemu"
 fw() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; }
 
 KERNEL_OK='\[kern\] init complete, idle'
-CHECKS=64   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
+CHECKS=67   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
   esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$arch/esp"; return 1; }
@@ -217,6 +218,12 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
   echo "通過 $name（$t 秒）隨身碟裡的日誌 $(wc -l < "$d/log-00.txt") 行：$(head -1 "$d/log-00.txt" | tr -d '\r')"
 }
 
+debug() { # 情境
+  command -v gdb-multiarch >/dev/null || command -v gdb >/dev/null || { echo "略過 $1：沒有 gdb"; return 2; }
+  local out; out=$(python3 "$ROOT/scripts/test-gdb.py" "${1%%-*}") || { echo "失敗 $1"; echo "$out" | tail -n 40; return 1; }
+  echo "通過 $1（真的 gdb，$(echo "$out" | grep -c '^  ') 段）"
+}
+
 if [ $# -eq 0 ]; then
   set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb riscv64-dtb-smp
   for a in x86_64 aarch64 riscv64; do
@@ -224,9 +231,9 @@ if [ $# -eq 0 ]; then
     for t in write_text write_rodata write_alias exec_data null guard stack; do set -- "$@" "$a-test_$t"; done
     for t in null stack illegal helper loop irqoff; do set -- "$@" "$a-mod_$t"; done
   done
-  set -- "$@" x86_64-usblog x86_64-usblog-crash x86_64-usblog-noserial
+  set -- "$@" x86_64-gdb aarch64-gdb riscv64-gdb x86_64-usblog x86_64-usblog-crash x86_64-usblog-noserial
 fi
 bad=0; skip=0
-for s in "$@"; do case "$s" in *-usblog*) usblog "$s" ;; *) run "$s" ;; esac; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
+for s in "$@"; do case "$s" in *-usblog*) usblog "$s" ;; *-gdb) debug "$s" ;; *) run "$s" ;; esac; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
 echo "QEMU：$(($# - bad - skip)) 個通過、$bad 個失敗、$skip 個略過"
 [ $bad -eq 0 ]

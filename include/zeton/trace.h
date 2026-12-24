@@ -9,6 +9,9 @@
 //   +0x0C LEN      讀：payload 長度
 //   +0x10 PAYLOAD  讀：依序讀出 payload 的下一個 byte
 //   +0x14 ACK      寫：處理結果（0 成功、其他失敗），寫入後信箱清空
+// 模組名稱是使用者空間的服務時，bdm 轉給 z-debugd，做完才 ACK。這時還可以用：
+//   CMD：3 SetStop、4 ClearStop（內容是空的 = 全部清掉）、5 Continue（內容不看）
+//   SetStop、ClearStop 的內容：種類 1 byte（'1' 事件、'2' 離開、'3' 轉移、'4' 進入、'5' 可執行動作，和 svc::Stop 相同）＋名稱，空的 = 每一個
 // payload：模組名稱 '\0' 內容（Reload：新的 SCXML 原文；Event：事件名稱）
 //
 // 紀錄（小端序）：
@@ -20,13 +23,14 @@
 //   Enter / Exit: u16 state 編號
 //   Error       : 訊息
 //   Exec        : u16 可執行元素編號（文件順序，從 0 起；即將執行它）
+//   Stopped     : 只有服務有。u8 種類（svc::Stop）、正在處理的事件：停在停點，等 Continue
 // state 編號：<scxml> 根 = 0，其餘依文件前序（libs/scxml 與 emulator 的 JS 直譯器相同）
 #pragma once
 #include <stdint.h>
 
 namespace zeton::trace {
 
-enum class Type : uint8_t { Register = 1, Event = 2, Transition = 3, Enter = 4, Exit = 5, Error = 6, Exec = 7 };
+enum class Type : uint8_t { Register = 1, Event = 2, Transition = 3, Enter = 4, Exit = 5, Error = 6, Exec = 7, Stopped = 8 };
 
 constexpr uint32_t kDataReg = 0x0;
 constexpr uint32_t kCommitReg = 0x4;
@@ -35,7 +39,7 @@ constexpr uint32_t kLenReg = 0x0C;
 constexpr uint32_t kPayloadReg = 0x10;
 constexpr uint32_t kAckReg = 0x14;
 
-enum class Command : uint32_t { None = 0, Reload = 1, Event = 2 };
-enum class Ack : uint32_t { Ok = 0, BadRequest = 1, NoModule = 2, LoadFailed = 3 };
+enum class Command : uint32_t { None = 0, Reload = 1, Event = 2, SetStop = 3, ClearStop = 4, Continue = 5 };
+enum class Ack : uint32_t { Ok = 0, BadRequest = 1, NoModule = 2, LoadFailed = 3, Full = 4, Denied = 5, Busy = 6, Running = 7 }; // 停點滿了；z-init、z-debugd 不能停；GDB 正在用；它沒有停著
 
 } // namespace zeton::trace

@@ -163,6 +163,7 @@ void leave() {
     }
     n->state = ThreadState::Running;
     g_root.current = n;
+    if (g_root.no_fast_ipc & 2) arch::step_mode(n->step);
     aspace::activate(n == &g_bdm ? nullptr : &n->vspace); // bdm 不留著使用者的位址空間：野指標才抓得到
     start_slice(t ? t->prio : -1, n, n == direct);
 }
@@ -170,6 +171,17 @@ void leave() {
 } // namespace sched
 
 namespace thread {
+
+namespace {
+// 有人在單步時，換執行緒都走一般路徑（sched::leave）：快速路徑不會去管單步的開關
+void step_flag(Thread* t, bool on) {
+    if (t->step == on) return;
+    t->step = on;
+    g_root.steps += on ? 1 : ~0u;
+    g_root.no_fast_ipc = (g_root.no_fast_ipc & ~2u) | (g_root.steps ? 2 : 0);
+    if (!g_root.steps) arch::step_mode(false);
+}
+} // namespace
 
 void created(cap::CapSlot* s) {
     auto* t = reinterpret_cast<Thread*>(s->object);
@@ -201,6 +213,7 @@ void ready_front(Thread* t) { push(t, true); }
 void destroyed(Thread* t) {
     stop(t, ThreadState::Inactive);
     timer_remove(t);
+    step_flag(t, false);
     ipc::drop_caller(t);
     if (g_root.current == t) g_root.current = nullptr;
     const bool init = is_init(t);
@@ -213,6 +226,7 @@ void destroyed(Thread* t) {
 
 void fault(Thread* t, arch::Context& c, const FaultInfo& f) {
     static const char* const kinds[] = {"read", "write", "exec", "illegal", "other", "break", "arith", "fpu"};
+    if (t->step) { step_flag(t, false); arch::ctx_step(c, false); } // 跑完那一條了，或那一條故障了
     t->fault_pc = arch::ctx_pc(c);
     t->fault_addr = f.addr;
     t->fault_code = f.code;
@@ -299,8 +313,37 @@ cap::Status configure(Thread* t, cap::CapSlot* cnode, cap::CapSlot* as, cap::Cap
 cap::Status set_regs(Thread* t, uint64_t pc, uint64_t sp, uint64_t arg) {
     if (t->state != ThreadState::Inactive && t->state != ThreadState::Faulted) return cap::Status::SlotBusy;
     if (pc >= abi::kUserTop || sp > abi::kUserTop) return cap::Status::BadArg;
+    step_flag(t, false);
     arch::ctx_init_user(t->ctx, pc, sp, arg);
     t->state = ThreadState::Inactive;
+    return cap::Status::Ok;
+}
+
+// ---- 除錯（階段二 §10 的 K1、K2）----
+cap::Status read_regs(Thread* t, uint64_t group, uint64_t (&v)[6]) {
+    if (group > uint64_t(arch::kRegs - 1) / 6) return cap::Status::BadArg;
+    for (int i = 0; i < 6; ++i) {
+        const int r = int(group) * 6 + i;
+        v[i] = r < arch::kRegs ? arch::ctx_reg(t->ctx, r) : 0;
+    }
+    return cap::Status::Ok;
+}
+namespace {
+bool parked(const Thread* t) { return t->state == ThreadState::Inactive || t->state == ThreadState::Faulted || t->faulting; }
+}
+// 全部檢查完才寫：不會只改到一半
+cap::Status write_regs(Thread* t, uint64_t group, const uint64_t (&v)[6]) {
+    if (group > uint64_t(arch::kRegs - 1) / 6) return cap::Status::BadArg;
+    if (!parked(t) || !arch::ctx_is_user(t->ctx)) return cap::Status::SlotBusy;
+    const int at = int(group) * 6;
+    if (arch::kRegPc >= at && arch::kRegPc < at + 6 && v[arch::kRegPc - at] >= abi::kUserTop) return cap::Status::BadArg;
+    for (int i = 0; i < 6 && at + i < arch::kRegs; ++i) arch::ctx_set_reg(t->ctx, at + i, v[i]);
+    return cap::Status::Ok;
+}
+cap::Status set_step(Thread* t, bool on) {
+    if (!parked(t) || !arch::ctx_is_user(t->ctx)) return cap::Status::SlotBusy;
+    if (!arch::ctx_step(t->ctx, on)) return cap::Status::BadOp;
+    step_flag(t, on);
     return cap::Status::Ok;
 }
 

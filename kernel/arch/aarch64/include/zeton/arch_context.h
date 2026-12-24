@@ -23,6 +23,14 @@ inline void ctx_init_user(Context& c, uint64_t pc, uint64_t sp, uint64_t arg) {
     c.sp = sp;
     c.x[0] = arg;
 }
+// 除錯用的編號：x0–x30 sp pc cpsr
+constexpr int kRegs = 34, kRegPc = 32;
+inline uint64_t ctx_reg(const Context& c, int i) { return i < 31 ? c.x[i] : i == 31 ? c.sp : i == 32 ? c.elr : c.spsr; }
+inline void ctx_set_reg(Context& c, int i, uint64_t v) {
+    constexpr uint64_t kFlags = 0xF0000000; // N Z C V
+    (i < 31 ? c.x[i] : i == 31 ? c.sp : i == 32 ? c.elr : c.spsr) = i == 33 ? (c.spsr & ~kFlags) | (v & kFlags) : v;
+}
+inline bool ctx_step(Context& c, bool on) { c.spsr = on ? c.spsr | 1 << 21 : c.spsr & ~(1ull << 21); return true; } // SS；還要 MDSCR_EL1.SS（step_mode）
 // 系統呼叫的暫存器（zeton/abi.h）
 inline uint64_t& ctx_d(Context& c) { return c.x[8]; }
 inline uint64_t& ctx_mr(Context& c, int i) { return c.x[i]; }

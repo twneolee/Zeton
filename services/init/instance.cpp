@@ -15,7 +15,7 @@ void teardown_peer() {
     const auto& p = kInstance[peer()];
     call(p.thread, Method::BindNotification, 0);
     call(p.thread, Method::Suspend);
-    const uint32_t first = kInstanceSlots + uint32_t(peer()) * kSlotsPerInstance;
+    const uint32_t first = instance_slots(peer());
     for (uint32_t i = 0; i < kSlotsPerInstance; ++i) call(kSelf, Method::Delete, first + i); // 裡面有大家共用的東西的複本，撤銷 ut 帶不走
     call(kSelf, Method::Revoke, p.ut);
     if (call(p.thread, Method::Suspend) != Status::Ok) call(kSelf, Method::Move, p.thread, 0, kSpareThread); // 核心建立的第一隻，執行緒在它自己的記憶體裡，剛剛一起沒了
@@ -27,7 +27,7 @@ bool build_peer() {
     const FileInfo* file = find_file("z-init.elf");
     if (!file) { g_why = "no z-init.elf to copy"; return false; }
     teardown_peer();
-    Space s{p.space, p.ut, kInstanceSlots + uint32_t(id) * kSlotsPerInstance, kInstanceSlots + uint32_t(id + 1) * kSlotsPerInstance};
+    Space s{p.space, p.ut, instance_slots(id), instance_slots(id) + kSlotsPerInstance};
     uint64_t entry = 0;
     if (!make(s, Type::AddressSpace, 0, p.space) || !load_elf(s, {file_data(file), file->size}, &entry, kInfoVa + 0x100000, kStackTop - 0x200000, 400)) return false;
     for (uint64_t i = 1; i <= kStackPages; ++i)
@@ -37,7 +37,7 @@ bool build_peer() {
         memcpy(page, reinterpret_cast<const void*>(kInfoVa + i * kPage), kPage);
         if (!i) {
             auto* info = reinterpret_cast<InitInfo*>(page);
-            info->image_first = kInstanceSlots + uint32_t(id) * kSlotsPerInstance;
+            info->image_first = instance_slots(id);
             info->image_last = s.next - 1;
         }
         if (!new_page(s, kInfoVa + i * kPage, R, page, kPage, 0, i ? 0 : kInstanceInfo[id])) return false;

@@ -18,15 +18,44 @@ using namespace zeton;
 class bdm {
     const uint64_t clock_hz = mm::boot()->platform.clock_hz;
     const bool irqs_on;
+    uint64_t asked_at = 0;  // 轉給 z-debugd 的命令是什麼時候給的。0 = 沒有在等
     uint64_t finish_at = 0; // 收日誌的開機：什麼時候重開機。0 = 沒有這回事
+
+    // 不是核心裡的模組：可能是使用者空間的服務，放進共用頁給 z-debugd 做（zeton/abi.h 的 HostMail）
+    void hand_over(const trace::HostCommand& c) {
+        abi::HostMail& m = klog::mail();
+        uint32_t n = 0;
+        auto put = [&](char ch) { if (n <= abi::HostMail::kTextMax) m.text[n] = ch; ++n; };
+        for (const char* p = c.module; *p; ++p) put(*p);
+        put(0);
+        for (uint64_t i = 0; i < c.body_len && n <= abi::HostMail::kTextMax; ++i) put(c.body[i]);
+        if (n > abi::HostMail::kTextMax) return trace::ack(trace::Ack::BadRequest); // 換狀態圖的原文放不下（P3）
+        scxml::Chart* k = module::chart("kernel");
+        if (!k || !k->is("idle")) return trace::ack(trace::Ack::NoModule); // z-init 不在，沒有人會做
+        m.text[n] = 0;
+        m.len = n;
+        m.cmd = uint32_t(c.cmd);
+        m.state = abi::HostMail::Asked;
+        asked_at = arch::now();
+    }
+    bool take_answer() {
+        abi::HostMail& m = klog::mail();
+        const bool late = arch::now() - asked_at > 5 * clock_hz;
+        if (m.state != abi::HostMail::Answered && !late) return false;
+        trace::ack(late ? trace::Ack::NoModule : trace::Ack(m.ack));
+        m.state = abi::HostMail::Empty;
+        asked_at = 0;
+        return true;
+    }
 
     // 主機命令信箱（模擬器的 trace 裝置）：注入事件、熱重載。有處理到命令回傳 true
     bool host_command() {
+        if (asked_at) return take_answer();
         trace::HostCommand c;
         if (!trace::poll_command(c)) return false;
         const int idx = module::find_index(c.module);
         if (idx < 0) {
-            trace::ack(trace::Ack::NoModule);
+            hand_over(c);
         } else if (c.cmd == trace::Command::Event) {
             klog::puts("[host] ");
             klog::puts(c.module);

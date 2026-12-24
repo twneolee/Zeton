@@ -50,16 +50,24 @@ void tell_owner(int owner, svc::RingOp op, int handle) {
     if (owner) push_to(owner - 1, op, uint64_t(handle), nullptr);
 }
 
+static uint32_t* where_of(int id) { return reinterpret_cast<uint32_t*>(kWhereVa) + uint32_t(id) * kSlotsPer; }
+
 // ---- z-debugd 要的：序列埠、核心日誌、trace 裝置、大家的狀態頁和飛行紀錄 ----
-int console_owner() {
+int service_needing(uint8_t need) {
     for (int i = 0; i < g_count; ++i) {
         const Entry& e = entry(i);
-        if (g_services[i].need & kNeedConsole && g_info->console_kind && e.phase == Phase::None && (e.state == State::Starting || e.state == State::Running || e.state == State::Held)) return i;
+        if (g_services[i].need & need && e.phase == Phase::None && (e.state == State::Starting || e.state == State::Running || e.state == State::Held)) return i;
     }
     return -1;
 }
+int console_owner() { return g_info->console_kind ? service_needing(kNeedConsole) : -1; }
 static void debug_take_back(int id) {
     if (!g_services[id].need) return;
+    if (g_services[id].need & kNeedDebug) { // 先清掉它留下的命令：不然剛放開的服務又會被舊的 debug.hold 停住，沒有人會叫它繼續
+        svc::skip_all(from_service(id));
+        life_debugd_gone(id);
+        call(kSelf, Method::Delete, kDebugCopy); // 窗口
+    }
     for (uint32_t i = 0; i < kDebugCopies; ++i) call(kSelf, Method::Delete, kDebugCopy + i);
     if (g_services[id].need & kNeedConsole) {
         klog().taken = 0;
@@ -72,7 +80,7 @@ static void debug_take_back(int id) {
 static bool debug_give(int id, Space& sp) {
     const uint8_t need = g_services[id].need;
     if (!need) return true;
-    uint32_t next = kDebugCopy;
+    uint32_t next = kDebugCopy + svc::kWindows; // 前面留給窗口（debug_page）
     auto copy = [&](uint32_t frame, uint64_t va, uint8_t rights) { return next < kDebugCopy + kDebugCopies && map_copy(sp, next++, frame, va, rights); };
     static svc::DebugDir dir;
     dir = svc::DebugDir{};
@@ -80,6 +88,7 @@ static bool debug_give(int id, Space& sp) {
     dir.count = uint32_t(g_count);
     for (int i = 0; i < g_count; ++i) {
         if (!copy(kOutside + uint32_t(i) * 4, svc::kAllStatusVa + uint64_t(i) * kPage, R)) return false;
+        if (need & kNeedDebug && !copy(kOutside + uint32_t(i) * 4 + 1, svc::kAllDebugVa + uint64_t(i) * kPage, R | W)) return false;
         for (uint32_t k = 0; k < svc::kFlightPages; ++k)
             if (!copy(kFlight + uint32_t(i) * svc::kFlightPages + k, svc::kAllFlightVa + uint64_t(i) * svc::kFlightPages * kPage + k * kPage, R)) return false;
         const Service& s = g_services[i];
@@ -120,6 +129,7 @@ void service_teardown(int id) {
     call(kSelf, Method::Delete, kReply + uint32_t(id));
     for (uint32_t i = kOutsideCopy; i < kServiceNote; ++i) call(kSelf, Method::Delete, b + i); // 不是從它的記憶體切的：一格一格刪
     call(kSelf, Method::Revoke, b + kUt);
+    memset(where_of(id), 0, kSlotsPer * sizeof(uint32_t));
 }
 
 namespace {
@@ -138,7 +148,7 @@ bool usable(int id) { // 啟動以前就看得出來的問題
 bool build(int id, uint32_t generation, bool invoked) {
     const Service& s = g_services[id];
     const uint32_t b = base(id);
-    Space sp{b + kSpace, b + kUt, b + kOwn, b + kSlotsPer};
+    Space sp{b + kSpace, b + kUt, b + kOwn, b + kSlotsPer, where_of(id), b};
     if (!make(sp, Type::Thread, 0, b + kThread) || !make(sp, Type::AddressSpace, 0, b + kSpace) || !make(sp, Type::CNode, 6, b + kCNode)) return false;
     // 它的權能表：只有這四樣，加上叫醒往來對象的
     auto give = [&](uint32_t dst, uint32_t src, uint8_t rights, uint32_t badge) {
@@ -160,7 +170,7 @@ bool build(int id, uint32_t generation, bool invoked) {
         if (out >= 0 && (!map_copy(sp, b + kPeerCopy + k * 2 + 1, kChannel + uint32_t(out), va + kPage, R | W) || !give(svc::kSlotPeerNote + k, base(p) + kServiceNote, W, 2))) return false;
     }
     uint64_t entry_pc = 0;
-    if (!load_elf(sp, {file_data(s.elf), s.elf->size}, &entry_pc, svc::kImageMin, svc::kStackTop - 0x200000, 80)) return false;
+    if (!load_elf(sp, {file_data(s.elf), s.elf->size}, &entry_pc, svc::kImageMin, svc::kStackTop - 0x200000, 120)) return false;
     for (uint64_t i = 1; i <= svc::kStackPages; ++i)
         if (!new_page(sp, svc::kStackTop - i * kPage, R | W, nullptr, 0)) return false;
     boot.magic = svc::kBootMagic;
@@ -229,12 +239,56 @@ void on_fault(int id, const Msg& m) {
     f.access = m.mr[3];
     copy_status(id, f.state, f.event);
     locate(id, f.pc, f.where);
-    if (abi::FaultKind(f.kind) == abi::FaultKind::Break && debug_of(id).enabled && status_of(id).stopped != svc::Stop::None) { // 停點：留著不回，直到有人說繼續
-        Msg s;
-        s.mr[0] = kReply + uint32_t(id);
-        f.stop = ipc(Op::SaveReply, 0, s) == Status::Ok;
-    }
+    f.stop = abi::FaultKind(f.kind) == abi::FaultKind::Break;
+    Msg s; // 先不回：也許有人要看，看完才繼續或重啟
+    s.mr[0] = kReply + uint32_t(id);
+    f.kept = ipc(Op::SaveReply, 0, s) == Status::Ok;
     life_event(id, "fault");
+}
+
+// ---- z-debugd 的要求（zeton/service_abi.h 的 DebugOp）----
+#ifdef ZETON_RELEASE
+constexpr bool kMayPatch = false; // 出貨版沒有中斷點：不留可寫又可執行的別名
+#else
+constexpr bool kMayPatch = true;
+#endif
+bool debug_page(int dbg, int id, uint64_t va, uint32_t window, bool write) {
+    if (window >= svc::kWindows || (write && !kMayPatch)) return false;
+    call(kSelf, Method::Delete, kDebugCopy + window);
+    const uint32_t* w = where_of(id);
+    for (uint32_t i = 0; i < kSlotsPer; ++i) {
+        if (!w[i] || w[i] - 1 != va / kPage) continue;
+        if (write && i >= kLibCopy && i < kLibCopy + kLibPages) return false; // 大家共用的直譯器：改一個字全部都變
+        Space sp{base(dbg) + kSpace, base(dbg) + kUt, 0, 0};
+        return map_copy(sp, kDebugCopy + window, base(id) + i, svc::kWindowVa + window * kPage, write ? R | W : R);
+    }
+    return false;
+}
+bool debug_op(int dbg, svc::DebugOp op, int id, Msg& m) {
+    if (id >= g_count || id == dbg) return false;
+    switch (op) {
+    case svc::DebugOp::Attach: {
+        if (!life_in(id, "running") && !life_in(id, "held") && !life_in(id, "inspecting")) return false;
+        const uint32_t cn = base(dbg) + kCNode, slot = svc::kSlotTarget + uint32_t(id);
+        call(cn, Method::Delete, slot);
+        return call(cn, Method::Copy, slot, kSelf, base(id) + kThread) == Status::Ok;
+    }
+    case svc::DebugOp::Page: return debug_page(dbg, id, m.mr[1], uint32_t(m.mr[2]), m.mr[3]);
+    case svc::DebugOp::Sync: return m.mr[1] < svc::kWindows && call(kDebugCopy + uint32_t(m.mr[1]), Method::SyncCode) == Status::Ok;
+    case svc::DebugOp::Event: {
+        char name[48];
+        for (int i = 0; i < 48; ++i) name[i] = char(m.mr[1 + i / 8] >> (8 * (i % 8)));
+        name[47] = 0;
+        return !svc::reserved(name) && (life_in(id, "running") || life_in(id, "held")) && send_event(id, name);
+    }
+    }
+    return false;
+}
+void on_debug(int id, Msg& m) {
+    const bool ok = g_services[id].need & kNeedDebug && debug_op(id, svc::DebugOp(m.mr[0] & 0xFF), int(m.mr[0] >> 8 & 0xFF), m);
+    Msg r;
+    r.tag = uint64_t(!ok) << 32;
+    ipc(Op::Reply, 0, r);
 }
 
 void on_ready(int id, const Msg& m) {
@@ -297,6 +351,13 @@ void pump(int id) { // 服務送來的事件、請求
             if (!owner) break; // 開機就啟動的：留著，看板上看得到它結束了
             life_stop(id, true);
             return;
+        case svc::RingOp::ToInit: {
+            static const char* const known[] = {"debug.hold", "debug.resume", "debug.done", "cmd.restart"};
+            bool ok = false;
+            for (const char* k : known) ok |= eq(e.name, k);
+            if (ok && g_services[id].need & kNeedDebug && e.data < uint64_t(g_count) && e.data != uint64_t(id)) life_command(int(e.data), e.name);
+            break;
+        }
         case svc::RingOp::Broken:
             ++g_broken;
             if (e.data < uint64_t(g_count) && !g_quiet) Line().s("[z-init] ").s(g_services[id].name).s(": the channel from ").s(g_services[e.data].name).s(" was corrupted, its events are lost").end();
@@ -334,7 +395,7 @@ void copy_status(int id, char (&state)[64], char (&event)[48]) {
     grab(state, status_of(id).state, 64);
     grab(event, status_of(id).event, 48);
 }
-bool send_event(int id, const char* ev) { return push_to(id, svc::RingOp::Event, 0, ev); }
+bool send_event(int id, const char* ev, uint64_t data) { return push_to(id, svc::RingOp::Event, data, ev); }
 
 bool service_build(int id, bool* refused) {
     Entry& e = entry(id);
@@ -360,7 +421,7 @@ void report_fault(int id) {
     Line l;
     l.s("[z-init] ").s(g_services[id].name).s(" fault: ");
     if (f.channel) l.s("its event channel is corrupted");
-    else if (f.stuck) l.s("it stopped printing the log");
+    else if (f.stuck) l.s("it stopped responding");
     else if (f.lost) l.s("while no z-init was watching");
     else {
         l.s(kinds[f.kind < 7 ? f.kind : 0]).s(access[f.access & 3]);
@@ -370,15 +431,17 @@ void report_fault(int id) {
     l.s("  #").d(entry(id).restarts + 1).end();
 }
 
-bool resume(int id) {
+bool service_wake(int id) {
     Msg r, m;
-    if (!life_in(id, "held") || invoke(&r, base(id) + kThread, Method::GetRegs) != Status::Ok) return false;
-    // x86 的 int3 執行完才停；其他架構停在那條指令上，要跳過去
+    if (invoke(&r, base(id) + kThread, Method::GetRegs) != Status::Ok) return false;
+    if (ThreadState(r.mr[2]) == ThreadState::Inactive) return call(base(id) + kThread, Method::Resume) == Status::Ok; // 是我們 Suspend 的
     m.tag = uint64_t(abi::kFaultResumeAt) << 32 | 1;
-    m.mr[0] = r.mr[0] + (g_info->arch ? 4 : 0);
-    if (ipc(Op::Reply, kReply + uint32_t(id), m) != Status::Ok) return false;
-    life_event(id, "debug.resume");
-    return true;
+    m.mr[0] = r.mr[0];
+    return ipc(Op::Reply, kReply + uint32_t(id), m) == Status::Ok;
+}
+bool tell_debugd(int id, const char* ev, uint64_t kind) {
+    const int dbg = service_needing(kNeedDebug);
+    return dbg >= 0 && dbg != id && life_in(dbg, "running") && send_event(dbg, ev, uint64_t(id) | kind << 8);
 }
 
 // ---- 只做一次的準備 ----
@@ -439,6 +502,7 @@ void step() {
     }
     if (label == abi::kLabelFault) on_fault(id, m);
     else if (label == svc::kCallReady) on_ready(id, m);
+    else if (label == svc::kCallDebug) on_debug(id, m);
     else { Msg r; r.tag = uint64_t(1) << 32; ipc(Op::Reply, 0, r); }
 }
 

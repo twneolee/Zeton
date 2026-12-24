@@ -9,7 +9,7 @@
 #include <zeton/trace_out.h>
 #include <zeton/trap.h>
 
-extern "C" const zeton::module::Object __start_zt_objects[], __stop_zt_objects[];
+extern "C" const zt::Object __start_zt_objects[], __stop_zt_objects[];
 
 namespace zeton::module {
 
@@ -66,7 +66,7 @@ void run_actions(int chart, zt::On on, const char* state, const char* event) {
     Descriptor& d = g_mods[chart];
     const bool kernel = scxml::str_eq(d.name, "kernel");
     void* self = nullptr;
-    for (const Object* o = __start_zt_objects; o != __stop_zt_objects; ++o) if (same_module(o->module, d.name)) self = o->self;
+    for (const zt::Object* o = __start_zt_objects; o != __stop_zt_objects; ++o) if (same_module(o->module, d.name)) self = o->self;
     zt::each_action(d.name, on, state, event, [&](const zt::Binding& act) {
         if (d.frozen || !self) return; // 故障後直譯器還會把這一步走完，但不再執行動作
         if (kernel) { act.fn(self); return; } // kernel 自己的動作故障就停機

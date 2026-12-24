@@ -55,6 +55,7 @@ void set_alarm(uint64_t d) { g_alarm = d; }
 void tlb_sync_new() {}
 void sync_icache(const void*, uint64_t) {}
 void set_trap_frame(Context*) {}
+void step_mode(bool) {}
 void activate_aspace(uint64_t root, uint32_t) { g_active_root = root; }
 void tlb_flush_page(uint32_t, uint64_t, bool) {}
 void tlb_flush_aspace(uint32_t, bool) {}

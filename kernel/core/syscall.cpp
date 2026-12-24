@@ -4,6 +4,7 @@
 #include <zeton/ipc.h>
 #include <zeton/irq.h>
 #include <zeton/klog.h>
+#include <zeton/mm.h>
 #include <zeton/root.h>
 #include <zeton/thread.h>
 
@@ -51,7 +52,7 @@ Status cnode(const Call& k, Method m) {
 
 Status thread_op(const Call& k, Method m) {
     auto* t = reinterpret_cast<Thread*>(k.target->object);
-    if (!(k.target->rights & (m == Method::GetRegs ? cap::kRead : cap::kWrite))) return Status::BadRights;
+    if (!(k.target->rights & (m == Method::GetRegs || m == Method::ReadRegs ? cap::kRead : cap::kWrite))) return Status::BadRights;
     switch (m) {
     case Method::Configure: {
         CapSlot* ep = k.arg(3) ? k.at(k.arg(3)) : nullptr;
@@ -66,6 +67,18 @@ Status thread_op(const Call& k, Method m) {
         k.ret(3, uint64_t(t->faulting ? ThreadState::Faulted : t->state));
         return Status::Ok;
     }
+    case Method::ReadRegs: {
+        uint64_t v[6];
+        const Status r = thread::read_regs(t, k.arg(1), v);
+        for (int i = 0; r == Status::Ok && i < 6; ++i) k.ret(i + 1, v[i]);
+        return r;
+    }
+    case Method::WriteRegs: {
+        uint64_t v[6];
+        for (int i = 0; i < 6; ++i) v[i] = k.arg(i + 2);
+        return thread::write_regs(t, k.arg(1), v);
+    }
+    case Method::SetStep: return k.arg(1) > 1 ? Status::BadArg : thread::set_step(t, k.arg(1));
     case Method::SetPriority:
         if (!k.arg(1) || k.arg(1) > 63) return Status::BadArg; // 0 級只給 bdm
         if (k.arg(1) > k.self->prio) return Status::BadRights;
@@ -141,6 +154,12 @@ Status invoke(const Call& k) {
     case Type::CNode: return cnode(k, m);
     case Type::Thread: return thread_op(k, m);
     case Type::AddressSpace: return address_space(k, m);
+    case Type::Frame:
+        if (m != Method::SyncCode) return Status::BadOp;
+        if (!(k.target->rights & cap::kWrite)) return Status::BadRights;
+        if (k.target->flags & cap::kFlagDevice) return Status::BadArg;
+        arch::sync_icache(mm::p2v(k.target->object), 1ull << k.target->size_bits);
+        return Status::Ok;
     case Type::IoPort: return io_port(k, m);
     case Type::IrqControl:
     case Type::IrqHandler: return irq_op(k, m);
@@ -178,7 +197,7 @@ void syscall(arch::Context& c) {
         r = Status::Ok;
         break;
     }
-    case Op::DebugIpc: g_root.no_fast_ipc = uint32_t(arch::ctx_mr(c, 1) & 1); r = Status::Ok; break;
+    case Op::DebugIpc: g_root.no_fast_ipc = (g_root.no_fast_ipc & ~1u) | uint32_t(arch::ctx_mr(c, 1) & 1); r = Status::Ok; break;
     case Op::Yield: sched::yield(); r = Status::Ok; break;
     case Op::DebugPutc: { // 開發版才有；一次最多 8 個字，MR1 的低位元組先印
         uint64_t v = arch::ctx_mr(c, 1);

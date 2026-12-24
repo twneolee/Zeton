@@ -27,14 +27,6 @@ struct Descriptor {
     bool frozen;                 // 動作執行到一半故障：狀態圖停在那裡，重新載入才會再動
 };
 
-// 圖的物件（class kernel、class gfx…），執行動作時當 self。用 ZT_OBJECT 登記。
-// 不用全域建構子：.init_array 是可寫的 section，放進 .rodata 會讓後面的東西排錯位置
-struct Object {
-    const char* module;
-    void* self;
-};
-#define ZT_OBJECT(mod, object) [[gnu::section("zt_objects"), gnu::used, gnu::retain]] static constinit const zeton::module::Object ZT_C(zt_object_, mod) = {#mod, &object};
-
 void load_all(const BootInfo& bi);     // 解析所有 *.scxml 開機模組並登記到 trace 裝置（不輸出日誌）
 const char* kernel_chart_problem();   // 用了內建的 kernel.scxml：為什麼。nullptr = 用開機檔的那份
 scxml::Chart* chart(const char* name); // 依模組名稱找狀態圖

@@ -3,6 +3,7 @@
 // 平常每樣做幾十次；開機檔裡有 services/stress 時做設計要求的次數（重啟 1000 次、隨機弄死主 z-init 300 次）。
 // 做到哪裡記在 Table::phase：主的死掉以後，接手的那隻從那裡接著檢查。
 #include "init.h"
+#include <zeton/trace.h>
 
 namespace zeton::zi {
 
@@ -41,6 +42,66 @@ void kill(int id) { // 讓服務跳到空指標
     call(t, Method::Suspend);
     call(t, Method::SetRegs, kNowhere, svc::kStackTop - 64, 0);
     call(t, Method::Resume);
+}
+
+// 和模擬器面板送的命令走同一條路：共用頁 → z-debugd 的 z-mailbox → z-target → z-init
+trace::Ack host(trace::Command cmd, int id, const char* body) {
+    abi::HostMail& m = host_mail();
+    if (!until([&] { return m.state == abi::HostMail::Empty; }, 1000)) return trace::Ack::BadRequest;
+    uint32_t n = 0;
+    for (const char* p = g_services[id].name; *p; ++p) m.text[n++] = *p;
+    m.text[n++] = 0;
+    for (const char* p = body; *p; ++p) m.text[n++] = *p;
+    m.text[n] = 0;
+    m.len = n;
+    m.cmd = uint32_t(cmd);
+    svc::fence();
+    m.state = abi::HostMail::Asked;
+    const bool ok = until([&] { return m.state == abi::HostMail::Answered; }, 3000);
+    const auto a = trace::Ack(m.ack);
+    m.state = abi::HostMail::Empty;
+    return ok ? a : trace::Ack::BadRequest;
+}
+bool held(int id) { return entry(id).state == State::Held; }
+void check_stops() {
+    using trace::Command, trace::Ack;
+    // 五種停點
+    static const struct { const char *stop, *event, *at, *then; svc::Stop kind; } stops[] = {
+        {"1work", "work", "idle", "work", svc::Stop::Event}, {"2work", "back", "", "idle", svc::Stop::Exit}, {"3idle", "work", "idle", "work", svc::Stop::Transition},
+        {"4idle", "back", "idle", "idle", svc::Stop::Enter}, {"5", "ping", "idle", "idle", svc::Stop::Exec}};
+    bool ok = until([] { return life_in(dbg, "running"); }, 3000) && idle();
+    const uint32_t gen = entry(demo).generation;
+    for (const auto& s : stops) {
+        ok = ok && host(Command::SetStop, demo, s.stop) == Ack::Ok && host(Command::Event, demo, s.event) == Ack::Ok && until([] { return held(demo); }, 1000);
+        char st[64], ev[48];
+        copy_status(demo, st, ev);
+        ok = ok && status_of(demo).stopped == s.kind && eq(st, s.at) && eq(ev, s.event);
+        until([] { return false; }, 60); // z-debugd 也要知道它停好了
+        ok = host(Command::Continue, demo, "") == Ack::Ok && ok && until([&] { return in(demo, s.then) && !held(demo); }, 1000);
+        ok = host(Command::ClearStop, demo, s.stop) == Ack::Ok && ok;
+    }
+    ok = ok && goes(demo, "work", "work") && goes(demo, "back", "idle"); // 停點真的拿掉了
+    check("a service can be stopped at every kind of step and continued", ok && entry(demo).generation == gen);
+
+    ok = host(Command::Continue, demo, "") == Ack::Running && host(Command::SetStop, dbg, "4idle") == Ack::Denied && host(Command::SetStop, demo, "9idle") == Ack::BadRequest && host(Command::Event, demo, "done") == Ack::BadRequest;
+    ok = ok && host(Command::SetStop, demo, "4idle") == Ack::Ok;
+    restart(demo); // 停點要留著：重啟後一進 idle 就停
+    ok = ok && until([&] { return held(demo) && entry(demo).generation == gen + 1; }, 3000);
+    until([] { return false; }, 60);
+    ok = host(Command::ClearStop, demo, "") == Ack::Ok && ok && until([] { return !held(demo) && in(demo, "idle"); }, 1000) && entry(demo).generation == gen + 1; // 拿掉停點就放開，不是重啟
+    check("stops stay when the service restarts, clearing them lets it go", ok);
+
+    // 沒有人會叫它繼續了：z-debugd 死掉、卡住
+    ok = host(Command::SetStop, demo, "1work") == Ack::Ok && host(Command::Event, demo, "work") == Ack::Ok && until([] { return held(demo); }, 1000);
+    kill(dbg);
+    ok = ok && until([&] { return entry(demo).generation == gen + 2 && in(demo, "idle"); }, 3000) && until([] { return life_in(dbg, "running"); }, 3000) && goes(demo, "work", "work") && goes(demo, "back", "idle");
+    check("a stopped service is released when z-debugd dies", ok);
+    until([] { return false; }, 100);
+    ok = host(Command::SetStop, demo, "1work") == Ack::Ok && host(Command::Event, demo, "work") == Ack::Ok && until([] { return held(demo); }, 1000);
+    call(base(dbg) + kThread, Method::Suspend);
+    ok = ok && until([&] { return entry(demo).generation == gen + 3 && in(demo, "idle"); }, 5000) && until([] { return life_in(dbg, "running"); }, 3000) && goes(demo, "work", "work") && goes(demo, "back", "idle");
+    restart(dbg); // 次數歸零
+    check("a stopped service is released when z-debugd is stuck", ok && until([] { return life_in(dbg, "running"); }, 3000) && entry(demo).restarts > 0);
 }
 
 void run_services() {
@@ -173,26 +234,7 @@ void run_services() {
         check("everything goes on without z-debugd, the kernel prints the log", ok && until(printing, 3000) && entry(demo).generation == d && entry(peer).generation == p);
     }
 
-    // 五種停點
-    static const struct { svc::Stop kind; const char *name, *event, *at, *then; } stops[] = {
-        {svc::Stop::Event, "work", "work", "idle", "work"}, {svc::Stop::Exit, "work", "back", "", "idle"}, {svc::Stop::Transition, "idle", "work", "idle", "work"},
-        {svc::Stop::Enter, "idle", "back", "idle", "idle"}, {svc::Stop::Exec, "", "ping", "idle", "idle"}};
-    ok = true;
-    for (const auto& s : stops) {
-        svc::Debug& d = debug_of(demo);
-        d.kind = s.kind;
-        for (size_t k = 0; k < sizeof d.name; ++k) d.name[k] = 0;
-        for (size_t k = 0; s.name[k]; ++k) d.name[k] = s.name[k];
-        svc::fence();
-        d.enabled = 1;
-        char st[64], ev[48];
-        ok = ok && send_event(demo, s.event) && until([] { return entry(demo).state == State::Held; }, 1000);
-        copy_status(demo, st, ev);
-        ok = ok && status_of(demo).stopped == s.kind && eq(st, s.at) && eq(ev, s.event);
-        d.enabled = 0;
-        ok = resume(demo) && ok && until([&] { return in(demo, s.then); }, 1000);
-    }
-    check("a service can be stopped at every kind of step and continued", ok && entry(demo).restarts > 0);
+    if (dbg >= 0) check_stops();
 }
 
 // 主的死掉再接手：沒被動到的服務不能重啟

@@ -57,6 +57,7 @@ public:
     void raise(const char* event) { if (busy_) push(int_, int_head_, int_tail_, event); else post(event); }
     void process();                 // 處理外部佇列直到空
     void send(const char* event) { post(event); process(); }
+    void cancel();                  // 被取消（<invoke> 的子圖）：由內到外離開每個 state，做完 <onexit>，之後不再收事件
 
     bool is(const char* state_id) const;
     bool running() const { return running_; }

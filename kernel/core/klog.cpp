@@ -1,4 +1,5 @@
 // Zeton — 核心日誌（說明見 zeton/klog.h）
+#include <stddef.h>
 #include <zeton/arch.h>
 #include <zeton/framebuffer.h>
 #include <zeton/klog.h>
@@ -12,6 +13,7 @@ namespace {
 constexpr uint32_t kRing = (abi::kKlogPages - 1) * 4096, kRecent = 8192; // kRecent：螢幕補印多少
 struct alignas(4096) Shared {
     alignas(4096) abi::KlogCtl ctl;
+    alignas(abi::HostMail::kOffset) abi::HostMail mail;
     alignas(4096) char text[kRing];
 } g_shared;
 abi::KlogCtl& g_ctl = g_shared.ctl;
@@ -45,7 +47,8 @@ void flush() {
         const bool on = arch::irq_save();
         uint32_t at = g_ctl.printed, left = g_count - at;
         if (left > kRing) { left = kRing; at = g_count - kRing; }
-        const bool mine = g_mine || !g_ctl.taken || left > kRing / 2;
+        const uint32_t taken = g_ctl.taken;
+        const bool mine = g_mine || !taken || (taken == 1 && left > kRing / 2);
         if (left && mine) {
             g_ctl.printed = at + 1;
             arch::early_console_putc(g_shared.text[at % kRing]);
@@ -59,7 +62,9 @@ void reclaim() {
     g_ctl.taken = 0;
     flush();
 }
+abi::HostMail& mail() { return g_shared.mail; }
 uint64_t share() {
+    static_assert(offsetof(Shared, mail) == abi::HostMail::kOffset && offsetof(Shared, text) == 4096);
     g_ctl.magic = abi::kKlogMagic;
     g_ctl.size = kRing;
     return mm::v2p(&g_shared);

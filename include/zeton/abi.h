@@ -69,6 +69,9 @@ enum class Method : uint32_t {
     SetRecvSlot,          // 格：收到的權能放哪裡（要是空的才收得到）；0 = 不收
     BindNotification,     // Notification 的格（要有 R；0 = 解除）：在 Endpoint 上收的時候，有訊號也會醒
     SetTimer,             // 到期時間（時鐘的原始值；0 = 取消）, 訊號位元：到時對綁定的 Notification 發訊號，一次
+    ReadRegs,             // 第幾組 → 6 個暫存器（順序見 arch_context.h 的 ctx_reg，和 gdb 相同）。沒有的是 0
+    WriteRegs,            // 第幾組, 6 個值：只能在它停著的時候（沒在跑，或故障了等人回覆）。PC 要在使用者的範圍，旗標只改得到使用者改得到的
+    SetStep,              // 1 = 下次跑的時候只跑一條指令，然後送出 Break 故障；自己會關掉。硬體沒有（RISC-V）回 BadOp
     // AddressSpace
     MapTable = 48,        // PageTable 的格, 虛擬位址 → 裝在第幾層
     Map,                  // Frame 的格, 虛擬位址, 權利（R、W、X；不能同時 W 和 X）, MapKind
@@ -81,6 +84,8 @@ enum class Method : uint32_t {
     // IrqHandler
     IrqBind,              // Notification 的格（要有 W）, 訊號位元（權能有 badge 就用 badge）
     IrqAck,               // 解除遮罩。中斷來了核心就遮住那條線，處理完才 Ack
+    // Frame
+    SyncCode = 80,        // 這一頁的程式剛改過：讓 CPU 重新讀。要有 W
 };
 
 enum class MapKind : uint8_t { Default = 0, WriteCombine = 1 }; // Default：RAM 可快取、裝置不快取
@@ -134,8 +139,17 @@ struct KlogCtl {
     uint32_t size;                           // 內容幾個 byte（2 的次方）
     volatile uint32_t count;                 // 核心寫過幾個字（一直往上加）
     volatile uint32_t printed;               // 印到第幾個：誰在印誰更新
-    volatile uint32_t taken;
+    volatile uint32_t taken;                 // 2：有人負責，但現在先不要印（序列埠正在給 GDB 用），核心也不要補印
 };
 constexpr uint64_t kKlogMagic = 0x474F4C4B5F54455Aull; // "ZET_KLOG"
+// 同一頁的後半：主機（模擬器面板）給服務的命令。bdm 讀信箱，找不到模組的放到這裡，z-debugd 做完把回答也寫在這裡
+struct HostMail {
+    static constexpr uint32_t kOffset = 1024, kTextMax = 2048;
+    enum State : uint32_t { Empty = 0, Asked = 1, Answered = 2 };
+    volatile uint32_t state;
+    uint32_t cmd, ack, len;                  // trace::Command、trace::Ack
+    char text[kTextMax + 1];                 // 服務名稱 '\0' 內容 '\0'
+};
+static_assert(HostMail::kOffset + sizeof(HostMail) <= 4096);
 
 } // namespace zeton::abi

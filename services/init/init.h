@@ -41,6 +41,7 @@ constexpr uint32_t kPeerEp = 803;         // 備的在這裡收：主的故障
 constexpr uint32_t kPeerNote = 804;       // 備的計時器
 constexpr uint32_t kIrq = 805;            // 主控台的中斷線
 constexpr uint32_t kTablePage = 806;      // 服務表
+constexpr uint32_t kWherePages = abi::kSlotKernel + 32, kWhereCount = 3; // 每支服務的頁框各對映在哪裡
 constexpr uint32_t kSpareThread = 807;    // 第 0 隻以後用的執行緒物件（見 instance.cpp）
 constexpr uint32_t kLib = 808, kLibPages = 8;    // 共用的直譯器
 constexpr uint32_t kFb = 830, kFbFrames = 16;    // 畫面，2 MB 一格
@@ -49,11 +50,12 @@ constexpr uint32_t kReply = 900;          // 停在停點的服務，它的回�
 constexpr uint32_t kOutside = 920;        // 每支服務 4 頁：狀態、除錯、進、出。服務死了還在
 constexpr uint32_t kChannel = 984, kMaxChannels = 32; // 服務之間的事件通道，一對一個方向一頁。也一樣死了還在
 constexpr uint32_t kFlight = abi::kSlotKernel + 64; // 每支服務 svc::kFlightPages 頁：飛行紀錄。也一樣死了還在
-constexpr uint32_t kDebugCopy = abi::kSlotKernel + 128, kDebugCopies = 128; // 只給 z-debugd 的對映
-constexpr uint32_t kServiceSlots = 1024, kSlotsPer = 128;
-constexpr uint32_t kInstanceSlots = 3072, kSlotsPerInstance = 512;
+constexpr uint32_t kDebugCopy = abi::kSlotKernel + 128, kDebugCopies = 192; // 只給 z-debugd 的對映
+constexpr uint32_t kServiceSlots = 5120, kSlotsPer = 192; // 到 8192，表的尾端
+constexpr uint32_t kSlotsPerInstance = 1024;
+constexpr uint32_t instance_slots(int me) { return 3072 - uint32_t(me) * kSlotsPerInstance; } // 第 0 隻從 3072 起：核心定的（core/init.cpp 的 kImageFirst）
 
-// 每支服務的 128 格
+// 每支服務的 192 格
 constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kOwn = 46;
 // kServiceNote 不是從它的記憶體切的，重啟時不換：往來對象手上叫醒它的權能才會一直有效
 constexpr uint32_t base(int id) { return kServiceSlots + uint32_t(id) * kSlotsPer; }
@@ -69,6 +71,7 @@ constexpr uint32_t kInstanceInfo[2] = {abi::kSlotInitInfo, 13};
 constexpr uint64_t kInfoVa = 0x100000, kStackTop = 0x40000000, kStackPages = 16;
 constexpr uint64_t kTempVa = 0x20000000;       // 填內容時暫時對映
 constexpr uint64_t kTableVa = 0x21000000;
+constexpr uint64_t kWhereVa = 0x21100000;
 constexpr uint64_t kOutsideVa = 0x22000000;    // + 服務編號 × 0x10000
 constexpr uint64_t kFilesVa = 0x24000000;
 constexpr uint64_t kFbVa = 0x28000000;
@@ -106,6 +109,8 @@ uint64_t ms();                    // 一毫秒是幾個時鐘
 // ---- space.cpp ----
 struct Space {                    // 在哪個位址空間建東西、記憶體從哪裡切、格子用到哪裡
     uint32_t space, ut, next, end;
+    uint32_t* where = nullptr; // 記下每一格的頁框對映在哪裡（虛擬頁 + 1）：除錯時要從位址找回頁框
+    uint32_t base = 0;         // where[0] 是哪一格
 };
 bool space_init();                // 對映自己要用的：暫存頁、共用的直譯器、服務表、開機檔、每支服務的外面 4 頁
 extern Space g_own;
@@ -133,7 +138,7 @@ struct Service {                  // services.xml 的一筆
     uint8_t need;                 // kNeed…
     const FileInfo *elf, *statemap, *chart;
 };
-constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4;
+constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8;
 extern Service g_services[kMaxServices];
 extern int g_count;
 void read_services();
@@ -180,13 +185,13 @@ void table_reset();
 svc::Status& status_of(int id);
 svc::Debug& debug_of(int id);
 void copy_status(int id, char (&state)[64], char (&event)[48]); // 對方可能正在寫壞它
-bool send_event(int id, const char* ev);
+bool send_event(int id, const char* ev, uint64_t data = 0);
 int find_service(const char* name); // -1 = 沒有
 struct LastFault {
     int id;
     uint64_t kind, access, addr, pc;
     char where[80], state[64], event[48];
-    bool stop, channel, lost, stuck; // 停點（不是當掉）；事件通道寫壞了；故障的訊息跟著前一隻 z-init 不見了；日誌停住不印
+    bool stop, channel, lost, stuck, kept; // 停點、中斷點、單步（不是當掉）；事件通道寫壞了；故障的訊息跟著前一隻 z-init 不見了；沒有在動；回覆先存著，還能繼續
 };
 extern LastFault g_last;
 void report_fault(int id);
@@ -196,12 +201,15 @@ void publish(int id);             // 告訴往來對象它現在在不在。沒�
 extern uint32_t g_broken;         // 有幾次服務回報通道被寫壞
 void service_pump(int id);        // 處理它送來的事件、請求
 void tell_owner(int owner, svc::RingOp op, int handle);
-bool resume(int id);              // 從停點繼續
+bool service_wake(int id);        // 停著給人看的，從現在的 PC 繼續
+bool tell_debugd(int id, const char* ev, uint64_t kind = 0); // 告訴 z-debugd 這支服務怎麼了。false = 它不在
 void services_init();             // 端點、訊號、每支服務的記憶體。只做一次
 void console_init();
 void take_console();              // 接手以後
+int service_needing(uint8_t need); // 拿到這樣東西、而且在跑的服務；-1 = 沒有
 int console_owner();              // 序列埠交給了哪支服務；-1 = 在自己手上
 inline abi::KlogCtl& klog() { return *reinterpret_cast<abi::KlogCtl*>(kKlogCtlVa); }
+inline abi::HostMail& host_mail() { return *reinterpret_cast<abi::HostMail*>(kKlogCtlVa + abi::HostMail::kOffset); }
 
 // ---- service.cpp：class service，每支服務一份 z-service.scxml ----
 bool life_init(bool allow_external);
@@ -213,6 +221,8 @@ void life_start(int id, int owner, int handle); // <invoke>
 void life_stop(int id, bool finished);          // finished：它自己走到 <final>
 void life_refuse(int id);         // 介面版本不合
 void life_tick();
+void life_command(int id, const char* ev); // z-debugd 送來的
+void life_debugd_gone(int dbg);   // z-debugd 不在了：停著等它的都重啟
 void restart(int id);             // 使用者要的重啟：次數歸零
 void check_table();               // 接手：核對服務表，可疑的先隔離
 bool has_states(const scxml::Chart* c, const char* const* want, const char** why);

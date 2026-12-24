@@ -26,6 +26,11 @@ inline void ctx_init_user(Context& c, uint64_t pc, uint64_t sp, uint64_t arg) {
     c.x[10] = arg;
     c.sstatus = (s & 3ull << 32) | 1 << 5; // UXL 照舊、SPIE（回去時開中斷）、SPP = 0、FS = 0
 }
+// 除錯用的編號：x0–x31 pc
+constexpr int kRegs = 33, kRegPc = 32;
+inline uint64_t ctx_reg(const Context& c, int i) { return !i ? 0 : i < 32 ? c.x[i] : c.pc; }
+inline void ctx_set_reg(Context& c, int i, uint64_t v) { if (i) (i < 32 ? c.x[i] : c.pc) = v; }
+inline bool ctx_step(Context&, bool) { return false; } // 沒有使用者模式的單步
 // 系統呼叫的暫存器（zeton/abi.h）
 inline uint64_t& ctx_d(Context& c) { return c.x[5]; }
 inline uint64_t& ctx_mr(Context& c, int i) { return c.x[10 + i]; }

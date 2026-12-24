@@ -57,6 +57,8 @@ void set_alarm(uint64_t d) { g_alarm = d; }
 void tlb_sync_new() {}
 void sync_icache(const void*, uint64_t) {}
 void set_trap_frame(Context*) {}
+static bool g_step_mode = false;
+void step_mode(bool on) { g_step_mode = on; }
 void irq_mask(uint32_t) {}
 void irq_unmask(uint32_t) {}
 bool irq_usable(uint32_t) { return true; }
@@ -174,6 +176,9 @@ static void check_all() {
         CHECK(q.tail == prev);
     }
     for (Thread* t : threads) CHECK((t->state == ThreadState::Ready) == bool(queued.count(t)) && (t->state != ThreadState::Running || t == cur));
+    uint32_t steps = 0;
+    for (Thread* t : threads) steps += t->step;
+    CHECK(steps == g_root.steps && bool(steps) == bool(g_root.no_fast_ipc & 2) && arch::g_step_mode == (steps && cur->step)); // 單步只在那一條跑的時候開
     CHECK(top <= cur->prio);                               // 跑的一定是最優先的
     if (!sched::is_bdm(cur) && top == cur->prio) CHECK(g_alarm <= g_root.slice_end); // 有同級在等，一定有鬧鐘
     CHECK(g_active_root == (sched::is_bdm(cur) ? 0 : mm::v2p(reinterpret_cast<void*>(cur->vspace.object))) || (sched::is_bdm(cur) && !g_root.active_aspace));
@@ -298,6 +303,25 @@ int main(int argc, char** argv) {
         }
         case 21: sched::yield(); ++g_done[9]; break;
         case 22: g_now += 150; break;
+        case 23: { // 除錯：亂寫暫存器。寫得進去的，一定還是使用者的現場；失敗就什麼都沒改
+            CapSlot* s = any(Type::Thread);
+            if (s->type != Type::Thread) break;
+            Thread* t = thread_of(s);
+            const arch::Context before = t->ctx;
+            uint64_t v[6], got[6], group = rnd(5);
+            for (auto& x : v) x = rnd(3) ? rng() >> rnd(64) : rng();
+            const bool parked = t->state == ThreadState::Inactive || t->state == ThreadState::Faulted;
+            const Status r = thread::write_regs(t, group, v);
+            if (r != Status::Ok) { CHECK(!memcmp(&before, &t->ctx, sizeof before)); CHECK(!parked || group > 2 || !arch::ctx_is_user(before) || (group == 2 && v[4] >= abi::kUserTop)); }
+            else {
+                CHECK(parked && arch::ctx_is_user(t->ctx) && t->ctx.rip < abi::kUserTop && t->ctx.cs == before.cs && t->ctx.ss == before.ss && ((t->ctx.rflags ^ before.rflags) & ~0xCD5ull) == 0);
+                CHECK(thread::read_regs(t, group, got) == Status::Ok);
+                for (int i = 0; i < 6; ++i) CHECK(got[i] == v[i] || (group == 2 && i == 5));
+                if (g_mark.count(t)) g_mark[t] = t->ctx.rbx;
+            }
+            if (thread::set_step(t, rnd(2)) == Status::Ok) CHECK(parked && t->step == !!(t->ctx.rflags & 1 << 8));
+            break;
+        }
         default: break;
         }
         if (g_now >= g_alarm) { g_alarm = ~0ull; sched::on_timer(); }

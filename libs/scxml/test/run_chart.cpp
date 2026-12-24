@@ -1,6 +1,7 @@
 // 主機端：跑一張圖，把 trace 一行一行印出來，和 JS 直譯器比對（J.A.R.V.I.S 的 emulator/tests/scxml-cpp.test.mjs）
 //   run_chart <檔案.scxml> [事件…]      載入失敗：印「load error: …」，回傳 3
 //   事件寫 +名稱：只排隊，等下一個一起處理
+//   事件寫 =cancel：取消整張圖（<invoke> 的子圖被收掉）
 //   事件寫 <state>!<名稱>：不是事件，是「進入那個 state 時，動作送出的結果」；<state>~<名稱>：同上，但當成外部事件
 #include <cstdio>
 #include <cstdlib>
@@ -53,7 +54,7 @@ int main(int argc, char** argv) {
     if (!c->load(exact.data(), exact.size(), arena, 0, h, &err)) { printf("load error: %s\n", err ? err : "?"); return 3; }
     c->start();
     c->process(); // 動作可能排了外部事件
-    for (const char* e : events) *e == '+' ? c->post(e + 1) : c->send(e);
+    for (const char* e : events) *e == '+' ? c->post(e + 1) : *e == '=' ? c->cancel() : c->send(e);
     c->process();
     printf("active");
     for (int i = 0; i < c->state_count(); ++i)

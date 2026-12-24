@@ -20,6 +20,7 @@ void tlb_sync_new();                    // 新增對映後呼叫：讓 CPU 看�
 void reboot();                          // 重開機但不斷電；沒有辦法時會回來
 void cpu_relax();
 void ctx_print(const Context& c);       // panic 時印暫存器
+void step_mode(bool on);                 // 換到（或換掉）正在單步的執行緒時呼叫
 void set_trap_frame(Context* c);        // 下次進核心把暫存器存到這裡；之後由 entry.S 在每次離開核心時更新
 
 // ---- 主控台輸入 ----

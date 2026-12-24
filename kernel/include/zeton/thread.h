@@ -45,6 +45,7 @@ struct Thread {                 // 1 KB
     bool calling;               // SendWait：是 Call
     bool faulting;              // SendWait、ReplyWait：核心替它送的故障訊息，不是它自己送的。暫存器是當時的現場，不能動
     bool slow;                  // 下次 ReplyRecv 不能走快速路徑：有訊號沒收，或欠的是故障的回覆。多設沒關係，一般路徑會清掉
+    bool step;                  // 下次跑只跑一條指令
     abi::FaultKind fault_kind;
     uint8_t fault_access;
     uint64_t fault_pc, fault_addr, fault_code;
@@ -82,6 +83,9 @@ void fault(Thread* t, arch::Context& c, const FaultInfo& f); // 使用者程式�
 
 cap::Status configure(Thread* t, cap::CapSlot* cnode, cap::CapSlot* as, cap::CapSlot* ep);
 cap::Status set_regs(Thread* t, uint64_t pc, uint64_t sp, uint64_t arg);
+cap::Status read_regs(Thread* t, uint64_t group, uint64_t (&v)[6]);
+cap::Status write_regs(Thread* t, uint64_t group, const uint64_t (&v)[6]);
+cap::Status set_step(Thread* t, bool on);
 cap::Status resume(Thread* t);
 cap::Status bind(Thread* t, cap::CapSlot* ntfn); // nullptr = 解除
 cap::Status set_timer(Thread* t, uint64_t at, uint64_t bits);

@@ -25,14 +25,30 @@ template <class T> T& self() { static constinit T one{}; return one; } // 主圖
 template <class T> int run() { return run(&self<T>()); }
 void poll(void (*fn)(), uint32_t ms); // 每次醒來、而且至少每 ms 毫秒叫一次 fn（不經過狀態圖）。給要一直看東西的服務；main 裡先設好再 run
 // 給自己的主圖一個事件（字串會抄走）。在它的動作裡叫：這是動作的結果，走內部佇列，比外面送來、還在排隊的先處理。
-// 其他時候（poll、子圖的動作）是外部事件
+// 在子圖的動作裡叫，是給那張子圖的；其他時候（poll）是主圖的外部事件
 void post(const char* event);
 bool send_parent(const char* event); // 給用 <invoke> 叫起我的那一方
 void log(const char* text);
+uint32_t id();                       // 自己是第幾支服務
+uint64_t clock_hz();                 // sys::now() 一秒走多少
 const char* event();                 // 正在處理的事件
 // 直接送給別的服務（圖上寫 <send event="…" target="#z-…"/> 也一樣），services.xml 要有 <send to="…"/>。
 // 不等對方；false = 清單上沒有這條、對方來不及收（滿了），或名稱是 done、error、peer 這類結果（只有自己和框架能送）
 bool send(const char* service, const char* event, uint64_t data = 0);
 const char* from();                  // 正在處理的事件是哪支服務直接送來的（z-init 蓋的，假冒不了）；"" = 不是別人送的
 uint64_t data();                     // 它附帶的數字
+
+// ---- 一張圖同時跑好幾份（z-target 每支服務一份）。第幾份：0 是主圖，1 起是這裡開的和 <invoke> 叫起的 ----
+int open(const char* file, void* self);          // self = 那張圖的 class 的物件。-1 = 沒有空位，或讀不懂
+void close(int session);                         // 先做完 <onexit>
+void post_to(int session, const char* event);    // 外部事件
+bool in(int session, const char* state);
+int acting();                                    // 正在執行第幾份的動作；-1 = 不在動作裡
+
+// z-init 送來的事件先給 fn 看，回 true 就不給主圖了
+void on_message(bool (*fn)(const char* event, uint64_t data));
+// 圖上自訂的對象（<send target="#_target">）：框架不認得的交給 fn。Failed：圖會收到 error.communication
+enum class Sent : uint8_t { NotMine, Ok, Failed };
+void on_send(Sent (*fn)(int from, const char* target, const char* event));
+bool to_init(const char* event, uint64_t data);  // 只有負責除錯的那支：叫 z-init 對服務做事
 } // namespace zt

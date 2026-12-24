@@ -34,6 +34,12 @@ void early_console_init(const PlatformInfo* p) {
     UART[CR] = 0x301;          // UARTEN | TXE | RXE
 }
 
+// MDSCR_EL1.SS 是整顆 CPU 的：開著時，SPSR.SS = 0 的執行緒一回去就會故障，所以只在換到單步的那條時才開
+void step_mode(bool on) {
+    uint64_t v;
+    asm volatile("mrs %0, mdscr_el1" : "=r"(v));
+    asm volatile("msr mdscr_el1, %0\n isb" ::"r"(on ? v | 1 : v & ~1ul));
+}
 bool early_console_direct() { return UART != 0; }
 void early_console_putc(char c) {
     if (!UART) return;

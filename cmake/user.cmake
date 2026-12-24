@@ -25,11 +25,14 @@ endfunction()
 # 靜態連結的程式：<target> 是建置目標，物件在 <target>_obj
 function(zeton_user_program target output)
   zeton_user_objects(${target}_obj ${CMAKE_SOURCE_DIR}/libs/sys/start.S ${ARGN})
-  target_compile_options(${target}_obj PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pic>)
+  target_compile_options(${target}_obj PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pic -g>) # 除錯資料只留在 symbols/，給開發機的 gdb 讀；開機檔裡的沒有
   set(_elf ${CMAKE_BINARY_DIR}/${output})
   set(_ld ${CMAKE_SOURCE_DIR}/libs/sys/user.ld)
+  get_filename_component(_name ${output} NAME)
   add_custom_command(OUTPUT ${_elf}
-    COMMAND ${ZETON_LD_LLD} -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T ${_ld} -o ${_elf} $<TARGET_OBJECTS:${target}_obj>
+    COMMAND ${ZETON_LD_LLD} -nostdlib -static -z max-page-size=0x1000 -z noexecstack --strip-debug -T ${_ld} -o ${_elf} $<TARGET_OBJECTS:${target}_obj>
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/symbols
+    COMMAND ${ZETON_LD_LLD} -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T ${_ld} -o ${CMAKE_BINARY_DIR}/symbols/${_name} $<TARGET_OBJECTS:${target}_obj>
     DEPENDS ${target}_obj $<TARGET_OBJECTS:${target}_obj> ${_ld}
     COMMAND_EXPAND_LISTS
     COMMENT "連結 ${output}")
@@ -50,12 +53,12 @@ add_custom_command(OUTPUT ${ZETON_SCXML_IMAGE}
   COMMENT "連結 libscxml.img（共用的直譯器）")
 add_custom_target(zeton_scxml_image DEPENDS ${ZETON_SCXML_IMAGE})
 
-# 一支服務：zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml … [VERSION 1.0] [INTERPRETER n])
+# 一支服務：zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml … [VERSION 1.0] [INTERPRETER n] [SESSIONS 子圖最多同時幾份])
 #   → services/z-demo.elf、services/z-demo.statemap，並用 tools/scxml-check 比對圖和程式
 set(ZETON_SERVICE_FILES "" CACHE INTERNAL "")
 set(ZETON_SERVICE_TARGETS "" CACHE INTERNAL "")
 function(zeton_service name)
-  cmake_parse_arguments(S "" "DIR;VERSION;INTERPRETER" "SOURCES;CHARTS" ${ARGN})
+  cmake_parse_arguments(S "" "DIR;VERSION;INTERPRETER;SESSIONS" "SOURCES;CHARTS" ${ARGN})
   if(NOT S_VERSION)
     set(S_VERSION ${PROJECT_VERSION})
   endif()
@@ -65,6 +68,9 @@ function(zeton_service name)
   string(REPLACE "-" "_" _t ${name})
   zeton_user_program(${_t} services/${name}.elf ${S_SOURCES} ${CMAKE_SOURCE_DIR}/libs/service/src/service.cpp)
   target_compile_definitions(${_t}_obj PRIVATE ZT_CHART_DIR="${_dir}" ZT_SERVICE_NAME="${name}" ZT_SERVICE_VERSION="${S_VERSION}")
+  if(S_SESSIONS)
+    target_compile_definitions(${_t}_obj PRIVATE ZT_SESSIONS=${S_SESSIONS})
+  endif()
   if(S_INTERPRETER)
     target_compile_definitions(${_t}_obj PRIVATE ZT_INTERPRETER=${S_INTERPRETER})
   endif()

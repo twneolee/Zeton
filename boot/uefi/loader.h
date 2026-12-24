@@ -49,8 +49,8 @@ struct Range {
 } // namespace loader
 extern "C" [[noreturn]] void zeton_loader_handoff(uint64_t entry, zeton::BootInfo* bi, const loader::Range* ranges,
                                                  uint32_t count);
-// 計時器頻率：x86 量 TSC（CPUID 15h，沒有就用 Stall）、aarch64 讀 CNTFRQ_EL0、riscv64 回 0（表格裡才有）
-extern "C" uint64_t zeton_loader_clock_hz(EFI_BOOT_SERVICES* bs);
+// 計時器頻率：x86 量 TSC（CPUID 15h → ACPI PM 計時器 → Stall；how = 用了哪一種）、aarch64 讀 CNTFRQ_EL0、riscv64 回 0（表格裡才有）
+extern "C" uint64_t zeton_loader_clock_hz(EFI_BOOT_SERVICES* bs, uint32_t pm_timer, const char** how);
 namespace loader {
 
 // ---- 日誌（console.cpp）----

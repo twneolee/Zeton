@@ -164,7 +164,8 @@ const char* act_acpi() {
     l.end();
 
     PlatformInfo& p = C.bi->platform;
-    p.clock_hz = zeton_loader_clock_hz(C.bs);
+    const char* how = nullptr;
+    p.clock_hz = zeton_loader_clock_hz(C.bs, kArchId == 0 ? acpi_pm_timer(C.bi->acpi_rsdp) : 0, &how);
     uint64_t hart = 0;
 #if defined(__riscv)
     struct RiscvBoot { uint64_t revision; EFI_STATUS(EFIAPI* GetBootHartId)(RiscvBoot*, UINTN*); }; // RISCV_EFI_BOOT_PROTOCOL
@@ -181,6 +182,7 @@ const char* act_acpi() {
     log().s("platform: console ").s(console_name(p.console)).s(" @ ").hex(p.console_base).s(" irq ").dec(p.console_irq)
         .s(", ").s(irqchip_name(p.irqchip)).s(" @ ").hex(p.irqchip_base[0]).c('/').hex(p.irqchip_base[1])
         .s(", clock ").dec(p.clock_hz).s(" Hz, timer irq ").dec(p.timer_irq).end();
+    if (how) log().s("clock: ").s(how).end();
     return "done";
 }
 

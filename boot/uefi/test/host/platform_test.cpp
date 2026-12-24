@@ -48,7 +48,20 @@ static Bytes spcr(uint8_t type, uint8_t space, uint64_t base, uint8_t itype, uin
     return table("SPCR", b);
 }
 
+static void test_pm_timer() { // FADT：新舊欄位、不在 I/O 空間、太短
+    auto port = [](size_t len, uint32_t old, int space, uint64_t x) {
+        Bytes b(len);
+        if (len >= 44) w(b, 40, old, 4);
+        if (len >= 184) { b[172] = uint8_t(space); w(b, 176, x, 8); }
+        Acpi a(true, {table("FACP", b)});
+        return loader::acpi_pm_timer(addr(a.rsdp));
+    };
+    CHECK(port(80, 0x408, 0, 0) == 0x408 && port(208, 0x408, 1, 0) == 0x408 && port(208, 0x408, 1, 0x1808) == 0x1808);
+    CHECK(port(208, 0x408, 0, 0xFED00000) == 0 && port(20, 0, 0, 0) == 0 && loader::acpi_pm_timer(0) == 0);
+}
+
 static void test_acpi() {
+    test_pm_timer();
     { // x86：LAPIC 位址覆寫、三顆 I/O APIC（要管 GSI 0 的那顆，不管排第幾）、SPCR 是 COM2
         Bytes io1 = entry(1, 12), io2 = entry(1, 12), io0 = entry(1, 12), lx = entry(5, 12), cpu = entry(0, 8);
         w(io1, 4, 0xFEC10000, 4); w(io1, 8, 24, 4); w(io2, 4, 0xFEC20000, 4); w(io2, 8, 48, 4); w(io0, 4, 0xFEC00000, 4); w(lx, 4, 0x1FEE00000ull, 8);

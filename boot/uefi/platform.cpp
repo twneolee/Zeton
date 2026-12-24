@@ -299,7 +299,7 @@ struct DtScan {
 
 } // namespace
 
-bool platform_from_acpi(uint64_t rsdp, uint32_t arch, PlatformInfo& p, uint64_t hart) {
+template <class F> static bool each_acpi_table(uint64_t rsdp, F&& f) {
     if (!rsdp) return false;
     auto* r = reinterpret_cast<const uint8_t*>(rsdp);
     if (!sig_is(r, "RSD PTR ", 8)) return false;
@@ -312,13 +312,28 @@ bool platform_from_acpi(uint64_t rsdp, uint32_t arch, PlatformInfo& p, uint64_t 
     uint32_t w = x ? 8 : 4;
     for (uint32_t o = 36; root.has(o, w); o += w) {
         Table t = table_at(x ? rd64(root.p + o) : rd(root.p + o, 4));
-        if (!t.p) continue;
+        if (t.p) f(t);
+    }
+    return true;
+}
+
+bool platform_from_acpi(uint64_t rsdp, uint32_t arch, PlatformInfo& p, uint64_t hart) {
+    return each_acpi_table(rsdp, [&](const Table& t) {
         if (sig_is(t.p, "APIC", 4)) parse_madt(t, arch, hart, p);
         else if (sig_is(t.p, "SPCR", 4)) parse_spcr(t, p);
         else if (arch == 1 && sig_is(t.p, "GTDT", 4) && t.has(64, 4) && !p.timer_irq) p.timer_irq = rd(t.p + 64, 4); // 虛擬 EL1 計時器
         else if (arch == 2 && sig_is(t.p, "RHCT", 4) && t.has(40, 8) && !p.clock_hz) p.clock_hz = rd64(t.p + 40);
-    }
-    return true;
+    });
+}
+
+uint32_t acpi_pm_timer(uint64_t rsdp) { // FADT 的 X_PM_TMR_BLK（要在 I/O 空間），沒有就看舊欄位 PM_TMR_BLK
+    uint32_t port = 0;
+    each_acpi_table(rsdp, [&](const Table& t) {
+        if (!sig_is(t.p, "FACP", 4) || !t.has(76, 4)) return;
+        port = rd(t.p + 76, 4);
+        if (t.has(208, 12) && rd64(t.p + 212)) port = t.p[208] == 1 && rd64(t.p + 212) < 0x10000 ? uint32_t(rd64(t.p + 212)) : 0;
+    });
+    return port;
 }
 
 bool platform_from_dtb(uint64_t dtb, uint32_t arch, PlatformInfo& p, uint64_t hart) {

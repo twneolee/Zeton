@@ -574,7 +574,7 @@ void check_modules() {
 
 } // namespace
 
-extern "C" uint64_t zeton_loader_clock_hz(EFI_BOOT_SERVICES*) { return ZETON_LOADER_ARCH == 2 ? 0 : 1234567890; }
+extern "C" uint64_t zeton_loader_clock_hz(EFI_BOOT_SERVICES*, uint32_t, const char**) { return ZETON_LOADER_ARCH == 2 ? 0 : 1234567890; }
 
 extern "C" [[noreturn]] void zeton_loader_handoff(uint64_t entry, zeton::BootInfo* bi, const loader::Range* r, uint32_t n) {
     if (!g_exited) die("還沒 ExitBootServices 就交接");

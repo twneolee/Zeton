@@ -44,7 +44,7 @@ void draw_boot_splash() {
 }
 
 namespace {
-namespace font = loader::font;
+namespace font = uefi::font;
 constexpr uint32_t kMaxCols = 256, kMaxRows = 128, kMargin = 4;
 char g_cell[kMaxRows][kMaxCols]; // 畫面上現在的字：捲動時只重畫有變的，不去讀 framebuffer（很慢）
 uint32_t g_cols = 0, g_rows = 0, g_cx = 0, g_cy = 0, g_scale = 1;
@@ -76,14 +76,14 @@ bool text_start() {
     if (!g_ok) return false;
     g_scale = g.width >= 2560 ? 2 : 1;
     g_cols = (g.width - 2 * kMargin) / (font::kCellW * g_scale);
-    const uint32_t r = g.height / 24, half = loader::icon::extent(r, g_scale); // 整個圖示約是畫面高的八分之一
+    const uint32_t r = g.height / 24, half = uefi::icon::extent(r, g_scale); // 整個圖示約是畫面高的八分之一
     g_top = g.height >= 400 && g.width >= 400 ? 2 * half + kMargin : 0;       // 畫面太小就不放，留給字
     g_rows = (g.height - g_top - 2 * kMargin) / (font::kCellH * g_scale);
     if (g_cols > kMaxCols) g_cols = kMaxCols;
     if (g_rows > kMaxRows) g_rows = kMaxRows;
     if (g_cols < 20 || g_rows < 4) return false;
     clear(0);
-    if (g_top) loader::icon::draw(int32_t(g.width / 2), int32_t(half + kMargin / 2), r, g_scale, [](int32_t) { return 0u; },
+    if (g_top) uefi::icon::draw(int32_t(g.width / 2), int32_t(half + kMargin / 2), r, g_scale, [](int32_t) { return 0u; },
         [](int32_t x, int32_t y, uint32_t rgb) {
             if (x >= 0 && y >= 0 && uint32_t(x) < g.width && uint32_t(y) < g.height) reinterpret_cast<volatile uint32_t*>(g.base)[uint64_t(y) * g.pixels_per_line + uint32_t(x)] = encode(rgb);
         });

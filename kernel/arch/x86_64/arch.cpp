@@ -173,7 +173,7 @@ void reboot() {
     using namespace zeton;
     if (c->vector >= 32) {
         zeton_arch_irq(uint32_t(c->vector));
-        return sched::leave();
+        return trap::leaving();
     }
     FaultInfo f{Fault::Other, false, "exception", c->vector << 32 | c->error, 0};
     switch (c->vector) {
@@ -194,7 +194,7 @@ void reboot() {
         break;
     case 18: f.name = "#MC"; f.fatal = true; break;
     }
-    trap_fault(*c, f);
+    trap::fault(*c, f);
 }
 
 extern "C" zeton::arch::Context* zeton_arch_trap(zeton::arch::Context* c) {

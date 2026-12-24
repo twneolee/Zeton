@@ -147,6 +147,8 @@ PY
   case "$name" in
     *-test_*)
       if grep -aqE 'NOT CAUGHT' "$log" || ! grep -aqE "\\[trap\\] kernel state: ${name#*-}" "$log"; then echo "失敗 $name：沒有故障或指不出 state（$log）"; tail -n 5 "$log"; return 1; fi
+      # 犯錯的指令就寫在 state 裡的，出錯的位址也要指得到它
+      case "$name" in *-test_write_*|*-test_null|*-test_guard) grep -aqE "\\[trap\\] pc .* -> kernel\\.${name#*-} " "$log" || { echo "失敗 $name：出錯的位址不在那個 state 裡（$log）"; return 1; } ;; esac
       echo "通過 $name  $(grep -aE '\[trap\] (read|write|exec)' "$log" | tr -d '\r')"; return 0 ;;
     *-mod_*)
       local st=${name#*-mod_} bad="" n; n=$(grep -ac '\[module\] z-gfx reloaded' "$log")

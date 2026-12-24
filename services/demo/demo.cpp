@@ -5,29 +5,33 @@
 ZT_CHART("z-demo.scxml")
 ZT_CHART("z-demo-steps.scxml")
 
-static volatile int g_entered = 0, g_left = 0, g_backs = 0;
-
-ZT_ENTER(demo, work) { g_entered = g_entered + 1; }
-ZT_EXIT(demo, work) { g_left = g_left + 1; }
-ZT_ON(demo, work, back) { // 進入、離開、轉移各綁一個動作：次數要對得起來，不然就是綁定沒有執行
-    g_backs = g_backs + 1;
-    if (g_left != g_entered || g_backs != g_entered) zt::log("BINDINGS OUT OF STEP");
-}
-ZT_ENTER(demo, crash) { volatile uintptr_t nowhere = 0; *reinterpret_cast<volatile int*>(nowhere) = 1; }
-ZT_ENTER(demo, poke) { *reinterpret_cast<volatile int*>(zeton::scxml::kSharedBase + 0x100) = 1; }
-
-// 直接送給別的服務：從程式送、附帶數字，看得到是誰送的
 static bool same(const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
-ZT_ON(demo, idle, count) { zt::send("z-peer", "number", 41); }
-ZT_ON(demo, idle, number_back) { if (zt::data() == 42 && same(zt::from(), "z-peer")) zt::post("right"); }
-ZT_ON(demo, idle, stranger) { // 清單上沒有的、只有框架能送的名稱：都送不出去
-    if (!zt::send("z-echo", "hello") && !zt::send("z-nobody", "hello") && !zt::send("z-peer", "peer.down.z-demo")) zt::post("right");
-}
-ZT_ON(demo, idle, flood) { // 滿了就回 false，不會卡在這裡
-    for (int i = 0; i < 1000000; ++i)
-        if (!zt::send("z-peer", "noise")) { zt::post("right"); return; }
-}
 
-ZT_ENTER(demo, ordering) { zt::post("done"); } // 動作的結果要比已經在排隊的 go 先處理
+class demo {
+    volatile int entered = 0, left = 0, backs = 0;
 
-int main() { return zt::run(); }
+  public:
+    ZT_ENTER(demo, work) { entered = entered + 1; }
+    ZT_EXIT(demo, work) { left = left + 1; }
+    ZT_ON(demo, work, back) { // 進入、離開、轉移各綁一個動作：次數要對得起來，不然就是綁定沒有執行
+        backs = backs + 1;
+        if (left != entered || backs != entered) zt::log("BINDINGS OUT OF STEP");
+    }
+    ZT_ENTER(demo, crash) { volatile uintptr_t nowhere = 0; *reinterpret_cast<volatile int*>(nowhere) = 1; }
+    ZT_ENTER(demo, poke) { *reinterpret_cast<volatile int*>(zeton::scxml::kSharedBase + 0x100) = 1; }
+
+    // 直接送給別的服務：從程式送、附帶數字，看得到是誰送的
+    ZT_ON(demo, idle, count) { zt::send("z-peer", "number", 41); }
+    ZT_ON(demo, idle, number_back) { if (zt::data() == 42 && same(zt::from(), "z-peer")) zt::post("right"); }
+    ZT_ON(demo, idle, stranger) { // 清單上沒有的、只有框架能送的名稱：都送不出去
+        if (!zt::send("z-echo", "hello") && !zt::send("z-nobody", "hello") && !zt::send("z-peer", "peer.down.z-demo")) zt::post("right");
+    }
+    ZT_ON(demo, idle, flood) { // 滿了就回 false，不會卡在這裡
+        for (int i = 0; i < 1000000; ++i)
+            if (!zt::send("z-peer", "noise")) { zt::post("right"); return; }
+    }
+
+    ZT_ENTER(demo, ordering) { zt::post("done"); } // 動作的結果要比已經在排隊的 go 先處理
+};
+
+int main() { return zt::run<demo>(); }

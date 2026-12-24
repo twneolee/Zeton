@@ -16,6 +16,7 @@
 #include <zeton/mm.h>
 #include <zeton/paging.h>
 #include <zeton/root.h>
+#include <zeton/trap.h>
 #include <zeton/thread.h>
 
 using namespace zeton;
@@ -48,7 +49,7 @@ static std::map<std::pair<uint32_t, uint64_t>, uint64_t> g_tlb86;
 static arch::Pcid g_pcid;
 static uint64_t g_cr3 = 0, g_kept = 0, g_dropped = 0;
 static void drop86(uint32_t id) { std::erase_if(g_tlb86, [&](auto& e) { return e.first.first == id; }); }
-arch::Context* zeton::trap_syscall(arch::Context&) { return nullptr; }
+arch::Context* zeton::trap::syscall(arch::Context&) { return nullptr; }
 extern "C" void zeton_guard_fail() {}
 namespace zeton::arch {
 uint64_t now() { return g_now; }

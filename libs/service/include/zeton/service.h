@@ -1,12 +1,16 @@
 // Zeton libs/service — 寫一支服務只要三樣東西：一張狀態圖、每個 state 要做的事、main。
 //
-//   ZT_CHART("z-npud.scxml")                         // 放進執行檔；第一張是主圖，其他的給 <invoke type="scxml">
-//   ZT_ENTER(npud, inferencing) { start_npu(); }     // 進入 state，在 <onentry> 之前
-//   ZT_EXIT(npud, inferencing) { stop_npu(); }       // 離開 state，在 <onexit> 之後
-//   ZT_ON(npud, idle, tensor_ready) { … }            // 走從 idle 出發、事件是 tensor.ready 的轉移
-//   int main() { return zt::run(); }                 // 等事件、推動狀態圖，不會回來
+//   ZT_CHART("z-npud.scxml")                              // 放進執行檔；第一張是主圖，其他的給 <invoke type="scxml">
+//   class npud {                                          // 一張圖一個 class 一個檔案
+//       Queue queue;                                      // 這張圖自己的資料
+//     public:
+//       ZT_ENTER(npud, inferencing) { queue.start(); }    // 進入 state，在 <onentry> 之前
+//       ZT_EXIT(npud, inferencing) { queue.stop(); }      // 離開 state，在 <onexit> 之後
+//       ZT_ON(npud, idle, tensor_ready) { … }             // 走從 idle 出發、事件是 tensor.ready 的轉移
+//   };
+//   int main() { return zt::run<npud>(); }                // 建一個 npud，等事件、推動狀態圖，不會回來
 //
-// 第一個參數是圖名去掉 z-、「-」寫成「_」。事件名稱的「.」「-」也寫成「_」。
+// class 名稱是圖名去掉 z-、「-」寫成「_」。事件名稱的「.」「-」也寫成「_」。細節見 zeton/state_action.h。
 // 往來的服務（services.xml 的 <send>，兩個方向都算）起來或死掉時，會收到 peer.up.<名稱>、peer.down.<名稱>。
 // 直譯器不在這支程式裡，用 z-init 給的那一份（zeton/scxml/api.h）。
 #pragma once
@@ -16,7 +20,9 @@
 extern "C" int main(); // freestanding 時編譯器不認得 main
 
 namespace zt {
-int run();
+int run(void* self);
+template <class T> T& self() { static constinit T one{}; return one; } // 主圖的那個物件
+template <class T> int run() { return run(&self<T>()); }
 void poll(void (*fn)(), uint32_t ms); // 每次醒來、而且至少每 ms 毫秒叫一次 fn（不經過狀態圖）。給要一直看東西的服務；main 裡先設好再 run
 // 給自己的主圖一個事件（字串會抄走）。在它的動作裡叫：這是動作的結果，走內部佇列，比外面送來、還在排隊的先處理。
 // 其他時候（poll、子圖的動作）是外部事件

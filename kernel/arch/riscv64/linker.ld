@@ -28,6 +28,7 @@ SECTIONS
     /* 名稱留著：tools/scxml-check 從 kernel.elf 讀這兩個 section，比對圖和動作 */
     zt_bindings : AT(ADDR(zt_bindings) - KVMA + KLMA) ALIGN(8) { __start_zt_bindings = .; KEEP(*(zt_bindings)) __stop_zt_bindings = .; }
     zt_charts : AT(ADDR(zt_charts) - KVMA + KLMA) ALIGN(8) { __start_zt_charts = .; KEEP(*(zt_charts)) __stop_zt_charts = .; }
+    zt_objects : AT(ADDR(zt_objects) - KVMA + KLMA) ALIGN(8) { __start_zt_objects = .; KEEP(*(zt_objects)) __stop_zt_objects = .; }
     .zeton.scxml : AT(ADDR(.zeton.scxml) - KVMA + KLMA) { KEEP(*(.zeton.scxml)) BYTE(0) . = ALIGN(4K); __rodata_end = .; }
 
     /* ---- 可寫、不可執行（.zeton.data.*、.zeton.model.* 這些 orphan 也在這一段）---- */

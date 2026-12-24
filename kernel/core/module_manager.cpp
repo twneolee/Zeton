@@ -9,9 +9,7 @@
 #include <zeton/trace_out.h>
 #include <zeton/trap.h>
 
-extern "C" const zt::Binding __start_zt_bindings[], __stop_zt_bindings[];
-
-ZT_CHART("kernel.scxml") // 內建一份：開機檔沒有，或讀不懂時用
+extern "C" const zeton::module::Object __start_zt_objects[], __stop_zt_objects[];
 
 namespace zeton::module {
 
@@ -48,10 +46,10 @@ const char* g_kernel_problem = nullptr;
 
 // 登記了動作卻沒有對應的圖：動作永遠不會執行，也不會有別的錯誤訊息
 void warn_orphan_actions() {
-    for (const zt::Binding* act = __start_zt_bindings; act != __stop_zt_bindings; ++act) {
+    for (const zt::Binding* act = zt::bindings_begin(); act != zt::bindings_end(); ++act) {
         bool known = false;
         for (uint32_t i = 0; i < g_count && !known; ++i) known = same_module(act->module, g_mods[i].name);
-        for (const zt::Binding* a = __start_zt_bindings; a != act && !known; ++a) known = scxml::str_eq(a->module, act->module); // 每個模組只印一次
+        for (const zt::Binding* a = zt::bindings_begin(); a != act && !known; ++a) known = scxml::str_eq(a->module, act->module); // 每個模組只印一次
         if (known) continue;
         klog::puts("[module] WARNING: actions for ");
         klog::puts(act->module);
@@ -67,16 +65,16 @@ void hook_trace(void*, int chart, scxml::Trace t, uint16_t a, uint16_t b, const 
 void run_actions(int chart, zt::On on, const char* state, const char* event) {
     Descriptor& d = g_mods[chart];
     const bool kernel = scxml::str_eq(d.name, "kernel");
-    for (const zt::Binding* act = __start_zt_bindings; act != __stop_zt_bindings; ++act) {
-        if (d.frozen) return; // 故障後直譯器還會把這一步走完，但不再執行動作
-        if (act->on != on || !same_module(act->module, d.name) || !scxml::str_eq(act->state, state)) continue;
-        if (on == zt::On::Event && !(event && names::same_event(act->event, event))) continue;
-        if (kernel) { act->fn(); continue; } // kernel 自己的動作故障就停機
-        if (!trap::run_guarded(act->module, act->state, act->fn)) {
+    void* self = nullptr;
+    for (const Object* o = __start_zt_objects; o != __stop_zt_objects; ++o) if (same_module(o->module, d.name)) self = o->self;
+    zt::each_action(d.name, on, state, event, [&](const zt::Binding& act) {
+        if (d.frozen || !self) return; // 故障後直譯器還會把這一步走完，但不再執行動作
+        if (kernel) { act.fn(self); return; } // kernel 自己的動作故障就停機
+        if (!trap::run_guarded(act.module, act.state, act.fn, self)) {
             d.frozen = true;
             supervisor::on_event(chart, "trap.fault"); // 所有狀態圖穩定後才處理
         }
-    }
+    });
 }
 void hook_enter(void*, int chart, const char* state) { run_actions(chart, zt::On::Enter, state, nullptr); }
 void hook_exit(void*, int chart, const char* state) { run_actions(chart, zt::On::Exit, state, nullptr); }
@@ -214,7 +212,7 @@ void start_all() {
             klog::puts("\n");
             continue;
         }
-        if (scxml::str_eq(d.name, "kernel")) continue; // kernel 狀態圖由 kmain 驅動，已在執行
+        if (scxml::str_eq(d.name, "kernel")) continue; // kernel 狀態圖由 class kernel 驅動，已在執行
         d.chart->start();
         d.state = d.frozen ? State::Faulted : State::Running;
     }
@@ -315,36 +313,6 @@ bool reload(uint32_t index, const char* new_scxml, uint64_t size, const char** e
 bool restore(uint32_t index) {
     if (index >= g_count || !g_mods[index].good_scxml) return false;
     return reload(index, g_mods[index].good_scxml, g_mods[index].good_size);
-}
-
-bool poll() {
-    trace::HostCommand c;
-    if (!trace::poll_command(c)) return false;
-    int idx = find_index(c.module);
-    if (idx < 0) {
-        trace::ack(trace::Ack::NoModule);
-        return true;
-    }
-    if (c.cmd == trace::Command::Event) {
-        klog::puts("[host] ");
-        klog::puts(c.module);
-        klog::puts(" <- ");
-        klog::puts(c.body);
-        klog::puts("\n");
-        post(c.module, c.body);
-        trace::ack(trace::Ack::Ok);
-        run_pending();
-    } else if (c.cmd == trace::Command::Reload) {
-        klog::puts("[host] hot reload ");
-        klog::puts(c.module);
-        klog::puts("\n");
-        bool ok = reload(uint32_t(idx), c.body, c.body_len);
-        trace::ack(ok ? trace::Ack::Ok : trace::Ack::LoadFailed);
-        run_pending();
-    } else {
-        trace::ack(trace::Ack::BadRequest);
-    }
-    return true;
 }
 
 } // namespace zeton::module

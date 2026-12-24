@@ -1,4 +1,4 @@
-<!-- z-init 照顧的每支服務各跑一份：一支服務的一生（設計：階段一 §10.8）。動作在 life.cpp。
+<!-- z-init 照顧的每支服務各跑一份：一支服務的一生（設計：階段一 §10.8）。動作在 service.cpp 的 class service。
      圖的位置不是事實，服務表才是：接手的 z-init 從 adopt 開始，照服務表重新判斷 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-service" initial="adopt">
   <state id="adopt"> <!-- 從哪裡開始：看服務表，第一次開機還是接手來的 -->

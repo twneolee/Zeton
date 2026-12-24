@@ -14,7 +14,7 @@ constexpr uint32_t kMax = 1024;
 cap::Status get(cap::CapSlot* control, uint64_t irq, cap::CapSlot* dst);
 cap::Status bind(uint32_t irq, cap::CapSlot* ntfn, uint64_t bits);
 cap::Status ack(uint32_t irq);
-bool fired(uint32_t irq);       // trap_irq 呼叫；false = 沒有交給使用者空間
+bool fired(uint32_t irq);       // trap::irq 呼叫；false = 沒有交給使用者空間
 void released(uint32_t irq);    // 最後一個 IrqHandler 沒了
 
 } // namespace zeton::irq

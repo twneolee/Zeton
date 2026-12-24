@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-namespace loader::icon {
+namespace uefi::icon {
 
 constexpr uint32_t kLight = 0xE9F2FF, kDark = 0x0A1220, kRing = 0x39B4FF, kZeton = 0x1F3D5C;
 
@@ -76,4 +76,4 @@ void draw(int32_t cx, int32_t cy, uint32_t r, uint32_t stroke, Background&& bg, 
     }
 }
 
-} // namespace loader::icon
+} // namespace uefi::icon

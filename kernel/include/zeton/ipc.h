@@ -28,7 +28,7 @@ static_assert(sizeof(Notification) <= 64);
 constexpr uint64_t kTagCap = 8;                       // tag 的第 3 位元：帶一個權能
 constexpr uint64_t kReservedLabel = 0xFFFFFFF0;       // 這個以上的 label 只有核心能用
 
-// 系統呼叫的入口：先試快速路徑，不行就走 trap_syscall。回傳接著要跑的那條的 Context
+// 系統呼叫的入口：先試快速路徑，不行就走 trap::syscall。回傳接著要跑的那條的 Context
 arch::Context* enter(arch::Context& c);
 cap::Status slow(Thread* self, abi::Op op, uint32_t cap_index); // 狀態由呼叫者寫進 D；Status::Again 以外都算做完
 

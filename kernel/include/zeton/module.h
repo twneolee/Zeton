@@ -2,7 +2,8 @@
 //
 // 每個模組 = 一份 SCXML 狀態圖（由 libs/scxml 直譯器執行）+ IPC 端點（之後加上可執行映像）。
 // 修改 .scxml 後重新載入即可改變行為，不需重新編譯 kernel。
-// 狀態圖之間的 <send target="#模組名"> 由這裡轉送；進入 state 時呼叫 ZT_ENTER、ZT_EXIT、ZT_ON 綁定的函式。
+// 狀態圖之間的 <send target="#模組名"> 由這裡轉送；進入 state 時呼叫那張圖的 class 裡同名的函式（zeton/state_action.h）。
+// 這裡只是工具：要送什麼 event 由叫它的人決定（bdm.cpp、supervisor.cpp）。
 // AI supervisor（ai/yang、yin、taiji）透過同樣機制監看模組，發現故障時卸載、修正並重新載入。
 #pragma once
 #include <zeton/boot_info.h>
@@ -26,6 +27,14 @@ struct Descriptor {
     bool frozen;                 // 動作執行到一半故障：狀態圖停在那裡，重新載入才會再動
 };
 
+// 圖的物件（class kernel、class gfx…），執行動作時當 self。用 ZT_OBJECT 登記。
+// 不用全域建構子：.init_array 是可寫的 section，放進 .rodata 會讓後面的東西排錯位置
+struct Object {
+    const char* module;
+    void* self;
+};
+#define ZT_OBJECT(mod, object) [[gnu::section("zt_objects"), gnu::used, gnu::retain]] static constinit const zeton::module::Object ZT_C(zt_object_, mod) = {#mod, &object};
+
 void load_all(const BootInfo& bi);     // 解析所有 *.scxml 開機模組並登記到 trace 裝置（不輸出日誌）
 const char* kernel_chart_problem();   // 用了內建的 kernel.scxml：為什麼。nullptr = 用開機檔的那份
 scxml::Chart* chart(const char* name); // 依模組名稱找狀態圖
@@ -44,8 +53,6 @@ void report_fault(uint32_t index, const char* reason);
 bool reload(uint32_t index, const char* new_scxml, uint64_t size, const char** error = nullptr);
 bool restore(uint32_t index);           // 重新載入最後一份正常版本
 
-// bdm 主迴圈呼叫：處理主機命令信箱（注入事件、熱重載）。有處理到命令回傳 true
-bool poll();
 void print_all();                       // 印出每個模組目前的 state
 
 } // namespace zeton::module

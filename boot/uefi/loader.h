@@ -19,7 +19,7 @@
 #error "Zeton UEFI loader：不支援的架構"
 #endif
 
-namespace loader {
+namespace uefi {
 
 using namespace zeton;
 
@@ -46,12 +46,12 @@ struct Range {
     uint64_t base;
     uint64_t size;
 };
-} // namespace loader
-extern "C" [[noreturn]] void zeton_loader_handoff(uint64_t entry, zeton::BootInfo* bi, const loader::Range* ranges,
+} // namespace uefi
+extern "C" [[noreturn]] void zeton_loader_handoff(uint64_t entry, zeton::BootInfo* bi, const uefi::Range* ranges,
                                                  uint32_t count);
 // 計時器頻率：x86 量 TSC（CPUID 15h → ACPI PM 計時器 → Stall；how = 用了哪一種）、aarch64 讀 CNTFRQ_EL0、riscv64 回 0（表格裡才有）
 extern "C" uint64_t zeton_loader_clock_hz(EFI_BOOT_SERVICES* bs, uint32_t pm_timer, const char** how);
-namespace loader {
+namespace uefi {
 
 // ---- 日誌（console.cpp）----
 // 送到：序列埠（有 EFI_SERIAL_IO_PROTOCOL 時）、ConOut（文字模式時）、開機畫面下方的日誌區
@@ -73,7 +73,7 @@ public:
     const char* text() { buf_[n_] = 0; return buf_; }
 
 private:
-    char buf_[200];
+    char buf_[200] = {};
     int n_ = 0;
 };
 inline Line log() { return Line(); }
@@ -100,4 +100,4 @@ inline bool str_eq(const char* a, const char* b) {
 }
 inline uint64_t align_up(uint64_t v, uint64_t a) { return (v + a - 1) & ~(a - 1); }
 
-} // namespace loader
+} // namespace uefi

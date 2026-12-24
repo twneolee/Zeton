@@ -1,4 +1,4 @@
-// Zeton z-init — 服務的建立、回收、故障訊息、<invoke>，和主的主迴圈。每支服務現在該做什麼由 life.cpp 的圖決定
+// Zeton z-init — 服務的建立、回收、故障訊息、<invoke>，和主的主迴圈。每支服務現在該做什麼由 service.cpp 的圖決定
 #include "init.h"
 
 namespace zeton::zi {

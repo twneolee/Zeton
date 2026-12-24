@@ -234,8 +234,9 @@ void abort(Thread* t) {
 }
 
 arch::Context* enter(arch::Context& c) {
-    if (arch::Context* next = fast(c)) [[likely]] return next;
-    return trap_syscall(c); // 尾端呼叫：快速路徑不用存任何東西
+    ZETON_TRAP("syscall");
+    if (arch::Context* next = fast(c)) [[likely]] { ZETON_TRAP("fast"); return next; }
+    return trap::syscall(c); // 尾端呼叫：快速路徑不用存任何東西
 }
 
 Status slow(Thread* self, Op op, uint32_t index) {

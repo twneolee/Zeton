@@ -6,7 +6,7 @@
 namespace zeton::zi {
 
 namespace {
-using loader::font::kCellW, loader::font::kCellH;
+using uefi::font::kCellW, uefi::font::kCellH;
 constexpr int kCols = 100, kLogRows = 8, kRows = 4 + kMaxServices + 2 + kLogRows;
 constexpr uint32_t kBg = 0x101418, kText = 0xC8D0D8, kDim = 0x788088, kGood = 0x7FD48A, kWarn = 0xFFD27F, kBad = 0xFF8080;
 
@@ -27,7 +27,7 @@ void draw_row(uint32_t row, const char* s, uint32_t color) {
         const char ch = ended ? ' ' : s[c];
         if (old[c] == ch && !(recolor && ch != ' ')) continue; // 只重畫有變的字
         old[c] = ch;
-        const uint8_t* a = &loader::font::kAscii[(ch >= ' ' && ch < 127 ? ch - ' ' : 0) * kCellW * kCellH];
+        const uint8_t* a = &uefi::font::kAscii[(ch >= ' ' && ch < 127 ? ch - ' ' : 0) * kCellW * kCellH];
         for (int y = 0; y < kCellH; ++y) {
             volatile uint32_t* p = g_fb + (8 + row * uint32_t(kCellH) + uint32_t(y)) * g_info->fb_stride + 8 + c * uint32_t(kCellW);
             for (int x = 0; x < kCellW; ++x) {

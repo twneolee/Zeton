@@ -4,7 +4,7 @@
     <transition event="work" target="work"/>
     <transition event="crash" target="crash"/>
     <transition event="poke" target="poke"/>
-    <transition event="use" target="using"/>
+    <transition event="use" target="calling"/>
     <transition event="bad" target="bad"/>
     <transition event="sub" target="sub"/>
     <transition event="ping"><log label="pong"/></transition>
@@ -41,7 +41,7 @@
   <state id="crash"/> <!-- 讀空指標 -->
   <state id="poke"/>  <!-- 寫大家共用的直譯器 -->
   <!-- 進來才叫起 z-echo，離開就收掉。online 在裡面，不然一連上就離開了 -->
-  <state id="using" initial="waiting">
+  <state id="calling" initial="waiting">
     <invoke id="echo" type="zeton:service" src="z-echo"/>
     <transition event="back" target="idle"/>
     <transition event="error.invoke.echo" target="refused"/>

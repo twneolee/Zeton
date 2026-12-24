@@ -7,18 +7,21 @@ ZT_CHART("z-peer.scxml")
 using namespace zeton;
 static svc::EventRing& out() { return *reinterpret_cast<svc::EventRing*>(svc::kPeerVa + 0x1000); } // 送給 z-demo 的那條（它是唯一的往來對象）
 
-ZT_ON(peer, here, number) { zt::send(zt::from(), "number.back", zt::data() + 1); }
-ZT_ON(peer, here, scribble) { out().head = out().head + 1000; }                                  // 不照規矩寫，z-demo 要受得了
-ZT_ON(peer, here, spoof) { svc::push(out(), svc::RingOp::Event, 0, "peer.down.z-peer"); zt::send("z-demo", "nothing"); } // 假冒 z-init
-ZT_ON(peer, here, forge) { // 假冒「做完了」「出錯了」：規矩地送會被擋下來；直接寫進通道的，對方也不收
-    static const char* const names[] = {"done", "error", "error.x", "peer", "done.y"};
-    for (const char* n : names) {
-        if (zt::send("z-demo", n)) return; // 居然送得出去：不送後面的，z-demo 就等不到
-        svc::push(out(), svc::RingOp::Event, 0, n);
+class peer {
+  public:
+    ZT_ON(peer, here, number) { zt::send(zt::from(), "number.back", zt::data() + 1); }
+    ZT_ON(peer, here, scribble) { out().head = out().head + 1000; }                                  // 不照規矩寫，z-demo 要受得了
+    ZT_ON(peer, here, spoof) { svc::push(out(), svc::RingOp::Event, 0, "peer.down.z-peer"); zt::send("z-demo", "nothing"); } // 假冒 z-init
+    ZT_ON(peer, here, forge) { // 假冒「做完了」「出錯了」：規矩地送會被擋下來；直接寫進通道的，對方也不收
+        static const char* const names[] = {"done", "error", "error.x", "peer", "done.y"};
+        for (const char* n : names) {
+            if (zt::send("z-demo", n)) return; // 居然送得出去：不送後面的，z-demo 就等不到
+            svc::push(out(), svc::RingOp::Event, 0, n);
+        }
+        zt::send("z-demo", "done2"); // 只是開頭像，照常收到
+        zt::send("z-demo", "errors");
     }
-    zt::send("z-demo", "done2"); // 只是開頭像，照常收到
-    zt::send("z-demo", "errors");
-}
-ZT_ENTER(peer, crash) { volatile uintptr_t nowhere = 0; *reinterpret_cast<volatile int*>(nowhere) = 1; }
+    ZT_ENTER(peer, crash) { volatile uintptr_t nowhere = 0; *reinterpret_cast<volatile int*>(nowhere) = 1; }
+};
 
-int main() { return zt::run(); }
+int main() { return zt::run<peer>(); }

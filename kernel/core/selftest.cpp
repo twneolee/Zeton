@@ -1,22 +1,18 @@
-// Zeton — 故意犯錯的測試動作
-// 平常用不到：測試把開機檔的 kernel.scxml 換成多了 test_* state 的版本（emulator/tests/zeton-mm.test.mjs、
-// scripts/test-qemu.sh），進入那個 state 就犯錯，確認真的會故障、而且報得出是哪個 state。
+// Zeton — 故意犯錯的測試用的工具。犯錯的 state（test_*）在 kernel.cpp、gfx.cpp：
+// 平常用不到，測試把開機檔的圖換成多了 test_* state 的版本（emulator/tests/zeton-mm.test.mjs、scripts/test-qemu.sh），
+// 進入那個 state 就犯錯，確認真的會故障、而且報得出是哪個 state。
+#include "selftest.h"
 #include <zeton/arch.h>
 #include <zeton/cap.h>
 #include <zeton/klog.h>
 #include <zeton/mm.h>
 #include <zeton/root.h>
-#include <zeton/state_action.h>
 
-extern "C" char __kernel_start[], __rodata_start[], kernel_stack_guard[];
-
-namespace {
-using namespace zeton;
+namespace zeton::selftest {
 
 void survived() { klog::line("selftest", "NOT CAUGHT"); }
-void poke(uint64_t va) { *reinterpret_cast<volatile uint32_t*>(va) = 0; }
 
-alignas(16) uint32_t g_code[4] = { // 一條「返回」指令：可以執行的話會安然回來
+alignas(16) static uint32_t g_code[4] = { // 一條「返回」指令：可以執行的話會安然回來
 #if defined(__x86_64__)
     0xC3,
 #elif defined(__aarch64__)
@@ -25,23 +21,13 @@ alignas(16) uint32_t g_code[4] = { // 一條「返回」指令：可以執行的
     0x00008067,
 #endif
 };
+void* code() { return &g_code; }
 
-ZT_ENTER(kernel, test_write_text) { poke(reinterpret_cast<uint64_t>(__kernel_start)); survived(); }
-ZT_ENTER(kernel, test_write_rodata) { poke(reinterpret_cast<uint64_t>(__rodata_start)); survived(); }
-ZT_ENTER(kernel, test_write_alias) { poke(reinterpret_cast<uint64_t>(mm::p2v(mm::v2p(__kernel_start)))); survived(); }
-ZT_ENTER(kernel, test_exec_data) { reinterpret_cast<void (*)()>(&g_code)(); survived(); }
-ZT_ENTER(kernel, test_null) {
-    volatile uint64_t zero = 0; // 不讓編譯器看出是空指標
-    (void)*reinterpret_cast<volatile uint32_t*>(zero);
-    survived();
-}
-ZT_ENTER(kernel, test_guard) { poke(reinterpret_cast<uint64_t>(kernel_stack_guard) + 4092); survived(); }
-[[gnu::noinline]] uint64_t eat_stack(uint64_t n) {
+uint64_t eat_stack(uint64_t n) {
     volatile uint8_t big[512];
     big[n & 511] = uint8_t(n);
     return n ? eat_stack(n - 1) + big[(n * 7) & 511] : 0;
 }
-ZT_ENTER(kernel, test_stack) { klog::dec(eat_stack(100000)); survived(); }
 
 // ---- 權能：在真的 RAM 上走一遍（完整的隨機測試在主機端，test/host/cap_test.cpp）----
 // 排在 ipc 之後。順便量兩個最長的不可中斷時間
@@ -98,30 +84,5 @@ const char* caps_check() {
     klog::puts(" us\n");
     return nullptr;
 }
-ZT_ENTER(kernel, test_caps) {
-    const char* e = caps_check();
-    klog::puts(e ? "[selftest] caps FAILED: " : "[selftest] caps ok\n");
-    if (e) klog::line("", e);
-}
 
-// ---- 模組的動作犯錯：只丟掉那次動作、重新載入那個模組（test_irqoff 例外，要停機）----
-// 狀態圖換成多了這些 state 的 gfx.scxml
-ZT_ENTER(gfx, test_null) {
-    volatile uint64_t zero = 0;
-    (void)*reinterpret_cast<volatile uint32_t*>(zero);
-    survived();
-}
-ZT_ENTER(gfx, test_stack) { klog::dec(eat_stack(100000)); survived(); }
-ZT_ENTER(gfx, test_illegal) {
-#if defined(__x86_64__)
-    asm volatile("ud2");
-#elif defined(__aarch64__)
-    asm volatile("udf #0");
-#else
-    asm volatile(".word 0");
-#endif
-    survived();
-}
-ZT_ENTER(gfx, test_helper) { klog::puts(reinterpret_cast<const char*>(uint64_t(16))); survived(); } // 錯在共用函式裡
-ZT_ENTER(gfx, test_irqoff) { arch::irq_disable(); gfx_test_null(); } // 關著中斷：當成改到一半的共用資料
-} // namespace
+} // namespace zeton::selftest

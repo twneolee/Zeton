@@ -20,6 +20,10 @@ SECTIONS
         *(.rodata .rodata.* .srodata .srodata.*)
         *(.data .data.* .sdata .sdata.*)
         *(.got .got.*)
+        . = ALIGN(8);
+        __start_zt_bindings = .;
+        KEEP(*(zt_bindings))
+        __stop_zt_bindings = .;
     } :data
     .dynamic : { *(.dynamic) } :data :dynamic
     .dynsym : { *(.dynsym) } :data

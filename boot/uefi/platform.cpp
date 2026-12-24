@@ -1,7 +1,7 @@
 // Zeton UEFI Loader — ACPI／DTB → PlatformInfo（說明見 platform.h）
 #include "platform.h"
 
-namespace loader {
+namespace uefi {
 using namespace zeton;
 
 namespace {
@@ -355,4 +355,4 @@ const char* irqchip_name(IrqChip k) {
     return uint32_t(k) < 5 ? n[uint32_t(k)] : "?";
 }
 
-} // namespace loader
+} // namespace uefi

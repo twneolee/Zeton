@@ -1,7 +1,7 @@
 // zeton-scxml-check — 建置服務時比對狀態圖和程式（設計 §10.2）
 //   zeton-scxml-check <服務.elf> [services.xml]
-//   zeton-scxml-check --kernel <kernel.elf>          核心：內建的 kernel.scxml 和動作。test_* 是測試換圖時才有的 state，不查
-//   zeton-scxml-check --table <執行檔> <圖.scxml>…   用表登記的（zeton/state_action.h 的 ZT_STATE_LIST）：loader、bootmgr、z-init
+//   zeton-scxml-check --elf <kernel.elf 或 z-init.elf>   不是服務、但一樣用 ZT_CHART 和 class 寫的。test_* 是測試換圖時才有的 state，不查
+//   zeton-scxml-check --table <執行檔> <圖.scxml>…   UEFI 程式（ZT_UEFI）：動作的名稱在執行檔裡另外有一段文字
 // 圖和綁定都從 ELF 裡讀（section zt_charts、zt_bindings），所以檢查的就是真的會跑的那一份。
 //   錯誤：圖讀不懂；綁了圖上沒有的圖、state、事件（那個動作永遠不會執行）；<invoke type="scxml"> 的 src 沒有放進程式
 //   有給服務清單：圖上每個 <send target="#z-x">、<invoke type="zeton:service" src="z-x"> 都要在清單裡，不然執行時一定失敗
@@ -104,6 +104,19 @@ void check_list(const scxml::XmlElement* e, const scxml::XmlElement* list, const
         check_list(c, list, service);
     }
 }
+// state 名稱就是函式名稱，所以不能是 C++ 保留字
+void check_names(const std::string& file, const scxml::Chart* chart) {
+    static const char* const words[] = {
+        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch", "char", "char16_t", "char32_t", "char8_t", "class", "co_await",
+        "co_return", "co_yield", "compl", "concept", "const", "const_cast", "consteval", "constexpr", "constinit", "continue", "decltype", "default", "delete", "do", "double",
+        "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new",
+        "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "register", "reinterpret_cast", "requires", "return", "short",
+        "signed", "sizeof", "static", "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid",
+        "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq"};
+    for (int i = 0; i < chart->state_count(); ++i)
+        for (const char* w : words)
+            if (chart->state_id(i) && !std::strcmp(chart->state_id(i), w)) error(file + ": state \"" + w + "\" is a C++ keyword; its action could not be written");
+}
 // 執行檔裡的 "ZT_STATES:<圖> <state> …;"：每個 state 圖上都要有。不管是 ELF 還是 PE
 int check_table(int argc, char** argv) {
     g_name = argv[2];
@@ -122,6 +135,7 @@ int check_table(int argc, char** argv) {
         auto* chart = scxml::Chart::create(arena);
         const char* why = nullptr;
         if (!chart->load(text.data(), text.size(), arena, 0, hooks, &why)) { error(std::string(argv[i]) + ": " + (why ? why : "?")); continue; }
+        check_names(argv[i], chart);
         bool found = false;
         for (size_t at = 0; (at = bin.find(mark, at)) != std::string::npos; at += mark.size()) {
             const size_t end = bin.find(';', at);
@@ -129,6 +143,7 @@ int check_table(int argc, char** argv) {
             const std::string list = bin.substr(at + mark.size(), end - at - mark.size());
             size_t sp = list.find(' ');
             if (sp == std::string::npos || !names::same_module(list.substr(0, sp).c_str(), chart->name())) continue;
+            if (!found) ++lists;
             found = true;
             for (size_t b = sp + 1; b < list.size();) {
                 size_t n = list.find(' ', b);
@@ -140,7 +155,7 @@ int check_table(int argc, char** argv) {
                 ++states;
             }
         }
-        if (!found) error(std::string(argv[i]) + ": the program has no actions for it"); else ++lists;
+        if (!found) error(std::string(argv[i]) + ": the program has no actions for it");
     }
     if (!g_errors) std::printf("%s: %d chart(s), %d action(s) ok\n", g_name, lists, states);
     return g_errors != 0;
@@ -149,8 +164,8 @@ int check_table(int argc, char** argv) {
 
 int main(int argc, char** argv) {
     if (argc > 3 && !std::strcmp(argv[1], "--table")) return check_table(argc, argv);
-    const bool kernel = argc == 3 && !std::strcmp(argv[1], "--kernel");
-    if (kernel) { argv[1] = argv[2]; argc = 2; }
+    const bool bare = argc == 3 && !std::strcmp(argv[1], "--elf");
+    if (bare) { argv[1] = argv[2]; argc = 2; }
     if (argc != 2 && argc != 3) { std::fprintf(stderr, "usage: zeton-scxml-check service.elf [services.xml]\n"); return 2; }
     g_name = argv[1];
     std::ifstream f(argv[1], std::ios::binary);
@@ -165,7 +180,7 @@ int main(int argc, char** argv) {
         g_sections.push_back({std::string(g_file.data() + n, strnlen(g_file.data() + n, g_file.size() - n)), at<uint64_t>(h + 16), at<uint64_t>(h + 24), at<uint64_t>(h + 32), at<uint32_t>(h + 4)});
     }
     const Section *charts = find("zt_charts"), *binds = find("zt_bindings");
-    if (!charts || !charts->size || (!kernel && !find(".zeton.service"))) { error("not a Zeton service (no ZT_CHART or no service description)"); return 1; }
+    if (!charts || !charts->size || (!bare && !find(".zeton.service"))) { error("not a Zeton service (no ZT_CHART or no service description)"); return 1; }
 
     std::vector<Loaded> loaded;
     static scxml::Hooks hooks;
@@ -181,13 +196,14 @@ int main(int argc, char** argv) {
         l.root = scxml::parse_xml(data(b), e - b, *arena, &why);
         l.name = l.chart->name();
         if (l.name + ".scxml" != l.file) error(l.file + ": name=\"" + l.name + "\" does not match the file name");
+        check_names(l.file, l.chart);
         loaded.push_back(l);
     }
     if (g_errors) return 1;
     int n = 0;
     for (uint64_t o = 0; binds && o < binds->size; o += 40, ++n) {
         const std::string mod = str(at<uint64_t>(binds->off + o)), st = str(at<uint64_t>(binds->off + o + 8)), ev = str(at<uint64_t>(binds->off + o + 16));
-        if (kernel && !st.compare(0, 5, "test_")) continue;
+        if (bare && !st.compare(0, 5, "test_")) continue;
         const Loaded* l = nullptr;
         for (const auto& c : loaded) if (names::same_module(mod.c_str(), c.name.c_str())) l = &c;
         if (!l) { error("actions for \"" + mod + "\", but no chart has that name"); continue; }

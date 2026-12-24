@@ -3,7 +3,7 @@
 #pragma once
 #include <stdint.h>
 
-namespace loader::font {
+namespace uefi::font {
 
 constexpr int kCellW = 9, kCellH = 18;      // ASCII 0x20–0x7E，每字 kCellW×kCellH 個 alpha
 constexpr int kTitleW = 193, kTitleH = 98;   // 「無極」
@@ -1445,4 +1445,4 @@ inline constexpr uint8_t kTitle[18914] = {
     0,0,
 };
 
-} // namespace loader::font
+} // namespace uefi::font

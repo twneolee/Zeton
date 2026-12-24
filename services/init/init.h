@@ -1,6 +1,8 @@
 // Zeton z-init — 使用者空間的第一支程式：啟動、監督、重啟所有服務（設計：階段一 §10）
 //
-//   main.cpp       進入點、角色（z-init.scxml：主／備）、接手
+//   main.cpp       進入點、開機、備援的看守
+//   init.cpp       class init：角色，z-init.scxml（主／備、接手）
+//   service.cpp    class service：一支服務的一生，z-service.scxml，每支服務一個物件
 //   selftest.cpp   核心功能的自我檢查
 //   space.cpp      位址空間：對映、載入 ELF、共用的直譯器
 //   table.cpp      服務清單（services.xml）和服務表（檢查碼、「準備／完成」）
@@ -201,7 +203,7 @@ void take_console();              // 接手以後
 int console_owner();              // 序列埠交給了哪支服務；-1 = 在自己手上
 inline abi::KlogCtl& klog() { return *reinterpret_cast<abi::KlogCtl*>(kKlogCtlVa); }
 
-// ---- life.cpp：每支服務一份 z-service.scxml ----
+// ---- service.cpp：class service，每支服務一份 z-service.scxml ----
 bool life_init(bool allow_external);
 void life_services();             // primary.services：還沒跑的跑起來、重建被隔離的
 void life_event(int id, const char* ev);
@@ -228,7 +230,9 @@ bool build_peer();                // 建立另一隻（備），等它開始跳�
 void teardown_peer();
 void check_peer();                // 備的還在不在；不在就送事件給角色的圖
 
-// ---- main.cpp：角色，z-init.scxml ----
+// ---- init.cpp：class init，角色 z-init.scxml ----
+bool role_init(bool first);       // first：開機的第一隻，可以用開機檔換過的圖
+const zt::ChartText& builtin_chart(const char* name);
 void role(const char* ev);
 bool role_in(const char* state);
 struct Where { const char *name, *state; };

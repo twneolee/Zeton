@@ -38,7 +38,7 @@ void irq_disable();
 bool irq_save();                        // 關中斷，回傳原來有沒有開
 inline void irq_restore(bool on) { if (on) irq_enable(); }
 uint64_t now();                         // 時鐘的原始值，頻率是 PlatformInfo::clock_hz
-void set_alarm(uint64_t deadline);      // 一次性；到了會呼叫 trap_irq(kTimerIrq)。可能提早一點，不會漏
+void set_alarm(uint64_t deadline);      // 一次性；到了會呼叫 trap::timer()。可能提早一點，不會漏
 // 關著中斷呼叫：睡到有中斷、處理完它、再關著中斷回來。呼叫前就在等的中斷不會漏掉
 void wait_for_interrupt();
 

@@ -1,4 +1,4 @@
-// Zeton z-init — 進入點、角色、接手
+// Zeton z-init — 進入點、開機、備援的看守。之後做什麼由角色的圖決定（init.cpp）
 #include "init.h"
 
 extern "C" void* memset(void* d, int c, size_t n) { auto* p = static_cast<volatile uint8_t*>(d); while (n--) *p++ = uint8_t(c); return d; }
@@ -9,9 +9,6 @@ extern "C" void* memcpy(void* d, const void* s, size_t n) {
     return d;
 }
 extern "C" [[noreturn]] void zi_spin(uint64_t) { for (;;) asm volatile(""); }
-
-extern "C" const char zi_chart_begin[], zi_chart_end[];
-asm(".section .rodata.chart, \"a\"\n .global zi_chart_begin\nzi_chart_begin:\n .incbin \"" ZI_DIR "/z-init.scxml\"\n .global zi_chart_end\nzi_chart_end:\n .byte 0\n .previous\n");
 
 namespace zeton::zi {
 
@@ -41,82 +38,6 @@ uint64_t ms() { return g_info->clock_hz / 1000; }
 namespace {
 uint32_t g_passed = 0, g_failed = 0; // 服務表準備好以前先記在自己這裡
 bool g_have_table = false;
-
-// ---- 角色 ----
-alignas(16) uint8_t g_heap[32 << 10];
-scxml::Arena g_arena{g_heap, sizeof g_heap, 0};
-scxml::Chart* g_role;
-char g_top[16], g_where[40];
-Where g_doing;
-bool g_busy = false;
-
-const char* const kStates[] = {"boot", "standby", "takeover", "suspend", "check", "reclaim", "primary", "backup", "services", "supervise", "alone", nullptr};
-void post(const char* ev) { scxml::api().post(g_role, ev); }     // 外面發生的事
-void result(const char* ev) { scxml::api().raise(g_role, ev); } // 動作的結果：比排隊中的外部事件先處理
-
-// 動作送事件、圖決定去向
-void init_suspend() { // 它也許只是卡住：先停掉，才不會有兩個主的
-    call(kInstance[1 - g_me].thread, Method::Suspend);
-    table().takeovers = table().takeovers + 1;
-    result("done");
-}
-void init_check() { check_table(); result("done"); }
-void init_reclaim() {
-    teardown_peer();
-    if (call(kInstance[g_me].thread, Method::BindNotification, kNote) != Status::Ok) say("[z-init] WARNING: cannot take over the signals\n");
-    set_tick(100000);
-    if (g_info->console_irq && console_owner() < 0) take_console();
-    board_init();
-    result("done");
-}
-void init_backup() {
-    if (build_peer()) return result("done");
-    Line().s("[z-init] WARNING: running without a standby: ").s(g_why).end();
-    result("error.peer");
-}
-void init_services() { life_services(); result("done"); }
-void init_alone() { life_services(); }
-
-#define INIT_ACTIONS(X) X(suspend) X(check) X(reclaim) X(backup) X(services) X(alone)
-#define ROW(st) {#st, init_##st},
-ZT_STATE_LIST(init, INIT_ACTIONS)
-
-void on_enter(void*, int, const char* state) {
-    static const struct { const char* state; void (*fn)(); } actions[] = {INIT_ACTIONS(ROW)};
-    auto put = [](char* d, size_t cap, const char* a, const char* b) {
-        size_t n = 0;
-        for (; *a && n < cap - 2; ++a) d[n++] = *a;
-        if (*b) d[n++] = '.';
-        for (; *b && n < cap - 1; ++b) d[n++] = *b;
-        d[n] = 0;
-    };
-    const bool top = eq(state, "takeover") || eq(state, "primary"), alone = eq(state, "boot") || eq(state, "standby");
-    if (top || alone) put(g_top, sizeof g_top, state, "");
-    put(g_where, sizeof g_where, g_top, top || alone ? "" : state);
-    show_where(g_doing.name, g_doing.state);
-    if (!top && !g_quiet) Line().s("[z-init] #").d(uint64_t(g_me)).s(" ").s(g_where).end();
-    for (const auto& a : actions) if (eq(a.state, state)) a.fn();
-}
-bool role_load(const char* text, size_t size) {
-    scxml::Hooks h;
-    h.on_enter = on_enter;
-    g_arena.used = 0;
-    g_why = "out of memory";
-    g_role = scxml::api().create(&g_arena);
-    return g_role && scxml::api().load(g_role, text, size, &g_arena, 0, &h, &g_why) && has_states(g_role, kStates, &g_why);
-}
-// 換過的圖只有開機的第一隻會用；備的一律用內建的。不然一張壞圖會先後害死兩隻
-bool role_init(bool first) {
-    const FileInfo* f = first ? find_file("services/z-init.scxml") : nullptr;
-    const bool external = f && role_load(reinterpret_cast<const char*>(file_data(f)), f->size);
-    if (external) say("[z-init] using services/z-init.scxml\n");
-    else {
-        if (f) Line().s("[z-init] services/z-init.scxml: ").s(g_why).s("; using the built-in one").end();
-        if (!role_load(zi_chart_begin, size_t(zi_chart_end - zi_chart_begin))) return false;
-    }
-    scxml::api().start(g_role);
-    return true;
-}
 
 // 所有共用的東西切自這幾塊，只切一次；之後重啟、接手都只用固定的格子
 bool carve() {
@@ -241,26 +162,6 @@ void watch() {
     supervise();
 }
 } // namespace
-
-void role(const char* ev) {
-    post(ev);
-    if (g_busy) return;
-    g_busy = true;
-    scxml::api().process(g_role);
-    g_busy = false;
-}
-bool role_in(const char* state) { return scxml::api().is(g_role, state); }
-Where show_where(const char* name, const char* state) {
-    const Where was = g_doing;
-    g_doing = {name, state};
-    char* d = table().where[g_me];
-    size_t n = 0;
-    auto add = [&](const char* s) { for (; *s && n < 62; ++s) d[n++] = *s; };
-    add(g_where);
-    if (name) { add(" ("); add(name); add("."); add(state); add(")"); }
-    d[n] = 0;
-    return was;
-}
 
 void check(const char* name, bool good) {
     if (g_have_table) { g_passed = table().passed; g_failed = table().failed; }

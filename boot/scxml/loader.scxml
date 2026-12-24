@@ -1,6 +1,6 @@
 <!-- Zeton UEFI Loader 開機流程（boot/uefi 建置時內嵌進 BOOT*.EFI）
      ESP 上放一份 \Zeton\loader.scxml 會優先使用：改流程不用重新編譯 loader。
-     每個 atomic state 對應 loader 的一個動作（boot/uefi/main.cpp 的 kActions），動作做完送出事件：
+     每個 atomic state 對應 loader 的一個動作（boot/uefi/loader.cpp 的 class loader），動作做完送出事件：
        done              成功
        error.gop         沒有可用的 GOP（繼續用文字主控台）
        error.kernel.*    kernel.elf 找不到 / 格式錯 / 架構不對 / 位址不能用

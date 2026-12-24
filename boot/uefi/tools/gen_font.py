@@ -58,12 +58,12 @@ def main():
     with open(dst, "w", encoding="utf-8") as f:
         f.write("// 由 boot/uefi/tools/gen_font.py 產生，請勿手改\n")
         f.write("// ASCII：DejaVu Sans Mono（Bitstream Vera 授權）；「無極」：Noto Serif CJK TC Bold（SIL OFL 1.1）\n")
-        f.write("#pragma once\n#include <stdint.h>\n\nnamespace loader::font {\n\n")
+        f.write("#pragma once\n#include <stdint.h>\n\nnamespace uefi::font {\n\n")
         f.write(f"constexpr int kCellW = {CELL_W}, kCellH = {CELL_H};      // ASCII 0x20–0x7E，每字 kCellW×kCellH 個 alpha\n")
         f.write(f"constexpr int kTitleW = {tw}, kTitleH = {th};   // 「無極」\n\n")
         f.write(c_array("kAscii", glyphs) + "\n\n")
         f.write(c_array("kTitle", title) + "\n\n")
-        f.write("} // namespace loader::font\n")
+        f.write("} // namespace uefi::font\n")
     print(f"{dst}: ASCII {CELL_W}x{CELL_H}, 無極 {tw}x{th}")
 
 

@@ -113,7 +113,7 @@ static_assert(sizeof(zeton::arch::Context) == 272); // entry.S 寫死的
     using namespace zeton;
     if (cause >> 63) {
         zeton_arch_irq(cause & 0xFF);
-        return sched::leave();
+        return trap::leaving();
     }
     FaultInfo f{Fault::Other, false, "exception", cause, tval};
     switch (cause) {
@@ -124,7 +124,7 @@ static_assert(sizeof(zeton::arch::Context) == 272); // entry.S 寫死的
     case 5: case 13: f.kind = Fault::Read; f.name = "load fault"; break;
     case 7: case 15: f.kind = Fault::Write; f.name = "store fault"; break;
     }
-    trap_fault(*c, f);
+    trap::fault(*c, f);
 }
 
 extern "C" zeton::arch::Context* zeton_arch_trap(zeton::arch::Context* c, uint64_t cause, uint64_t tval) {

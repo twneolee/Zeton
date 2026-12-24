@@ -36,9 +36,9 @@ for id in 0 1 2; do
   a=${ARCHS[$id]}
   esp="$OS/build/$a/esp"
   [ -f "$esp/Zeton/kernel.elf" ] || { echo "找不到 $esp（先 scripts/build.sh $a）"; exit 1; }
-  clang++ -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-parameter -DZETON_LOADER_TEST=$id \
+  clang++ -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-parameter -DZT_UEFI -DZETON_LOADER_TEST=$id \
     -I "$OS/include" -I "$OS/libs/scxml/include" -I "$OS/boot/uefi" -I "$OUT" \
-    "$HERE/mock_uefi.cpp" "$OS/boot/uefi/main.cpp" "$OS/boot/uefi/platform.cpp" "$OS/boot/uefi/console.cpp" "$OS/boot/uefi/splash.cpp" \
+    "$HERE/mock_uefi.cpp" "$OS/boot/uefi/loader.cpp" "$OS/boot/uefi/platform.cpp" "$OS/boot/uefi/console.cpp" "$OS/boot/uefi/splash.cpp" \
     "$OS/libs/scxml/src/xml.cpp" "$OS/libs/scxml/src/chart.cpp" -o "$OUT/mock-$a"
   echo "== $a"
 
@@ -85,7 +85,7 @@ run "override-no-error-transition" 0 --esp "$t" --expect-fail "no transition for
 cmake -DIN="$OS/boot/scxml/bootmgr.scxml" -DOUT="$OUT/bootmgr_scxml.inc" -DVAR=kEmbeddedBootmgrScxml -P "$HERE/embed.cmake"
 for id in 0 1 2; do
   a=${ARCHS[$id]}
-  clang++ -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -DZETON_LOADER_TEST=$id -DZETON_TEST_BOOTMGR \
+  clang++ -std=c++20 -O1 -g -Wall -Wextra -Wno-unused-parameter -Wno-unused-function -DZT_UEFI -DZETON_LOADER_TEST=$id -DZETON_TEST_BOOTMGR \
     -I "$OS/include" -I "$OS/libs/scxml/include" -I "$OS/boot/uefi" -I "$OUT" \
     "$HERE/mock_uefi.cpp" "$OS/boot/uefi/bootmgr.cpp" "$OS/boot/uefi/console.cpp" "$OS/boot/uefi/splash.cpp" \
     "$OS/libs/scxml/src/xml.cpp" "$OS/libs/scxml/src/chart.cpp" -o "$OUT/bootmgr-$a"

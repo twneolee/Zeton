@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8"?>
-<!-- Zeton kernel 開機流程。每個 state 的程式在 .zeton.text.kernel.<state>（見 kernel/core/kmain.cpp）
+<!-- Zeton kernel 開機流程。每個 state 的程式在 .zeton.text.kernel.<state>（見 kernel/core/kernel.cpp 的 class kernel）
      正式頁表在狀態圖之前就建好（狀態圖的原文要有頁表才讀得到）；memory 是檢查與回報。 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="console">
   <state id="console"> <!-- 主控台：序列埠可以印字 -->
@@ -30,7 +30,7 @@
     <transition event="done" target="idle"/> <!-- z-init 開始跑了 -->
     <transition event="error.*" target="degraded"/> <!-- error.root：z-init 起不來；error.root.missing：沒有 z-init.elf -->
   </state>
-  <state id="idle"> <!-- 開機完成：沒有動作，之後有事才動 -->
+  <state id="idle"> <!-- 開機完成：平常都停在這裡，每次進核心做的事在 trap.scxml -->
     <transition event="root.lost" target="degraded"/> <!-- 兩隻 z-init 都死了 -->
   </state>
   <state id="degraded"/> <!-- 降級：核心、模組、主機命令還活著，方便查問題 -->

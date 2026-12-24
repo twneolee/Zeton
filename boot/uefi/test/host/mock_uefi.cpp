@@ -1,6 +1,6 @@
 // Zeton UEFI Loader — 主機端測試：假的 UEFI 韌體
 //
-// 把 loader 的 main.cpp／console.cpp／splash.cpp（和 libs/scxml）用主機編譯器編進來，
+// 把 loader 的 loader.cpp／console.cpp／splash.cpp（和 libs/scxml）用主機編譯器編進來，
 // 提供一個最小的 UEFI：boot services、ConOut、序列埠、GOP（記憶體裡的 framebuffer）、
 // 由主機目錄模擬的 ESP 檔案系統、記憶體地圖、ExitBootServices。
 // loader 呼叫 zeton_loader_handoff（或卡在失敗迴圈的 Stall）時跳回這裡，檢查 BootInfo、kernel 放置位置、記憶體地圖，
@@ -44,7 +44,7 @@ std::vector<std::string> g_fail_start, g_keys;
 uint64_t g_fake_us = 0;
 uint64_t g_entry = 0;
 zeton::BootInfo* g_bi = nullptr;
-std::vector<loader::Range> g_ranges;
+std::vector<uefi::Range> g_ranges;
 int g_ebs_calls = 0;
 
 [[noreturn]] void die(const char* fmt, ...) {
@@ -576,7 +576,7 @@ void check_modules() {
 
 extern "C" uint64_t zeton_loader_clock_hz(EFI_BOOT_SERVICES*, uint32_t, const char**) { return ZETON_LOADER_ARCH == 2 ? 0 : 1234567890; }
 
-extern "C" [[noreturn]] void zeton_loader_handoff(uint64_t entry, zeton::BootInfo* bi, const loader::Range* r, uint32_t n) {
+extern "C" [[noreturn]] void zeton_loader_handoff(uint64_t entry, zeton::BootInfo* bi, const uefi::Range* r, uint32_t n) {
     if (!g_exited) die("還沒 ExitBootServices 就交接");
     g_entry = entry;
     g_bi = bi;
@@ -717,7 +717,7 @@ int main(int argc, char** argv) {
 #else
     if (g_end != End::Handoff) die("沒有交接給 kernel");
     if (g_bi->magic != zeton::kBootInfoMagic || g_bi->version != zeton::kBootInfoVersion) die("BootInfo magic/version 錯");
-    if (g_bi->arch != loader::kArchId) die("BootInfo.arch = %u", g_bi->arch);
+    if (g_bi->arch != uefi::kArchId) die("BootInfo.arch = %u", g_bi->arch);
     if (g_bi->acpi_rsdp != reinterpret_cast<uint64_t>(g_fake_rsdp)) die("ACPI RSDP 沒填");
     if (g_gop_w) {
         auto& fb = g_bi->framebuffer;

@@ -1,5 +1,5 @@
 # Zeton UEFI 程式（PE32+，EFI application），每個架構兩個：
-#   loader   → BOOTX64.EFI／BOOTAA64.EFI／BOOTRISCV64.EFI（main.cpp，boot/scxml/loader.scxml）
+#   loader   → BOOTX64.EFI／BOOTAA64.EFI／BOOTRISCV64.EFI（loader.cpp，boot/scxml/loader.scxml）
 #   bootmgr  → bootmgr.efi（bootmgr.cpp，boot/scxml/bootmgr.scxml）：選單，開 Zeton／Windows／Linux
 #
 #   x86_64、aarch64：clang --target=<arch>-unknown-windows 編譯，lld-link 直接連結成 PE32+
@@ -51,6 +51,7 @@ function(zeton_efi_app name output scxml)
   target_include_directories(${name}_obj PRIVATE
     ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/libs/scxml/include
     ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_BINARY_DIR})
+  target_compile_definitions(${name}_obj PRIVATE ZT_UEFI)
   target_compile_options(${name}_obj PRIVATE
     --target=${_target}
     $<$<COMPILE_LANGUAGE:CXX>:${ZETON_COMMON_FLAGS} -fshort-wchar -fno-threadsafe-statics ${_flags}>
@@ -85,7 +86,7 @@ function(zeton_efi_app name output scxml)
   add_custom_target(${name} DEPENDS ${_out} ${_out}.checked)
 endfunction()
 
-zeton_efi_app(zeton_loader ${_efi_name} ${CMAKE_SOURCE_DIR}/boot/scxml/loader.scxml main.cpp platform.cpp ${_arch_src})
+zeton_efi_app(zeton_loader ${_efi_name} ${CMAKE_SOURCE_DIR}/boot/scxml/loader.scxml loader.cpp platform.cpp ${_arch_src})
 zeton_efi_app(zeton_bootmgr bootmgr.efi ${CMAKE_SOURCE_DIR}/boot/scxml/bootmgr.scxml bootmgr.cpp)
 
 set(ZETON_LOADER_EFI ${CMAKE_BINARY_DIR}/${_efi_name} PARENT_SCOPE)

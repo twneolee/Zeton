@@ -6,6 +6,7 @@
 // 3. 訊息：收到的一定是某人送出、還沒被收過的那一則，七個字都對。
 // 4. 訊號（人送的、計時器、中斷線）：發出去的不會多也不會少；計時器不提早，到期一定有鬧鐘。
 // 6. 執行緒每次改狀態，都和 kernel/thread.scxml 的直譯結果一樣；圖上每一條轉移也都真的走過。
+// 7. 每次進出核心，都和 kernel/trap.scxml 的直譯結果一樣；圖上每一條轉移也都真的走過。
 // 5. 故障：訊息內容正確；處理者說重來時，故障的人每個暫存器都和當時一樣。
 #include <cstdio>
 #include <cstdlib>
@@ -24,7 +25,10 @@
 #include <zeton/klog.h>
 #include <zeton/mm.h>
 #include <zeton/root.h>
+#include <zeton/module.h>
 #include <zeton/scxml/chart.h>
+#include <zeton/statemap_lookup.h>
+#include <zeton/trap.h>
 
 using namespace zeton;
 using cap::CapSlot;
@@ -38,7 +42,11 @@ namespace zeton::mm {
 void* p2v(uint64_t pa) { return g_ram + (pa - kPhys); }
 uint64_t v2p(const void* va) { return kPhys + uint64_t(static_cast<const uint8_t*>(va) - g_ram); }
 }
-namespace zeton::klog { void flush() {} void puts(const char*) {} void putc(char) {} void hex(uint64_t) {} void dec(uint64_t) {} }
+struct Halted {}; // 核心停機
+namespace zeton::klog { void flush() {} void puts(const char*) {} void putc(char) {} void hex(uint64_t) {} void dec(uint64_t) {} void line(const char*, const char*) {} void die() { throw Halted{}; } }
+namespace zeton::module { scxml::Chart* chart(const char*) { return nullptr; } }
+namespace zeton::statemap { void describe(uint64_t) {} }
+extern "C" int zeton_guarded_call(void (*)(), arch::JumpBuf*) { return 0; }
 static uint64_t g_now, g_alarm, g_active_root;
 extern "C" void zeton_guard_fail() {}
 namespace zeton::arch {
@@ -58,15 +66,8 @@ static bool g_line_open[64];
 void irq_mask(uint32_t n) { g_line_open[n] = false; }
 void irq_unmask(uint32_t n) { g_line_open[n] = true; }
 bool irq_usable(uint32_t n) { return n && n < 64; }
-}
-
-void zeton::trap::console_feed(int) {}
-static uint64_t g_slow; // 走一般路徑的次數
-arch::Context* zeton::trap_syscall(arch::Context& c) { // 和 core/trap.cpp 的一樣
-    ++g_slow;
-    syscall(c);
-    sched::leave();
-    return &g_root.current->ctx;
+void ctx_print(const Context&) {}
+void halt_forever() { std::abort(); }
 }
 
 static uint64_t g_step, g_seed;
@@ -97,6 +98,31 @@ void zeton::thread_state_changes(void* cell, ThreadState from, ThreadState to) {
         printf("失敗 種子 %llu 第 %llu 步：thread.scxml 沒有 %s → %s\n", (unsigned long long)g_seed, (unsigned long long)g_step, kStateNames[int(from)], kStateNames[int(to)]);
         std::abort();
     }
+}
+
+// ---- 每次進出核心：核心走了哪一條就送什麼事件 ----
+static ThreadChart g_trap;
+static std::string g_trap_spec;
+static std::map<std::pair<int, int>, uint64_t> g_trap_walked;
+static bool g_took; // 剛剛那個事件圖上有轉移
+static uint64_t g_fast; // 走快速路徑的次數
+static void trap_chart() {
+    std::fill(g_trap.mem.begin(), g_trap.mem.end(), 0);
+    g_trap.arena = {g_trap.mem.data(), g_trap.mem.size(), 0};
+    g_trap.c = scxml::Chart::create(g_trap.arena);
+    scxml::Hooks h;
+    h.trace = [](void*, int, scxml::Trace k, uint16_t a, uint16_t b, const char*) { if (k == scxml::Trace::Transition) { ++g_trap_walked[{a, b}]; g_took = true; } };
+    const char* err = nullptr;
+    if (!g_trap.c->load(g_trap_spec.data(), g_trap_spec.size(), g_trap.arena, 0, h, &err)) { printf("失敗：trap.scxml：%s\n", err ? err : "?"); std::abort(); }
+    g_trap.c->start();
+}
+void zeton::trap_moves(const char* event) {
+    g_took = false;
+    g_trap.c->send(event);
+    g_fast += !strcmp(event, "fast");
+    if (g_took) return;
+    printf("失敗 種子 %llu 第 %llu 步：trap.scxml 現在不收 %s\n", (unsigned long long)g_seed, (unsigned long long)g_step, event);
+    std::abort();
 }
 
 constexpr int kThreads = 8, kEps = 3, kNotes = 3, kLines = 2;
@@ -222,10 +248,11 @@ struct Run {
             raise(reinterpret_cast<ipc::Notification*>(x->object), x->badge ? x->badge : arch::ctx_mr(c, 1));
         expects[t] = op == Op::Call || op == Op::ReplyRecv || op == Op::Recv || op == Op::TryRecv;
         arch::ctx_d(c) = uint64_t(op) | target << 32;
-        const uint64_t slow = g_slow;
+        const uint64_t before = g_fast;
+        CHECK(g_trap.c->is("user"));
         arch::Context* next = ipc::enter(c);
-        CHECK(next == &g_root.current->ctx);
-        hits += g_slow == slow;
+        CHECK(next == &g_root.current->ctx && g_trap.c->is("user"));
+        hits += g_fast - before;
     }
 
     void fault(Thread* t) {
@@ -235,10 +262,9 @@ struct Run {
         frozen[t] = t->ctx;
         allowed.erase(t);
         const bool cared = t->fault_ep.type == Type::Endpoint;
-        thread::fault(t, t->ctx, f);
+        trap::fault(t->ctx, f);
         CHECK(t->faulting == cared);
         ++faults;
-        sched::leave();
     }
     void note_op(Thread* t) { // 訊號、綁定、計時器、中斷線：都是系統呼叫
         arch::Context& c = t->ctx;
@@ -272,7 +298,8 @@ struct Run {
             if (t && t->timer_at && t->timer_at <= g_now && t->ntfn.type == Type::Notification) { raise(reinterpret_cast<ipc::Notification*>(t->ntfn.object), t->timer_bits); ++timers; }
         }
         g_alarm = ~0ull;
-        sched::on_timer();
+        trap::timer();
+        trap::leaving();
         for (int i = 0; i < kThreads; ++i) CHECK(!thr(i) || !thr(i)->timer_at || thr(i)->timer_at > g_now);
     }
 
@@ -287,7 +314,10 @@ struct Run {
             if (!arch::g_line_open[n]) break;
             CapSlot& e = g_root.irq_table[n];
             if (e.type == Type::Notification) { raise(reinterpret_cast<ipc::Notification*>(e.object), e.extra); ++lines; }
-            CHECK(irq::fired(n) && !arch::g_line_open[n]);
+            const uint32_t stray = g_root.stray_irqs;
+            trap::irq(n);
+            trap::leaving();
+            CHECK(g_root.stray_irqs == stray && !arch::g_line_open[n]);
             break;
         }
         case 10: { // 位址空間整個收回：用它的執行緒都不能跑了，等一下重新設定
@@ -419,11 +449,12 @@ struct Run {
         memset(arch::g_line_open, 0, sizeof arch::g_line_open);
         rng.seed(g_seed);
         sched::init();
+        trap_chart();
         reset();
         for (g_step = 1; g_step <= steps; ++g_step) {
             const Thread* before = g_root.current;
             g_now += rnd(4);
-            if (g_now >= g_alarm) { timer_due(); sched::leave(); }
+            if (g_now >= g_alarm) timer_due();
             else if (sched::is_bdm(g_root.current) || !rnd(12)) outside();
             else user_op(g_root.current);
             if (g_root.current != before) ++switches;
@@ -437,6 +468,7 @@ int main(int argc, char** argv) {
     uint64_t steps = argc > 1 ? strtoull(argv[1], nullptr, 0) : 300000;
     g_seed = argc > 2 ? strtoull(argv[2], nullptr, 0) : 1;
     { std::ifstream f(argc > 3 ? argv[3] : "kernel/thread.scxml"); std::stringstream s; s << f.rdbuf(); g_spec = s.str(); }
+    { std::ifstream f(argc > 4 ? argv[4] : "kernel/trap.scxml"); std::stringstream s; s << f.rdbuf(); g_trap_spec = s.str(); }
     static Run a, b;
     a.go(steps, true);
     b.go(steps, false);
@@ -448,6 +480,16 @@ int main(int argc, char** argv) {
     size_t edges = 0;
     for (size_t p = 0; (p = g_spec.find("<transition ", p)) != std::string::npos; ++p) ++edges;
     printf("  thread.scxml：%zu 條轉移走過 %zu 條\n", edges, g_walked.size());
+    { // 核心自己出錯：停機
+        arch::Context c{};
+        bool halted = false;
+        try { trap::fault(c, {Fault::Read, false, "test", 0, 0}); } catch (Halted&) { halted = true; }
+        if (!halted || !g_trap.c->is("panic")) { printf("失敗：核心出錯沒有停機\n"); return 1; }
+    }
+    size_t trap_edges = 0;
+    for (size_t p = 0; (p = g_trap_spec.find("<transition ", p)) != std::string::npos; ++p) ++trap_edges;
+    printf("  trap.scxml：%zu 條轉移走過 %zu 條\n", trap_edges, g_trap_walked.size());
+    if (steps >= 20000 && g_trap_walked.size() != trap_edges) { printf("失敗：有轉移從來沒走過\n"); return 1; }
     if (steps >= 20000 && g_walked.size() != edges) { printf("失敗：有轉移從來沒走過\n"); return 1; }
     return a.hits < steps / 100 || b.hits;
 }

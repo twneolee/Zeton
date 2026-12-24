@@ -120,7 +120,7 @@ static_assert(sizeof(zeton::arch::Context) == 272); // entry.S 寫死的
     using namespace zeton;
     if ((kind & ~8ul) == 1) { // 從核心或使用者模式來的 IRQ
         zeton_arch_irq();
-        return sched::leave();
+        return trap::leaving();
     }
     static const char* const names[] = {"sync exception", "unexpected IRQ", "FIQ", "SError"};
     FaultInfo f{Fault::Other, (kind & 7) != 0, names[kind & 3], esr, far};
@@ -134,7 +134,7 @@ static_assert(sizeof(zeton::arch::Context) == 272); // entry.S 寫死的
         case 0x20: case 0x21: f.kind = Fault::Exec; f.name = "instruction abort"; break;
         case 0x24: case 0x25: f.kind = esr & 1 << 6 ? Fault::Write : Fault::Read; f.name = "data abort"; break;
         }
-    trap_fault(*c, f);
+    trap::fault(*c, f);
 }
 
 extern "C" zeton::arch::Context* zeton_arch_trap(zeton::arch::Context* c, uint64_t kind, uint64_t esr, uint64_t far) {

@@ -13,7 +13,6 @@ using namespace zeton;
 using scxml::Arena, scxml::Chart, scxml::Trace;
 using svc::RingOp, svc::Stop;
 
-extern "C" [[gnu::weak]] const zt::Binding __start_zt_bindings[], __stop_zt_bindings[]; // 一個動作都沒綁也可以
 extern "C" const zt::ChartText __start_zt_charts[], __stop_zt_charts[];
 
 extern "C" void* memset(void* d, int c, size_t n) { auto* p = static_cast<volatile uint8_t*>(d); while (n--) *p++ = uint8_t(c); return d; }
@@ -76,6 +75,7 @@ struct Session {
     Arena arena;
     const char* id;     // 父圖裡 <invoke> 的 id
     int8_t parent;
+    void* self;         // 這張圖的 class 的物件（動作都是它的成員）
 } g_s[kSessions];
 
 // 請 z-init 啟動的服務
@@ -215,14 +215,13 @@ void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text)
     }
 }
 void call_bindings(int s, zt::On on, const char* state, const char* ev) {
-    const char* name = scxml::api().name(g_s[s].chart);
-    for (const auto* b = __start_zt_bindings; b != __stop_zt_bindings; ++b)
-        if (b->on == on && names::same_module(b->module, name) && eq(b->state, state) && (on != zt::On::Event || (ev && names::same_event(b->event, ev)))) {
-            const int was = g_acting;
-            g_acting = s;
-            b->fn();
-            g_acting = was;
-        }
+    if (!g_s[s].self) return;
+    zt::each_action(scxml::api().name(g_s[s].chart), on, state, ev, [&](const zt::Binding& b) {
+        const int was = g_acting;
+        g_acting = s;
+        b.fn(g_s[s].self);
+        g_acting = was;
+    });
 }
 void on_enter(void* c, int, const char* st) { call_bindings(which(c), zt::On::Enter, st, nullptr); }
 void on_exit(void* c, int, const char* st) { call_bindings(which(c), zt::On::Exit, st, nullptr); }
@@ -265,6 +264,13 @@ void close(int s) { // 子圖收掉，連同它自己叫起來的
 bool open(int s, const char* text, size_t len, const char** error); // 前面的 hooks 要用到
 void drain();
 
+// 子圖的 class 還沒有人替它建物件（一張圖跑好幾份：最晚 P5 前補）。有動作就不收，免得悄悄不執行
+bool has_actions(int s, const char** why) {
+    for (const auto *b = zt::bindings_begin(), *end = zt::bindings_end(); b != end; ++b)
+        if (names::same_module(b->module, scxml::api().name(g_s[s].chart))) { *why = "a sub-chart cannot have actions yet"; return true; }
+    return false;
+}
+
 void on_invoke(void* ctx, int, const char* id, const char* type, const char* src) {
     const int s = which(ctx);
     if (eq(type, "scxml") || eq(type, "http://www.w3.org/TR/scxml/")) {
@@ -275,7 +281,7 @@ void on_invoke(void* ctx, int, const char* id, const char* type, const char* src
                 const char* why = nullptr;
                 g_s[i].id = id;
                 g_s[i].parent = int8_t(s);
-                if (!open(i, c->begin, size_t(c->end - c->begin), &why)) { put(g_status.note, why); g_s[i].chart = nullptr; break; }
+                if (!open(i, c->begin, size_t(c->end - c->begin), &why) || has_actions(i, &why)) { put(g_status.note, why); g_s[i].chart = nullptr; break; }
                 scxml::api().start(g_s[i].chart);
                 return;
             }
@@ -321,7 +327,7 @@ bool open(int s, const char* text, size_t len, const char** error) {
 // 程式綁了、圖上卻沒有的 state：那個動作永遠不會執行，所以這張圖不能用
 const char* missing_state(int s) {
     const auto& a = scxml::api();
-    for (const auto* b = __start_zt_bindings; b != __stop_zt_bindings; ++b) {
+    for (const auto *b = zt::bindings_begin(), *end = zt::bindings_end(); b != end; ++b) {
         if (!names::same_module(b->module, a.name(g_s[s].chart))) continue;
         bool found = false;
         for (int i = 0; i < a.state_count(g_s[s].chart) && !found; ++i) found = a.state_id(g_s[s].chart, i) && eq(a.state_id(g_s[s].chart, i), b->state);
@@ -453,7 +459,8 @@ const char* from() { return g_now.peer >= 0 ? g_boot.peer[g_now.peer].name : "";
 uint64_t data() { return g_now.data; }
 bool send(const char* service, const char* ev, uint64_t data) { return tell_peer(service, ev, data); }
 
-int run() {
+int run(void* self) {
+    g_s[0].self = self;
     for (;;) { // z-init 換人接手時，這個呼叫會被打斷：重送就好，做兩次也沒關係
         sys::Msg m;
         m.tag = uint64_t(svc::kCallReady) << 32 | 3;

@@ -4,7 +4,7 @@
 #pragma once
 #include <zeton/boot_info.h>
 
-namespace loader {
+namespace uefi {
 
 // arch：BootInfo::arch。回傳 false = 沒有可用的表格
 // hart：RISC-V 開機的那顆（PLIC 的 context 每顆不同）
@@ -15,4 +15,4 @@ bool platform_from_dtb(uint64_t dtb, uint32_t arch, zeton::PlatformInfo& p, uint
 const char* console_name(zeton::ConsoleKind k);
 const char* irqchip_name(zeton::IrqChip k);
 
-} // namespace loader
+} // namespace uefi

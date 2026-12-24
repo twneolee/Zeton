@@ -1,7 +1,7 @@
 // Zeton UEFI Loader — 日誌輸出
 #include "loader.h"
 
-namespace loader {
+namespace uefi {
 
 namespace {
 EFI_SYSTEM_TABLE* gST = nullptr;
@@ -125,4 +125,4 @@ void Line::end() {
     n_ = 0;
 }
 
-} // namespace loader
+} // namespace uefi

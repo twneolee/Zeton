@@ -54,10 +54,10 @@ static void test_pm_timer() { // FADT：新舊欄位、不在 I/O 空間、太�
         if (len >= 44) w(b, 40, old, 4);
         if (len >= 184) { b[172] = uint8_t(space); w(b, 176, x, 8); }
         Acpi a(true, {table("FACP", b)});
-        return loader::acpi_pm_timer(addr(a.rsdp));
+        return uefi::acpi_pm_timer(addr(a.rsdp));
     };
     CHECK(port(80, 0x408, 0, 0) == 0x408 && port(208, 0x408, 1, 0) == 0x408 && port(208, 0x408, 1, 0x1808) == 0x1808);
-    CHECK(port(208, 0x408, 0, 0xFED00000) == 0 && port(20, 0, 0, 0) == 0 && loader::acpi_pm_timer(0) == 0);
+    CHECK(port(208, 0x408, 0, 0xFED00000) == 0 && port(20, 0, 0, 0) == 0 && uefi::acpi_pm_timer(0) == 0);
 }
 
 static void test_acpi() {
@@ -68,12 +68,12 @@ static void test_acpi() {
         Bytes hd(8); w(hd, 0, 0xFEE00000, 4);
         Acpi a(true, {table("FACP", Bytes(100)), table("APIC", join({hd, cpu, io1, io0, io2, lx})), spcr(0, 1, 0x2F8, 1, 3, 0)});
         PlatformInfo p{};
-        CHECK(loader::platform_from_acpi(addr(a.rsdp), 0, p));
+        CHECK(uefi::platform_from_acpi(addr(a.rsdp), 0, p));
         CHECK(p.irqchip == IrqChip::Apic && p.irqchip_base[0] == 0x1FEE00000ull && p.irqchip_base[1] == 0xFEC00000);
         CHECK(p.console == ConsoleKind::Pc16550 && p.console_base == 0x2F8 && p.console_irq == 3);
         PlatformInfo q{};
         a.rsdp[9] ^= 1; // 檢查碼錯
-        CHECK(!loader::platform_from_acpi(addr(a.rsdp), 0, q) && q.irqchip == IrqChip::None);
+        CHECK(!uefi::platform_from_acpi(addr(a.rsdp), 0, q) && q.irqchip == IrqChip::None);
     }
     auto arm = [](uint8_t ver, bool gicr) {
         Bytes d = entry(0x0C, 24), c = entry(0x0B, 80), r = entry(0x0E, 16), hd(8);
@@ -83,13 +83,13 @@ static void test_acpi() {
     };
     for (int v : {0, 3}) {
         Acpi a = arm(uint8_t(v), true); PlatformInfo p{};
-        CHECK(loader::platform_from_acpi(addr(a.rsdp), 1, p));
+        CHECK(uefi::platform_from_acpi(addr(a.rsdp), 1, p));
         CHECK(p.irqchip == IrqChip::GicV3 && p.irqchip_base[0] == 0x8000000 && p.irqchip_base[1] == 0x80A0000);
         CHECK(p.console == ConsoleKind::Pl011 && p.console_base == 0x9000000 && p.console_irq == 33 && p.timer_irq == 27);
     }
     for (int v : {0, 2}) {
         Acpi a = arm(uint8_t(v), false); PlatformInfo p{};
-        loader::platform_from_acpi(addr(a.rsdp), 1, p);
+        uefi::platform_from_acpi(addr(a.rsdp), 1, p);
         CHECK(p.irqchip == IrqChip::GicV2 && p.irqchip_base[1] == 0x8010000);
     }
     { // RISC-V：RHCT 的 timebase、PLIC；間隔 4 bytes 的 UART 不收
@@ -97,7 +97,7 @@ static void test_acpi() {
         w(pl, 12, 95, 2); w(pl, 24, 0xC000000, 8); w(rh, 4, 10000000, 8);
         Acpi a(true, {table("APIC", join({hd, pl})), table("RHCT", rh), spcr(0x12, 0, 0x10000000, 16, 0, 10, 3)});
         PlatformInfo p{};
-        CHECK(loader::platform_from_acpi(addr(a.rsdp), 2, p));
+        CHECK(uefi::platform_from_acpi(addr(a.rsdp), 2, p));
         CHECK(p.irqchip == IrqChip::Plic && p.irqchip_base[0] == 0xC000000 && p.irq_count == 96 && p.clock_hz == 10000000);
         CHECK(p.console == ConsoleKind::None && p.irqchip_base[2] == 1); // 沒寫 context：照慣例
         // RINTC 寫了 context：用開機那顆（hart 5）的
@@ -105,11 +105,11 @@ static void test_acpi() {
         w(c4, 8, 4, 8); w(c4, 20, 8, 4); w(c5, 8, 5, 8); w(c5, 20, 0x0000000A, 4);
         Acpi b(true, {table("APIC", join({hd, c4, c5, pl}))});
         PlatformInfo q{}, z{};
-        loader::platform_from_acpi(addr(b.rsdp), 2, q, 5);
-        loader::platform_from_acpi(addr(b.rsdp), 2, z, 9);
+        uefi::platform_from_acpi(addr(b.rsdp), 2, q, 5);
+        uefi::platform_from_acpi(addr(b.rsdp), 2, z, 9);
         CHECK(q.irqchip_base[2] == 10 && z.irqchip_base[2] == 19);
     }
-    CHECK([] { PlatformInfo p{}; return !loader::platform_from_acpi(0, 0, p) && !loader::platform_from_dtb(0, 1, p); }());
+    CHECK([] { PlatformInfo p{}; return !uefi::platform_from_acpi(0, 0, p) && !uefi::platform_from_dtb(0, 1, p); }());
 }
 
 // ---------- DTB ----------
@@ -173,14 +173,14 @@ static void test_dtb() {
     for (const char* path : {"/pl011@9000000", "serial0:115200n8"}) {
         auto b = arm_dt(path, true).blob(n);
         PlatformInfo p{};
-        CHECK(loader::platform_from_dtb(ad(b), 1, p));
+        CHECK(uefi::platform_from_dtb(ad(b), 1, p));
         CHECK(p.console == ConsoleKind::Pl011 && p.console_base == 0x9000000 && p.console_irq == 33);
         CHECK(p.irqchip == IrqChip::GicV3 && p.irqchip_base[0] == 0x8000000 && p.irqchip_base[1] == 0x80A0000 && p.timer_irq == 27);
     }
     for (const char* path : {static_cast<const char*>(nullptr), "/nothing", "serial9"}) { // 沒指定、指到不存在的：用第一個
         auto b = arm_dt(path, false).blob(n);
         PlatformInfo p{};
-        CHECK(loader::platform_from_dtb(ad(b), 1, p) && p.console_base == 0x9040000 && p.console_irq == 40);
+        CHECK(uefi::platform_from_dtb(ad(b), 1, p) && p.console_base == 0x9040000 && p.console_irq == 40);
         CHECK(p.irqchip == IrqChip::GicV2 && p.irqchip_base[1] == 0x8010000);
     }
     { // 屬性長度超出 struct 區塊：整份不收，不能讀過頭
@@ -189,17 +189,17 @@ static void test_dtb() {
         d.st[d.st.size() - 20 + 2] = 1; // 長度 9 → 0x109
         auto b = d.blob(n);
         PlatformInfo p{};
-        CHECK(!loader::platform_from_dtb(ad(b), 1, p));
+        CHECK(!uefi::platform_from_dtb(ad(b), 1, p));
     }
     {
         auto b = rv_dt().blob(n);
         PlatformInfo p{};
-        CHECK(loader::platform_from_dtb(ad(b), 2, p));
+        CHECK(uefi::platform_from_dtb(ad(b), 2, p));
         CHECK(p.console == ConsoleKind::Mmio16550 && p.console_base == 0x10000000 && p.console_irq == 10);
         CHECK(p.irqchip == IrqChip::Plic && p.irqchip_base[0] == 0xC000000 && p.irq_count == 96 && p.clock_hz == 10000000);
         PlatformInfo q{}; // 已經有的不蓋掉
         q.console = ConsoleKind::Pl011; q.console_base = 7; q.clock_hz = 5;
-        loader::platform_from_dtb(ad(b), 2, q);
+        uefi::platform_from_dtb(ad(b), 2, q);
         CHECK(q.console_base == 7 && q.clock_hz == 5 && q.irqchip == IrqChip::Plic);
         CHECK(p.irqchip_base[2] == 1);
     }
@@ -218,8 +218,8 @@ static void test_dtb() {
         d.end();
         auto b = d.blob(n);
         PlatformInfo p{}, q{};
-        CHECK(loader::platform_from_dtb(ad(b), 2, p, 2) && p.irqchip_base[2] == 4);
-        CHECK(loader::platform_from_dtb(ad(b), 2, q, 1) && q.irqchip_base[2] == 2);
+        CHECK(uefi::platform_from_dtb(ad(b), 2, p, 2) && p.irqchip_base[2] == 4);
+        CHECK(uefi::platform_from_dtb(ad(b), 2, q, 1) && q.irqchip_base[2] == 2);
     }
 }
 
@@ -240,7 +240,7 @@ static void test_fuzz() {
         auto b = (arch == 1 ? arm_dt(i & 2 ? "serial0" : "/pl011@9000000", i & 4) : rv_dt()).blob(n);
         damage(b.get(), n, 4, 8);
         PlatformInfo p{};
-        loader::platform_from_dtb(ad(b), arch, p);
+        uefi::platform_from_dtb(ad(b), arch, p);
     }
     for (int i = 0; i < 60000; ++i) {
         Bytes hd(8), pl = entry(0x1B, 36), gd = entry(0x0C, 24), gc = entry(0x0B, 80), io = entry(1, 12);
@@ -251,7 +251,7 @@ static void test_fuzz() {
         }
         Acpi a(true, {m, s, g, r});
         PlatformInfo p{};
-        loader::platform_from_acpi(addr(a.rsdp), uint32_t(i % 3), p);
+        uefi::platform_from_acpi(addr(a.rsdp), uint32_t(i % 3), p);
     }
 }
 

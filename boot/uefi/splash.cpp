@@ -16,7 +16,7 @@
 #include "font.h"
 #include "icon.h"
 
-namespace loader::splash {
+namespace uefi::splash {
 
 namespace {
 
@@ -38,7 +38,7 @@ char g_log[kLogRows][kLogCols + 1];
 int g_log_count = 0;
 
 constexpr uint32_t kBgTop = 0x05080F, kBgBottom = 0x0D1829;
-using loader::icon::kLight, loader::icon::kDark;
+using uefi::icon::kLight, uefi::icon::kDark;
 constexpr uint32_t kText = 0xE9F2FF, kDim = 0x6F88A3, kLogText = 0x4F6884, kDone = 0x39B4FF, kPending = 0x2A3F57,
                    kFail = 0xFF5A5A;
 
@@ -57,7 +57,7 @@ inline void put(uint32_t x, uint32_t y, uint32_t rgb) {
 }
 inline uint32_t get(uint32_t x, uint32_t y) { return decode(*at(x, y)); }
 
-using loader::icon::mix;
+using uefi::icon::mix;
 inline void blend(uint32_t x, uint32_t y, uint32_t rgb, uint32_t alpha /*0..255*/) {
     if (x >= W || y >= H || alpha == 0) return;
     put(x, y, alpha >= 255 ? rgb : mix(get(x, y), rgb, alpha + (alpha >> 7)));
@@ -134,7 +134,7 @@ uint32_t title(uint32_t top) {
 }
 
 void icon(uint32_t cx, uint32_t cy, uint32_t r) { // 太極半徑 r；形狀在 icon.h，kernel 的日誌畫面也用它
-    loader::icon::draw(int32_t(cx), int32_t(cy), r, S, [](int32_t y) { return bg(uint32_t(y)); },
+    uefi::icon::draw(int32_t(cx), int32_t(cy), r, S, [](int32_t y) { return bg(uint32_t(y)); },
                        [](int32_t x, int32_t y, uint32_t rgb) { if (x >= 0 && y >= 0) put(uint32_t(x), uint32_t(y), rgb); });
 }
 
@@ -300,4 +300,4 @@ void menu(const char* const* items, int count, int sel, const char* hint) {
     text_centered(top + uint32_t(shown) * row + 4 * S, hint, kDim, S);
 }
 
-} // namespace loader::splash
+} // namespace uefi::splash

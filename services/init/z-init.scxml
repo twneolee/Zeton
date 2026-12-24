@@ -1,4 +1,4 @@
-<!-- z-init 自己的角色（設計：階段一 §10.8）。動作在 main.cpp，做完送 done 或 error.*，去向由這張圖決定。
+<!-- z-init 自己的角色（設計：階段一 §10.8）。動作在 init.cpp 的 class init，做完送 done 或 error.*，去向由這張圖決定。
      開機檔 services/z-init.scxml 可以換，但只有開機的第一隻會用：一張壞圖才不會先後害死兩隻 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-init" initial="boot">
   <state id="boot"> <!-- 開機：讀 InitInfo、服務清單 -->

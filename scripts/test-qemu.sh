@@ -195,16 +195,17 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
   qemu-system-x86_64 -machine q35 -m 1G -display none -monitor none -net none -device qemu-xhci -drive "if=none,id=usb,format=raw,file=$d/usb.img" -device usb-storage,drive=usb,bootindex=0 \
     -drive "if=pflash,format=raw,readonly=on,file=$code" -drive "if=pflash,format=raw,file=$d/vars.fd" -serial "$ser" 2>"$d/err" &
   local pid=$! t=0
-  while kill -0 $pid 2>/dev/null && [ $t -lt "$LIMIT" ] && ! grep -aq 'Zeton log (x86_64): ' "$d/usb.img"; do sleep 1; t=$((t + 1)); done
+  while kill -0 $pid 2>/dev/null && [ $t -lt "$LIMIT" ] && ! grep -aqE 'Zeton log \(x86_64\): (boot|the) ' "$d/usb.img"; do sleep 1; t=$((t + 1)); done
   sleep 3; kill $pid 2>/dev/null; wait $pid 2>/dev/null
   node --input-type=module -e "
     import { readFileSync, writeFileSync } from 'node:fs';
     const { readDisk, walk } = await import('$ROOT/tools/mkdisk/read.mjs');
     const f = walk(readDisk(new Uint8Array(readFileSync('$d/usb.img'))).fs.root).filter((x) => /logs\\/log-/i.test(x.path));
+    if (!walk(readDisk(new Uint8Array(readFileSync('$d/usb.img'))).fs.root).some((x) => /logs\\/ldr-00/i.test(x.path) && Buffer.from(x.node.data).includes('written before starting the kernel'))) { console.log('沒有 ldr-00.txt'); process.exit(1); }
     if (f.length !== 1) { console.log('隨身碟裡有 ' + f.length + ' 個日誌'); process.exit(1); }
     writeFileSync('$d/log-00.txt', f[0].node.data);" || { echo "失敗 $name（$t 秒，$log）"; tail -n 5 "$log" 2>/dev/null; return 1; }
   local want=('kernel.elf:' '\[mm\]|\[trap\]') w
-  if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' '0x0000000010200000  boot-files' 'ok 53 - ' '\[z-init\] all ok' 'init complete, idle'); fi
+  if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' 'showing the whole log' '0x0000000010200000  boot-files' 'ok 53 - ' '\[z-init\] all ok' 'init complete, idle'); fi
   for w in "${want[@]}"; do grep -aqE "$w" "$d/log-00.txt" || { echo "失敗 $name：日誌裡沒有「$w」（$d/log-00.txt）"; return 1; }; done
   echo "通過 $name（$t 秒）隨身碟裡的日誌 $(wc -l < "$d/log-00.txt") 行：$(head -1 "$d/log-00.txt" | tr -d '\r')"
 }

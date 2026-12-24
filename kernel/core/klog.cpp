@@ -100,9 +100,49 @@ void to_screen() {
     arch::halt_forever();
 }
 
+namespace {
+constexpr uint64_t kPageSeconds = 15;
+// 整份日誌一頁一頁顯示，給人拍照：有些機器（Mac）重開機後 RAM 的內容就不在了，loader 存不到檔案。
+// 畫面夠寬就分兩欄。draw = false 只算有幾頁
+uint32_t show_pages(bool draw, uint32_t total) {
+    uint32_t cols, rows;
+    if (!fb::text_size(cols, rows) || rows < 4) return 0;
+    const uint32_t split = cols >= 140 ? 2 : 1, w = (cols - (split - 1) * 3) / split, h = rows - 1;
+    const uint64_t end = g_box->written, begin = end > kLogBoxText ? end - kLogBoxText : 0;
+    uint32_t page = 0, x = 0, y = 0;
+    auto clear = [&] { for (uint32_t r = 0; r < rows; ++r) for (uint32_t c = 0; c < cols; ++c) fb::text_at(c, r, ' '); };
+    auto done = [&] {
+        ++page;
+        if (!draw) return;
+        char foot[] = "--- log page 00 of 00, take a photo ---";
+        foot[13] = char('0' + page / 10 % 10); foot[14] = char('0' + page % 10);
+        foot[19] = char('0' + total / 10 % 10); foot[20] = char('0' + total % 10);
+        for (uint32_t i = 0; foot[i]; ++i) fb::text_at(i, rows - 1, foot[i]);
+        wait_seconds(kPageSeconds);
+    };
+    if (draw) clear();
+    for (uint64_t i = begin; i < end; ++i) {
+        const char c = g_box->text[i % kLogBoxText];
+        if (c == '\r') continue;
+        if (c == '\n' || x == w) { x = 0; ++y; }
+        if (y == h * split) { // 還有字才換頁
+            done();
+            if (draw) clear();
+            y = 0;
+        }
+        if (c == '\n') continue;
+        if (draw) fb::text_at(y / h * (w + 3) + x, y % h, c);
+        ++x;
+    }
+    if (x || y) done();
+    return page;
+}
+} // namespace
+
 void finish() {
-    puts("[log] boot finished, restarting to save this log\n");
+    puts("[log] boot finished, showing the whole log page by page, then restarting to save it\n");
     logbox_state(g_box, LogState::Idle);
+    show_pages(true, show_pages(false, 0));
     arch::reboot();
     puts("[log] this machine cannot restart by itself: press the reset button\n");
 }

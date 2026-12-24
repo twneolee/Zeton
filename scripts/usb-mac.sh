@@ -1,6 +1,6 @@
 #!/bin/bash
 # Mac：把 USB 映像寫進隨身碟，或把隨身碟裡的日誌拿回來
-#   scripts/usb-mac.sh write [映像]   預設 build/x86_64/zeton-usb-s9.img，沒有就 zeton-usb.img
+#   scripts/usb-mac.sh write [映像]   預設 build/x86_64/zeton-usb.img
 #   scripts/usb-mac.sh logs           日誌複製到 build/usb-logs/
 # 只列得出外接的實體磁碟；寫入前要自己打出磁碟名稱。要 macOS 的管理者密碼（sudo）
 set -uo pipefail
@@ -24,8 +24,7 @@ pick() { # 結果放在 DISK
 
 case "${1:-}" in
 write)
-  IMG="${2:-$ROOT/build/x86_64/zeton-usb-s9.img}"
-  [ -n "${2:-}" ] || [ -f "$IMG" ] || IMG="$ROOT/build/x86_64/zeton-usb.img"
+  IMG="${2:-$ROOT/build/x86_64/zeton-usb.img}"
   [ -f "$IMG" ] || die "找不到映像：$IMG"
   SIZE=$(stat -f %z "$IMG"); [ "$SIZE" -gt 0 ] && [ $((SIZE % 1048576)) -eq 0 ] || die "映像大小不對：$SIZE"
   echo "映像：$IMG"
@@ -54,8 +53,8 @@ logs)
   if ! ls "$AT/Zeton/logs" >/dev/null 2>&1; then
     cat "$OUT/last-run.txt"
     echo "讀不到隨身碟的 Zeton/logs。上面若是 Operation not permitted：到「系統設定 → 隱私權與安全性 → 檔案與檔案夾」，允許終端機讀取卸除式卷宗，再跑一次"
-  elif ls "$AT"/Zeton/logs/log-*.txt >/dev/null 2>&1; then
-    cp "$AT"/Zeton/logs/log-*.txt "$OUT"/ && echo "日誌在 ${OUT} ：" && ls "$OUT" || echo "複製失敗"
+  elif ls "$AT"/Zeton/logs/l*-*.txt >/dev/null 2>&1; then
+    cp "$AT"/Zeton/logs/l*-*.txt "$OUT"/ && echo "日誌在 ${OUT} ：" && ls "$OUT" || echo "複製失敗"
   else echo "隨身碟讀得到，但裡面沒有日誌（重開機後要再從 USB 開一次，才會存）"; fi
   diskutil eject "$DISK" >/dev/null 2>&1; echo "可以拔掉了。" ;;
 *) sed -n '2,5p' "$0"; exit 1 ;;

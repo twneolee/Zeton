@@ -13,5 +13,7 @@ void draw_boot_splash();
 // 文字畫面（日誌用）：清掉整個畫面，從左上角開始；寫滿往上捲半頁
 bool text_start();
 void text_putc(char c);
+bool text_size(uint32_t& cols, uint32_t& rows); // 文字畫面有幾欄幾列；還不能用時回 false
+void text_at(uint32_t col, uint32_t row, char c);   // 直接放在某一格，不捲動
 
 } // namespace zeton::fb

@@ -42,6 +42,7 @@ struct Ctx {
     Range ranges[2 + kMaxBootModules];
     uint32_t nranges = 0;
     int ebs_attempts = 0;
+    LogBox* box = nullptr; // 這次開機的日誌
     bool exited = false;
     Line why; // 失敗原因
 };
@@ -295,7 +296,8 @@ bool write_all(EFI_FILE_PROTOCOL* f, const void* p, uint64_t n) {
 }
 
 // 寫成 log-NN.txt（第一個沒用過的編號；用完就蓋掉 99）。name 是最後的檔名
-bool save_log(EFI_FILE_PROTOCOL* dir, const LogBox& b, CHAR16 (&name)[11]) {
+// b.state = Loader 而且是這次開機的（now）：交接以前先存一份，之後不管發生什麼都有
+bool save_log(EFI_FILE_PROTOCOL* dir, const LogBox& b, CHAR16 (&name)[11], bool now = false) {
     EFI_FILE_PROTOCOL* f = nullptr;
     for (int i = 0; i < 100; ++i) {
         name[4] = CHAR16(u'0' + i / 10);
@@ -307,7 +309,7 @@ bool save_log(EFI_FILE_PROTOCOL* dir, const LogBox& b, CHAR16 (&name)[11]) {
     if (EFI_ERROR(dir->Open(dir, &f, name, EFI_FILE_MODE_READ | EFI_FILE_MODE_WRITE | EFI_FILE_MODE_CREATE, 0))) return false;
     static const char* const how[] = {"", "the kernel printed nothing", "the kernel was still running (it hung, or the PC was reset)", "boot finished", "the kernel stopped with an error"};
     Line head;
-    head.s("Zeton log (").s(kArchName).s("): ").s(how[uint32_t(b.state)]).s("\r\n\r\n");
+    head.s("Zeton log (").s(kArchName).s("): ").s(now ? "loader only, written before starting the kernel" : how[uint32_t(b.state)]).s("\r\n\r\n");
     size_t n = 0;
     while (head.text()[n]) ++n;
     const uint64_t at = b.written % kLogBoxText;
@@ -331,10 +333,12 @@ const char* act_save_log() {
     if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\logs", EFI_FILE_MODE_READ, 0))) return "done";
     uint64_t box = 0;
     bool found = false;
+    uint64_t seen = 0; // 沒找到時，第一個位址現在的內容：看得出 RAM 是被清掉還是被改掉
     for (uint64_t off : kLogBoxAt) {
         EFI_PHYSICAL_ADDRESS a = kRamBase + off;
         if (EFI_ERROR(C.bs->AllocatePages(AllocateAddress, EFI_MEMORY_TYPE(kEfiZetonBootData), kLogBoxBytes / 0x1000, &a))) continue; // 配置得到 = 真的是空閒的 RAM，才可以讀
         auto* b = reinterpret_cast<LogBox*>(a);
+        if (!box) seen = b->magic;
         if (logbox_valid(b)) {
             CHAR16 name[11] = u"log-00.txt";
             found = true;
@@ -355,7 +359,9 @@ const char* act_save_log() {
         wait_enter();
     }
     if (!box) { log().s("logs: no free RAM at the usual addresses, this boot is not recorded").end(); return "done"; }
+    if (!found) log().s("logs: nothing from a previous boot in RAM, found ").hex(seen).s(" at ").hex(box).end();
     logbox_init(reinterpret_cast<LogBox*>(box));
+    C.box = reinterpret_cast<LogBox*>(box);
     log_attach(reinterpret_cast<LogBox*>(box));
     add_module(kLogBoxModule, box, kLogBoxBytes);
     log().s("logs: recording this boot at ").hex(box).end();
@@ -435,6 +441,12 @@ const char* act_exit_boot_services() {
     if (C.ebs_attempts == 1) {
         log().s("ExitBootServices, jumping to kernel").end();
         splash::status("leaving firmware");
+        EFI_FILE_PROTOCOL* dir = nullptr;
+        if (C.box && C.root && !EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\logs", EFI_FILE_MODE_READ, 0))) { // 要在拿記憶體地圖以前
+            CHAR16 name[11] = u"ldr-00.txt";
+            save_log(dir, *C.box, name, true);
+            dir->Close(dir);
+        }
     }
     UINTN map_size = 0, map_key = 0, desc_size = 0;
     uint32_t desc_ver = 0;

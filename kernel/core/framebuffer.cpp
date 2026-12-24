@@ -85,6 +85,11 @@ bool text_start() {
     return true;
 }
 
+bool text_size(uint32_t& cols, uint32_t& rows) { cols = g_cols; rows = g_rows; return g_cols; }
+void text_at(uint32_t col, uint32_t row, char c) {
+    if (col < g_cols && row < g_rows) draw_cell(col, row, c >= 0x20 && c < 0x7F ? c : ' ');
+}
+
 void text_putc(char c) {
     if (c == '\n') return new_line();
     if (c == '\r') { g_cx = 0; return; }

@@ -567,6 +567,21 @@ int main() { return zt::run(); }                 // 等 IPC／訊號 → 變成�
 
 - **直譯器只有 z-init 帶〔定〕**（2026-12-23），其他服務共用它那一份，做法見 §10.7。圖仍由各服務自己跑，只是程式碼不用各放一份。loader 和核心例外：它們在 z-init 起來以前就要跑圖，各留自己的一份。
   - 現在的 kernel 綁定只有「進入 state」（`ZETON_STATE_ACTION`）。這裡要補「離開」和「轉移」兩種。
+- **函式名稱跟著 state 走〔定〕**（2026-12-25 使用者決定）。寫 `ZT_ENTER(圖, state)` 就同時定義函式、取好名稱、登記給直譯器，不另外取名，也不另外寫一行綁定：
+
+| 寫法 | 函式名稱 | 什麼時候執行 |
+|---|---|---|
+| `ZT_ENTER(kernel, memory)` | `kernel_memory` | 進入 state |
+| `ZT_EXIT(demo, work)` | `demo_work_exit` | 離開 state |
+| `ZT_ON(demo, idle, number_back)` | `demo_idle_on_number_back` | 走這條轉移 |
+
+  - **前面要加圖的名稱**：只用 `memory`、`ipc` 會和程式裡別的名稱撞在一起，不同的圖也常有同名的 state（例如 `idle`、`crash`）。
+  - 名稱裡的 `-`、`.` 寫成 `_`。圖名開頭的 `z-` 照舊去掉。
+  - 核心和服務用同一組寫法。核心原本的 `ZETON_STATE_ACTION(kernel, memory, st_memory)` 要拿掉，也因此補上離開和轉移兩種。
+  - 同一個 state 綁兩次，編譯就失敗。名稱打錯、圖上沒有的，由 `scxml-check` 在建置時擋下來；**`kernel.elf` 也要檢查**（現在只檢查服務）。
+  - 當機紀錄、GDB、反組譯看到的就是 `kernel_memory`，一眼知道是哪張圖的哪個 state。現在服務的函式叫 `zt_fn_3` 這種編號，看不出來。
+  - 沒有對應函式的 state 是正常的：它只等事件。
+  - **state 改名，函式也要一起改名**，這是「只改圖」的例外。
 - **內建原文**：建置時放進 ELF 的 `.zeton.scxml` section。
 - **載入時更換**：開機檔裡有 `services/<名稱>.scxml` 時，z-init 把它以唯讀 Frame 交給服務，優先使用。解析失敗，或圖上缺了程式必要的 state，就退回內建的，並回報原因。執行中更換沿用現有的「先載入新的、成功才取代」。
 - **建置時檢查**：`os/tools/scxml-check` 比對圖和程式的綁定。綁了圖上沒有的 state 或事件是錯誤；圖上有、程式沒綁的只提醒（那個 state 可能本來就沒有動作）。

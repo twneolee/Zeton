@@ -866,7 +866,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 - 主／備 z-init：在主 z-init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
 - 服務表：隨機改壞幾個位元，B 要能接手，只隔離那一筆；另外做一支「每次重建都害死主 z-init」的服務，最後要標成放棄，系統不能進 `degraded`。
 - z-init 的結果用固定格式印到序列埠（`ok 3 - cross-aspace call`），測試程式只認這個格式。
-- **測不到的**：cache 維護、記憶體排序、真正的速度、真的 TLB 在有 PCID／ASID 時的行為（只有模型測過）。模擬器和 QEMU TCG 都不會暴露前兩項。要等 HVF、WHPX（x86）和 ARM 實機；在那之前相關程式要在註解寫明理由並單獨審查。
+- **測不到的**：cache 維護、記憶體排序、真正的速度、ARM 和 RISC-V 真的 TLB 在有 ASID 時的行為（只有模型測過；x86 的 PCID 已在實機跑過 z-init 的檢查）。模擬器和 QEMU TCG 都不會暴露前兩項。要等 HVF、WHPX（x86）和 ARM 實機；在那之前相關程式要在註解寫明理由並單獨審查。
 
 ### 12.1 實機測試〔定〕
 
@@ -898,7 +898,7 @@ S6 做完就在一台 x86_64 PC 上用 USB 隨身碟開機，不等到 S9。中�
 | z-init 自己也有備援 | 第 48–53 項；`-stress` 隨機弄死 300 次、`-bothdead` |
 | 螢幕上看得到每支程式目前的狀態 | 模擬器測試從畫面像素認回看板的文字 |
 
-**實機**（2026-12-24）：MacBook Air 2014 從 USB 開機，z-init 的檢查走到 `all ok`。PCID 有沒有用上、記憶體地圖、睡眠情形要看日誌檔，還沒收回。ARM、RISC-V 還沒有實機。
+**實機**（2026-12-24）：MacBook Air 2014 從 USB 開機，z-init 的 53 項檢查全過，而且用上了 PCID（`address space ids: 12 bits`），所以真的 TLB 在有編號時也走過這些檢查。8 GB 的 RAM 交出 8127 MiB。還沒量的：睡眠時的耗電、IPC 的實際時間。ARM、RISC-V 還沒有實機。
 
 ## 13. 實作步驟
 

@@ -50,8 +50,13 @@ logs)
   sudo diskutil mount readOnly "${DISK}s1" || die "掛載失敗：這支不是 Zeton 的隨身碟？"
   AT="$(info "${DISK}s1" 'Mount Point')"
   OUT="$ROOT/build/usb-logs"; mkdir -p "$OUT"
-  if ls "$AT"/Zeton/logs/log-*.txt >/dev/null 2>&1; then cp "$AT"/Zeton/logs/log-*.txt "$OUT"/ && echo "日誌在 ${OUT} ：" && ls "$OUT"
-  else echo "隨身碟裡沒有日誌（重開機後要再從 USB 開一次，才會存）"; fi
+  { date; echo "掛載在：${AT}"; ls -la "$AT/Zeton/logs"; } > "$OUT/last-run.txt" 2>&1 # 出問題時看這個
+  if ! ls "$AT/Zeton/logs" >/dev/null 2>&1; then
+    cat "$OUT/last-run.txt"
+    echo "讀不到隨身碟的 Zeton/logs。上面若是 Operation not permitted：到「系統設定 → 隱私權與安全性 → 檔案與檔案夾」，允許終端機讀取卸除式卷宗，再跑一次"
+  elif ls "$AT"/Zeton/logs/log-*.txt >/dev/null 2>&1; then
+    cp "$AT"/Zeton/logs/log-*.txt "$OUT"/ && echo "日誌在 ${OUT} ：" && ls "$OUT" || echo "複製失敗"
+  else echo "隨身碟讀得到，但裡面沒有日誌（重開機後要再從 USB 開一次，才會存）"; fi
   diskutil eject "$DISK" >/dev/null 2>&1; echo "可以拔掉了。" ;;
 *) sed -n '2,5p' "$0"; exit 1 ;;
 esac

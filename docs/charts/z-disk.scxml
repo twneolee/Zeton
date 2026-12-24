@@ -1,0 +1,19 @@
+<!-- z-disk：一顆磁碟的一生，由 z-fsd 跑，每顆磁碟一份；#_peer 是這顆磁碟的驅動（階段二 §9.2）。骨架 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-disk" initial="waiting">
+  <state id="waiting"> <!-- 等磁碟：先問一次，磁碟可能早就好了 -->
+    <onentry><send event="disk.query" target="#_peer"/></onentry>
+    <transition event="peer.up"><send event="disk.query" target="#_peer"/></transition> <!-- 驅動起來了，再問 -->
+    <transition event="disk.ready" target="scanning"/> <!-- 磁碟好了 -->
+  </state>
+  <state id="scanning"> <!-- 看分區表：GPT 或 MBR，找出每個分區 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="unusable"/> <!-- error.table：分區表壞了或看不懂 -->
+    <transition event="disk.lost peer.down" target="waiting"/> <!-- 磁碟在重設／驅動當掉 -->
+  </state>
+  <state id="serving"> <!-- 可以用：每個分區各開一份 z-volume -->
+    <transition event="disk.lost peer.down" target="waiting"/> <!-- 磁碟在重設／驅動當掉 -->
+  </state>
+  <state id="unusable"> <!-- 不能用：沒有認得的分區 -->
+    <transition event="disk.lost peer.down" target="waiting"/> <!-- 磁碟在重設／驅動當掉 -->
+  </state>
+</scxml>

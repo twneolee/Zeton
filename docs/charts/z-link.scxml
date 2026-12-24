@@ -1,0 +1,31 @@
+<!-- z-link：一張網路卡的位址，由 z-netd 跑，每張卡一份；#_peer 是這張卡的驅動（階段二 §9.3）。骨架 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-link" initial="waiting">
+  <state id="waiting"> <!-- 等網路線：先問一次，可能早就接上了 -->
+    <onentry><send event="link.query" target="#_peer"/></onentry>
+    <transition event="peer.up"><send event="link.query" target="#_peer"/></transition> <!-- 驅動起來了，再問 -->
+    <transition event="link.up" target="address"/> <!-- 線接上了 -->
+  </state>
+  <state id="address" initial="discover"> <!-- 要位址：DHCP -->
+    <transition event="link.down peer.down" target="waiting"/> <!-- 線拔掉了／驅動當掉 -->
+    <state id="discover"> <!-- 找伺服器：廣播問誰能給位址 -->
+      <transition event="dhcp.offer" target="request"/> <!-- 有人回答 -->
+      <transition event="timeout" target="discover"/> <!-- 沒人回答，隔久一點再問 -->
+    </state>
+    <state id="request"> <!-- 要這個位址 -->
+      <transition event="dhcp.ack" target="up"/> <!-- 給了 -->
+      <transition event="dhcp.nak timeout" target="discover"/> <!-- 不給／沒回答 -->
+    </state>
+  </state>
+  <state id="up" initial="leased"> <!-- 可以用：封包不經過圖 -->
+    <onentry><send event="address.ready" target="#_parent"/></onentry>
+    <onexit><send event="address.lost" target="#_parent"/></onexit>
+    <transition event="link.down peer.down" target="waiting"/> <!-- 線拔掉了／驅動當掉 -->
+    <state id="leased"> <!-- 租到位址 -->
+      <transition event="lease.renew" target="renewing"/> <!-- 租期過一半 -->
+    </state>
+    <state id="renewing"> <!-- 續租：連線照常 -->
+      <transition event="dhcp.ack" target="leased"/> <!-- 續到了 -->
+      <transition event="dhcp.nak lease.expired" target="address"/> <!-- 不給續／到期了 -->
+    </state>
+  </state>
+</scxml>

@@ -1,0 +1,13 @@
+<!-- z-netd：網路協定的主圖；每張網路卡在 z-link（階段二 §9.3）。骨架，和 z-link 一起取代 services/net 現在那張 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-netd" initial="offline">
+  <state id="offline"> <!-- 沒有網路：一張卡都沒拿到位址 -->
+    <transition event="address.ready" target="online"/> <!-- 有一張卡拿到位址了 -->
+  </state>
+  <state id="online"> <!-- 有網路：封包不經過圖 -->
+    <onentry><send event="net.up" target="#z-tlsd"/></onentry>
+    <onexit><send event="net.down" target="#z-tlsd"/></onexit>
+    <transition event="net.query"><send event="net.up" target="#z-tlsd"/></transition> <!-- 對方剛起來，再說一次 -->
+    <transition event="address.lost"/> <!-- 少了一張，數一數還剩幾張 -->
+    <transition event="addresses.none" target="offline"/> <!-- 一張都不剩 -->
+  </state>
+</scxml>

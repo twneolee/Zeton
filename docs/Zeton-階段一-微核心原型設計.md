@@ -563,31 +563,41 @@ stateDiagram-v2
 ### 10.2 每支程式自帶 SCXML〔定〕（R1、R2、R3）
 
 ```cpp
-// z-npud.scxml 畫流程；程式只補每個 state 的內容
-ZT_CHART("z-npud.scxml")                         // 原文放進 ELF 的 .zeton.scxml
-ZT_ENTER(npud, inferencing) { start_npu(); }     // 進入 state
-ZT_EXIT (npud, inferencing) { stop_npu(); }      // 離開 state
-ZT_ON   (npud, idle, tensor_ready) { ... }       // 走某條轉移
-int main() { return zt::run(); }                 // 等 IPC／訊號 → 變成事件 → 推動狀態圖
+// npud.cpp：z-npud.scxml 的程式全部在這裡
+ZT_CHART("z-npud.scxml")                              // 原文放進 ELF 的 .zeton.scxml
+class npud {                                          // 一張圖一個 class
+    Queue queue;                                      // 這張圖自己的資料
+  public:
+    ZT_ENTER(npud, inferencing) { queue.start(); }    // 進入 state
+    ZT_EXIT (npud, inferencing) { queue.stop(); }     // 離開 state
+    ZT_ON   (npud, idle, tensor_ready) { ... }        // 走某條轉移
+};
+int main() { return zt::run<npud>(); }                // 等 IPC／訊號 → 變成事件 → 推動狀態圖
 ```
 
 - **直譯器只有 z-init 帶〔定〕**（2026-12-23），其他服務共用它那一份，做法見 §10.7。圖仍由各服務自己跑，只是程式碼不用各放一份。loader 和核心例外：它們在 z-init 起來以前就要跑圖，各留自己的一份。
   - 現在的 kernel 綁定只有「進入 state」（`ZETON_STATE_ACTION`）。這裡要補「離開」和「轉移」兩種。
-- **函式名稱跟著 state 走〔定〕**（2026-12-25 使用者決定）。寫 `ZT_ENTER(圖, state)` 就同時定義函式、取好名稱、登記給直譯器，不另外取名，也不另外寫一行綁定：
+- **一張圖 = 一個 class = 一個檔案〔定〕**（2026-12-25 使用者決定；⬜ 程式還沒改）。查一張圖的程式只要開一個檔。
+  - 圖上每個 state 的函式都是這個 class 的成員，不能跑到別的 class。圖自己的資料也放在裡面，不放全域變數。
+  - class 名稱就是圖名（去掉開頭的 `z-`，`-` 寫成 `_`），檔名跟著它：`kernel.scxml` → `class kernel`、`kernel.cpp`。
+  - **可以呼叫別的 class，但只能當工具用**：例如 `kernel::memory()` 呼叫 `mm::audit()`。工具不送 event、不換 state、不知道自己在哪張圖裡；要送什麼 event，由 state 的函式看結果決定。state 的函式不能只是把整件事轉手給別的 class。
+  - 同一張圖要跑好幾份時（`z-service`、每個分區、每張網路卡），一份圖就是一個物件，資料不會混在一起。
+  - 核心、loader、服務都一樣。`kmain.cpp` 只留狀態圖載入前的步驟。
+- **函式名稱就是 state 名稱〔定〕**（2026-12-25 使用者決定）。寫 `ZT_ENTER(圖, state)` 就同時定義函式、取好名稱、登記給直譯器：
 
-| 寫法 | 函式名稱 | 什麼時候執行 |
+| 寫在 class 裡 | 函式名稱 | 什麼時候執行 |
 |---|---|---|
-| `ZT_ENTER(kernel, memory)` | `kernel_memory` | 進入 state |
-| `ZT_EXIT(demo, work)` | `demo_work_exit` | 離開 state |
-| `ZT_ON(demo, idle, number_back)` | `demo_idle_on_number_back` | 走這條轉移 |
+| `ZT_ENTER(kernel, memory)` | `kernel::memory()` | 進入 state |
+| `ZT_EXIT(demo, work)` | `demo::work_exit()` | 離開 state |
+| `ZT_ON(demo, idle, number_back)` | `demo::idle_on_number_back()` | 走這條轉移 |
 
-  - **前面要加圖的名稱**：只用 `memory`、`ipc` 會和程式裡別的名稱撞在一起，不同的圖也常有同名的 state（例如 `idle`、`crash`）。
-  - 名稱裡的 `-`、`.` 寫成 `_`。圖名開頭的 `z-` 照舊去掉。
-  - 核心和服務用同一組寫法。核心原本的 `ZETON_STATE_ACTION(kernel, memory, st_memory)` 要拿掉，也因此補上離開和轉移兩種。
-  - 同一個 state 綁兩次，編譯就失敗。名稱打錯、圖上沒有的，由 `scxml-check` 在建置時擋下來；**`kernel.elf` 也要檢查**（現在只檢查服務）。
-  - 當機紀錄、GDB、反組譯看到的就是 `kernel_memory`，一眼知道是哪張圖的哪個 state。現在服務的函式叫 `zt_fn_3` 這種編號，看不出來。
+  - 名稱裡的 `-`、`.` 寫成 `_`。核心原本的 `ZETON_STATE_ACTION(kernel, memory, st_memory)` 要拿掉，也因此補上離開和轉移兩種。
+  - 同一個 state 綁兩次，編譯就失敗。名稱打錯、圖上沒有的，由 `scxml-check` 在建置時擋下來；**`kernel.elf` 和 loader 也要檢查**（現在只檢查服務）。
+  - 當機紀錄、GDB、反組譯看到的就是 `kernel::memory()`，一眼知道是哪張圖的哪個 state。
   - 沒有對應函式的 state 是正常的：它只等事件。
   - **state 改名，函式也要一起改名**，這是「只改圖」的例外。
+  - **state 不能用 C++ 的保留字**（`using`、`default`、`new`……），`scxml-check` 要擋。現有的只有 `z-demo` 的 `using`，改成 `calling`。
+  - 已用 clang 試過：成員函式照樣能放進自己的 `.zeton.text.<圖>.<state>` section，登記表能指到它，三個架構都編得過。g++ 編得過但登記表的排列不同，不能照同一種方式讀；主機端測試要用到登記表時要另外處理。
 - **內建原文**：建置時放進 ELF 的 `.zeton.scxml` section。
 - **載入時更換**：開機檔裡有 `services/<名稱>.scxml` 時，z-init 把它以唯讀 Frame 交給服務，優先使用。解析失敗，或圖上缺了程式必要的 state，就退回內建的，並回報原因。執行中更換沿用現有的「先載入新的、成功才取代」。
 - **建置時檢查**：`os/tools/scxml-check` 比對圖和程式的綁定。綁了圖上沒有的 state 或事件是錯誤；圖上有、程式沒綁的只提醒（那個 state 可能本來就沒有動作）。

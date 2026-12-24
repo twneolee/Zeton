@@ -1,0 +1,9 @@
+#!/bin/sh
+# 檢查 docs/charts 的圖：靜態檢查、終點、放在一起跑 3000 輪。改了圖就跑一次
+set -e
+here=$(cd "$(dirname "$0")" && pwd); root=$here/../../..; out=$(mktemp -d); trap 'rm -rf "$out"' EXIT
+python3 "$here/lint.py" "$here/.."
+for t in ends together; do
+  ${CXX:-g++} -std=c++20 -O2 -I"$root/libs/scxml/include" -I"$root/include" "$here/$t.cpp" "$root"/libs/scxml/src/*.cpp -o "$out/$t"
+  "$out/$t" "$here/.."
+done

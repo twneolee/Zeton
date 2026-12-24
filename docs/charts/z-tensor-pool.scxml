@@ -1,0 +1,19 @@
+<!-- z-tensor-pool：共用大塊記憶體，傳資料不用拷貝（階段二 §9.4）。骨架 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-tensor-pool" initial="restoring">
+  <state id="restoring"> <!-- 還原：從帳本頁看誰拿著哪一塊 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="rebuilding"/> <!-- error.ledger：帳本壞了 -->
+  </state>
+  <state id="serving"> <!-- 服務中：配置、收回用 Call 進來，不經過圖 -->
+    <transition event="peer.down" target="reclaiming"/> <!-- 使用的服務當掉 -->
+  </state>
+  <state id="reclaiming"> <!-- 收回：把當掉那支手上的收回來 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="rebuilding"/> <!-- error.ledger：帳本對不起來 -->
+  </state>
+  <state id="rebuilding"> <!-- 整池重來：通知所有使用者 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="broken"/> <!-- error.memory：拿不到記憶體 -->
+  </state>
+  <state id="broken"/> <!-- 不能用：等人重啟這支服務 -->
+</scxml>

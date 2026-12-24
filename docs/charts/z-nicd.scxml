@@ -1,0 +1,25 @@
+<!-- z-nicd：網路卡驅動，一張卡一份（階段二 §8.6、§9.3）。骨架 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-nicd" initial="setup">
+  <state id="setup"> <!-- 設定裝置：先重設，再建收、送佇列 -->
+    <transition event="done" target="unplugged"/>
+    <transition event="error.absent" target="absent"/> <!-- 沒有網路卡 -->
+    <transition event="error.*" target="resetting"/> <!-- error.device：裝置沒照規定回應 -->
+  </state>
+  <state id="unplugged"> <!-- 沒有連線：等網路線 -->
+    <transition event="wire.up" target="linked"/> <!-- 線接上了 -->
+    <transition event="device.error" target="resetting"/> <!-- 裝置出錯 -->
+  </state>
+  <state id="linked"> <!-- 連線中：封包走共用記憶體，不經過圖 -->
+    <onentry><send event="link.up" target="#z-netd"/></onentry>
+    <onexit><send event="link.down" target="#z-netd"/></onexit>
+    <transition event="link.query"><send event="link.up" target="#z-netd"/></transition> <!-- 對方剛起來，再說一次 -->
+    <transition event="wire.down" target="unplugged"/> <!-- 線拔掉了 -->
+    <transition event="device.error" target="resetting"/> <!-- 裝置出錯 -->
+  </state>
+  <state id="resetting"> <!-- 重設裝置：掉的封包不補，算次數 -->
+    <transition event="done" target="setup"/>
+    <transition event="limit error.*" target="broken"/> <!-- 30 秒內超過 3 次／停不下來 -->
+  </state>
+  <state id="broken"/> <!-- 不能用：等人重啟這支服務 -->
+  <state id="absent"/> <!-- 沒有裝置：睡著，不算故障 -->
+</scxml>

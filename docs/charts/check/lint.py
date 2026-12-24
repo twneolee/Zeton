@@ -1,0 +1,26 @@
+# 靜態檢查：target 都存在、送出去的 event 有人收、每個 state 和 event 都有註解、註解數和 event 數相同
+import sys,glob,re,os
+import xml.etree.ElementTree as ET
+N='{http://www.w3.org/2005/07/scxml}'; C={}
+for f in sorted(glob.glob(sys.argv[1]+'/*.scxml')):
+    r=ET.parse(f).getroot(); n=r.get('name'); assert n==os.path.basename(f)[:-6]; C[n]=r
+HOST={'z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd'}; PEER={'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd']}
+match=lambda d,e: any(p=='*' or e==p.removesuffix('.*') or e.startswith(p.removesuffix('.*')+'.') for p in d.split())
+ev={n:[t.get('event') for t in r.iter(N+'transition')] for n,r in C.items()}
+bad=0
+for n,r in C.items():
+    ids={s.get('id') for t in('state','final','parallel') for s in r.iter(N+t)}
+    for t in r.iter(N+'transition'):
+        if t.get('target') and t.get('target') not in ids: print(n,'沒有這個 state',t.get('target'));bad+=1
+    for s in r.iter(N+'send'):
+        e,t=s.get('event'),s.get('target')[1:]
+        to=PEER[n] if t=='_peer' else [HOST[n]] if t=='_parent' else [t]
+        for x in to:
+            fam=[x]+[k for k,h in HOST.items() if h==x and n in PEER.get(k,[])]
+            if not any(match(d,e) for y in fam for d in ev[y]): print(f'{n} 送 {e} 給 {x}，但沒人收');bad+=1
+    for l in open(f'{sys.argv[1]}/{n}.scxml'):
+        if '<state id' in l and '<!--' not in l or ('<transition' in l and 'event="done"' not in l and '<!--' not in l): print(n,'少註解',l.strip());bad+=1
+        m=re.search(r'event="([^"]+)".*<!-- (.*) -->',l)
+        if m and '<transition' in l and len(m[1].split())!=len(re.split('／',m[2])): print(n,'註解數不對',l.strip());bad+=1
+print(len(C),'張，',sum(len(list(r.iter(N+'state')))+len(list(r.iter(N+'final'))) for r in C.values()),'個 state，問題',bad)
+sys.exit(1 if bad else 0)

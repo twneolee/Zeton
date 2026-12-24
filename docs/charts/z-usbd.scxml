@@ -1,0 +1,27 @@
+<!-- z-usbd：USB 控制器 xHCI（階段二 §9.5，P13）。骨架 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-usbd" initial="taking">
+  <state id="taking"> <!-- 要回控制權：韌體可能還在用 -->
+    <transition event="done" target="setup"/>
+    <transition event="error.absent" target="absent"/> <!-- 沒有 xHCI -->
+    <transition event="error.*" target="broken"/> <!-- error.firmware：韌體不放手 -->
+  </state>
+  <state id="setup"> <!-- 設定控制器：先重設，再建佇列 -->
+    <transition event="done" target="enumerating"/>
+    <transition event="error.*" target="resetting"/> <!-- error.device：控制器沒照規定回應 -->
+  </state>
+  <state id="enumerating"> <!-- 認裝置：看每個孔，新的通知對應的服務，拔掉的也通知 -->
+    <transition event="port.change usb.query" target="enumerating"/> <!-- 又有變化／對方剛起來：從頭再看，不然會漏 -->
+    <transition event="scan.finished" target="ready"/> <!-- 都看完了 -->
+    <transition event="device.error" target="resetting"/> <!-- 控制器出錯 -->
+  </state>
+  <state id="ready"> <!-- 可以用：資料不經過圖 -->
+    <transition event="port.change usb.query" target="enumerating"/> <!-- 有東西插上或拔掉／對方剛起來 -->
+    <transition event="device.error" target="resetting"/> <!-- 控制器出錯 -->
+  </state>
+  <state id="resetting"> <!-- 重設控制器：裝置都當成拔掉，算次數 -->
+    <transition event="done" target="setup"/>
+    <transition event="limit error.*" target="broken"/> <!-- 30 秒內超過 3 次／停不下來 -->
+  </state>
+  <state id="broken"/> <!-- 不能用：等人重啟這支服務 -->
+  <state id="absent"/> <!-- 沒有裝置：睡著，不算故障 -->
+</scxml>

@@ -1,0 +1,29 @@
+<!-- z-volume：一個分區的一生，由 z-fsd 跑，每個分區一份（階段二 §9.2）。骨架 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-volume" initial="absent">
+  <state id="absent"> <!-- 沒有裝置 -->
+    <transition event="volume.found" target="checking"/> <!-- 裝置出現 -->
+  </state>
+  <state id="checking"> <!-- 檢查：認格式，清掉上次斷電的半成品 -->
+    <transition event="done" target="mounted"/>
+    <transition event="error.*" target="rejected"/> <!-- error.format：認不得；error.damaged：壞了 -->
+    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+  </state>
+  <state id="mounted"> <!-- 掛載中：可以用 -->
+    <onentry><send event="volume.mounted" target="#_parent"/></onentry>
+    <onexit><send event="volume.lost" target="#_parent"/></onexit>
+    <transition event="cmd.umount" target="unmounting"/> <!-- 要求卸載 -->
+    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+  </state>
+  <state id="unmounting"> <!-- 卸載：不收新的，寫完手上的，最多等 10 秒 -->
+    <transition event="done" target="unmounted"/>
+    <transition event="error.* timeout" target="mounted"/> <!-- error.write：寫不進去／10 秒了還有檔案開著 -->
+    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+  </state>
+  <state id="unmounted"> <!-- 已卸載：可以安全拔掉 -->
+    <transition event="cmd.mount" target="checking"/> <!-- 要求掛載 -->
+    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+  </state>
+  <state id="rejected"> <!-- 不能用：說明原因 -->
+    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+  </state>
+</scxml>

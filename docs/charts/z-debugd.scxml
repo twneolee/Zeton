@@ -1,0 +1,26 @@
+<!-- z-debugd：序列埠、日誌、GDB（階段二 §5）。attach、text、quiet 已經在跑，其他是 P2 的骨架 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-debugd" initial="attach">
+  <state id="attach"> <!-- 看拿到了什麼 -->
+    <transition event="console.ok" target="text"/> <!-- 有序列埠 -->
+    <transition event="console.none" target="quiet"/> <!-- 沒有序列埠 -->
+  </state>
+  <state id="text"> <!-- 文字模式：印日誌，輸入的字給 z-shell -->
+    <transition event="cmd.gdb" target="gdb"/> <!-- 下了 gdb 命令 -->
+    <transition event="console.lost" target="quiet"/> <!-- 核心收回序列埠 -->
+  </state>
+  <state id="gdb" initial="halted"> <!-- GDB 模式：日誌先存著 -->
+    <transition event="gdb.detach target.gone" target="flushing"/> <!-- 離開 GDB／那支服務被收掉 -->
+    <transition event="console.lost" target="quiet"/> <!-- 核心收回序列埠 -->
+    <state id="halted"> <!-- 停住：看暫存器、記憶體 -->
+      <transition event="gdb.continue gdb.step" target="going"/> <!-- 繼續／走一步 -->
+    </state>
+    <state id="going"> <!-- 執行中：等它停下來 -->
+      <transition event="target.stopped gdb.interrupt" target="halted"/> <!-- 停在中斷點或當掉／按了 Ctrl+C -->
+    </state>
+  </state>
+  <state id="flushing"> <!-- 補印：把存著的日誌印出來 -->
+    <transition event="done" target="text"/>
+    <transition event="console.lost" target="quiet"/> <!-- 核心收回序列埠 -->
+  </state>
+  <state id="quiet"/> <!-- 安靜：只轉送飛行紀錄 -->
+</scxml>

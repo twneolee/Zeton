@@ -1,0 +1,10 @@
+<!-- z-fsd：檔案系統的主圖；磁碟在 z-disk，分區在 z-volume（階段二 §9.2）。骨架 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-fsd" initial="empty">
+  <state id="empty"> <!-- 沒有分區：開檔都回錯誤 -->
+    <transition event="volume.mounted" target="serving"/> <!-- 第一個分區掛上了 -->
+  </state>
+  <state id="serving"> <!-- 服務中：開檔、讀檔用 Call 進來，不經過圖 -->
+    <transition event="volume.lost"/> <!-- 少了一個，數一數還剩幾個 -->
+    <transition event="volumes.none" target="empty"/> <!-- 一個都不剩 -->
+  </state>
+</scxml>

@@ -10,7 +10,7 @@ void clear(uint32_t rgb);
 void fill_rect(uint32_t x, uint32_t y, uint32_t w, uint32_t h, uint32_t rgb);
 void draw_boot_splash();
 
-// 文字畫面（日誌用）：清掉整個畫面，從左上角開始；寫滿往上捲半頁
+// 文字畫面（日誌用）：清掉整個畫面，上方中間放圖示，字從圖示下面開始；寫滿往上捲半頁
 bool text_start();
 void text_putc(char c);
 bool text_size(uint32_t& cols, uint32_t& rows); // 文字畫面有幾欄幾列；還不能用時回 false

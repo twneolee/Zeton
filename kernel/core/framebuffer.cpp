@@ -1,5 +1,6 @@
 #include <zeton/framebuffer.h>
 #include "../../boot/uefi/font.h" // 和 loader 用同一套點陣字
+#include "../../boot/uefi/icon.h" // 和同一個圖示
 
 namespace zeton::fb {
 
@@ -47,13 +48,14 @@ namespace font = loader::font;
 constexpr uint32_t kMaxCols = 256, kMaxRows = 128, kMargin = 4;
 char g_cell[kMaxRows][kMaxCols]; // 畫面上現在的字：捲動時只重畫有變的，不去讀 framebuffer（很慢）
 uint32_t g_cols = 0, g_rows = 0, g_cx = 0, g_cy = 0, g_scale = 1;
+uint32_t g_top = 0; // 文字從這裡開始；上面是圖示，不跟著捲動
 
 void draw_cell(uint32_t col, uint32_t row, char ch) {
     if (g_cell[row][col] == ch) return;
     g_cell[row][col] = ch;
     auto* base = reinterpret_cast<volatile uint32_t*>(g.base);
     const uint8_t* a = &font::kAscii[(ch - 0x20) * font::kCellW * font::kCellH];
-    const uint32_t x0 = kMargin + col * font::kCellW * g_scale, y0 = kMargin + row * font::kCellH * g_scale;
+    const uint32_t x0 = kMargin + col * font::kCellW * g_scale, y0 = g_top + kMargin + row * font::kCellH * g_scale;
     for (uint32_t y = 0; y < font::kCellH * g_scale; ++y)
         for (uint32_t x = 0; x < font::kCellW * g_scale; ++x) {
             uint32_t v = a[y / g_scale * font::kCellW + x / g_scale] * 0xE0u / 255;
@@ -74,13 +76,19 @@ bool text_start() {
     if (!g_ok) return false;
     g_scale = g.width >= 2560 ? 2 : 1;
     g_cols = (g.width - 2 * kMargin) / (font::kCellW * g_scale);
-    g_rows = (g.height - 2 * kMargin) / (font::kCellH * g_scale);
+    const uint32_t r = g.height / 24, half = loader::icon::extent(r, g_scale); // 整個圖示約是畫面高的八分之一
+    g_top = g.height >= 400 && g.width >= 400 ? 2 * half + kMargin : 0;       // 畫面太小就不放，留給字
+    g_rows = (g.height - g_top - 2 * kMargin) / (font::kCellH * g_scale);
     if (g_cols > kMaxCols) g_cols = kMaxCols;
     if (g_rows > kMaxRows) g_rows = kMaxRows;
     if (g_cols < 20 || g_rows < 4) return false;
     clear(0);
-    for (auto& r : g_cell)
-        for (char& c : r) c = ' ';
+    if (g_top) loader::icon::draw(int32_t(g.width / 2), int32_t(half + kMargin / 2), r, g_scale, [](int32_t) { return 0u; },
+        [](int32_t x, int32_t y, uint32_t rgb) {
+            if (x >= 0 && y >= 0 && uint32_t(x) < g.width && uint32_t(y) < g.height) reinterpret_cast<volatile uint32_t*>(g.base)[uint64_t(y) * g.pixels_per_line + uint32_t(x)] = encode(rgb);
+        });
+    for (auto& row : g_cell)
+        for (char& c : row) c = ' ';
     g_cx = g_cy = 0;
     return true;
 }

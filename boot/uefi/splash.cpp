@@ -14,6 +14,7 @@
 // 全部用整數運算（RISC-V 版不用浮點），圖示邊緣用 4×4 超取樣反鋸齒。
 #include "loader.h"
 #include "font.h"
+#include "icon.h"
 
 namespace loader::splash {
 
@@ -37,7 +38,7 @@ char g_log[kLogRows][kLogCols + 1];
 int g_log_count = 0;
 
 constexpr uint32_t kBgTop = 0x05080F, kBgBottom = 0x0D1829;
-constexpr uint32_t kLight = 0xE9F2FF, kDark = 0x0A1220, kRing = 0x39B4FF, kZeton = 0x1F3D5C;
+using loader::icon::kLight, loader::icon::kDark;
 constexpr uint32_t kText = 0xE9F2FF, kDim = 0x6F88A3, kLogText = 0x4F6884, kDone = 0x39B4FF, kPending = 0x2A3F57,
                    kFail = 0xFF5A5A;
 
@@ -56,12 +57,7 @@ inline void put(uint32_t x, uint32_t y, uint32_t rgb) {
 }
 inline uint32_t get(uint32_t x, uint32_t y) { return decode(*at(x, y)); }
 
-inline uint32_t mix(uint32_t a, uint32_t b, uint32_t t /*0..256*/) {
-    uint32_t r = (((a >> 16) & 0xFF) * (256 - t) + ((b >> 16) & 0xFF) * t) >> 8;
-    uint32_t gg = (((a >> 8) & 0xFF) * (256 - t) + ((b >> 8) & 0xFF) * t) >> 8;
-    uint32_t bb = ((a & 0xFF) * (256 - t) + (b & 0xFF) * t) >> 8;
-    return (r << 16) | (gg << 8) | bb;
-}
+using loader::icon::mix;
 inline void blend(uint32_t x, uint32_t y, uint32_t rgb, uint32_t alpha /*0..255*/) {
     if (x >= W || y >= H || alpha == 0) return;
     put(x, y, alpha >= 255 ? rgb : mix(get(x, y), rgb, alpha + (alpha >> 7)));
@@ -137,76 +133,9 @@ uint32_t title(uint32_t top) {
     return th;
 }
 
-// ---- 圖示：無極（外圈）生太極（陰陽圖）----
-// 座標單位：1/8 像素，(X, Y) 相對圓心，Y 向下
-struct Icon {
-    int64_t r8, ring8, zeton_in8, zeton_out8;
-};
-
-uint32_t icon_sample(const Icon& ic, int64_t X, int64_t Y, uint32_t background) {
-    int64_t d2 = X * X + Y * Y;
-    if (d2 <= ic.r8 * ic.r8) {
-        int64_t half = ic.r8 / 2, dot = ic.r8 / 6;
-        int64_t du2 = X * X + (Y + half) * (Y + half); // 上方小圓（陰），中央陽點
-        int64_t dl2 = X * X + (Y - half) * (Y - half); // 下方小圓（陽），中央陰點
-        if (du2 <= dot * dot) return kLight;
-        if (dl2 <= dot * dot) return kDark;
-        if (du2 <= half * half) return kDark;
-        if (dl2 <= half * half) return kLight;
-        return X > 0 ? kLight : kDark;
-    }
-    int64_t ro = ic.r8 + ic.ring8;
-    if (d2 <= ro * ro) return kRing;
-    if (d2 >= ic.zeton_in8 * ic.zeton_in8 && d2 <= ic.zeton_out8 * ic.zeton_out8) return kZeton;
-    return background;
-}
-
-void icon(uint32_t cx, uint32_t cy, uint32_t r) {
-    Icon ic{};
-    ic.r8 = int64_t(r) * 8;
-    ic.ring8 = int64_t(S) * 16;                 // 2 px（大螢幕 4 px）
-    int64_t wr = int64_t(r) * 8 * 29 / 20;      // 無極外圈：1.45 R
-    ic.zeton_in8 = wr - int64_t(S) * 6;
-    ic.zeton_out8 = wr + int64_t(S) * 6;
-    int64_t glow_in = ic.r8 + ic.ring8, glow_out = ic.r8 * 5 / 4;
-
-    int32_t ext = int32_t(ic.zeton_out8 / 8) + 2;
-    for (int32_t py = -ext; py <= ext; ++py) {
-        int32_t y = int32_t(cy) + py;
-        if (y < 0 || uint32_t(y) >= H) continue;
-        uint32_t background = bg(uint32_t(y));
-        for (int32_t px = -ext; px <= ext; ++px) {
-            int32_t x = int32_t(cx) + px;
-            if (x < 0 || uint32_t(x) >= W) continue;
-            int64_t X0 = int64_t(px) * 8, Y0 = int64_t(py) * 8;
-            // 四個角一樣 → 整格同色；否則 4×4 取樣平均
-            uint32_t c00 = icon_sample(ic, X0 - 3, Y0 - 3, background), c11 = icon_sample(ic, X0 + 3, Y0 + 3, background);
-            uint32_t c01 = icon_sample(ic, X0 - 3, Y0 + 3, background), c10 = icon_sample(ic, X0 + 3, Y0 - 3, background);
-            uint32_t out;
-            if (c00 == c11 && c00 == c01 && c00 == c10) {
-                out = c00;
-            } else {
-                uint32_t r_ = 0, g_ = 0, b_ = 0;
-                for (int sy = 0; sy < 4; ++sy)
-                    for (int sx = 0; sx < 4; ++sx) {
-                        uint32_t c = icon_sample(ic, X0 - 3 + sx * 2, Y0 - 3 + sy * 2, background);
-                        r_ += c >> 16;
-                        g_ += (c >> 8) & 0xFF;
-                        b_ += c & 0xFF;
-                    }
-                out = ((r_ / 16) << 16) | ((g_ / 16) << 8) | (b_ / 16);
-            }
-            // 太極外的光暈（只在背景上）
-            if (out == background) {
-                int64_t d2 = X0 * X0 + Y0 * Y0;
-                if (d2 > glow_in * glow_in && d2 < glow_out * glow_out) {
-                    int64_t t = (glow_out * glow_out - d2) * 64 / (glow_out * glow_out - glow_in * glow_in);
-                    out = mix(background, kRing, uint32_t(t));
-                }
-            }
-            put(uint32_t(x), uint32_t(y), out);
-        }
-    }
+void icon(uint32_t cx, uint32_t cy, uint32_t r) { // 太極半徑 r；形狀在 icon.h，kernel 的日誌畫面也用它
+    loader::icon::draw(int32_t(cx), int32_t(cy), r, S, [](int32_t y) { return bg(uint32_t(y)); },
+                       [](int32_t x, int32_t y, uint32_t rgb) { if (x >= 0 && y >= 0) put(uint32_t(x), uint32_t(y), rgb); });
 }
 
 // ---- 流程列 ----

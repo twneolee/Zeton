@@ -74,7 +74,7 @@ banner → graphics → scan → menu → start
 main.cpp        loader：efi_main、各 state 的動作、狀態圖驅動
 bootmgr.cpp     開機管理程式（bootmgr.efi）
 console.cpp     日誌（序列埠／ConOut／開機畫面）
-splash.cpp      圖形開機畫面          font.h  點陣字（產生的）
+splash.cpp      圖形開機畫面          font.h  點陣字（產生的）    icon.h  無極圖示（kernel 的日誌畫面也用）
 arch_x86_64.cpp arch_aarch64.S arch_riscv64.S   各架構交接 zeton_loader_handoff
 rt.cpp          memset／memcpy／memmove（freestanding）
 efi.h elf64.h loader.h          定義

@@ -485,7 +485,20 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 ```
 
   - 用的是「同一支程式裡的子圖」（`type="scxml"`，階段一 §8.7）。不能用 `zeton:service`：那要由 z-init 啟動，而 `bdm` 在 z-init 之前就要用。
-  - `bdm.scxml` 用 `<parallel>` 分成互不相干的幾區：收命令、送 trace。按鍵和計時以後由 z-debugd、z-init 做（§5.1、下面的 K8）。收掉時的動作是放掉 trace 裝置。
+  - `bdm.scxml` 只管主機命令。按鍵和 20 秒計時以後由 z-debugd、z-init 做（§5.1、下面的 K8）；trace 是直譯器自己送的，不用 state。收掉時的動作是放掉 trace 裝置。
+
+```xml
+<scxml name="bdm" initial="waiting" …>
+  <state id="waiting"><transition event="timer.poll" target="checking"/></state>   <!-- 命令信箱沒有中斷，每 10 ms 看一次 -->
+  <state id="checking">
+    <transition event="host.command" target="serving"/>
+    <transition event="host.empty" target="waiting"/>
+  </state>
+  <state id="serving"><transition event="done error.*" target="waiting"/></state>
+</scxml>
+```
+
+  - **「CPU 醒來」不是事件**。中斷要先變成有名字的事件（這裡是 `timer.poll`）才送進圖；被別的中斷叫醒就再睡，圖不動。
   - 兩張圖在同一條執行緒上輪流跑，所以 `bdm` 只能在兩步之間做事；某一步的動作卡死時它幫不上忙，要用模擬器停整台機器。
   - `idle` 之後，這條執行緒就只會睡，它就是 idle 執行緒，不必另外建一條。
   - 核心的直譯器宿主要補 `on_invoke`、`on_cancel`，只收 `type="scxml"`；`zeton:service` 照舊拒絕載入。

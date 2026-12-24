@@ -2,7 +2,7 @@
 //
 // 每個模組 = 一份 SCXML 狀態圖（由 libs/scxml 直譯器執行）+ IPC 端點（之後加上可執行映像）。
 // 修改 .scxml 後重新載入即可改變行為，不需重新編譯 kernel。
-// 狀態圖之間的 <send target="#模組名"> 由這裡轉送；進入 state 時呼叫 ZETON_STATE_ACTION 綁定的函式。
+// 狀態圖之間的 <send target="#模組名"> 由這裡轉送；進入 state 時呼叫 ZT_ENTER、ZT_EXIT、ZT_ON 綁定的函式。
 // AI supervisor（ai/yang、yin、taiji）透過同樣機制監看模組，發現故障時卸載、修正並重新載入。
 #pragma once
 #include <zeton/boot_info.h>
@@ -27,6 +27,7 @@ struct Descriptor {
 };
 
 void load_all(const BootInfo& bi);     // 解析所有 *.scxml 開機模組並登記到 trace 裝置（不輸出日誌）
+const char* kernel_chart_problem();   // 用了內建的 kernel.scxml：為什麼。nullptr = 用開機檔的那份
 scxml::Chart* chart(const char* name); // 依模組名稱找狀態圖
 void start_all();                      // 啟動 kernel 以外的所有狀態圖，處理到穩定，印出狀態
 void run_pending();                    // 處理所有狀態圖的外部佇列（含跨模組 <send>）直到穩定

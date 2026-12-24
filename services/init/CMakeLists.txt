@@ -9,3 +9,9 @@ set_source_files_properties(table.cpp PROPERTIES OBJECT_DEPENDS ${CMAKE_SOURCE_D
 set_source_files_properties(main.cpp PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/z-init.scxml)
 set_source_files_properties(life.cpp PROPERTIES OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/z-service.scxml)
 set(ZETON_INIT_ELF ${CMAKE_BINARY_DIR}/z-init.elf PARENT_SCOPE)
+add_custom_command(OUTPUT ${CMAKE_BINARY_DIR}/z-init.checked
+  COMMAND $<TARGET_FILE:zeton-scxml-check> --table ${CMAKE_BINARY_DIR}/z-init.elf ${CMAKE_CURRENT_SOURCE_DIR}/z-init.scxml ${CMAKE_CURRENT_SOURCE_DIR}/z-service.scxml
+  COMMAND ${CMAKE_COMMAND} -E touch ${CMAKE_BINARY_DIR}/z-init.checked
+  DEPENDS ${CMAKE_BINARY_DIR}/z-init.elf ${CMAKE_CURRENT_SOURCE_DIR}/z-init.scxml ${CMAKE_CURRENT_SOURCE_DIR}/z-service.scxml zeton-scxml-check
+  COMMENT "比對 z-init 的圖和程式")
+add_custom_target(zeton_init_check ALL DEPENDS ${CMAKE_BINARY_DIR}/z-init.checked)

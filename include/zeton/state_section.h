@@ -12,7 +12,7 @@
 //
 // 用法：
 //   ZETON_STATE_DATA(net, dhcp)  static uint32_t xid;
-//   ZETON_STATE_TEXT(net, dhcp)  void dhcp_onentry() { ... }
+//   ZETON_STATE_TEXT(net, dhcp)  void parse_offer() { ... }   // 只給這個 state 用的輔助函式。動作本身用 zeton/state_action.h 的 ZT_ENTER…
 //   ZETON_MODEL(net)             static Ipv4 address;   // DHCP 拿到的 IP 要跨 state 保存
 //
 // 注意：
@@ -28,22 +28,3 @@
 #define ZETON_STATE_DATA(mod, st) __attribute__((section(".zeton.data." ZETON_STR(mod) "." ZETON_STR(st))))
 #define ZETON_MODEL(mod) __attribute__((section(".zeton.model." ZETON_STR(mod))))
 #define ZETON_KEEP __attribute__((used, retain))
-
-// ---- state 動作綁定 ----
-// 進入 <模組>.<state> 時由 SCXML 直譯器呼叫 fn（在 onentry 之前）。
-// 登記表放在 section "zeton_actions"，kernel 用 __start_zeton_actions / __stop_zeton_actions 走訪，
-// 新增動作不需要改任何中央清單。
-//   ZETON_STATE_ACTION(kernel, ipc, st_ipc)
-namespace zeton {
-struct StateAction {
-    const char* module;
-    const char* state;
-    void (*fn)();
-};
-} // namespace zeton
-
-#define ZETON_CAT_(a, b) a##b
-#define ZETON_CAT(a, b) ZETON_CAT_(a, b)
-#define ZETON_STATE_ACTION(mod, st, fn) \
-    __attribute__((section("zeton_actions"), used, retain)) \
-    static const ::zeton::StateAction ZETON_CAT(zeton_action_, __LINE__) = {ZETON_STR(mod), ZETON_STR(st), fn};

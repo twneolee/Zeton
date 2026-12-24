@@ -15,6 +15,7 @@
 #include <stddef.h>
 #include <zeton/scxml/api.h>
 #include <zeton/service_abi.h>
+#include <zeton/state_action.h>
 #include <zeton/statemap.h>
 #include <zeton/sys.h>
 

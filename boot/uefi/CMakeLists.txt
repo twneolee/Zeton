@@ -45,8 +45,8 @@ else()
   set(_asm_flags -march=rv64im -mabi=lp64 -mno-relax)
 endif()
 
-# 一個 EFI 程式：name（CMake 目標）、output（檔名）、其餘是原始檔
-function(zeton_efi_app name output)
+# 一個 EFI 程式：name（CMake 目標）、output（檔名）、scxml（流程圖）、其餘是原始檔
+function(zeton_efi_app name output scxml)
   add_library(${name}_obj OBJECT ${ARGN} ${ZETON_UEFI_COMMON})
   target_include_directories(${name}_obj PRIVATE
     ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/libs/scxml/include
@@ -77,11 +77,16 @@ function(zeton_efi_app name output)
       COMMAND_EXPAND_LISTS
       COMMENT "連結 ${output}")
   endif()
-  add_custom_target(${name} DEPENDS ${_out})
+  add_custom_command(OUTPUT ${_out}.checked
+    COMMAND $<TARGET_FILE:zeton-scxml-check> --table ${_out} ${scxml}
+    COMMAND ${CMAKE_COMMAND} -E touch ${_out}.checked
+    DEPENDS ${_out} ${scxml} zeton-scxml-check
+    COMMENT "比對 ${output} 的圖和程式")
+  add_custom_target(${name} DEPENDS ${_out} ${_out}.checked)
 endfunction()
 
-zeton_efi_app(zeton_loader ${_efi_name} main.cpp platform.cpp ${_arch_src})
-zeton_efi_app(zeton_bootmgr bootmgr.efi bootmgr.cpp)
+zeton_efi_app(zeton_loader ${_efi_name} ${CMAKE_SOURCE_DIR}/boot/scxml/loader.scxml main.cpp platform.cpp ${_arch_src})
+zeton_efi_app(zeton_bootmgr bootmgr.efi ${CMAKE_SOURCE_DIR}/boot/scxml/bootmgr.scxml bootmgr.cpp)
 
 set(ZETON_LOADER_EFI ${CMAKE_BINARY_DIR}/${_efi_name} PARENT_SCOPE)
 set(ZETON_LOADER_EFI_NAME ${_efi_name} PARENT_SCOPE)

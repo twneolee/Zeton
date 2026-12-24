@@ -2,7 +2,7 @@
 //
 // kernel 自己的開機流程由狀態圖 kernel/kernel.scxml 驅動：
 //   console → memory → traps → framebuffer → ipc → modules → statemap → root → idle
-// 進入每個 state 時，libs/scxml 直譯器呼叫 ZETON_STATE_ACTION 綁定的函式；做完由 kmain 送事件：
+// 進入每個 state 時，libs/scxml 直譯器呼叫 ZT_ENTER 綁定的函式；做完由 kmain 送事件：
 // 平常是 "done"，動作可以用 report("error.…") 改成別的，失敗要去哪裡由狀態圖決定。
 // 狀態圖原文在 BootInfo 的模組記憶體裡，要有正式頁表才讀得到，所以 mm::init 在狀態圖之前做。
 // 改 kernel.scxml 就能改開機順序，不用重新編譯。
@@ -16,6 +16,7 @@
 #include <zeton/mm.h>
 #include <zeton/module.h>
 #include <zeton/root.h>
+#include <zeton/state_action.h>
 #include <zeton/state_section.h>
 #include <zeton/statemap_lookup.h>
 #include <zeton/thread.h>
@@ -46,7 +47,7 @@ void run_global_constructors() {
 }
 
 // ---- states ----
-ZETON_STATE_TEXT(kernel, console) void st_console() {
+ZT_ENTER(kernel, console) {
     klog::puts("\n==============================\n");
     klog::puts(" Zeton kernel  (J.A.R.V.I.S)\n");
     klog::puts("==============================\n");
@@ -73,7 +74,7 @@ ZETON_STATE_TEXT(kernel, console) void st_console() {
     klog::puts("\n");
 }
 
-ZETON_STATE_TEXT(kernel, memory) void st_memory() {
+ZT_ENTER(kernel, memory) {
     mm::Audit a = mm::audit();
     auto kib = [](const char* label, uint64_t v) { klog::puts(label); klog::dec(v / 1024); klog::puts("K"); };
     kib("[mm] image rx=", a.rx);
@@ -88,7 +89,7 @@ ZETON_STATE_TEXT(kernel, memory) void st_memory() {
 }
 
 // 中斷控制器、計時器；真的收到一次計時器中斷才算好。之後 bdm 一直開著中斷執行
-ZETON_STATE_TEXT(kernel, traps) void st_traps() {
+ZT_ENTER(kernel, traps) {
     const PlatformInfo& p = g_boot->platform;
     trap::init(p);
     g_root.slice = p.clock_hz / 100; // 10 ms
@@ -140,7 +141,7 @@ void log_memory_map() {
     if (g_irqs_on) arch::irq_enable();
 }
 
-ZETON_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
+ZT_ENTER(kernel, framebuffer) {
     if (!klog::collecting()) fb::draw_boot_splash(); // 收日誌時畫面整個給日誌用
     klog::line("gfx", fb::available() ? "boot framebuffer ready" : "no framebuffer");
 
@@ -159,11 +160,11 @@ ZETON_STATE_TEXT(kernel, framebuffer) void st_framebuffer() {
     if (klog::collecting()) log_memory_map();
 }
 
-ZETON_STATE_TEXT(kernel, ipc) void st_ipc() {
+ZT_ENTER(kernel, ipc) {
     if (!cap::boot_init(*g_boot)) report("error.memory"); // 剩下的 RAM 變成權能
 }
 
-ZETON_STATE_TEXT(kernel, modules) void st_modules() {
+ZT_ENTER(kernel, modules) {
     module::start_all();  // 啟動其他模組的狀態圖（kernel 自己的已在執行）
     g_registered = module::count();
     klog::puts("[module] ");
@@ -173,7 +174,7 @@ ZETON_STATE_TEXT(kernel, modules) void st_modules() {
 }
 
 // 啟動使用者空間的第一支程式。它比 bdm 優先，所以馬上就會開始跑
-ZETON_STATE_TEXT(kernel, root) void st_root() {
+ZT_ENTER(kernel, root) {
     bool missing = false;
     arch::irq_disable(); // 從這裡起動到的東西，中斷裡也會用（排程佇列、權能）
     const char* err = init::start(*g_boot, &missing);
@@ -188,11 +189,11 @@ ZETON_STATE_TEXT(kernel, root) void st_root() {
     report(missing ? "error.root.missing" : "error.root");
 }
 
-ZETON_STATE_TEXT(kernel, degraded) void st_degraded() {
+ZT_ENTER(kernel, degraded) {
     klog::line("kern", "DEGRADED: z-init is not running, modules and host commands still work");
 }
 
-ZETON_STATE_TEXT(kernel, statemap) void st_statemap() {
+ZT_ENTER(kernel, statemap) {
     if (!statemap::count()) {
         klog::line("statemap", "kernel.statemap not loaded (fault attribution disabled)");
         return;
@@ -201,22 +202,11 @@ ZETON_STATE_TEXT(kernel, statemap) void st_statemap() {
     klog::dec(statemap::count());
     klog::puts(" state section(s)\n");
     // 自我測試：查詢幾個已知位址
-    statemap::describe(reinterpret_cast<uint64_t>(&st_ipc));
+    statemap::describe(reinterpret_cast<uint64_t>(&kernel_ipc));
     statemap::describe(reinterpret_cast<uint64_t>(&g_registered));
     statemap::describe(reinterpret_cast<uint64_t>(&g_usable_bytes));
     statemap::describe(reinterpret_cast<uint64_t>(&run_global_constructors));
 }
-
-// 狀態 → 動作綁定（kernel.scxml 的 state id）
-ZETON_STATE_ACTION(kernel, console, st_console)
-ZETON_STATE_ACTION(kernel, memory, st_memory)
-ZETON_STATE_ACTION(kernel, traps, st_traps)
-ZETON_STATE_ACTION(kernel, framebuffer, st_framebuffer)
-ZETON_STATE_ACTION(kernel, ipc, st_ipc)
-ZETON_STATE_ACTION(kernel, modules, st_modules)
-ZETON_STATE_ACTION(kernel, statemap, st_statemap)
-ZETON_STATE_ACTION(kernel, root, st_root)
-ZETON_STATE_ACTION(kernel, degraded, st_degraded)
 
 // bdm：核心裡唯一會被中斷的程式。處理主機命令和主控台按鍵，沒事就睡
 [[noreturn]] void bdm_loop() {
@@ -287,31 +277,28 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
     trace::init(*g_boot);
     module::load_all(*g_boot); // 解析所有 *.scxml（含 kernel.scxml），還不輸出日誌
 
-    if (scxml::Chart* k = module::chart("kernel")) {
-        k->start(); // → console（動作：初始化主控台）
-        for (int i = 0; i < 32 && !k->is("idle") && !k->is("degraded"); ++i) {
-            const char* ev = g_event;
-            g_event = "done";
-            k->send(ev);
-            module::run_pending();
-        }
-        if (k->is("panic")) {
-            klog::line("kern", "PANIC (kernel.scxml)");
-            klog::die();
-        }
-        if (!k->is("idle") && !k->is("degraded")) klog::line("kern", "kernel.scxml did not reach idle");
-    } else {
-        // 沒有 kernel.scxml：照預設順序
-        st_console();
-        klog::line("kern", "kernel.scxml missing, using built-in boot order");
-        st_memory();
-        st_traps();
-        st_framebuffer();
-        st_ipc();
-        st_modules();
-        st_statemap();
-        st_root();
+    scxml::Chart* k = module::chart("kernel");
+    if (!k) { // 內建的也讀不懂：建置時 scxml-check 就該擋下來
+        klog::line("kern", "FATAL: no usable kernel.scxml");
+        klog::die();
     }
+    k->start(); // → 圖上的第一個 state
+    if (const char* why = module::kernel_chart_problem()) {
+        klog::puts("[kern] kernel.scxml: ");
+        klog::puts(why);
+        klog::puts("; using the built-in one\n");
+    }
+    for (int i = 0; i < 32 && !k->is("idle") && !k->is("degraded"); ++i) {
+        const char* ev = g_event;
+        g_event = "done";
+        k->send(ev);
+        module::run_pending();
+    }
+    if (k->is("panic")) {
+        klog::line("kern", "PANIC (kernel.scxml)");
+        klog::die();
+    }
+    if (!k->is("idle") && !k->is("degraded")) klog::line("kern", "kernel.scxml did not reach idle");
 
     klog::line("kern", "init complete, idle");
     bdm_loop();

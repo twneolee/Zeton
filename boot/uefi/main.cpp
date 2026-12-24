@@ -18,6 +18,7 @@
 //   handoff             跳進 kernel（各架構的 zeton_loader_handoff）
 //
 // 沒有對應動作的 state（自己在 loader.scxml 加的）直接送 done，可以用 <log> 印訊息。
+#include <zeton/state_action.h>
 #include "elf64.h"
 #include "loader.h"
 #include "platform.h"
@@ -119,13 +120,13 @@ EFI_STATUS read_file(EFI_FILE_PROTOCOL* dir, const CHAR16* path, uint32_t mem_ty
 }
 
 // ---------- 動作：每個 state 一個，回傳要送給狀態圖的事件 ----------
-const char* act_banner() {
+const char* loader_banner() {
     log().s("Zeton UEFI Loader ").s(kVersion).s(" (").s(kArchName).s(")  J.A.R.V.I.S").end();
     log().s("firmware: ").w(C.st->FirmwareVendor).s(" rev ").hex(C.st->FirmwareRevision).end();
     return "done";
 }
 
-const char* act_graphics() {
+const char* loader_graphics() {
     EFI_GRAPHICS_OUTPUT_PROTOCOL* gop = nullptr;
     if (EFI_ERROR(C.bs->LocateProtocol(&kGopGuid, nullptr, reinterpret_cast<void**>(&gop))) || !gop || !gop->Mode ||
         !gop->Mode->Info) {
@@ -147,7 +148,7 @@ const char* act_graphics() {
     return "done";
 }
 
-const char* act_acpi() {
+const char* loader_acpi() {
     uint64_t rsdp1 = 0;
     for (UINTN i = 0; i < C.st->NumberOfTableEntries; ++i) {
         const auto& t = C.st->ConfigurationTable[i];
@@ -187,7 +188,7 @@ const char* act_acpi() {
 }
 
 
-const char* act_load_kernel() {
+const char* loader_load_kernel() {
     uint64_t base = 0, size = 0;
     EFI_STATUS st = read_file(C.root, u"\\Zeton\\kernel.elf", EfiLoaderData, base, size);
     if (st == EFI_NOT_FOUND) return fail("error.kernel.missing", "missing \\Zeton\\kernel.elf");
@@ -330,7 +331,7 @@ void wait_enter() {
     while (EFI_ERROR(C.st->ConIn->ReadKeyStroke(C.st->ConIn, &k)) || k.UnicodeChar != 0x0D) C.bs->Stall(100000);
 }
 
-const char* act_save_log() {
+const char* loader_save_log() {
     EFI_FILE_PROTOCOL* dir = nullptr;
     if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\logs", EFI_FILE_MODE_READ, 0))) return "done";
     uint64_t box = 0;
@@ -403,7 +404,7 @@ void load_dir(const CHAR16* path, const char* prefix, bool only_scxml) {
     dir->Close(dir);
 }
 
-const char* act_load_modules() {
+const char* loader_load_modules() {
     load_dir(u"\\Zeton\\modules", "", true);
     load_dir(u"\\Zeton\\services", "services/", false); // 使用者空間服務的 ELF、statemap、替換用的狀態圖
     // 不是狀態圖的開機檔；沒有也能開（kernel 會說少了什麼）
@@ -438,7 +439,7 @@ MemoryType map_type(uint32_t t) {
     }
 }
 
-const char* act_exit_boot_services() {
+const char* loader_exit_boot_services() {
     if (++C.ebs_attempts > 4) return fail("error.exit", "ExitBootServices keeps failing");
     if (C.ebs_attempts == 1) {
         log().s("ExitBootServices, jumping to kernel").end();
@@ -491,15 +492,11 @@ struct Action {
     const char* state;
     const char* (*run)();
 };
-const Action kActions[] = {
-    {"banner", act_banner},
-    {"graphics", act_graphics},
-    {"acpi", act_acpi},
-    {"save_log", act_save_log},
-    {"load_kernel", act_load_kernel},
-    {"load_modules", act_load_modules},
-    {"exit_boot_services", act_exit_boot_services},
-};
+// 名稱照 zeton/state_action.h 的規則；圖上沒有的，建置時會擋下來
+#define ACTIONS(X) X(banner) X(graphics) X(acpi) X(save_log) X(load_kernel) X(load_modules) X(exit_boot_services)
+#define ROW(st) {#st, loader_##st},
+const Action kActions[] = {ACTIONS(ROW)};
+ZT_STATE_LIST(loader, ACTIONS)
 
 // ---------- 狀態圖 ----------
 constexpr int kMaxNodes = 24;

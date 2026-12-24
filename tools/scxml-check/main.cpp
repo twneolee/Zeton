@@ -1,5 +1,7 @@
 // zeton-scxml-check — 建置服務時比對狀態圖和程式（設計 §10.2）
 //   zeton-scxml-check <服務.elf> [services.xml]
+//   zeton-scxml-check --kernel <kernel.elf>          核心：內建的 kernel.scxml 和動作。test_* 是測試換圖時才有的 state，不查
+//   zeton-scxml-check --table <執行檔> <圖.scxml>…   用表登記的（zeton/state_action.h 的 ZT_STATE_LIST）：loader、bootmgr、z-init
 // 圖和綁定都從 ELF 裡讀（section zt_charts、zt_bindings），所以檢查的就是真的會跑的那一份。
 //   錯誤：圖讀不懂；綁了圖上沒有的圖、state、事件（那個動作永遠不會執行）；<invoke type="scxml"> 的 src 沒有放進程式
 //   有給服務清單：圖上每個 <send target="#z-x">、<invoke type="zeton:service" src="z-x"> 都要在清單裡，不然執行時一定失敗
@@ -98,9 +100,53 @@ void check_list(const scxml::XmlElement* e, const scxml::XmlElement* list, const
         check_list(c, list, service);
     }
 }
+// 執行檔裡的 "ZT_STATES:<圖> <state> …;"：每個 state 圖上都要有。不管是 ELF 還是 PE
+int check_table(int argc, char** argv) {
+    g_name = argv[2];
+    std::ifstream f(argv[2], std::ios::binary);
+    const std::string bin{std::istreambuf_iterator<char>(f), {}}, mark = "ZT_STATES:";
+    int lists = 0, states = 0;
+    for (int i = 3; i < argc; ++i) {
+        std::ifstream cf(argv[i], std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(cf), {}};
+        scxml::Arena arena;
+        std::vector<uint8_t> heap(1 << 20);
+        arena.capacity = heap.size();
+        arena.base = heap.data();
+        static scxml::Hooks hooks;
+        hooks.on_invoke = [](void*, int, const char*, const char*, const char*) {};
+        auto* chart = scxml::Chart::create(arena);
+        const char* why = nullptr;
+        if (!chart->load(text.data(), text.size(), arena, 0, hooks, &why)) { error(std::string(argv[i]) + ": " + (why ? why : "?")); continue; }
+        bool found = false;
+        for (size_t at = 0; (at = bin.find(mark, at)) != std::string::npos; at += mark.size()) {
+            const size_t end = bin.find(';', at);
+            if (end == std::string::npos || end - at > 4096) continue;
+            const std::string list = bin.substr(at + mark.size(), end - at - mark.size());
+            size_t sp = list.find(' ');
+            if (sp == std::string::npos || !names::same_module(list.substr(0, sp).c_str(), chart->name())) continue;
+            found = true;
+            for (size_t b = sp + 1; b < list.size();) {
+                size_t n = list.find(' ', b);
+                const std::string st = list.substr(b, n == std::string::npos ? n : n - b);
+                b = n == std::string::npos ? list.size() : n + 1;
+                bool ok = false;
+                for (int s = 0; s < chart->state_count(); ++s) ok |= chart->state_id(s) && st == chart->state_id(s);
+                if (!ok) error(std::string(argv[i]) + ": no state \"" + st + "\"; its action would never run");
+                ++states;
+            }
+        }
+        if (!found) error(std::string(argv[i]) + ": the program has no actions for it"); else ++lists;
+    }
+    if (!g_errors) std::printf("%s: %d chart(s), %d action(s) ok\n", g_name, lists, states);
+    return g_errors != 0;
+}
 } // namespace
 
 int main(int argc, char** argv) {
+    if (argc > 3 && !std::strcmp(argv[1], "--table")) return check_table(argc, argv);
+    const bool kernel = argc == 3 && !std::strcmp(argv[1], "--kernel");
+    if (kernel) { argv[1] = argv[2]; argc = 2; }
     if (argc != 2 && argc != 3) { std::fprintf(stderr, "usage: zeton-scxml-check service.elf [services.xml]\n"); return 2; }
     g_name = argv[1];
     std::ifstream f(argv[1], std::ios::binary);
@@ -115,7 +161,7 @@ int main(int argc, char** argv) {
         g_sections.push_back({std::string(g_file.data() + n, strnlen(g_file.data() + n, g_file.size() - n)), at<uint64_t>(h + 16), at<uint64_t>(h + 24), at<uint64_t>(h + 32), at<uint32_t>(h + 4)});
     }
     const Section *charts = find("zt_charts"), *binds = find("zt_bindings");
-    if (!charts || !charts->size || !find(".zeton.service")) { error("not a Zeton service (no ZT_CHART or no service description)"); return 1; }
+    if (!charts || !charts->size || (!kernel && !find(".zeton.service"))) { error("not a Zeton service (no ZT_CHART or no service description)"); return 1; }
 
     std::vector<Loaded> loaded;
     static scxml::Hooks hooks;
@@ -137,6 +183,7 @@ int main(int argc, char** argv) {
     int n = 0;
     for (uint64_t o = 0; binds && o < binds->size; o += 40, ++n) {
         const std::string mod = str(at<uint64_t>(binds->off + o)), st = str(at<uint64_t>(binds->off + o + 8)), ev = str(at<uint64_t>(binds->off + o + 16));
+        if (kernel && !st.compare(0, 5, "test_")) continue;
         const Loaded* l = nullptr;
         for (const auto& c : loaded) if (names::same_module(mod.c_str(), c.name.c_str())) l = &c;
         if (!l) { error("actions for \"" + mod + "\", but no chart has that name"); continue; }

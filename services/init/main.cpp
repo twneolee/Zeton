@@ -54,13 +54,13 @@ const char* const kStates[] = {"boot", "standby", "takeover", "suspend", "check"
 void post(const char* ev) { scxml::api().post(g_role, ev); }
 
 // 動作送事件、圖決定去向
-void suspend() { // 它也許只是卡住：先停掉，才不會有兩個主的
+void init_suspend() { // 它也許只是卡住：先停掉，才不會有兩個主的
     call(kInstance[1 - g_me].thread, Method::Suspend);
     table().takeovers = table().takeovers + 1;
     post("done");
 }
-void check() { check_table(); post("done"); }
-void reclaim() {
+void init_check() { check_table(); post("done"); }
+void init_reclaim() {
     teardown_peer();
     if (call(kInstance[g_me].thread, Method::BindNotification, kNote) != Status::Ok) say("[z-init] WARNING: cannot take over the signals\n");
     set_tick(100000);
@@ -68,16 +68,20 @@ void reclaim() {
     board_init();
     post("done");
 }
-void backup() {
+void init_backup() {
     if (build_peer()) return post("done");
     Line().s("[z-init] WARNING: running without a standby: ").s(g_why).end();
     post("error.peer");
 }
-void services() { life_services(); post("done"); }
-void alone() { life_services(); }
+void init_services() { life_services(); post("done"); }
+void init_alone() { life_services(); }
+
+#define INIT_ACTIONS(X) X(suspend) X(check) X(reclaim) X(backup) X(services) X(alone)
+#define ROW(st) {#st, init_##st},
+ZT_STATE_LIST(init, INIT_ACTIONS)
 
 void on_enter(void*, int, const char* state) {
-    static const struct { const char* state; void (*fn)(); } actions[] = {{"suspend", suspend}, {"check", check}, {"reclaim", reclaim}, {"backup", backup}, {"services", services}, {"alone", alone}};
+    static const struct { const char* state; void (*fn)(); } actions[] = {INIT_ACTIONS(ROW)};
     auto put = [](char* d, size_t cap, const char* a, const char* b) {
         size_t n = 0;
         for (; *a && n < cap - 2; ++a) d[n++] = *a;

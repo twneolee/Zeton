@@ -13,6 +13,7 @@
 #         <架構>-bothdead     主、備 z-init 都死：kernel 印出兩隻的故障、進 degraded
 #         <架構>-chart        開機檔換一份 z-demo.scxml：用新的；-badchart：缺了程式要的 state，退回內建的；-badxml：services.xml 壞掉，用內建清單
 #         <架構>-initchart    z-init 自己的兩張圖換成開機檔的；-badinit：換成壞掉的，要退回內建的
+#         <架構>-nokernelchart、-badkernelchart   開機檔沒有 kernel.scxml、讀不懂：用映像裡內建的，一樣開到 idle
 #     init 會從使用者空間印出「ok 編號 - 名稱」，正常開機的情境都要全部通過
 #         x86_64-usblog、x86_64-usblog-crash、x86_64-usblog-noserial   用 mkusb.sh 的映像從 USB 開機（docs/實機測試.md）：20 秒後自己重開機，
 #             loader 把日誌寫進隨身碟；-crash 是 kernel 故意讀空指標；-noserial 是沒有序列埠的 PC。最後從映像裡把日誌讀出來檢查
@@ -56,6 +57,8 @@ PY
     *-badinit) echo '<scxml version="1.0" name="z-init" initial="boot"><state id="boot"/>' > "$esp/Zeton/services/z-init.scxml"
       sed 's/"held"/"kept"/g' "$ROOT/services/init/z-service.scxml" > "$esp/Zeton/services/z-service.scxml" ;;
     *-badxml) echo '<services version="1"><service name="z-demo" ' > "$esp/Zeton/services.xml" ;;
+    *-nokernelchart) rm "$esp/Zeton/modules/kernel.scxml" ;;
+    *-badkernelchart) echo '<scxml name="kernel" initial="nowhere"><state id="console">' > "$esp/Zeton/modules/kernel.scxml" ;;
     *-caps) python3 - "$esp/Zeton/modules/kernel.scxml" <<'PY' || return 1
 import re, sys
 f = sys.argv[1]; s = open(f, encoding='utf-8').read()
@@ -170,6 +173,8 @@ PY
     *-initchart) grep -aq 'using services/z-init.scxml' "$log" && grep -aq 'using services/z-service.scxml' "$log" || { echo "失敗 $name：z-init 沒有用替換的圖"; return 1; } ;;
     *-badinit) grep -aq 'services/z-init.scxml: .*built-in' "$log" && grep -aq 'services/z-service.scxml: missing state: held; using the built-in' "$log" || { echo "失敗 $name：壞掉的圖應該退回內建的"; return 1; } ;;
     *-badxml) grep -aq 'services.xml: .*built-in list' "$log" || { echo "失敗 $name：壞掉的 services.xml 應該改用內建的"; return 1; } ;;
+    *-nokernelchart) grep -aq 'kernel.scxml: not in the boot files; using the built-in one' "$log" || { echo "失敗 $name：應該用內建的 kernel.scxml"; return 1; } ;;
+    *-badkernelchart) grep -aqE 'kernel.scxml: .+; using the built-in one' "$log" || { echo "失敗 $name：壞掉的 kernel.scxml 應該改用內建的"; return 1; } ;;
     *-stress) grep -aq 'restarted z-demo 1000 times' "$log" && grep -aq 'random point 300 times' "$log" || { echo "失敗 $name：次數不對"; tail -n 5 "$log"; return 1; } ;;
   esac
   if ! grep -aqE "$KERNEL_OK" "$log"; then echo "失敗 $name：沒開到 idle（$log）"; tail -n 5 "$log" "$OUT/$name.err"; return 1; fi
@@ -213,7 +218,7 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
 if [ $# -eq 0 ]; then
   set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb riscv64-dtb-smp
   for a in x86_64 aarch64 riscv64; do
-    set -- "$@" "$a-occupied" "$a-caps" "$a-noinit" "$a-stress" "$a-bothdead" "$a-chart" "$a-badchart" "$a-badxml" "$a-initchart" "$a-badinit"
+    set -- "$@" "$a-occupied" "$a-caps" "$a-noinit" "$a-stress" "$a-bothdead" "$a-chart" "$a-badchart" "$a-badxml" "$a-initchart" "$a-badinit" "$a-nokernelchart" "$a-badkernelchart"
     for t in write_text write_rodata write_alias exec_data null guard stack; do set -- "$@" "$a-test_$t"; done
     for t in null stack illegal helper loop irqoff; do set -- "$@" "$a-mod_$t"; done
   done

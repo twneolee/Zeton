@@ -11,6 +11,7 @@
 //   menu   開機畫面上列出來（文字模式就印在主控台）：方向鍵、數字鍵選，Enter 開機；
 //          沒人按鍵就倒數 3 秒，開第一個沒失敗的（失敗回來後也一樣，所以沒人在旁邊時會一個一個試下去）
 //   start  LoadImage（照 裝置路徑＋檔案路徑）→ StartImage。開起來的程式回來（失敗或結束）→ error.start
+#include <zeton/state_action.h>
 #include "loader.h"
 #include <zeton/scxml/chart.h>
 
@@ -172,7 +173,7 @@ void scan_volume(EFI_HANDLE dev, int index) {
 }
 
 // ---------- 動作 ----------
-const char* act_banner() {
+const char* bootmgr_banner() {
     log().s("Zeton Boot Manager ").s(kVersion).s(" (").s(kArchName).s(")  J.A.R.V.I.S").end();
     log().s("firmware: ").w(C.st->FirmwareVendor).s(" rev ").hex(C.st->FirmwareRevision).end();
     return "done";
@@ -180,7 +181,7 @@ const char* act_banner() {
 
 Framebuffer g_fb{};
 
-const char* act_graphics() {
+const char* bootmgr_graphics() {
     EFI_GRAPHICS_OUTPUT_PROTOCOL* gop = nullptr;
     if (EFI_ERROR(C.bs->LocateProtocol(&kGopGuid, nullptr, reinterpret_cast<void**>(&gop))) || !gop || !gop->Mode ||
         !gop->Mode->Info) {
@@ -200,7 +201,7 @@ const char* act_graphics() {
     return "done";
 }
 
-const char* act_scan() {
+const char* bootmgr_scan() {
     C.n = 0;
     EFI_HANDLE* handles = nullptr;
     UINTN count = 0;
@@ -245,7 +246,7 @@ int first_ok() {
     return -1;
 }
 
-const char* act_menu() {
+const char* bootmgr_menu() {
     if (first_ok() < 0) {
         C.why.s("every boot option failed");
         return "error.none";
@@ -320,7 +321,7 @@ EFI_DEVICE_PATH_PROTOCOL* file_device_path(EFI_HANDLE dev, const CHAR16* path) {
     return reinterpret_cast<EFI_DEVICE_PATH_PROTOCOL*>(out);
 }
 
-const char* act_start() {
+const char* bootmgr_start() {
     Entry& e = C.e[C.sel];
     EFI_DEVICE_PATH_PROTOCOL* dp = file_device_path(e.device, e.path);
     EFI_HANDLE h = nullptr;
@@ -345,9 +346,11 @@ struct Action {
     const char* state;
     const char* (*run)();
 };
-const Action kActions[] = {
-    {"banner", act_banner}, {"graphics", act_graphics}, {"scan", act_scan}, {"menu", act_menu}, {"start", act_start},
-};
+// 名稱照 zeton/state_action.h 的規則；圖上沒有的，建置時會擋下來
+#define ACTIONS(X) X(banner) X(graphics) X(scan) X(menu) X(start)
+#define ROW(st) {#st, bootmgr_##st},
+const Action kActions[] = {ACTIONS(ROW)};
+ZT_STATE_LIST(bootmgr, ACTIONS)
 
 // ---------- 狀態圖 ----------
 scxml::Chart* g_chart = nullptr;

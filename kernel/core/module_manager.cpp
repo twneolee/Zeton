@@ -3,13 +3,15 @@
 #include <zeton/klog.h>
 #include <zeton/mm.h>
 #include <zeton/module.h>
-#include <zeton/state_section.h>
+#include <zeton/names.h>
+#include <zeton/state_action.h>
 #include <zeton/supervisor.h>
 #include <zeton/trace_out.h>
 #include <zeton/trap.h>
 
-extern "C" const zeton::StateAction __start_zeton_actions[];
-extern "C" const zeton::StateAction __stop_zeton_actions[];
+extern "C" const zt::Binding __start_zt_bindings[], __stop_zt_bindings[];
+
+ZT_CHART("kernel.scxml") // 內建一份：開機檔沒有，或讀不懂時用
 
 namespace zeton::module {
 
@@ -41,21 +43,15 @@ Descriptor* find(const char* name) {
     return nullptr;
 }
 
-// 圖名 → 程式裡的模組名（ZETON_STATE_ACTION 的第一個參數）：去掉服務名稱開頭的 z-，「-」寫成「_」。
-// z-gfx → gfx、z-tensor-pool → tensor_pool、kernel 不變
-bool same_module(const char* module, const char* chart) {
-    if (chart[0] == 'z' && chart[1] == '-') chart += 2;
-    for (; *chart; ++chart, ++module)
-        if (*module != (*chart == '-' ? '_' : *chart)) return false;
-    return !*module;
-}
+using names::same_module;
+const char* g_kernel_problem = nullptr;
 
 // 登記了動作卻沒有對應的圖：動作永遠不會執行，也不會有別的錯誤訊息
 void warn_orphan_actions() {
-    for (const StateAction* act = __start_zeton_actions; act != __stop_zeton_actions; ++act) {
+    for (const zt::Binding* act = __start_zt_bindings; act != __stop_zt_bindings; ++act) {
         bool known = false;
         for (uint32_t i = 0; i < g_count && !known; ++i) known = same_module(act->module, g_mods[i].name);
-        for (const StateAction* a = __start_zeton_actions; a != act && !known; ++a) known = scxml::str_eq(a->module, act->module); // 每個模組只印一次
+        for (const zt::Binding* a = __start_zt_bindings; a != act && !known; ++a) known = scxml::str_eq(a->module, act->module); // 每個模組只印一次
         if (known) continue;
         klog::puts("[module] WARNING: actions for ");
         klog::puts(act->module);
@@ -68,12 +64,13 @@ void hook_trace(void*, int chart, scxml::Trace t, uint16_t a, uint16_t b, const 
     trace::chart_event(chart, t, a, b, text);
 }
 
-void hook_enter(void*, int chart, const char* state) {
+void run_actions(int chart, zt::On on, const char* state, const char* event) {
     Descriptor& d = g_mods[chart];
     const bool kernel = scxml::str_eq(d.name, "kernel");
-    for (const StateAction* act = __start_zeton_actions; act != __stop_zeton_actions; ++act) {
+    for (const zt::Binding* act = __start_zt_bindings; act != __stop_zt_bindings; ++act) {
         if (d.frozen) return; // 故障後直譯器還會把這一步走完，但不再執行動作
-        if (!same_module(act->module, d.name) || !scxml::str_eq(act->state, state)) continue;
+        if (act->on != on || !same_module(act->module, d.name) || !scxml::str_eq(act->state, state)) continue;
+        if (on == zt::On::Event && !(event && names::same_event(act->event, event))) continue;
         if (kernel) { act->fn(); continue; } // kernel 自己的動作故障就停機
         if (!trap::run_guarded(act->module, act->state, act->fn)) {
             d.frozen = true;
@@ -81,6 +78,9 @@ void hook_enter(void*, int chart, const char* state) {
         }
     }
 }
+void hook_enter(void*, int chart, const char* state) { run_actions(chart, zt::On::Enter, state, nullptr); }
+void hook_exit(void*, int chart, const char* state) { run_actions(chart, zt::On::Exit, state, nullptr); }
+void hook_transition(void*, int chart, const char* state, const char* event) { run_actions(chart, zt::On::Event, state, event); }
 
 void hook_send(void*, int chart, const char* event, const char* target) {
     // "#_supervisor" → AI supervisor；"#模組名" → 該模組的外部佇列
@@ -130,11 +130,41 @@ void print_active(const Descriptor& d) {
 }
 } // namespace
 
+// 開機檔的 kernel.scxml 沒有或讀不懂：換成映像裡的那份。流程只寫在圖上，不能沒有圖
+static void use_builtin_kernel() {
+    extern const zt::ChartText builtin[] asm("__start_zt_charts");
+    Descriptor* d = nullptr;
+    g_kernel_problem = "not in the boot files";
+    for (uint32_t i = 0; i < g_count && !d; ++i)
+        if (scxml::str_eq(g_mods[i].name, "kernel.scxml")) { // 載入失敗的還叫檔名
+            d = &g_mods[i];
+            g_kernel_problem = d->load_error;
+        }
+    if (!d) {
+        if (g_count == kMaxModules) return;
+        d = &g_mods[g_count++];
+        *d = Descriptor{};
+    }
+    const int idx = int(d - g_mods);
+    const char* err = nullptr;
+    d->scxml = d->good_scxml = builtin[0].begin;
+    d->scxml_size = d->good_size = uint64_t(builtin[0].end - builtin[0].begin);
+    d->chart = scxml::Chart::create(kheap::arena());
+    if (!d->chart || !d->chart->load(d->scxml, d->scxml_size, kheap::arena(), idx, g_hooks, &err)) { d->chart = nullptr; return; }
+    d->state = State::Loaded;
+    d->load_error = nullptr;
+    copy(d->name, sizeof d->name, "kernel");
+    trace::chart_register(idx, d->scxml, uint32_t(d->scxml_size), d->name);
+}
+const char* kernel_chart_problem() { return g_kernel_problem; }
+
 void load_all(const BootInfo& bi) {
     g_count = 0;
     scxml::Hooks& hooks = g_hooks;
     hooks.trace = hook_trace;
     hooks.on_enter = hook_enter;
+    hooks.on_exit = hook_exit;
+    hooks.on_transition = hook_transition;
     hooks.send = hook_send;
     hooks.log = hook_log;
 
@@ -164,6 +194,7 @@ void load_all(const BootInfo& bi) {
         d.good_size = d.scxml_size;
         trace::chart_register(idx, d.scxml, uint32_t(d.scxml_size), d.name);
     }
+    if (!chart("kernel")) use_builtin_kernel();
 }
 
 scxml::Chart* chart(const char* name) {

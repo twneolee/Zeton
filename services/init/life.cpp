@@ -42,7 +42,7 @@ void leave_owner(int id, svc::RingOp op) { // 告訴叫它起來的那一方，�
 }
 
 // ---- 每個 state 要做的事 ----
-void adopt(int id) {
+void service_adopt(int id) {
     const Entry& e = entry(id);
     switch (e.state) {
     case State::Quarantined: return post(id, "table.suspect");
@@ -57,7 +57,7 @@ bool deps_ready(int id) { // after 只決定順序：等過一次就好，之後
         if (g_services[id].after >> i & 1 && entry(i).state != State::Running && entry(i).state != State::Held) return false;
     return true;
 }
-void waiting(int id) {
+void service_waiting(int id) {
     if (g_services[id].elf) {
         if (deps_ready(id)) post(id, "deps.ready"); // 還沒：等別人跑起來時再看（running）
         return;
@@ -66,7 +66,7 @@ void waiting(int id) {
     leave_owner(id, svc::RingOp::InvokeError);
     post(id, "cmd.stop");
 }
-void starting(int id) {
+void service_starting(int id) {
     Life& l = g_life[id];
     if (g_services[id].on_invoke && !entry(id).owner) return post(id, "cmd.stop"); // 叫它的人已經走了
     begin(id, Phase::Start);
@@ -80,7 +80,7 @@ void starting(int id) {
     l.cause = Cause::Error;
     post(id, "error.start");
 }
-void running(int id) {
+void service_running(int id) {
     if (entry(id).state != State::Running) {
         entry(id).state = State::Running;
         seal(entry(id));
@@ -89,17 +89,17 @@ void running(int id) {
     for (int i = 0; i < g_count; ++i)
         if (g_services[i].after >> id & 1 && life_in(i, "waiting") && deps_ready(i)) life_event(i, "deps.ready");
 }
-void inspecting(int id) { // 還沒有 z-debugd：自己看完就往下走
+void service_inspecting(int id) { // 還沒有 z-debugd：自己看完就往下走
     if (g_last.id == id && g_last.stop) { g_last.stop = false; return post(id, "debug.hold"); }
     if (!g_quiet) report_fault(id);
     g_life[id].cause = Cause::Fault;
     post(id, "debug.done");
 }
-void held(int id) {
+void service_held(int id) {
     entry(id).state = State::Held;
     seal(entry(id));
 }
-void stopping(int id) {
+void service_stopping(int id) {
     Life& l = g_life[id];
     stop_children(id);
     begin(id, Phase::Stop); // 接著的 starting 才寫「完成」：中間死掉的話，接手的人看得出做到一半
@@ -123,7 +123,7 @@ void stopping(int id) {
     l.cause = Cause::None;
     post(id, next);
 }
-void retiring(int id) {
+void service_retiring(int id) {
     Life& l = g_life[id];
     stop_children(id);
     begin(id, Phase::Stop);
@@ -135,8 +135,8 @@ void retiring(int id) {
     publish(id);
     post(id, "done");
 }
-void quarantined(int id) { call(base(id) + kThread, Method::Suspend); publish(id); }
-void gave_up(int id) {
+void service_quarantined(int id) { call(base(id) + kThread, Method::Suspend); publish(id); }
+void service_gave_up(int id) {
     stop_children(id);
     service_teardown(id);
     leave_owner(id, svc::RingOp::InvokeError);
@@ -145,9 +145,12 @@ void gave_up(int id) {
     publish(id);
 }
 
+#define SERVICE_ACTIONS(X) X(adopt) X(waiting) X(starting) X(running) X(inspecting) X(held) X(stopping) X(retiring) X(quarantined) X(gave_up)
+#define ROW(st) {#st, service_##st},
+ZT_STATE_LIST(service, SERVICE_ACTIONS)
+
 void on_enter(void* ctx, int, const char* state) {
-    static const struct { const char* state; void (*fn)(int); } actions[] = {{"adopt", adopt}, {"waiting", waiting}, {"starting", starting}, {"running", running}, {"inspecting", inspecting},
-        {"held", held}, {"stopping", stopping}, {"retiring", retiring}, {"quarantined", quarantined}, {"gave_up", gave_up}};
+    static const struct { const char* state; void (*fn)(int); } actions[] = {SERVICE_ACTIONS(ROW)};
     const int id = int(reinterpret_cast<intptr_t>(ctx));
     g_life[id].state = state;
     const Where was = show_where(g_services[id].name, state);

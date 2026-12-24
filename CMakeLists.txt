@@ -45,10 +45,11 @@ set(ZETON_OS_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/include)
 add_subdirectory(${ZETON_TOOLS_DIR}/statemap ${CMAKE_BINARY_DIR}/tools/statemap)
 add_subdirectory(${ZETON_TOOLS_DIR}/elf2efi ${CMAKE_BINARY_DIR}/tools/elf2efi)  # riscv64 loader：ELF → PE32+
 
+add_subdirectory(${ZETON_TOOLS_DIR}/scxml-check ${CMAKE_BINARY_DIR}/tools/scxml-check) # 圖和動作對不對得上
+
 add_subdirectory(boot/uefi)   # BOOTX64.EFI / BOOTAA64.EFI / BOOTRISCV64.EFI
 add_subdirectory(kernel)
 
-add_subdirectory(${ZETON_TOOLS_DIR}/scxml-check ${CMAKE_BINARY_DIR}/tools/scxml-check)
 include(cmake/user.cmake)
 add_subdirectory(services/init)
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/services)

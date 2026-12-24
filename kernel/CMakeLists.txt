@@ -27,6 +27,8 @@ set(KERNEL_CORE_SOURCES
   ${CMAKE_SOURCE_DIR}/libs/scxml/src/xml.cpp
   ${CMAKE_SOURCE_DIR}/libs/scxml/src/chart.cpp)
 
+set_source_files_properties(core/module_manager.cpp PROPERTIES COMPILE_DEFINITIONS "ZT_CHART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"" OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kernel.scxml)
+
 set(KERNEL_ARCH_SOURCES
   arch/${ZETON_ARCH}/entry.S
   arch/${ZETON_ARCH}/arch.cpp
@@ -81,9 +83,10 @@ set(ZETON_KERNEL_STATEMAP ${CMAKE_BINARY_DIR}/kernel.statemap)
 set(ZETON_KERNEL_STATEMAP ${ZETON_KERNEL_STATEMAP} PARENT_SCOPE)
 add_custom_command(
   OUTPUT ${ZETON_KERNEL_STATEMAP} ${CMAKE_BINARY_DIR}/kernel.statemap.txt
+  COMMAND $<TARGET_FILE:zeton-scxml-check> --kernel ${ZETON_KERNEL_ELF}
   COMMAND $<TARGET_FILE:zeton-statemap> ${ZETON_KERNEL_ELF} -o ${ZETON_KERNEL_STATEMAP}
           --txt ${CMAKE_BINARY_DIR}/kernel.statemap.txt
-  DEPENDS ${ZETON_KERNEL_ELF} zeton-statemap
+  DEPENDS ${ZETON_KERNEL_ELF} zeton-statemap zeton-scxml-check
   COMMENT "產生 kernel.statemap")
 
 add_custom_target(zeton_kernel DEPENDS ${ZETON_KERNEL_ELF} ${ZETON_KERNEL_STATEMAP})

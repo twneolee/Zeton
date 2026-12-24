@@ -1,11 +1,16 @@
-<!-- 服務清單：誰會啟動、優先權多少、誰可以用 <invoke> 叫起誰。順序就是服務編號。沒寫的就沒有。
+<!-- 服務清單：誰會啟動、優先權多少、誰可以用 <invoke> 叫起誰、誰可以直接送事件給誰（<send>，單向）。順序就是服務編號。沒寫的就沒有。
      放在 ESP 的 \Zeton\services.xml；讀不懂時 z-init 用內建的這一份。
+     after="z-a z-b"：那幾支跑起來以後才啟動（只決定順序，之後它們當掉不影響）。
      start="invoke"：開機時不啟動，用到才載入 -->
 <services version="1">
   <service name="z-demo" priority="20">
     <invoke to="z-echo"/>
     <invoke to="z-old"/>
+    <send to="z-peer"/>
   </service>
   <service name="z-echo" priority="20" start="invoke"/>
   <service name="z-old" priority="20" start="invoke"/> <!-- 測試用：直譯器介面版本故意不合 -->
+  <service name="z-peer" priority="20" after="z-demo"> <!-- 測試用：和 z-demo 直接互送事件 -->
+    <send to="z-demo"/>
+  </service>
 </services>

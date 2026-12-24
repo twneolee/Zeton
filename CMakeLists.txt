@@ -52,10 +52,11 @@ add_subdirectory(${ZETON_TOOLS_DIR}/scxml-check ${CMAKE_BINARY_DIR}/tools/scxml-
 include(cmake/user.cmake)
 add_subdirectory(services/init)
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/services)
+set(ZETON_SERVICES_XML ${CMAKE_SOURCE_DIR}/services/services.xml)
 zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml z-demo-steps.scxml)
 zeton_service(z-echo DIR services/echo SOURCES echo.cpp CHARTS z-echo.scxml)
+zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml)
 zeton_service(z-old DIR services/old SOURCES old.cpp CHARTS z-old.scxml INTERPRETER 999)  # 測試用：z-init 要拒絕它
-set(ZETON_SERVICES_XML ${CMAKE_SOURCE_DIR}/services/services.xml)
 
 set(ZETON_SCXML_MODULES
   ${CMAKE_SOURCE_DIR}/kernel/kernel.scxml

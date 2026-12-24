@@ -36,6 +36,10 @@ svc::Status& g_status = *reinterpret_cast<svc::Status*>(svc::kStatusVa);
 const volatile svc::Debug& g_debug = *reinterpret_cast<const volatile svc::Debug*>(svc::kDebugVa);
 svc::EventRing& g_in = *reinterpret_cast<svc::EventRing*>(svc::kInVa);
 svc::EventRing& g_out = *reinterpret_cast<svc::EventRing*>(svc::kOutVa);
+svc::EventRing& from_peer(uint32_t k) { return *reinterpret_cast<svc::EventRing*>(svc::kPeerVa + k * 0x2000); }
+svc::EventRing& to_peer(uint32_t k) { return *reinterpret_cast<svc::EventRing*>(svc::kPeerVa + k * 0x2000 + 0x1000); }
+uint32_t peers() { return g_boot.peer_count <= svc::kMaxPeers ? g_boot.peer_count : 0; }
+uint32_t g_seen[svc::kMaxPeers]; // 上次看到的 Debug::peers
 
 bool eq(const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
 template <size_t N> void put(char (&d)[N], const char* s) {
@@ -60,8 +64,10 @@ struct Remote { const char* id; int8_t owner; bool used; } g_remote[8];
 
 // 直譯器的佇列只存指標，所以從外面來的事件名稱要留一份：佇列最多 32 個，加上正在處理的
 char g_names[48][64];
+struct Origin { uint64_t data; int8_t peer; } g_origin[48], g_now{0, -1}; // 每個事件從哪來、附帶的數字；g_now = 正在處理的
 unsigned g_name = 0;
 const char* keep(const char* prefix, const char* s) {
+    g_origin[g_name % 48] = {0, -1};
     char(&d)[64] = g_names[g_name++ % 48];
     size_t n = 0;
     for (; *prefix && n < 63; ++prefix) d[n++] = *prefix;
@@ -70,12 +76,28 @@ const char* keep(const char* prefix, const char* s) {
     return d;
 }
 void post_to(int s, const char* prefix, const char* ev) { if (g_s[s].chart) scxml::api().post(g_s[s].chart, keep(prefix, ev)); }
+void post_from(int8_t peer, uint64_t data, const char* prefix, const char* ev) {
+    const char* n = keep(prefix, ev);
+    g_origin[(g_name - 1) % 48] = {data, peer};
+    if (g_s[0].chart) scxml::api().post(g_s[0].chart, n);
+}
 
 bool tell_init(RingOp op, uint64_t data, const char* name) {
     if (!svc::push(g_out, op, data, name)) return false;
     sys::Msg m;
     sys::ipc(abi::Op::Send, svc::kSlotInitNote, m);
     return true;
+}
+
+bool tell_peer(const char* name, const char* ev, uint64_t data) {
+    for (uint32_t k = 0; k < peers(); ++k) {
+        if (!g_boot.peer[k].out || !eq(g_boot.peer[k].name, name)) continue;
+        if (svc::reserved(ev) || !svc::push(to_peer(k), RingOp::Event, data, ev)) return false; // 滿了：不等
+        sys::Msg m;
+        sys::ipc(abi::Op::Send, svc::kSlotPeerNote + k, m);
+        return true;
+    }
+    return false; // 清單上沒有這條
 }
 
 // ---- 停點：在這個函式裡故障，z-init 就知道是停點，不是當掉 ----
@@ -124,6 +146,7 @@ void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t, const char* text) {
     switch (t) {
     case Trace::Event:
         put(g_status.event, text);
+        g_now = text >= g_names[0] && text < g_names[0] + sizeof g_names ? g_origin[(text - g_names[0]) / 64] : Origin{0, -1};
         ++g_status.events;
         maybe_stop(Stop::Event, text);
         break;
@@ -159,7 +182,8 @@ void on_send(void* ctx, int, const char* ev, const char* target) {
         for (int i = 0; i < 8 && !ok; ++i)
             if (g_remote[i].used && g_remote[i].owner == s && eq(g_remote[i].id, target + 2)) ok = tell_init(RingOp::ToChild, uint64_t(i), ev);
     }
-    if (!ok) post_to(s, "", "error.communication"); // 其他服務（#z-…）要等事件通道做好（階段二 P0）
+    else if (target[0] == '#') ok = tell_peer(target + 1, ev, 0); // #z-…：services.xml 有寫 <send to> 才有通道
+    if (!ok) post_to(s, "", "error.communication");
 }
 void on_log(void*, int, const char* label, const char* expr) {
     char line[128];
@@ -181,6 +205,7 @@ void close(int s) { // 子圖收掉，連同它自己叫起來的
 }
 
 bool open(int s, const char* text, size_t len, const char** error); // 前面的 hooks 要用到
+void drain();
 
 void on_invoke(void* ctx, int, const char* id, const char* type, const char* src) {
     const int s = which(ctx);
@@ -294,6 +319,42 @@ void run_charts() { // 一張圖會送事件給另一張，所以跑到都沒事
         tell_init(RingOp::Done, 0, nullptr);
     }
     g_status.event[0] = 0;
+    g_now = {0, -1};
+}
+
+// 往來對象有沒有變：中間錯過幾次都沒關係，只看上次和現在
+void look_at_peers() {
+    for (uint32_t k = 0; k < peers(); ++k) {
+        const uint32_t now = g_debug.peers[k], before = g_seen[k];
+        if (now == before) continue;
+        g_seen[k] = now;
+        if (before & 1) { post_from(int8_t(k), 0, "peer.down.", g_boot.peer[k].name); run_charts(); }
+        if (now & 1) { post_from(int8_t(k), 0, "peer.up.", g_boot.peer[k].name); run_charts(); }
+    }
+}
+
+// 每個往來對象一次收一個，輪流：誰都占不滿我們
+void drain_peers() {
+    svc::EventRing::Entry e;
+    for (bool again = true; again;) {
+        again = false;
+        for (uint32_t k = 0; k < peers(); ++k) {
+            if (!g_boot.peer[k].in) continue;
+            const svc::Pop r = svc::pop(from_peer(k), e);
+            if (r == svc::Pop::Empty) continue;
+            if (r == svc::Pop::Broken) { // 對方亂寫。丟掉就好，不必陪它一起重啟
+                svc::skip_all(from_peer(k));
+                put(g_status.note, "corrupted event channel");
+                tell_init(RingOp::Broken, g_boot.peer[k].id, nullptr);
+                continue;
+            }
+            again = true;
+            if (e.op != RingOp::Event || svc::reserved(e.name)) continue;
+            post_from(int8_t(k), e.data, "", e.name);
+            run_charts();
+        }
+        if (again) { look_at_peers(); drain(); } // 一直有人送時，z-init 的事也不能等
+    }
 }
 
 void drain() {
@@ -329,6 +390,9 @@ void log(const char* text) {
     sys::print(line);
 }
 const char* event() { return g_status.event; }
+const char* from() { return g_now.peer >= 0 ? g_boot.peer[g_now.peer].name : ""; }
+uint64_t data() { return g_now.data; }
+bool send(const char* service, const char* ev, uint64_t data) { return tell_peer(service, ev, data); }
 
 int run() {
     for (;;) { // z-init 換人接手時，這個呼叫會被打斷：重送就好，做兩次也沒關係
@@ -348,7 +412,9 @@ int run() {
     run_charts();
     for (;;) {
         ++g_status.beats;
+        look_at_peers();
         drain();
+        drain_peers();
         run_charts();
         sys::Msg m;
         sys::ipc(abi::Op::Recv, svc::kSlotNote, m);

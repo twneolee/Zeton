@@ -52,8 +52,16 @@ void adopt(int id) {
     default: return post(id, "table.running");
     }
 }
-void waiting(int id) { // after 還沒有（階段二 P0）：有檔案就能啟動
-    if (g_services[id].elf) return post(id, "deps.ready");
+bool deps_ready(int id) { // after 只決定順序：等過一次就好，之後對方當掉不影響它
+    for (int i = 0; i < g_count; ++i)
+        if (g_services[id].after >> i & 1 && entry(i).state != State::Running && entry(i).state != State::Held) return false;
+    return true;
+}
+void waiting(int id) {
+    if (g_services[id].elf) {
+        if (deps_ready(id)) post(id, "deps.ready"); // 還沒：等別人跑起來時再看（running）
+        return;
+    }
     if (!entry(id).owner) return; // 一直等，不算故障
     leave_owner(id, svc::RingOp::InvokeError);
     post(id, "cmd.stop");
@@ -73,9 +81,13 @@ void starting(int id) {
     post(id, "error.start");
 }
 void running(int id) {
-    if (entry(id).state == State::Running) return;
-    entry(id).state = State::Running;
-    seal(entry(id));
+    if (entry(id).state != State::Running) {
+        entry(id).state = State::Running;
+        seal(entry(id));
+    }
+    publish(id);
+    for (int i = 0; i < g_count; ++i)
+        if (g_services[i].after >> id & 1 && life_in(i, "waiting") && deps_ready(i)) life_event(i, "deps.ready");
 }
 void inspecting(int id) { // 還沒有 z-debugd：自己看完就往下走
     if (g_last.id == id && g_last.stop) { g_last.stop = false; return post(id, "debug.hold"); }
@@ -91,6 +103,7 @@ void stopping(int id) {
     Life& l = g_life[id];
     stop_children(id);
     begin(id, Phase::Stop); // 接著的 starting 才寫「完成」：中間死掉的話，接手的人看得出做到一半
+    publish(id);
     service_teardown(id);
     Entry& e = entry(id);
     const char* next = "done";
@@ -119,15 +132,17 @@ void retiring(int id) {
     l.finished = false;
     entry(id).owner = 0;
     finish(id, State::Off);
+    publish(id);
     post(id, "done");
 }
-void quarantined(int id) { call(base(id) + kThread, Method::Suspend); }
+void quarantined(int id) { call(base(id) + kThread, Method::Suspend); publish(id); }
 void gave_up(int id) {
     stop_children(id);
     service_teardown(id);
     leave_owner(id, svc::RingOp::InvokeError);
     finish(id, g_life[id].refused ? State::Refused : State::Abandoned);
     g_life[id].refused = false;
+    publish(id);
 }
 
 void on_enter(void* ctx, int, const char* state) {
@@ -263,6 +278,7 @@ void life_services() {
             g_last.lost = true;
             life_event(id, "fault");
         }
+        publish(id);      // 前一隻可能改了表就死掉，還沒告訴別人
         service_pump(id); // 前一隻還沒處理的
     }
 }

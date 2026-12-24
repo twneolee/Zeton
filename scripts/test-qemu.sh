@@ -29,7 +29,7 @@ BREW="$(brew --prefix 2>/dev/null || echo /usr/local)/share/qemu"
 fw() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; }
 
 KERNEL_OK='\[kern\] init complete, idle'
-CHECKS=53   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
+CHECKS=58   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
   esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$arch/esp"; return 1; }
@@ -205,7 +205,7 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
     if (f.length !== 1) { console.log('隨身碟裡有 ' + f.length + ' 個日誌'); process.exit(1); }
     writeFileSync('$d/log-00.txt', f[0].node.data);" || { echo "失敗 $name（$t 秒，$log）"; tail -n 5 "$log" 2>/dev/null; return 1; }
   local want=('kernel.elf:' '\[mm\]|\[trap\]') w
-  if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' 'showing the whole log' '0x0000000010200000  boot-files' 'ok 53 - ' '\[z-init\] all ok' 'init complete, idle'); fi
+  if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' 'showing the whole log' '0x0000000010200000  boot-files' 'ok 58 - ' '\[z-init\] all ok' 'init complete, idle'); fi
   for w in "${want[@]}"; do grep -aqE "$w" "$d/log-00.txt" || { echo "失敗 $name：日誌裡沒有「$w」（$d/log-00.txt）"; return 1; }; done
   echo "通過 $name（$t 秒）隨身碟裡的日誌 $(wc -l < "$d/log-00.txt") 行：$(head -1 "$d/log-00.txt" | tr -d '\r')"
 }

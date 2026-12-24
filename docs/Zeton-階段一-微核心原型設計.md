@@ -110,7 +110,7 @@ struct PlatformInfo {            // 64 bytes
 
 - **ACPI／DTB 由 loader 解析成 `PlatformInfo`〔定〕**，kernel 不解析。模擬器知道自己的硬體，直接填。這樣解析器不在核心的信任範圍裡，三種開機方式的 kernel 程式也完全相同。
   - ACPI：MADT（APIC、GIC、PLIC）、GTDT（ARM 計時器）、RHCT（RISC-V timebase）、SPCR（主控台）。
-  - x86 的 `clock_hz`：CPUID 15h；沒有就用 UEFI `Stall` 量 TSC。
+  - x86 的 `clock_hz`：CPUID 15h；沒有就用 ACPI 的 PM 計時器（固定 3.579545 MHz）量 TSC；再沒有才用 UEFI `Stall`。`Stall` 只保證「至少」睡那麼久，實機量出來高了四成（§8.3）。
   - 已確認：QEMU 8.2.2 的 RISC-V ACPI **沒有**描述 PLIC，也沒有 UART。所以 RISC-V 的外部中斷測試用 `acpi=off`（走 DTB）；主控台退到 `Sbi`（經韌體輸出）。
   - 表格沒寫主控台時：x86 用 COM1（0x3F8），RISC-V 用 `Sbi`，ARM 沒有主控台。暫存器間隔不是 1 byte 的 16550 還不支援。
   - 解析程式是 `os/boot/uefi/platform.cpp`，ACPI 優先、DTB 補缺的；壞表格的隨機測試在 `test/host/platform_test.cpp`。
@@ -437,12 +437,14 @@ tag   ：[2:0] 用到幾個 MR   [3] 帶一個權能   [31:4] 0   [63:32] label
 
 S9 再量（2026-12-23）：同一個位址空間 167／173／199，跨位址空間 210／221／241，一般路徑 542／502／573。x86_64 真的用到 PCID 時，跨位址空間是 221（多 11 條，換到不必清 TLB；Bochs 量的）。
 
-實機時間（2026-12-24，MacBook Air 2014，Core i5 1.4 GHz，有 PCID；z-init 量的一萬次來回，除以 2 是單程）：
+實機時間（2026-12-24，MacBook Air 2014，Core i5 1.4 GHz，有 PCID；z-init 量的一萬次來回，除以 2 是單程）。TSC 格數是量到的；括號裡的時間是照這顆 CPU 標示的 1.4 GHz 換算的：
 
 | | 同一個位址空間 | 跨位址空間 |
 |---|---|---|
-| 快速路徑 | 363 ns | 524 ns |
-| 一般路徑 | 464 ns | 632 ns |
+| 快速路徑 | 730 格（約 520 ns） | 1054 格（約 750 ns） |
+| 一般路徑 | 933 格（約 670 ns） | 1271 格（約 910 ns） |
+
+- **更正**：當天日誌上印的是 363／524／464／632 ns，偏低約三成。原因是 loader 用韌體的 `Stall` 量 TSC，而這台的 `Stall` 多睡了四成，把 1.4 GHz 量成 2.01 GHz。loader 已經改用 ACPI PM 計時器量，還沒在這台上重跑確認。
 
 - 快速路徑的指令只有一般路徑的三分之一，時間卻只少兩成：時間多半花在進出核心這類固定成本。所以**改寫組語省下幾十條指令，效果可能不大**，要先量清楚時間花在哪裡。
 - 只量了一次，而且這台可能抓不到電池，Mac 在這種情況下會降低 CPU 速度，數字可能偏慢。沒有 PCID 時的時間還沒量，所以還不知道 PCID 省了多少。
@@ -777,18 +779,18 @@ z-init 和其他程式一樣，流程畫在圖上，程式只補每個 state 的
 
 **已驗證**（2026-12-23）：兩張圖用 `libs/scxml` 在主機端跑過 23 種情境（開機、當掉、卡住、交棒、建不出備援、超過次數、GDB 停住、`<invoke>` 叫起與取消……），另外各餵 200 輪、每輪 300 個隨機事件，沒有錯誤，隨時都剛好在一個 state。驗的是圖的走向。每份圖約 17 KB 記憶體，20 支服務約 340 KB。
 
-**已實作**（2026-12-23）：圖和上面一樣，動作在 `services/init/main.cpp`（角色）和 `life.cpp`（服務）。還沒有的：`after`、z-debugd 的 `debug.*`（目前自己看完就往下走，只有停點會進 `held`）、`peer.handover`。備援的兩種圖在接手以前就先載入好，真的要接手時能失敗的事比較少。
+**已實作**（2026-12-23）：圖和上面一樣，動作在 `services/init/main.cpp`（角色）和 `life.cpp`（服務）。`after` 在階段二 P0 補上了。還沒有的：z-debugd 的 `debug.*`（目前自己看完就往下走，只有停點會進 `held`）、`peer.handover`。備援的兩種圖在接手以前就先載入好，真的要接手時能失敗的事比較少。
 
 階段二的服務換版（階段二 §4.4）在 `z-service.scxml` 上加 `check`、`trial`、`rollback`；熱更新另有 `z-update.scxml`。
 
 ### 10.9 實作時的決定（S7、S8，2026-12-23）
 
-- **服務清單提前做**：`services.xml`（階段二 §4.1）的名稱、優先權、`start="invoke"`、`<invoke to>` 四項已經能用，因為 `<invoke>` 需要知道誰能叫誰。`need`、`send`、`call`、`after` 仍在階段二。
-- **事件先經 z-init 轉送**：每支服務和 z-init 之間各有一對事件通道，`#_parent`、`#_<id>` 由 z-init 轉。服務之間直接的通道是階段二 P0；在那之前 `<send target="#z-x">` 會收到 `error.communication`。
+- **服務清單提前做**：`services.xml`（階段二 §4.1）的名稱、優先權、`start="invoke"`、`<invoke to>` 四項已經能用，因為 `<invoke>` 需要知道誰能叫誰。`send`、`after` 在階段二 P0 補上；`need`、`call` 還沒有，寫了會說看不懂並改用內建清單。
+- **事件先經 z-init 轉送**：每支服務和 z-init 之間各有一對事件通道，`#_parent`、`#_<id>` 由 z-init 轉。服務之間直接的通道是階段二 P0（2026-12-24 完成）：`<send target="#z-x">` 不經過 z-init；清單上沒有就收到 `error.communication`。
 - **執行緒物件留著重用**：備的要是 63 級，但主的只有 62，照規則設不出比自己高的。所以重建備援時只換位址空間和暫存器，不重建執行緒物件；它的優先權是第一隻還在 63 級時設的。
 - **「卡住」用醒來的次數算，不看時鐘**：備的連續 5 次醒來（約 500 ms）都沒看到心跳才接手。整台機器被暫停時不會誤判。
 - **核心加了兩件事**：開機檔的頁框交給 z-init；「z-init 沒了」改成共用 root 權能表的執行緒**全都**停了才算。那時核心印出沒人處理的故障、把主控台的中斷線收回來，再進 `degraded`。
-- **驗收每次開機都做**：`services/init/accept.cpp` 真的把 `z-demo` 弄壞、把自己弄死，共 53 項（含原有的 34 項）。平常重啟 50 次、隨機弄死 20 次；開機檔有 `services/stress` 時做 1000 次、300 次。
+- **驗收每次開機都做**：`services/init/accept.cpp` 真的把 `z-demo` 弄壞、把自己弄死，共 58 項（含原有的 34 項；第 47–51 項是階段二 P0 加的）。平常重啟 50 次、隨機弄死 20 次；開機檔有 `services/stress` 時做 1000 次、300 次。
 - **隨機注入故障不用模擬器**：由備的在隨機的時間點醒來，把主的執行緒改到壞掉的位址。備的優先權比較高，主的一定停在任意一條指令上，所以在 QEMU 三架構都能測。
 
 寫一支服務：一張圖、`ZT_ENTER`／`ZT_EXIT`／`ZT_ON`、`main`，再到 `CMakeLists.txt` 加一行 `zeton_service(…)`、`services.xml` 加一筆。範例是 `services/demo`。
@@ -869,7 +871,7 @@ extern "C" void trap_fault(arch::Context*, const FaultInfo*);
 | 對答案 | 同一串隨機 IPC，Fastpath 開和關結果要一樣；執行緒狀態和 `thread.scxml` 直譯結果一樣；有 PCID 的 TLB 模型裡，正在用的位址空間不能查到舊的翻譯 | 快速路徑的捷徑錯、該清的 TLB 沒清 |
 | 模擬器 | `node --test`：網頁版三架構，螢幕看板從像素認回文字；vm-native：RISC-V、ARM64 | 三架構回歸，每次 commit 跑 |
 | Bochs | `os/scripts/test-bochs.sh`：x86_64，兩種有 PCID 的 CPU，不經過 UEFI loader | CR3、CR4 用錯。它的 TLB 不分編號，該清沒清抓不到 |
-| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 z-init、7 種 kernel 犯錯、6 種模組犯錯；每個架構還有：重啟 1000 次＋隨機弄死 300 次、兩隻 z-init 都死、換狀態圖、換成壞掉的狀態圖、壞掉的 `services.xml`、換掉 z-init 自己的兩張圖（好的、壞的）；再加 x86_64 從 USB 開機並把日誌存回去的 3 種，合計 81 種。正常開機的情境都要 z-init 的 53 項檢查全過，少一項也算失敗；按兩次鍵，兩次都要走到 z-init（第二次才看得出中斷線有沒有放開）。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；SMAP、PAN、ASID 真的打開時的錯（QEMU 的 TCG 沒有 PCID） |
+| QEMU＋EDK2 | `os/scripts/test-qemu.sh`：三架構無畫面開機，檢查序列埠；另有 `-cpu max`、GICv2、`acpi=off`（DTB），多顆 hart（開機的不一定是 0），共 9 種；每個架構再加「載入位址被占用」、權能、沒有 z-init、7 種 kernel 犯錯、6 種模組犯錯；每個架構還有：重啟 1000 次＋隨機弄死 300 次、兩隻 z-init 都死、換狀態圖、換成壞掉的狀態圖、壞掉的 `services.xml`、換掉 z-init 自己的兩張圖（好的、壞的）；再加 x86_64 從 USB 開機並把日誌存回去的 3 種，合計 81 種。正常開機的情境都要 z-init 的 58 項檢查全過，少一項也算失敗；按兩次鍵，兩次都要走到 z-init（第二次才看得出中斷線有沒有放開）。開到 idle 的還會量 QEMU 有沒有真的睡、按鍵中斷有沒有進來 | 真韌體的記憶體地圖；SMAP、PAN、ASID 真的打開時的錯（QEMU 的 TCG 沒有 PCID） |
 | 故意改壞 | 把關鍵檢查拿掉（權利、W^X、清 TLB、清零），對應的測試必須失敗 | 測試本身沒用 |
 
 - 主／備 z-init：在主 z-init 執行的任意指令處注入故障（用模擬器的指令計數選點，隨機幾百個位置），每次備援都要能接手、服務表一致。
@@ -902,9 +904,9 @@ S6 做完就在一台 x86_64 PC 上用 USB 隨身碟開機，不等到 S9。中�
 | z-init 能建立執行緒和位址空間 | 第 7、14–17 項 |
 | 用 IPC 互相呼叫 | 第 18–26 項；主機端的快慢路徑對答案 |
 | 收硬體中斷 | 第 27、28、33 項；按兩次鍵都要走到 z-init |
-| 每支程式由自己的 SCXML 驅動 | 第 35–37、41、43、44、47 項；`-chart`、`-badchart`、`-initchart`、`-badinit` |
+| 每支程式由自己的 SCXML 驅動 | 第 35–37、41、43、44、52 項；`-chart`、`-badchart`、`-initchart`、`-badinit` |
 | 當掉時只有它自己停，知道當在哪個 state，並重啟 | 第 38–40、42、46 項；`-stress` 重啟 1000 次 |
-| z-init 自己也有備援 | 第 48–53 項；`-stress` 隨機弄死 300 次、`-bothdead` |
+| z-init 自己也有備援 | 第 53–58 項；`-stress` 隨機弄死 300 次、`-bothdead` |
 | 螢幕上看得到每支程式目前的狀態 | 模擬器測試從畫面像素認回看板的文字 |
 
 **實機**（2026-12-24）：MacBook Air 2014 從 USB 開機，z-init 的 53 項檢查全過，而且用上了 PCID（`address space ids: 12 bits`），所以真的 TLB 在有編號時也走過這些檢查。8 GB 的 RAM 交出 8127 MiB。IPC 的實際時間見 §8.3。還沒量的：睡眠時的耗電。ARM、RISC-V 還沒有實機。

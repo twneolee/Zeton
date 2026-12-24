@@ -18,7 +18,7 @@ void derail(int instance, uint64_t pc) { // 讓那隻從 pc 跑下去，不管�
 }
 constexpr uint64_t kNowhere = 8; // 空指標那一頁，跳過去就故障
 
-int demo, echo, old;
+int demo, echo, old, peer;
 bool stress() { return find_file("services/stress"); }
 
 Entry& entry(int id) { return table().e[id]; }
@@ -97,6 +97,34 @@ void run_services() {
     restart(demo); // 叫它起來的那一方沒了
     check("an invoked service does not outlive its owner", ok && entry(echo).state == State::Off && idle());
 
+    // 服務之間直接的通道：不經過 z-init
+    ok = until([] { return in(peer, "again") || in(peer, "together"); }, 1000) && idle(); // 前面一直重啟 z-demo，它都看在眼裡
+    for (i = 0; ok && i < 5; ++i) ok = goes(demo, "serve", "caught") && goes(demo, "back", "idle");
+    ok = ok && goes(demo, "count", "caught") && goes(demo, "back", "idle");
+    check("two services send events to each other directly", ok);
+    ok = goes(demo, "stranger", "caught") && goes(demo, "back", "idle") && goes(demo, "flood", "caught") && goes(demo, "back", "idle") && goes(demo, "serve", "caught") && goes(demo, "back", "idle");
+    check("only listed services can be reached, and a full channel does not block", ok);
+    if (in(peer, "again")) goes(peer, "settle", "together");
+    ok = in(peer, "together") && crash("crash") && until([] { return in(peer, "again"); }, 1000) && goes(peer, "settle", "together") && goes(demo, "serve", "caught") && goes(demo, "back", "idle");
+    ok = ok && goes(demo, "watch", "watching") && send_event(peer, "crash") && until([] { return in(demo, "found") && in(peer, "together"); }, 3000) && goes(demo, "back", "idle") &&
+         goes(demo, "serve", "caught") && goes(demo, "back", "idle");
+    check("when one dies the other is told, and the channel still works", ok);
+    {
+        const uint32_t broken = g_broken, d = entry(demo).restarts, p = entry(peer).restarts;
+        ok = goes(demo, "watch", "watching") && send_event(peer, "spoof") && !until([] { return !in(demo, "watching") && !status_of(demo).event[0]; }, 50) && goes(demo, "back", "idle");
+        ok = ok && send_event(peer, "scribble") && in(demo, "idle") && until([&] { return in(peer, "together"); }, 1000);
+        until([] { return false; }, 5); // 讓 z-peer 寫完
+        ok = ok && send_event(demo, "ping") && until([&] { return g_broken == broken + 1; }, 1000) && goes(demo, "serve", "caught") && goes(demo, "back", "idle");
+        check("a corrupted channel or a forged notice does not hurt the other side", ok && entry(demo).restarts == d && entry(peer).restarts == p);
+    }
+    life_stop(peer, false); // after="z-demo"：z-demo 沒在跑就等
+    for (i = 0; i < 4; ++i) { const uint32_t n = entry(demo).restarts; send_event(demo, "crash"); until([&] { return entry(demo).restarts != n || entry(demo).state == State::Abandoned; }, 3000); }
+    until([] { return entry(demo).state == State::Abandoned; }, 3000);
+    life_start(peer, 0, 0);
+    ok = life_in(demo, "gave_up") && life_in(peer, "waiting");
+    restart(demo);
+    check("a service waits for the ones it comes after", ok && idle() && until([] { return in(peer, "together"); }, 3000));
+
     // 五種停點
     static const struct { svc::Stop kind; const char *name, *event, *at, *then; } stops[] = {
         {svc::Stop::Event, "work", "work", "idle", "work"}, {svc::Stop::Exit, "work", "back", "", "idle"}, {svc::Stop::Transition, "idle", "work", "idle", "work"},
@@ -160,9 +188,10 @@ void accept() {
     demo = find_service("z-demo");
     echo = find_service("z-echo");
     old = find_service("z-old");
+    peer = find_service("z-peer");
     const uint32_t phase = table().phase;
     if (phase >= kDone) return;
-    if (demo < 0 || echo < 0 || old < 0 || !g_services[demo].elf || !g_services[echo].elf || !g_services[old].elf) {
+    if (demo < 0 || echo < 0 || old < 0 || peer < 0 || !g_services[peer].elf || !g_services[demo].elf || !g_services[echo].elf || !g_services[old].elf) {
         say("[z-init] no test services, skipping their checks\n");
         finish_all();
     }

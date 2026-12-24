@@ -5,7 +5,7 @@
 
 namespace zeton::svc {
 
-constexpr uint32_t kAbiVersion = 1;    // 這個檔案＋zeton/abi.h
+constexpr uint32_t kAbiVersion = 2;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道
 constexpr uint32_t kRingVersion = 1;   // EventRing
 
 // ---- 服務的位址空間：每支都一樣。直譯器在 scxml::kSharedBase ----
@@ -16,6 +16,8 @@ constexpr uint64_t kInVa = 0x103000;      // EventRing：z-init → 服務
 constexpr uint64_t kOutVa = 0x104000;     // EventRing：服務 → z-init
 constexpr uint64_t kChartVa = 0x110000;   // 替換用的狀態圖，唯讀（Boot::chart_size = 0 就沒有）
 constexpr uint64_t kChartMax = 0x40000;
+constexpr uint64_t kPeerVa = 0x160000;    // 第 k 個往來對象：+ k × 0x2000 是對方送來的 EventRing，再 + 0x1000 是送過去的
+constexpr uint32_t kMaxPeers = 8;
 constexpr uint64_t kImageMin = 0x400000, kStackTop = 0x40000000, kStackPages = 8; // 堆疊下面那頁不對映
 
 // ---- 服務自己的權能表（64 格）----
@@ -23,6 +25,7 @@ constexpr uint32_t kSlotInit = 1;         // z-init 的端點（只能送；badg
 constexpr uint32_t kSlotNote = 2;         // 自己的 Notification（只能收）
 constexpr uint32_t kSlotInitNote = 3;     // 叫醒 z-init（只能送）
 constexpr uint32_t kSlotThread = 4;       // 自己這條執行緒
+constexpr uint32_t kSlotPeerNote = 5;     // 叫醒第 k 個往來對象（只能送）：5–12
 constexpr uint32_t kSlotFree = 16;        // 這格起自己用
 
 // 對 kSlotInit 做 Call 的 label
@@ -35,6 +38,12 @@ struct Boot {
     uint32_t invoked;                     // 1 = 被別的服務用 <invoke> 叫起來的，有 #_parent
     uint64_t clock_hz, chart_size;
     char name[32];
+    uint32_t peer_count, _pad;
+    struct Peer {                         // 清單上和它有往來的服務
+        char name[32];
+        uint32_t id;
+        uint8_t in, out, _pad[2];         // 有沒有對方送來的、送過去的通道
+    } peer[kMaxPeers];
 };
 constexpr uint64_t kBootMagic = 0x544F4F425F43565Aull; // "ZVC_BOOT"
 
@@ -54,10 +63,14 @@ struct Status {
 };
 constexpr uint64_t kStatusMagic = 0x544154535F43565Aull; // "ZVC_STAT"
 
+// z-init 寫、服務唯讀
 struct Debug {
     uint32_t enabled;
     Stop kind;                            // 停在哪一種
     char name[48];                        // 空的 = 每一個；Event 比事件名稱，其他比 state 名稱（Exec 不比）
+    // 往來對象現在在不在：第幾代 × 2 + 在。變了才有事件（peer.up.<名稱>、peer.down.<名稱>）。
+    // 寫「現在怎樣」而不是送事件：佇列滿了不會漏，z-init 換人接手重寫一次也沒關係
+    volatile uint32_t peers[kMaxPeers];
 };
 
 // ---- 事件通道：一頁，一個寫的人、一個讀的人 ----
@@ -70,7 +83,18 @@ enum class RingOp : uint8_t {
     Invoke,           // 請啟動 name 這支服務，data = 自己取的編號
     Cancel,           // data = 編號
     Done,             // 主圖結束了
+    Broken,           // 服務 → z-init：往來對象（data = 服務編號）那條通道被寫壞，已經丟掉裡面的東西
 };
+// 只有框架自己能送的名稱：別的服務送來的一律丟掉，不然可以假冒「對方死了」
+inline bool reserved(const char* n) {
+    static const char* const names[] = {"peer.", "error.", "done."};
+    for (const char* p : names) {
+        const char* a = n;
+        for (; *p && *a == *p; ++a, ++p) {}
+        if (!*p) return true;
+    }
+    return false;
+}
 struct EventRing {
     static constexpr uint32_t kEntries = 32;
     volatile uint32_t head;               // 寫的人更新（一直往上加）
@@ -124,6 +148,9 @@ inline Pop pop(EventRing& r, EventRing::Entry& out) {
     if (out.seq != t || out.len >= sizeof(out.name) || out.name[out.len]) return Pop::Broken;
     return Pop::Ok;
 }
+
+// 讀的人發現通道壞了：丟掉裡面全部的東西，從寫的人現在的位置接著用
+inline void skip_all(EventRing& r) { r.tail = r.head; fence(); }
 
 // ---- 服務說明：ELF 的 section .zeton.service。啟動以前就看得出能不能用 ----
 struct ServiceInfo {

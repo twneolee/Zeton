@@ -5,6 +5,7 @@ namespace zeton::zi {
 
 bool g_quiet = false;
 LastFault g_last;
+uint32_t g_broken = 0;
 
 namespace {
 uint64_t g_period = 0; // 計時器，單位是時鐘
@@ -23,6 +24,28 @@ bool push_to(int id, svc::RingOp op, uint64_t data, const char* name) {
     return true;
 }
 } // namespace
+// 第 k 個往來對象是誰：照編號順序。-1 = 沒有了
+static int partner(int id, uint32_t k) {
+    for (int i = 0; i < g_count; ++i)
+        if (partners(id, i) && !k--) return i;
+    return -1;
+}
+static uint32_t presence(int id) {
+    const Entry& e = entry(id);
+    return e.generation << 1 | ((e.state == State::Running || e.state == State::Held) && e.phase == Phase::None);
+}
+void publish(int id) {
+    for (int p = 0; p < g_count; ++p) {
+        if (!partners(p, id)) continue;
+        uint32_t k = 0;
+        for (int i = 0; i < id; ++i) k += partners(p, i);
+        volatile uint32_t& at = debug_of(p).peers[k];
+        if (at == presence(id)) continue;
+        at = presence(id);
+        svc::fence();
+        ring_bell(base(p) + kServiceNote);
+    }
+}
 void tell_owner(int owner, svc::RingOp op, int handle) {
     if (owner) push_to(owner - 1, op, uint64_t(handle), nullptr);
 }
@@ -53,18 +76,30 @@ bool build(int id, uint32_t generation, bool invoked) {
     const Service& s = g_services[id];
     const uint32_t b = base(id);
     Space sp{b + kSpace, b + kUt, b + kOwn, b + kSlotsPer};
-    if (!make(sp, Type::Thread, 0, b + kThread) || !make(sp, Type::AddressSpace, 0, b + kSpace) || !make(sp, Type::CNode, 6, b + kCNode) || !make(sp, Type::Notification, 0, b + kServiceNote)) return false;
-    // 它的權能表：只有這四樣
+    if (!make(sp, Type::Thread, 0, b + kThread) || !make(sp, Type::AddressSpace, 0, b + kSpace) || !make(sp, Type::CNode, 6, b + kCNode)) return false;
+    // 它的權能表：只有這四樣，加上叫醒往來對象的
     auto give = [&](uint32_t dst, uint32_t src, uint8_t rights, uint32_t badge) {
         return call(b + kCNode, Method::Mint, dst, kSelf, src, rights, badge) == Status::Ok || (g_why = "cannot fill the service's capability table", false);
     };
     if (!give(svc::kSlotInit, kEp, W, badge_of(id, generation)) || !give(svc::kSlotNote, b + kServiceNote, R, 0) || !give(svc::kSlotInitNote, kNote, W, sig_service(id)) ||
         !give(svc::kSlotThread, b + kThread, W, 0)) return false;
+    svc::Boot boot{};
+    for (int p; (p = partner(id, boot.peer_count)) >= 0; ++boot.peer_count) {
+        const uint32_t k = boot.peer_count;
+        auto& to = boot.peer[k];
+        for (int i = 0; i < 32; ++i) to.name[i] = g_services[p].name[i];
+        to.id = uint32_t(p);
+        const int in = channel(p, id), out = channel(id, p); // 兩邊都要能寫：讀的人要更新自己的索引
+        to.in = in >= 0;
+        to.out = out >= 0;
+        const uint64_t va = svc::kPeerVa + k * 2 * kPage;
+        if (in >= 0 && !map_copy(sp, b + kPeerCopy + k * 2, kChannel + uint32_t(in), va, R | W)) return false;
+        if (out >= 0 && (!map_copy(sp, b + kPeerCopy + k * 2 + 1, kChannel + uint32_t(out), va + kPage, R | W) || !give(svc::kSlotPeerNote + k, base(p) + kServiceNote, W, 2))) return false;
+    }
     uint64_t entry_pc = 0;
     if (!load_elf(sp, {file_data(s.elf), s.elf->size}, &entry_pc, svc::kImageMin, svc::kStackTop - 0x200000, 80)) return false;
     for (uint64_t i = 1; i <= svc::kStackPages; ++i)
         if (!new_page(sp, svc::kStackTop - i * kPage, R | W, nullptr, 0)) return false;
-    svc::Boot boot{};
     boot.magic = svc::kBootMagic;
     boot.abi = svc::kAbiVersion;
     boot.id = uint32_t(id);
@@ -72,7 +107,7 @@ bool build(int id, uint32_t generation, bool invoked) {
     boot.invoked = invoked;
     boot.clock_hz = g_info->clock_hz;
     for (int i = 0; i < 32; ++i) boot.name[i] = s.name[i];
-    if (s.chart && s.chart->size <= svc::kChartMax && s.chart->pages <= kFaultEp - kChartCopy) {
+    if (s.chart && s.chart->size <= svc::kChartMax && s.chart->pages <= kPeerCopy - kChartCopy) {
         boot.chart_size = s.chart->size;
         for (uint32_t i = 0; i < s.chart->pages; ++i)
             if (!map_copy(sp, b + kChartCopy + i, s.chart->slot + i, svc::kChartVa + i * kPage, R)) return false;
@@ -164,10 +199,10 @@ void pump(int id) { // 服務送來的事件、請求
         const int owner = entry(id).owner;
         switch (e.op) {
         case svc::RingOp::ToParent:
-            if (owner) push_to(owner - 1, svc::RingOp::Event, 0, e.name);
+            if (owner && !svc::reserved(e.name)) push_to(owner - 1, svc::RingOp::Event, 0, e.name);
             break;
         case svc::RingOp::ToChild:
-            if (int c = child_of(id, e.data); c >= 0) push_to(c, svc::RingOp::Event, 0, e.name);
+            if (int c = child_of(id, e.data); c >= 0 && !svc::reserved(e.name)) push_to(c, svc::RingOp::Event, 0, e.name);
             break;
         case svc::RingOp::Invoke: {
             const int c = find_service(e.name);
@@ -186,6 +221,10 @@ void pump(int id) { // 服務送來的事件、請求
             if (!owner) break; // 開機就啟動的：留著，看板上看得到它結束了
             life_stop(id, true);
             return;
+        case svc::RingOp::Broken:
+            ++g_broken;
+            if (e.data < uint64_t(g_count) && !g_quiet) Line().s("[z-init] ").s(g_services[id].name).s(": the channel from ").s(g_services[e.data].name).s(" was corrupted, its events are lost").end();
+            break;
         default: break;
         }
     }
@@ -228,6 +267,8 @@ bool service_build(int id, bool* refused) {
     for (int i = 0; i < 4; ++i) clear_page(&outside<uint8_t>(id, i));
     ++e.generation;
     seal(e);
+    for (uint32_t k = 0; k < svc::kMaxPeers; ++k)
+        if (const int p = partner(id, k); p >= 0) debug_of(id).peers[k] = presence(p); // 它一起來就知道誰在
     *refused = !usable(id);
     if (*refused) return false;
     g_why = "cannot start the thread";
@@ -268,6 +309,10 @@ void services_init() {
     const Space shared{0, kSharedUt, 0, 0};
     bool ok = make(shared, Type::Endpoint, 0, kEp) && make(shared, Type::Endpoint, 0, kPeerEp) && make(shared, Type::Notification, 0, kNote) && make(shared, Type::Notification, 0, kPeerNote);
     for (uint32_t i = 0; ok && i < uint32_t(g_count) * 4; ++i) ok = make(shared, Type::Frame, 12, kOutside + i);
+    for (int i = 0; ok && i < g_count; ++i) ok = make(shared, Type::Notification, 0, base(i) + kServiceNote);
+    for (int i = 0; ok && i < g_count; ++i)
+        for (int k = 0; ok && k < g_count; ++k)
+            if (const int c = channel(i, k); c >= 0) ok = make(shared, Type::Frame, 12, kChannel + uint32_t(c));
     if (!ok) Line().s("[z-init] cannot prepare for services: ").s(g_why).end();
 }
 

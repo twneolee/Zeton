@@ -1,0 +1,19 @@
+<!-- z-peer：驗收用的測試服務，和 z-demo 直接互送事件（不經過 z-init）。
+     again 只有「z-demo 死掉，再回來」才到得了 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-peer" initial="here">
+  <state id="here" initial="first">
+    <transition event="ball"><send event="ball.back" target="#z-demo"/></transition>
+    <transition event="number"/>    <!-- 動作在 peer.cpp -->
+    <transition event="scribble"/>
+    <transition event="spoof"/>
+    <transition event="crash" target="crash"/>
+    <state id="first"><transition event="peer.up.z-demo" target="together"/></state>
+    <state id="together"><transition event="peer.down.z-demo" target="alone"/></state>
+    <state id="alone"><transition event="peer.up.z-demo" target="again"/></state>
+    <state id="again">
+      <transition event="peer.down.z-demo" target="alone"/>
+      <transition event="settle" target="together"/>
+    </state>
+  </state>
+  <state id="crash"/>
+</scxml>

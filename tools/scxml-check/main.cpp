@@ -1,7 +1,8 @@
 // zeton-scxml-check — 建置服務時比對狀態圖和程式（設計 §10.2）
-//   zeton-scxml-check <服務.elf>
+//   zeton-scxml-check <服務.elf> [services.xml]
 // 圖和綁定都從 ELF 裡讀（section zt_charts、zt_bindings），所以檢查的就是真的會跑的那一份。
 //   錯誤：圖讀不懂；綁了圖上沒有的圖、state、事件（那個動作永遠不會執行）；<invoke type="scxml"> 的 src 沒有放進程式
+//   有給服務清單：圖上每個 <send target="#z-x">、<invoke type="zeton:service" src="z-x"> 都要在清單裡，不然執行時一定失敗
 //   提醒：什麼動作都沒綁、也沒有可執行內容的葉 state 不提醒——很多 state 本來就只是等事件
 #include <cstdint>
 #include <cstdio>
@@ -77,10 +78,30 @@ void check_invokes(const scxml::XmlElement* e, const std::vector<Loaded>& charts
         check_invokes(c, charts);
     }
 }
+// 清單裡這支服務有沒有 <tag to="x">
+bool listed(const scxml::XmlElement* list, const std::string& service, const char* tag, const char* to) {
+    for (auto* s = list->first_child; s; s = s->next_sibling) {
+        const char* n = scxml::xml_attr(s, "name");
+        if (!n || service != n) continue;
+        for (auto* c = s->first_child; c; c = c->next_sibling)
+            if (const char* t = scxml::xml_attr(c, "to"); t && !std::strcmp(scxml::xml_local(c->tag), tag) && !std::strcmp(t, to)) return true;
+    }
+    return false;
+}
+void check_list(const scxml::XmlElement* e, const scxml::XmlElement* list, const std::string& service) {
+    for (auto* c = e->first_child; c; c = c->next_sibling) {
+        const char *tag = scxml::xml_local(c->tag), *target = scxml::xml_attr(c, "target"), *type = scxml::xml_attr(c, "type"), *src = scxml::xml_attr(c, "src");
+        if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && !listed(list, service, "send", target + 1))
+            error(std::string("<send target=\"") + target + "\">: services.xml has no <send to=\"" + (target + 1) + "\"/> for " + service);
+        if (!std::strcmp(tag, "invoke") && type && !std::strcmp(type, "zeton:service") && src && !listed(list, service, "invoke", src))
+            error(std::string("<invoke src=\"") + src + "\">: services.xml has no <invoke to=\"" + src + "\"/> for " + service);
+        check_list(c, list, service);
+    }
+}
 } // namespace
 
 int main(int argc, char** argv) {
-    if (argc != 2) { std::fprintf(stderr, "usage: zeton-scxml-check service.elf\n"); return 2; }
+    if (argc != 2 && argc != 3) { std::fprintf(stderr, "usage: zeton-scxml-check service.elf [services.xml]\n"); return 2; }
     g_name = argv[1];
     std::ifstream f(argv[1], std::ios::binary);
     g_file.assign(std::istreambuf_iterator<char>(f), {});
@@ -125,6 +146,18 @@ int main(int argc, char** argv) {
         else if (!ev.empty() && !has_event(l->root, st, ev)) error(l->file + ": state \"" + st + "\" has no transition for event \"" + ev + "\"; the action would never run");
     }
     for (const auto& l : loaded) check_invokes(l.root, loaded);
+    if (argc == 3) {
+        std::ifstream lf(argv[2], std::ios::binary);
+        const std::string text{std::istreambuf_iterator<char>(lf), {}};
+        scxml::Arena arena;
+        std::vector<uint8_t> heap(1 << 20);
+        arena.capacity = heap.size();
+        arena.base = heap.data();
+        const char* why = nullptr;
+        const auto* list = scxml::parse_xml(text.data(), text.size(), arena, &why);
+        if (!list) error(std::string("services.xml: ") + (why ? why : "?"));
+        else for (const auto& l : loaded) check_list(l.root, list, loaded[0].name);
+    }
     if (g_errors) return 1;
     std::printf("%s: %zu chart(s), %d action(s) ok\n", g_name, loaded.size(), n);
 }

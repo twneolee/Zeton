@@ -53,16 +53,54 @@ bool parse(const char* text, size_t len, const char** why) {
     for (auto* e = root->first_child; e; e = e->next_sibling) {
         if (!eq(a.xml_local(e->tag), "service")) continue;
         for (auto* c = e->first_child; c; c = c->next_sibling) {
-            if (!eq(a.xml_local(c->tag), "invoke")) continue;
+            const bool send = eq(a.xml_local(c->tag), "send");
+            *why = "only <invoke> and <send> are supported inside <service>"; // 看不懂就說，不要當作沒寫
+            if (!send && !eq(a.xml_local(c->tag), "invoke")) return false;
             const char* to = a.xml_attr(c, "to");
             const int t = to ? find(to) : -1;
+            if (send) {
+                *why = "<send to=…> must name another service";
+                if (t < 0 || t == id) return false;
+                g_services[id].may_send |= uint16_t(1u << t);
+                continue;
+            }
             *why = "<invoke to=…> must name a service with start=\"invoke\"";
             if (t < 0 || !g_services[t].on_invoke) return false;
             g_services[id].may_invoke |= uint16_t(1u << t);
         }
+        const char* after = a.xml_attr(e, "after"); // 空白分隔
+        *why = "after=… must name services that start at boot";
+        while (after && *after) {
+            char one[32];
+            size_t n = 0;
+            while (*after == ' ') ++after;
+            for (; *after && *after != ' ' && n < 31; ++after) one[n++] = *after;
+            one[n] = 0;
+            if (!n) break;
+            const int t = find(one);
+            if (t < 0 || g_services[t].on_invoke) return false;
+            g_services[id].after |= uint16_t(1u << t);
+        }
         ++id;
     }
-    return true;
+    *why = "after=… goes in a circle"; // 每一輪拿掉不用等的，拿不完就是有圈
+    for (uint32_t left = (1u << g_count) - 1; left;) {
+        uint32_t next = left;
+        for (int i = 0; i < g_count; ++i) if (!(g_services[i].after & left)) next &= ~(1u << i);
+        if (next == left) return false;
+        left = next;
+    }
+    *why = "too many <send> (32 in all, 8 partners for one service)";
+    int channels = 0;
+    for (int i = 0; i < g_count; ++i) {
+        uint32_t peers = 0;
+        for (int k = 0; k < g_count; ++k) {
+            channels += g_services[i].may_send >> k & 1;
+            peers += (g_services[i].may_send >> k | g_services[k].may_send >> i) & 1;
+        }
+        if (peers > svc::kMaxPeers) return false;
+    }
+    return channels <= int(kMaxChannels);
 }
 uint32_t crc(const Entry& e) {
     uint32_t c = ~0u;
@@ -88,6 +126,14 @@ void read_services() {
         s.statemap = find_file("services/", s.name, ".statemap");
         s.chart = find_file("services/", s.name, ".scxml");
     }
+}
+
+int channel(int from, int to) { // 照清單的順序編號，兩隻 z-init 算出來一樣
+    if (!(g_services[from].may_send >> to & 1)) return -1;
+    int n = 0;
+    for (int i = 0; i <= from; ++i)
+        for (int k = 0; k < (i == from ? to : g_count); ++k) n += g_services[i].may_send >> k & 1;
+    return n;
 }
 
 bool g_have_told = false;

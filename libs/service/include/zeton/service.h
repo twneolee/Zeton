@@ -7,6 +7,7 @@
 //   int main() { return zt::run(); }                 // 等事件、推動狀態圖，不會回來
 //
 // 第一個參數是圖名去掉 z-、「-」寫成「_」。事件名稱的「.」「-」也寫成「_」。
+// 往來的服務（services.xml 的 <send>，兩個方向都算）起來或死掉時，會收到 peer.up.<名稱>、peer.down.<名稱>。
 // 直譯器不在這支程式裡，用 z-init 給的那一份（zeton/scxml/api.h）。
 #pragma once
 #include <stdint.h>
@@ -27,6 +28,11 @@ void post(const char* event);        // 給自己的主圖一個外部事件（�
 bool send_parent(const char* event); // 給用 <invoke> 叫起我的那一方
 void log(const char* text);
 const char* event();                 // 正在處理的事件
+// 直接送給別的服務（圖上寫 <send event="…" target="#z-…"/> 也一樣），services.xml 要有 <send to="…"/>。
+// 不等對方；false = 清單上沒有這條，或對方來不及收、滿了
+bool send(const char* service, const char* event, uint64_t data = 0);
+const char* from();                  // 正在處理的事件是哪支服務直接送來的（z-init 蓋的，假冒不了）；"" = 不是別人送的
+uint64_t data();                     // 它附帶的數字
 } // namespace zt
 
 #define ZT_S_(x) #x

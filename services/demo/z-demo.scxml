@@ -8,8 +8,23 @@
     <transition event="bad" target="bad"/>
     <transition event="sub" target="sub"/>
     <transition event="ping"><log label="pong"/></transition>
+    <transition event="serve"><send event="ball" target="#z-peer"/></transition>
+    <transition event="ball.back" target="caught"/>
+    <transition event="count"/>        <!-- 這四個的動作在 demo.cpp，做對了就給自己 right -->
+    <transition event="number.back"/>
+    <transition event="stranger"/>
+    <transition event="flood"/>
+    <transition event="right" target="caught"/>
+    <transition event="watch" target="watching"/>
   </state>
   <state id="work"><transition event="back" target="idle"/></state>
+  <state id="caught"><transition event="back" target="idle"/></state>
+  <state id="watching"> <!-- 往來的服務死掉、回來 -->
+    <transition event="back" target="idle"/>
+    <transition event="peer.down.z-peer" target="lost"/>
+  </state>
+  <state id="lost"><transition event="peer.up.z-peer" target="found"/></state>
+  <state id="found"><transition event="back" target="idle"/></state>
   <state id="crash"/> <!-- 讀空指標 -->
   <state id="poke"/>  <!-- 寫大家共用的直譯器 -->
   <!-- 進來才叫起 z-echo，離開就收掉。online 在裡面，不然一連上就離開了 -->

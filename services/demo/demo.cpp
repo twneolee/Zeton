@@ -16,4 +16,16 @@ ZT_ON(demo, work, back) { // 進入、離開、轉移各綁一個動作：次數
 ZT_ENTER(demo, crash) { volatile uintptr_t nowhere = 0; *reinterpret_cast<volatile int*>(nowhere) = 1; }
 ZT_ENTER(demo, poke) { *reinterpret_cast<volatile int*>(zeton::scxml::kSharedBase + 0x100) = 1; }
 
+// 直接送給別的服務：從程式送、附帶數字，看得到是誰送的
+static bool same(const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
+ZT_ON(demo, idle, count) { zt::send("z-peer", "number", 41); }
+ZT_ON(demo, idle, number_back) { if (zt::data() == 42 && same(zt::from(), "z-peer")) zt::post("right"); }
+ZT_ON(demo, idle, stranger) { // 清單上沒有的、只有框架能送的名稱：都送不出去
+    if (!zt::send("z-echo", "hello") && !zt::send("z-nobody", "hello") && !zt::send("z-peer", "peer.down.z-demo")) zt::post("right");
+}
+ZT_ON(demo, idle, flood) { // 滿了就回 false，不會卡在這裡
+    for (int i = 0; i < 1000000; ++i)
+        if (!zt::send("z-peer", "noise")) { zt::post("right"); return; }
+}
+
 int main() { return zt::run(); }

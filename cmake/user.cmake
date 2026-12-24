@@ -72,8 +72,8 @@ function(zeton_service name)
   set(_out ${CMAKE_BINARY_DIR}/services/${name})
   add_custom_command(OUTPUT ${_out}.statemap
     COMMAND $<TARGET_FILE:zeton-statemap> ${_out}.elf -o ${_out}.statemap
-    COMMAND $<TARGET_FILE:zeton-scxml-check> ${_out}.elf
-    DEPENDS ${_out}.elf zeton-statemap zeton-scxml-check
+    COMMAND $<TARGET_FILE:zeton-scxml-check> ${_out}.elf ${ZETON_SERVICES_XML}
+    DEPENDS ${_out}.elf zeton-statemap zeton-scxml-check ${ZETON_SERVICES_XML}
     COMMENT "比對 ${name} 的圖和程式")
   add_custom_target(${_t}_map DEPENDS ${_out}.statemap)
   add_dependencies(${_t}_map ${_t})

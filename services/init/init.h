@@ -44,11 +44,13 @@ constexpr uint32_t kFb = 830, kFbFrames = 16;    // 畫面，2 MB 一格
 constexpr uint32_t kSplit = 846, kSplitEnd = 900;
 constexpr uint32_t kReply = 900;          // 停在停點的服務，它的回覆先存著
 constexpr uint32_t kOutside = 920;        // 每支服務 4 頁：狀態、除錯、進、出。服務死了還在
+constexpr uint32_t kChannel = 984, kMaxChannels = 32; // 服務之間的事件通道，一對一個方向一頁。也一樣死了還在
 constexpr uint32_t kServiceSlots = 1024, kSlotsPer = 128;
 constexpr uint32_t kInstanceSlots = 3072, kSlotsPerInstance = 512;
 
 // 每支服務的 128 格
-constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kFaultEp = 31, kServiceNote = 32, kOwn = 33;
+constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFaultEp = 40, kServiceNote = 41, kOwn = 42;
+// kServiceNote 不是從它的記憶體切的，重啟時不換：往來對象手上叫醒它的權能才會一直有效
 constexpr uint32_t base(int id) { return kServiceSlots + uint32_t(id) * kSlotsPer; }
 constexpr unsigned kServiceBits = 20;     // 每支服務 1 MB
 constexpr unsigned kInstanceBits = 21;
@@ -119,11 +121,15 @@ struct Service {                  // services.xml 的一筆
     uint8_t priority;
     bool on_invoke;
     uint16_t may_invoke;          // 可以叫起哪些（位元 = 編號）
+    uint16_t may_send;            // 可以直接送事件給哪些
+    uint16_t after;               // 這些跑起來以後才啟動
     const FileInfo *elf, *statemap, *chart;
 };
 extern Service g_services[kMaxServices];
 extern int g_count;
 void read_services();
+int channel(int from, int to);    // 第幾條通道；-1 = 沒有
+inline bool partners(int a, int b) { return channel(a, b) >= 0 || channel(b, a) >= 0; }
 extern bool g_have_told;          // 接手的那隻不用再抱怨一次 services.xml
 
 enum class State : uint8_t { Off, Starting, Running, Held, Quarantined, Abandoned, Refused };
@@ -176,6 +182,8 @@ extern LastFault g_last;
 void report_fault(int id);
 bool service_build(int id, bool* refused); // 失敗：原因在 g_why；*refused = 這個檔不能用，再試也一樣
 void service_teardown(int id);
+void publish(int id);             // 告訴往來對象它現在在不在。沒變就什麼都不做
+extern uint32_t g_broken;         // 有幾次服務回報通道被寫壞
 void service_pump(int id);        // 處理它送來的事件、請求
 void tell_owner(int owner, svc::RingOp op, int handle);
 bool resume(int id);              // 從停點繼續

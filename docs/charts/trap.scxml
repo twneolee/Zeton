@@ -1,5 +1,5 @@
 <!-- trap：kernel.scxml 停在 idle 時，每次進核心都走一趟（階段一 §6.1）。這是規格，不是核心在跑的東西：核心用一般函式實作，主機端測試照這張圖對答案（和 kernel/thread.scxml 一樣）。
-     不讓直譯器跑：一次 IPC 只有兩百多條指令，走一次圖要好幾倍 -->
+     不讓直譯器跑：一次 IPC 整趟約 221 條指令，光是走圖就要約 2700 條 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="trap" initial="user">
   <state id="user"> <!-- 程式在跑：沒有人要跑時，跑的是最低優先權那條，它讓 CPU 睡 -->
     <transition event="syscall" target="syscall"/> <!-- 程式要求做事 -->

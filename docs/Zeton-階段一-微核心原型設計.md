@@ -259,7 +259,7 @@ struct PlatformInfo {            // 64 bytes
 
 - **平常的流程畫在 `trap.scxml`〔定〕**（2026-12-25 使用者決定；圖在 `docs/charts/`）。`kernel.scxml` 開機後停在 `idle`，這張就是 `idle` 期間每次進核心走的那一趟：`user` → `syscall`／`timer`／`irq`／`fault` → `leaving` → `user`。
   - 程式放在 `class trap`、`trap.cpp`，函式名稱就是 state 名稱：`trap::syscall()`、`trap::timer()`、`trap::irq()`、`trap::fault()`、`trap::leaving()`；`ipc`、`sched`、`cap` 是它用的工具。
-  - **不由直譯器跑**，圖是規格，主機端測試替每次進出核心對答案，做法和 `kernel/thread.scxml` 相同（§9）。因為一次 IPC 只有兩百多條指令，走一次圖要好幾倍。
+  - **不由直譯器跑**，圖是規格，主機端測試替每次進出核心對答案，做法和 `kernel/thread.scxml` 相同（§9）。因為一次 IPC 整趟約 221 條指令，光是走圖就要約 2,700 條（`Zeton-階段二-服務流程圖.md` §6）。
   - 所以面板上看到的是 `kernel` 停在 `idle`，不會看到這裡的 state。
 - 從使用者空間進來：暫存器存進目前執行緒的 TCB。
 - 從核心進來只有兩種合法情況：中斷了 `bdm`（存進 `bdm` 的 TCB），或核心自己出錯（panic）。

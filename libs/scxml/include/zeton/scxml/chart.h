@@ -52,6 +52,9 @@ public:
 
     void start();
     void post(const char* event);   // 只排入外部佇列
+    // 動作的結果：在 hooks 裡叫，排進內部佇列，比已經在排隊的外部事件先處理，不會被前面的事件插隊。
+    // 不在執行中時沒有人會來處理內部佇列，所以等同 post
+    void raise(const char* event) { if (busy_) push(int_, int_head_, int_tail_, event); else post(event); }
     void process();                 // 處理外部佇列直到空
     void send(const char* event) { post(event); process(); }
 
@@ -96,6 +99,7 @@ private:
     int build(const XmlElement* el, int parent, Tag tag);
     bool add_invoke(const XmlElement* el, int state, int nth);
     void start_invokes();
+    void settle();
     void exit_state(int s);
     bool resolve(const char* ids, Mask& out);
     bool compound(int s) const { return (states_[s].tag == State || states_[s].tag == Root) && states_[s].children; }
@@ -136,6 +140,7 @@ private:
     int ext_head_, ext_tail_, int_head_, int_tail_;
     int id_;
     bool running_;
+    bool busy_;   // start、process 執行中
 };
 
 } // namespace zeton::scxml

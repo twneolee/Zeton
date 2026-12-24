@@ -16,6 +16,8 @@
     <transition event="flood"/>
     <transition event="right" target="caught"/>
     <transition event="watch" target="watching"/>
+    <transition event="order" target="ordering"><send event="go"/></transition>
+    <transition event="guard" target="guarded"/>
   </state>
   <state id="work"><transition event="back" target="idle"/></state>
   <state id="caught"><transition event="back" target="idle"/></state>
@@ -25,6 +27,17 @@
   </state>
   <state id="lost"><transition event="peer.up.z-peer" target="found"/></state>
   <state id="found"><transition event="back" target="idle"/></state>
+  <!-- go 先排隊，ordering 的動作才送 done；ordering 不收 go，所以 done 沒有先處理的話 go 就不見了 -->
+  <state id="ordering"><transition event="done" target="ordered"/><transition event="back" target="idle"/></state>
+  <state id="ordered"><transition event="go" target="caught"/><transition event="back" target="idle"/></state>
+  <!-- z-peer 假冒的結果一個都不能收到，名稱只是像的要收到 -->
+  <state id="guarded" initial="guarded_first">
+    <transition event="done error peer" target="fooled"/>
+    <transition event="back" target="idle"/>
+    <state id="guarded_first"><transition event="done2" target="guarded_second"/></state>
+    <state id="guarded_second"><transition event="errors" target="caught"/></state>
+  </state>
+  <state id="fooled"><transition event="back" target="idle"/></state>
   <state id="crash"/> <!-- 讀空指標 -->
   <state id="poke"/>  <!-- 寫大家共用的直譯器 -->
   <!-- 進來才叫起 z-echo，離開就收掉。online 在裡面，不然一連上就離開了 -->

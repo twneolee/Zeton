@@ -28,4 +28,6 @@ ZT_ON(demo, idle, flood) { // 滿了就回 false，不會卡在這裡
         if (!zt::send("z-peer", "noise")) { zt::post("right"); return; }
 }
 
+ZT_ENTER(demo, ordering) { zt::post("done"); } // 動作的結果要比已經在排隊的 go 先處理
+
 int main() { return zt::run(); }

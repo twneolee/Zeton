@@ -196,7 +196,7 @@ void Chart::start_invokes() {
 }
 
 void Chart::start() {
-    running_ = true;
+    running_ = busy_ = true;
     config_ = 0;
     // 進入根的預設子狀態（等同 W3C 的初始轉移，domain = 根）
     Mask enter = 0, def = 0;
@@ -212,8 +212,16 @@ void Chart::start() {
         for (const XmlElement* c = states_[s].el->first_child; c; c = c->next_sibling)
             if (str_eq(xml_local(c->tag), "onentry")) exec_block(c);
     }
-    macrostep();
-    start_invokes();
+    settle();
+    busy_ = false;
+}
+
+// 走到沒有內部事件為止。啟動 <invoke> 也可能產生內部事件（起不來），所以要再看一次（W3C 附錄 D 的 mainEventLoop）
+void Chart::settle() {
+    do {
+        macrostep();
+        start_invokes();
+    } while (running_ && int_head_ != int_tail_);
 }
 
 void Chart::push(const char** q, int& head, int& tail, const char* ev) {
@@ -231,6 +239,7 @@ void Chart::error(const char* msg) {
 }
 
 void Chart::process() {
+    busy_ = true;
     while (running_ && ext_head_ != ext_tail_) {
         const char* ev = ext_[ext_head_];
         ext_head_ = (ext_head_ + 1) % kQueueDepth;
@@ -239,9 +248,9 @@ void Chart::process() {
         int ts[kMaxStates];
         int n = select(ev, ts);
         if (n) microstep(ts, n);
-        macrostep();
-        start_invokes();
+        settle();
     }
+    busy_ = false;
 }
 
 void Chart::macrostep() {

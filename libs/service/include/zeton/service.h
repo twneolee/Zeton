@@ -18,12 +18,14 @@ extern "C" int main(); // freestanding 時編譯器不認得 main
 namespace zt {
 int run();
 void poll(void (*fn)(), uint32_t ms); // 每次醒來、而且至少每 ms 毫秒叫一次 fn（不經過狀態圖）。給要一直看東西的服務；main 裡先設好再 run
-void post(const char* event);        // 給自己的主圖一個外部事件（字串會抄走）
+// 給自己的主圖一個事件（字串會抄走）。在它的動作裡叫：這是動作的結果，走內部佇列，比外面送來、還在排隊的先處理。
+// 其他時候（poll、子圖的動作）是外部事件
+void post(const char* event);
 bool send_parent(const char* event); // 給用 <invoke> 叫起我的那一方
 void log(const char* text);
 const char* event();                 // 正在處理的事件
 // 直接送給別的服務（圖上寫 <send event="…" target="#z-…"/> 也一樣），services.xml 要有 <send to="…"/>。
-// 不等對方；false = 清單上沒有這條，或對方來不及收、滿了
+// 不等對方；false = 清單上沒有這條、對方來不及收（滿了），或名稱是 done、error、peer 這類結果（只有自己和框架能送）
 bool send(const char* service, const char* event, uint64_t data = 0);
 const char* from();                  // 正在處理的事件是哪支服務直接送來的（z-init 蓋的，假冒不了）；"" = 不是別人送的
 uint64_t data();                     // 它附帶的數字

@@ -162,6 +162,7 @@ struct Table {
     char where[2][64];            // 兩隻各自在哪個 state
     // ---- 只給測試用 ----
     volatile uint32_t poison;     // 啟動這支（編號 + 1）就害死主 z-init
+    volatile uint32_t unbuildable; // 這支（編號 + 1）一直啟動失敗
     volatile uint32_t inject;     // 備的要對主的做什麼（accept.cpp）
     volatile uint32_t storm_left, seed, quarantined, expect, mark;
     Entry e[kMaxServices];

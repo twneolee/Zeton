@@ -250,6 +250,16 @@ void on_ready(int id, const Msg& m) {
     ipc(Op::Reply, 0, r);
 }
 
+// 結果類的名稱（done、error、peer）不替人轉送。每支服務一秒最多記一次
+bool refuse(int id, const char* ev) {
+    if (!svc::reserved(ev)) return false;
+    static uint64_t last[kMaxServices];
+    if (last[id] && now() - last[id] < g_info->clock_hz) return true;
+    last[id] = now();
+    if (!g_quiet) Line().s("[z-init] dropped reserved event ").s(ev).s(" from ").s(g_services[id].name).end();
+    return true;
+}
+
 void pump(int id) { // 服務送來的事件、請求
     svc::EventRing::Entry e;
     for (int n = 0; n < 64; ++n) {
@@ -265,10 +275,10 @@ void pump(int id) { // 服務送來的事件、請求
         const int owner = entry(id).owner;
         switch (e.op) {
         case svc::RingOp::ToParent:
-            if (owner && !svc::reserved(e.name)) push_to(owner - 1, svc::RingOp::Event, 0, e.name);
+            if (owner && !refuse(id, e.name)) push_to(owner - 1, svc::RingOp::Event, 0, e.name);
             break;
         case svc::RingOp::ToChild:
-            if (int c = child_of(id, e.data); c >= 0 && !svc::reserved(e.name)) push_to(c, svc::RingOp::Event, 0, e.name);
+            if (int c = child_of(id, e.data); c >= 0 && !refuse(id, e.name)) push_to(c, svc::RingOp::Event, 0, e.name);
             break;
         case svc::RingOp::Invoke: {
             const int c = find_service(e.name);

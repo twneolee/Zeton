@@ -51,29 +51,30 @@ Where g_doing;
 bool g_busy = false;
 
 const char* const kStates[] = {"boot", "standby", "takeover", "suspend", "check", "reclaim", "primary", "backup", "services", "supervise", "alone", nullptr};
-void post(const char* ev) { scxml::api().post(g_role, ev); }
+void post(const char* ev) { scxml::api().post(g_role, ev); }     // 外面發生的事
+void result(const char* ev) { scxml::api().raise(g_role, ev); } // 動作的結果：比排隊中的外部事件先處理
 
 // 動作送事件、圖決定去向
 void init_suspend() { // 它也許只是卡住：先停掉，才不會有兩個主的
     call(kInstance[1 - g_me].thread, Method::Suspend);
     table().takeovers = table().takeovers + 1;
-    post("done");
+    result("done");
 }
-void init_check() { check_table(); post("done"); }
+void init_check() { check_table(); result("done"); }
 void init_reclaim() {
     teardown_peer();
     if (call(kInstance[g_me].thread, Method::BindNotification, kNote) != Status::Ok) say("[z-init] WARNING: cannot take over the signals\n");
     set_tick(100000);
     if (g_info->console_irq && console_owner() < 0) take_console();
     board_init();
-    post("done");
+    result("done");
 }
 void init_backup() {
-    if (build_peer()) return post("done");
+    if (build_peer()) return result("done");
     Line().s("[z-init] WARNING: running without a standby: ").s(g_why).end();
-    post("error.peer");
+    result("error.peer");
 }
-void init_services() { life_services(); post("done"); }
+void init_services() { life_services(); result("done"); }
 void init_alone() { life_services(); }
 
 #define INIT_ACTIONS(X) X(suspend) X(check) X(reclaim) X(backup) X(services) X(alone)

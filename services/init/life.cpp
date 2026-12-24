@@ -27,7 +27,8 @@ const char* const kStates[] = {"adopt", "off", "waiting", "starting", "running",
 bool g_external = false; // 用開機檔換的那份
 
 Entry& entry(int id) { return table().e[id]; }
-void post(int id, const char* ev) { scxml::api().post(g_life[id].chart, ev); }
+void post(int id, const char* ev) { scxml::api().post(g_life[id].chart, ev); }     // 外面發生的事
+void result(int id, const char* ev) { scxml::api().raise(g_life[id].chart, ev); } // 動作的結果：比排隊中的外部事件先處理
 
 void stop_children(int id) {
     for (int i = 0; i < g_count; ++i)
@@ -45,11 +46,11 @@ void leave_owner(int id, svc::RingOp op) { // 告訴叫它起來的那一方，�
 void service_adopt(int id) {
     const Entry& e = entry(id);
     switch (e.state) {
-    case State::Quarantined: return post(id, "table.suspect");
+    case State::Quarantined: return result(id, "table.suspect");
     case State::Abandoned:
-    case State::Refused: g_life[id].refused = e.state == State::Refused; return post(id, "table.gave_up");
-    case State::Off: return post(id, g_services[id].on_invoke && !e.owner ? "table.off" : "table.new");
-    default: return post(id, "table.running");
+    case State::Refused: g_life[id].refused = e.state == State::Refused; return result(id, "table.gave_up");
+    case State::Off: return result(id, g_services[id].on_invoke && !e.owner ? "table.off" : "table.new");
+    default: return result(id, "table.running");
     }
 }
 bool deps_ready(int id) { // after 只決定順序：等過一次就好，之後對方當掉不影響它
@@ -59,26 +60,27 @@ bool deps_ready(int id) { // after 只決定順序：等過一次就好，之後
 }
 void service_waiting(int id) {
     if (g_services[id].elf) {
-        if (deps_ready(id)) post(id, "deps.ready"); // 還沒：等別人跑起來時再看（running）
+        if (deps_ready(id)) result(id, "deps.ready"); // 還沒：等別人跑起來時再看（running）
         return;
     }
     if (!entry(id).owner) return; // 一直等，不算故障
     leave_owner(id, svc::RingOp::InvokeError);
-    post(id, "cmd.stop");
+    result(id, "cmd.stop");
 }
 void service_starting(int id) {
     Life& l = g_life[id];
-    if (g_services[id].on_invoke && !entry(id).owner) return post(id, "cmd.stop"); // 叫它的人已經走了
+    if (g_services[id].on_invoke && !entry(id).owner) return result(id, "cmd.stop"); // 叫它的人已經走了
     begin(id, Phase::Start);
     if (table().poison == uint32_t(id) + 1) *reinterpret_cast<volatile int*>(g_info->magic - abi::kInitInfoMagic) = 1; // 測試：這支服務會害死 z-init
-    if (service_build(id, &l.refused)) {
+    if (table().unbuildable == uint32_t(id) + 1) g_why = "told to fail"; // 測試：一直啟動失敗
+    else if (service_build(id, &l.refused)) {
         finish(id, State::Starting);
         l.deadline = now() + 5 * g_info->clock_hz;
         return;
     }
     Line().s("[z-init] ").s(g_services[id].name).s(l.refused ? ": refused, " : ": cannot start, ").s(g_why).end();
     l.cause = Cause::Error;
-    post(id, "error.start");
+    result(id, "error.start");
 }
 void service_running(int id) {
     if (entry(id).state != State::Running) {
@@ -90,10 +92,10 @@ void service_running(int id) {
         if (g_services[i].after >> id & 1 && life_in(i, "waiting") && deps_ready(i)) life_event(i, "deps.ready");
 }
 void service_inspecting(int id) { // 還沒有 z-debugd：自己看完就往下走
-    if (g_last.id == id && g_last.stop) { g_last.stop = false; return post(id, "debug.hold"); }
+    if (g_last.id == id && g_last.stop) { g_last.stop = false; return result(id, "debug.hold"); }
     if (!g_quiet) report_fault(id);
     g_life[id].cause = Cause::Fault;
-    post(id, "debug.done");
+    result(id, "debug.done");
 }
 void service_held(int id) {
     entry(id).state = State::Held;
@@ -121,7 +123,7 @@ void service_stopping(int id) {
     if (eq(next, "limit")) Line().s("[z-init] ").s(g_services[id].name).s(": faulted 4 times in 30 s, giving up").end();
     seal(e);
     l.cause = Cause::None;
-    post(id, next);
+    result(id, next);
 }
 void service_retiring(int id) {
     Life& l = g_life[id];
@@ -133,7 +135,7 @@ void service_retiring(int id) {
     entry(id).owner = 0;
     finish(id, State::Off);
     publish(id);
-    post(id, "done");
+    result(id, "done");
 }
 void service_quarantined(int id) { call(base(id) + kThread, Method::Suspend); publish(id); }
 void service_gave_up(int id) {

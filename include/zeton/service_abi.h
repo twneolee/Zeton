@@ -96,13 +96,14 @@ enum class RingOp : uint8_t {
     Done,             // 主圖結束了
     Broken,           // 服務 → z-init：往來對象（data = 服務編號）那條通道被寫壞，已經丟掉裡面的東西
 };
-// 只有框架自己能送的名稱：別的服務送來的一律丟掉，不然可以假冒「對方死了」
+// 結果類的名稱只有自己和框架能送：別的服務送來的一律丟掉，不然可以假冒「對方死了」「這一步做完了」。
+// peer、error、done，和它們後面加點的（peer.down、error.x）；done2、errors 這種不算
 inline bool reserved(const char* n) {
-    static const char* const names[] = {"peer.", "error.", "done."};
+    static const char* const names[] = {"peer", "error", "done"};
     for (const char* p : names) {
         const char* a = n;
         for (; *p && *a == *p; ++a, ++p) {}
-        if (!*p) return true;
+        if (!*p && (!*a || *a == '.')) return true;
     }
     return false;
 }

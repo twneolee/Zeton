@@ -30,6 +30,7 @@ struct Api {
     XmlElement* (*parse_xml)(const char* src, size_t len, Arena* arena, const char** error);
     const char* (*xml_attr)(const XmlElement* e, const char* name);
     const char* (*xml_local)(const char* tag);
+    void (*raise)(Chart* c, const char* event);  // 動作的結果（內部佇列，見 Chart::raise）；字串一樣要留著
 };
 
 inline const Api& api() { return *reinterpret_cast<const Api*>(kSharedBase); }

@@ -124,6 +124,18 @@ void run_services() {
         ok = ok && send_event(demo, "ping") && until([&] { return g_broken == broken + 1; }, 1000) && goes(demo, "serve", "caught") && goes(demo, "back", "idle");
         check("a corrupted channel or a forged notice does not hurt the other side", ok && entry(demo).restarts == d && entry(peer).restarts == p);
     }
+    check("the result of an action is handled before the events already waiting", goes(demo, "order", "caught") && goes(demo, "back", "idle"));
+    ok = in(peer, "together") && goes(demo, "guard", "guarded_first") && send_event(peer, "forge") && until([] { return in(demo, "caught") || in(demo, "fooled"); }, 1000) && in(demo, "caught") && goes(demo, "back", "idle");
+    check("nobody can forge the result of another service", ok);
+    { // 只靠動作結果就能繞的圈：starting（error）→ stopping（done）→ starting，要由次數擋下來
+        const uint32_t d = entry(demo).generation;
+        table().unbuildable = uint32_t(peer) + 1;
+        restart(peer);
+        ok = life_in(peer, "gave_up") && entry(peer).state == State::Abandoned && role_in("supervise") && entry(demo).generation == d && goes(demo, "work", "work") && goes(demo, "back", "idle");
+        table().unbuildable = 0;
+        restart(peer);
+        check("a service that can never start is given up, the others go on", ok && until([] { return in(peer, "together"); }, 3000) && entry(demo).generation == d);
+    }
     life_stop(peer, false); // after="z-demo"：z-demo 沒在跑就等
     for (i = 0; i < 4; ++i) { const uint32_t n = entry(demo).restarts; send_event(demo, "crash"); until([&] { return entry(demo).restarts != n || entry(demo).state == State::Abandoned; }, 3000); }
     until([] { return entry(demo).state == State::Abandoned; }, 3000);

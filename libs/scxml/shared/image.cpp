@@ -28,5 +28,6 @@ namespace zeton::scxml {
     [](const char* s, size_t n, Arena* a, const char** e) { return parse_xml(s, n, *a, e); },
     [](const XmlElement* e, const char* n) { return scxml::xml_attr(e, n); },
     [](const char* t) { return scxml::xml_local(t); },
+    [](Chart* c, const char* ev) { c->raise(ev); },
 };
 } // namespace zeton::scxml

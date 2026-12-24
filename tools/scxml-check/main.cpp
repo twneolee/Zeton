@@ -15,6 +15,7 @@
 #include <vector>
 #include <zeton/names.h>
 #include <zeton/scxml/chart.h>
+#include <zeton/service_abi.h>
 
 using namespace zeton;
 
@@ -93,6 +94,9 @@ bool listed(const scxml::XmlElement* list, const std::string& service, const cha
 void check_list(const scxml::XmlElement* e, const scxml::XmlElement* list, const std::string& service) {
     for (auto* c = e->first_child; c; c = c->next_sibling) {
         const char *tag = scxml::xml_local(c->tag), *target = scxml::xml_attr(c, "target"), *type = scxml::xml_attr(c, "type"), *src = scxml::xml_attr(c, "src");
+        const char* ev = scxml::xml_attr(c, "event");
+        if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && ev && svc::reserved(ev))
+            error(std::string("<send event=\"") + ev + "\" target=\"" + target + "\">: done, error and peer are reserved for a service's own results");
         if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && !listed(list, service, "send", target + 1))
             error(std::string("<send target=\"") + target + "\">: services.xml has no <send to=\"" + (target + 1) + "\"/> for " + service);
         if (!std::strcmp(tag, "invoke") && type && !std::strcmp(type, "zeton:service") && src && !listed(list, service, "invoke", src))

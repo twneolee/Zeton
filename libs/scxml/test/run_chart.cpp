@@ -1,5 +1,7 @@
 // 主機端：跑一張圖，把 trace 一行一行印出來，和 JS 直譯器比對（J.A.R.V.I.S 的 emulator/tests/scxml-cpp.test.mjs）
 //   run_chart <檔案.scxml> [事件…]      載入失敗：印「load error: …」，回傳 3
+//   事件寫 +名稱：只排隊，等下一個一起處理
+//   事件寫 <state>!<名稱>：不是事件，是「進入那個 state 時，動作送出的結果」；<state>~<名稱>：同上，但當成外部事件
 #include <cstdio>
 #include <cstdlib>
 #include <string>
@@ -34,10 +36,25 @@ int main(int argc, char** argv) {
     };
     h.on_invoke = [](void*, int, const char*, const char* type, const char* src) { printf("  src %s %s\n", type, src); };
     h.send = [](void*, int, const char* ev, const char* target) { printf("send %s %s\n", ev, target); };
+    static struct { std::string state, event; bool internal; } acts[16];
+    static int nacts = 0;
+    std::vector<const char*> events;
+    for (int i = 2; i < argc; ++i) {
+        const std::string s = argv[i];
+        const size_t at = s.find_first_of("!~");
+        if (at == std::string::npos) events.push_back(argv[i]);
+        else if (nacts < 16) acts[nacts++] = {s.substr(0, at), s.substr(at + 1), s[at] == '!'};
+    }
+    h.on_enter = [](void*, int, const char* st) {
+        for (int i = 0; i < nacts; ++i)
+            if (acts[i].state == st) acts[i].internal ? c->raise(acts[i].event.c_str()) : c->post(acts[i].event.c_str());
+    };
     const char* err = nullptr;
     if (!c->load(exact.data(), exact.size(), arena, 0, h, &err)) { printf("load error: %s\n", err ? err : "?"); return 3; }
     c->start();
-    for (int i = 2; i < argc; ++i) c->send(argv[i]);
+    c->process(); // 動作可能排了外部事件
+    for (const char* e : events) *e == '+' ? c->post(e + 1) : c->send(e);
+    c->process();
     printf("active");
     for (int i = 0; i < c->state_count(); ++i)
         if (c->configuration() >> i & 1 && c->state_id(i)) printf(" %s", c->state_id(i));

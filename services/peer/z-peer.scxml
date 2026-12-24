@@ -6,6 +6,7 @@
     <transition event="number"/>    <!-- 動作在 peer.cpp -->
     <transition event="scribble"/>
     <transition event="spoof"/>
+    <transition event="forge"/>
     <transition event="crash" target="crash"/>
     <state id="first"><transition event="peer.up.z-demo" target="together"/></state>
     <state id="together"><transition event="peer.down.z-demo" target="alone"/></state>

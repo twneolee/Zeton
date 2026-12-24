@@ -83,7 +83,7 @@ flowchart LR
 
 ### 4.2 BootInfo v2
 
-開機檔上限 `kMaxBootModules` 從 16 放大到 64（服務各自是獨立 ELF，16 個不夠），新欄位接在模組表後面。到模組表為止（前 6208 bytes）的位置不變，總長 10392 bytes。
+開機檔上限 `kMaxBootModules` 從 16 放大到 64（階段二 P1 起是 56，因為每筆多記實體位址；服務各自是獨立 ELF，16 個不夠），新欄位接在模組表後面。到模組表為止（前 6208 bytes）的位置不變，總長 10392 bytes。
 
 ```cpp
 enum class ConsoleKind : uint32_t { None = 0, Pc16550 = 1, Mmio16550 = 2, Pl011 = 3, Sbi = 4 };

@@ -46,6 +46,7 @@
 - z-init 自己也是圖驅動：`z-init.scxml`（主／備）一張、`z-service.scxml` 每支服務一份。改流程先改圖，動作在 `main.cpp`、`life.cpp`
 - z-init 用到的權能格全部是固定的（`services/init/init.h`），服務重啟、備援接手都不靠記憶體裡記的東西
 - 服務表每一筆有檢查碼；動手前先寫「準備」和第幾次。備援接手時，做到一半或檢查碼不對的先隔離
+- z-debugd（`services/debugd`）負責序列埠和核心日誌，並把每支服務的飛行紀錄轉進 trace 裝置。日誌環的格式是 `zeton/abi.h` 的 `KlogCtl`，飛行紀錄是 `service_abi.h` 的 `Flight`。它死了或卡住時核心自己接著印
 - 主的 62 級、備的 63 級。執行緒物件留著重用，重建的備援才會是 63 級
 
 ## IPC（`kernel/core/ipc.cpp`、`include/zeton/ipc.h`）

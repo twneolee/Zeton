@@ -533,6 +533,7 @@ J.A.R.V.I.S/
   - Mac、Windows 更新 J.A.R.V.I.S：`sh claude-sync.sh`，或 `git pull` 後執行 `git submodule update --init os`。
   - BootInfo、statemap、trace 的格式兩個版本庫都有一份，改了要一起改（對照表見 Zeton 的 `README.md`）。
 - **專案文件也進 git**：`claude/Zeton-*.md` 的正本在 Zeton 的 `docs/`；其他 `claude/*.md` 放在 J.A.R.V.I.S 的 `docs/claude/`。改專案文件時，同一步也 commit 進去。
+- **Zeton 的文件只由「Zeton 作業系統討論」對話修改**（2026-12-25 使用者決定）。開發對話把進度、差異、量到的數字寫進 `docs/開發回報.md`，由討論對話併進來。規則寫在 Zeton 版本庫的 `CLAUDE.md`。
 - 分工：一個對話做 x86（DOS 遊戲、多 CPU、virtio-gpu、KVM），另一個做 ARM、RISC-V（網頁版與原生版），Zeton 本體另外一個。
 
 ## 16. 相關專案

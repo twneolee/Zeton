@@ -104,20 +104,10 @@ loader 把它當開機檔載入，kernel 用 `statemap::find(位址)` 把例外�
 
 ## 目前進度
 
-- [x] UEFI loader：GOP、ACPI RSDP、ELF64 載入、SCXML 模組載入、記憶體地圖、交接
-- [x] UEFI loader 流程改由 `loader.scxml` 驅動（ESP 上可換）、圖形開機畫面（無極／太極、流程列、日誌）
-- [x] aarch64 UEFI loader（BOOTAA64.EFI）、riscv64 UEFI loader（BOOTRISCV64.EFI，經 tools/elf2efi）；
-      主機端假 UEFI 測試、模擬器真 CPU 測試（kernel 開到 idle）。真的 QEMU 8.2.2＋EDK2 三架構都開到 idle（2026-12-22）
-- [x] kernel：序列埠日誌、開機畫面、IPC 端點表、模組登記
-- [x] state ↔ section 對映：巨集、zeton-statemap 工具、kernel 位址查詢
-- [ ] 實體頁框配置器 / 分頁 / higher-half
-- [ ] GDT/IDT/中斷、計時器、排程器
-- [x] libs/scxml 直譯器：kernel.scxml 驅動開機，6 個模組狀態圖實際執行（含跨模組 `<send>`）
-- [x] SCXML trace 裝置：模組狀態圖在模擬器面板即時顯示、可設 SCXML 中斷點
-- [x] 熱重載：`module::reload()` 執行中換掉模組狀態圖，載入失敗保留舊的；主機命令信箱（注入事件、熱重載）
-- [x] AI supervisor（規則式第一版）：接收 `#_supervisor` 故障 → 交給值班的監控模組 → 重新載入最後一份正常版本；
-      同一模組故障超過 3 次改送 `fix.unknown`（監控模組進入 training）
-- [ ] AI supervisor
-- [x] riscv64：在 Zeton 模擬器開機（kernel 日誌、開機畫面、SCXML 模組、statemap）
-- [x] aarch64：在 Zeton 模擬器（ARM64 virt）開機（PL011 主控台、例外向量、開機畫面、SCXML 模組、statemap）
-- [x] 網頁模擬器（J.A.R.V.I.S 版本庫的 `emulator/`）：RV64、SCXML 除錯器、Zeton 開機、PC → state
+- **階段一（微核心原型）完成**：S0–S9，三架構在 QEMU 和模擬器全過；第一台實機 MacBook Air 2014 從 USB 開機通過（2026-12-24）。
+- **階段二（服務骨架與除錯網）進行中**：P0 完成，下一步 P1（z-debugd）。
+- 細項和路線圖只寫在 `docs/Zeton-設計摘要.md` §12，這裡不重複。
+
+## 文件怎麼改
+
+文件由「Zeton 作業系統討論」對話統一修改，規則見 `CLAUDE.md`。開發時要更新文件，寫進 `docs/開發回報.md`。

@@ -11,5 +11,6 @@ zeton-scxml-check build/x86_64/services/z-demo.elf
 - 圖讀不懂，或 `name` 和檔名不同
 - `ZT_ENTER`／`ZT_EXIT`／`ZT_ON` 綁了圖上沒有的 state 或事件：那個動作永遠不會執行
 - `<invoke type="scxml" src="…">` 的圖沒有用 `ZT_CHART` 放進程式
+- `<send target="#z-x">` 或 `<invoke type="zeton:service" src="z-x">` 在 `services.xml` 沒有對應的 `<send to>`、`<invoke to>`
 
 圖上有、程式沒綁的 state 不算錯，很多 state 本來就只是等事件。

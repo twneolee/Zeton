@@ -496,6 +496,7 @@ void log(const char* text) {
     line[n] = 0;
     sys::print(line);
 }
+void progress(uint64_t n) { g_status.progress = n; }
 void poll(void (*fn)(), uint32_t ms) { g_poll = fn; g_poll_every = g_boot.clock_hz / 1000 * ms; }
 const char* event() { return g_status.event; }
 const char* from() { return g_now.peer >= 0 ? g_boot.peer[g_now.peer].name : ""; }

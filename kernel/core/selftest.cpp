@@ -1,4 +1,4 @@
-// Zeton — 故意犯錯的測試用的工具。犯錯的 state（test_*）在 kernel.cpp、gfx.cpp：
+// Zeton — 故意犯錯的測試用的工具。犯錯的 state（test_*）在 kernel.cpp、netd.cpp：
 // 平常用不到，測試把開機檔的圖換成多了 test_* state 的版本（emulator/tests/zeton-mm.test.mjs、scripts/test-qemu.sh），
 // 進入那個 state 就犯錯，確認真的會故障、而且報得出是哪個 state。
 #include "selftest.h"

@@ -199,6 +199,7 @@ class service {
     void start() { refused = finished = false; event("cmd.start"); }
     void stop(bool done) { finished = done; event("cmd.stop"); }
     void again() { cause = Cause::Command; refused = false; event("cmd.restart"); }
+    void stalled() { cause = Cause::Error; event("cmd.restart"); }
     void refuse() { cause = Cause::Error; refused = true; event("error.version"); }
     void tick() {
         if (!deadline || now() < deadline) return;
@@ -279,6 +280,7 @@ void life_command(int id, const char* ev) { eq(ev, "cmd.restart") ? restart(id) 
 void life_debugd_gone(int dbg) {
     for (int id = 0; id < g_count; ++id) if (id != dbg) life_event(id, "debug.gone");
 }
+void life_stalled(int id) { g_life[id].stalled(); }
 void life_refuse(int id) { g_life[id].refuse(); }
 static void stuck(int id) {
     g_last = LastFault{};

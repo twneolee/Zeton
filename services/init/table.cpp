@@ -54,8 +54,8 @@ bool parse(const char* text, size_t len, const char** why) {
         if (!eq(a.xml_local(e->tag), "service")) continue;
         for (auto* c = e->first_child; c; c = c->next_sibling) {
             if (eq(a.xml_local(c->tag), "need")) {
-                *why = "<need> knows console, trace, klog and debug, for one service each";
-                static const struct { const char* name; uint8_t bit; } known[] = {{"console", kNeedConsole}, {"trace", kNeedTrace}, {"klog", kNeedKlog}, {"debug", kNeedDebug}};
+                *why = "<need> knows console, trace, klog, debug and screen, for one service each";
+                static const struct { const char* name; uint8_t bit; } known[] = {{"console", kNeedConsole}, {"trace", kNeedTrace}, {"klog", kNeedKlog}, {"debug", kNeedDebug}, {"screen", kNeedScreen}};
                 for (const auto* at = c->attrs; at; at = at->next) {
                     uint8_t bit = 0;
                     for (const auto& k : known) if (eq(at->name, k.name)) bit = k.bit;

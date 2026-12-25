@@ -8,7 +8,8 @@
 //   table.cpp      服務清單（services.xml）和服務表（檢查碼、「準備／完成」）
 //   services.cpp   啟動、停止、故障、重啟、<invoke>、主迴圈
 //   instance.cpp   另一隻 z-init：建立、回收
-//   board.cpp      螢幕看板
+//   board.cpp      螢幕看板：寫什麼
+//   screen.cpp     class screen：畫面歸誰，z-screen.scxml
 //   accept.cpp     驗收：開機時真的弄壞、修好一輪
 //
 // 有兩隻，主的在監督，備的在看著主的。兩隻共用同一張權能表，所以主的做出來的東西備的都拿得到；
@@ -52,6 +53,7 @@ constexpr uint32_t kOutside = 920;        // 每支服務 4 頁：狀態、除�
 constexpr uint32_t kChannel = 984, kMaxChannels = 32; // 服務之間的事件通道，一對一個方向一頁。也一樣死了還在
 constexpr uint32_t kFlight = abi::kSlotKernel + 64; // 每支服務 svc::kFlightPages 頁：飛行紀錄。也一樣死了還在
 constexpr uint32_t kDebugCopy = abi::kSlotKernel + 128, kDebugCopies = 192; // 只給 z-debugd 的對映
+constexpr uint32_t kScreenCopy = kDebugCopy + kDebugCopies, kScreenCopies = 64; // 只給 z-gfx 的對映
 constexpr uint32_t kServiceSlots = 5120, kSlotsPer = 192; // 到 8192，表的尾端
 constexpr uint32_t kSlotsPerInstance = 1024;
 constexpr uint32_t instance_slots(int me) { return 3072 - uint32_t(me) * kSlotsPerInstance; } // 第 0 隻從 3072 起：核心定的（core/init.cpp 的 kImageFirst）
@@ -141,7 +143,7 @@ struct Service {                  // services.xml 的一筆
     uint8_t need;                 // kNeed…
     const FileInfo *elf, *statemap, *chart;
 };
-constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8;
+constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
 extern Service g_services[kMaxServices];
 extern int g_count;
 void read_services();
@@ -169,6 +171,7 @@ struct Table {
     volatile uint32_t phase;      // 開機做到哪裡（accept.cpp；接手的人才知道要不要接著做）
     volatile uint32_t passed, failed; // 檢查的編號接著算
     volatile uint32_t rebuilt;    // 備的死過幾次
+    volatile uint32_t screen;     // 畫面借給了第幾代的 z-gfx；0 = z-init 自己畫（screen.cpp）
     char where[2][64];            // 兩隻各自在哪個 state
     // ---- 只給測試用 ----
     volatile uint32_t poison;     // 啟動這支（編號 + 1）就害死主 z-init
@@ -227,6 +230,7 @@ void life_stop(int id, bool finished);          // finished：它自己走到 <f
 void life_refuse(int id);         // 介面版本不合
 void life_tick();
 void life_command(int id, const char* ev); // z-debugd 送來的
+void life_stalled(int id);        // 還在跑，但沒在做事：重啟它，要算次數
 void life_debugd_gone(int dbg);   // z-debugd 不在了：停著等它的都重啟
 void restart(int id);             // 使用者要的重啟：次數歸零
 void check_table();               // 接手：核對服務表，可疑的先隔離
@@ -256,9 +260,20 @@ extern "C" [[noreturn]] void zi_spin(uint64_t); // 測試「卡住」用
 
 // ---- board.cpp ----
 bool board_map();                 // 文字頁。之後 say 的字才會留在看板上
-void board_init();
+bool board_open();               // 有畫面可以用嗎（沒有，或核心在用畫面收日誌 = false）
+void board_pen(bool mine);        // true：從現在起自己畫，先整個重畫；false：停筆，只寫文字頁
+bool board_drawing();
+uint32_t board_changes();         // 文字頁變到第幾次了
 void board_draw();
+bool board_give(int id, Space& sp); // <need screen>：畫面、文字頁、states.tbl
 void board_log(const char* s);
+
+// ---- screen.cpp：class screen，畫面現在歸誰 z-screen.scxml ----
+bool screen_init();
+void screen_start();              // 變成主的以後
+bool screen_in(const char* state);
+void screen_event(const char* ev);
+void screen_tick(uint32_t changes); // 每 100 ms：文字頁變到第幾次了
 
 void self_test();
 void accept();                    // 主的第一次啟動、和接手之後都會呼叫；看 Table::phase 決定做什麼

@@ -86,16 +86,22 @@ uint32_t Screen::fit_rows(uint32_t h) { const uint32_t n = h > 2 * kMargin ? (h 
 void Screen::open(volatile uint32_t* pixels, uint32_t w, uint32_t h, uint32_t st, uint32_t format) {
     fb = pixels;
     stride = st;
-    rgbx = format != 1;
+    const bool rgbx = format != 1;
     cols = fit_cols(w);
     rows = fit_rows(h);
     for (uint32_t y = 0; y < h; ++y) for (uint32_t x = 0; x < w; ++x) fb[uint64_t(y) * stride + x] = rgbx ? (kBg & 0xFF00) | kBg >> 16 | (kBg & 0xFF) << 16 : kBg;
+    for (uint32_t k = 0; k < kColors; ++k)
+        for (uint32_t v = 0; v < 256; ++v) {
+            uint32_t out = 0;
+            for (int sh = 0; sh < 24; sh += 8) out |= (((kBg >> sh & 255) * (255 - v) + (kRgb[k] >> sh & 255) * v) / 255) << sh;
+            ink[k][v] = rgbx ? (out & 0xFF00) | out >> 16 | (out & 0xFF) << 16 : out;
+        }
     for (auto& r : shown) for (uint16_t& c : r) c = ' ';
     for (uint8_t& c : color) c = kText;
     fresh = true;
 }
 
-void Screen::cell(uint32_t row, uint32_t col, uint16_t code, uint32_t rgb, const States& font) {
+void Screen::cell(uint32_t row, uint32_t col, uint16_t code, const uint32_t (&ink)[256], const States& font) {
     const bool wide = code >= 0x80;
     const int w = wide ? 2 * kCellW : kCellW;
     const uint8_t* a = wide ? font.glyph(code) : &uefi::font::kAscii[(code - ' ') * kCellW * kCellH];
@@ -106,9 +112,7 @@ void Screen::cell(uint32_t row, uint32_t col, uint16_t code, uint32_t rgb, const
             if (!wide) v = *a++;
             else if (a) { const int i = y * w + x; v = (a[i / 4] >> 2 * (i % 4) & 3) * 85; }
             else v = x >= 2 && x < w - 2 && y >= 3 && y < kCellH - 1 && (x == 2 || x == w - 3 || y == 3 || y == kCellH - 2) ? 255 : 0; // 字型沒有：方框
-            uint32_t out = 0;
-            for (int sh = 0; sh < 24; sh += 8) out |= (((kBg >> sh & 255) * (255 - v) + (rgb >> sh & 255) * v) / 255) << sh;
-            p[x] = rgbx ? (out & 0xFF00) | out >> 16 | (out & 0xFF) << 16 : out;
+            p[x] = ink[v];
         }
     }
 }
@@ -137,7 +141,7 @@ void Screen::draw(const Page& p, const States& font) {
             if (line[c] == kWide) continue; // 和左半邊一起畫
             const bool wide = line[c] >= 0x80;
             if (old[c] == line[c] && (!wide || old[c + 1] == kWide) && !(recolor && line[c] != ' ')) continue; // 只重畫有變的字
-            cell(r, c, line[c], kRgb[want], font);
+            cell(r, c, line[c], ink[want], font);
         }
         for (uint32_t c = 0; c < cols; ++c) old[c] = line[c];
     }

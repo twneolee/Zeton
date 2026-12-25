@@ -5,7 +5,7 @@
 #         開到 idle 以後再看兩件事：QEMU 幾乎不用 CPU（真的睡了，只在 Linux 量）；序列埠送一個字，kernel 會印出各模組的 state
 #         <架構>-occupied   kernel.elf 改成要求載入到不存在的位址：loader 要搬到別的地方，一樣開到 idle
 #         <架構>-test_<名稱>  kernel 故意犯錯（kernel/core/selftest.cpp）：要故障，而且指得出 state
-#         <架構>-mod_<名稱>   gfx 模組的動作故意犯錯：丟掉那次動作、重新載入 z-gfx，照樣開到 idle
+#         <架構>-mod_<名稱>   netd 模組的動作故意犯錯：丟掉那次動作、重新載入 z-netd，照樣開到 idle
 #             null stack illegal helper：犯一次錯就修好；loop：起始 state 就犯錯，修 3 次後放棄；irqoff：關著中斷犯錯，要停機
 #         <架構>-caps         在真的 RAM 上切、複製、撤銷權能（kernel/core/selftest.cpp 的 test_caps）
 #         <架構>-noinit       沒有 z-init.elf：進 degraded，其他照常
@@ -31,7 +31,7 @@ BREW="$(brew --prefix 2>/dev/null || echo /usr/local)/share/qemu"
 fw() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; }
 
 KERNEL_OK='\[kern\] init complete, idle'
-CHECKS=68   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
+CHECKS=73   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
   esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$arch/esp"; return 1; }
@@ -68,14 +68,14 @@ assert n == 1
 open(f, 'w', encoding='utf-8').write(s)
 PY
       ;;
-    *-mod_*) local st=test_${name#*-mod_} init=boot_fb
+    *-mod_*) local st=test_${name#*-mod_} init=down
       [ "$st" = test_loop ] && { st=test_null; init=test_null; }
-      printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-gfx" initial="'$init'"><state id="boot_fb"><transition event="go" target="'$st'"/></state><state id="'$st'"/></scxml>' > "$esp/Zeton/modules/z-gfx.scxml"
+      printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-netd" initial="'$init'"><state id="down"><transition event="go" target="'$st'"/></state><state id="'$st'"/></scxml>' > "$esp/Zeton/modules/z-netd.scxml"
       python3 - "$esp/Zeton/modules/kernel.scxml" <<'PY' || return 1
 import sys
 f = sys.argv[1]; s = open(f, encoding='utf-8').read(); a = '<state id="statemap">'
 assert s.count(a) == 1
-open(f, 'w', encoding='utf-8').write(s.replace(a, a + '<onentry><send event="go" target="#z-gfx"/></onentry>'))
+open(f, 'w', encoding='utf-8').write(s.replace(a, a + '<onentry><send event="go" target="#z-netd"/></onentry>'))
 PY
       ;;
   esac
@@ -131,11 +131,11 @@ PY
 # 按兩次：第一次之後中斷線要重新放開，第二次才會來。init 印出收到的字，bdm 印出各模組的 state
         local n ch code; keys=ok
         for ch in x:120 y:121; do
-          n=$(grep -ac 'active=boot_fb' "$log"); code=${ch#*:}; printf %s "${ch%:*}" >&9
+          n=$(grep -ac 'active=down' "$log"); code=${ch#*:}; printf %s "${ch%:*}" >&9
           local got=""
           for _ in 1 2 3 4 5 6 7 8 9 10; do
             sleep 0.2
-            [ "$(grep -ac 'active=boot_fb' "$log")" -gt "$n" ] || continue
+            [ "$(grep -ac 'active=down' "$log")" -gt "$n" ] || continue
             case "$name" in *-noinit|*-bothdead) ;; *) grep -aqE "\[z-(init|debugd)\] key 0*$code\b" "$log" || continue ;; esac
             got=1; break
           done
@@ -152,16 +152,16 @@ PY
       case "$name" in *-test_write_*|*-test_null|*-test_guard) grep -aqE "\\[trap\\] pc .* -> kernel\\.${name#*-} " "$log" || { echo "失敗 $name：出錯的位址不在那個 state 裡（$log）"; return 1; } ;; esac
       echo "通過 $name  $(grep -aE '\[trap\] (read|write|exec)' "$log" | tr -d '\r')"; return 0 ;;
     *-mod_*)
-      local st=${name#*-mod_} bad="" n; n=$(grep -ac '\[module\] z-gfx reloaded' "$log")
+      local st=${name#*-mod_} bad="" n; n=$(grep -ac '\[module\] z-netd reloaded' "$log")
       grep -aq 'NOT CAUGHT' "$log" && bad="沒有故障"
       if [ "$st" = irqoff ]; then
-        grep -aqE '\[trap\] in action gfx\.test_irqoff' "$log" && grep -aq '\[kern\] halted' "$log" || bad="應該停機並指出 gfx.test_irqoff"
+        grep -aqE '\[trap\] in action netd\.test_irqoff' "$log" && grep -aq '\[kern\] halted' "$log" || bad="應該停機並指出 netd.test_irqoff"
       else
         local act=test_$st times=1; [ "$st" = loop ] && { act=test_null; times=3; }
         grep -aqE "$KERNEL_OK" "$log" || bad="沒開到 idle"
-        grep -aqE "\[trap\] action gfx\.$act dropped" "$log" || bad="指不出 gfx.$act"
-        [ "$n" = $times ] || bad="z-gfx 重新載入 $n 次，應該 $times 次"
-        [ "$st" = loop ] && { grep -aq 'give up on z-gfx' "$log" || bad="沒有放棄"; }
+        grep -aqE "\[trap\] action netd\.$act dropped" "$log" || bad="指不出 netd.$act"
+        [ "$n" = $times ] || bad="z-netd 重新載入 $n 次，應該 $times 次"
+        [ "$st" = loop ] && { grep -aq 'give up on z-netd' "$log" || bad="沒有放棄"; }
       fi
       [ -z "$bad" ] || { echo "失敗 $name：$bad（$log）"; tail -n 12 "$log"; return 1; }
       echo "通過 $name  $(grep -aE -m1 '\[trap\] (read|write|exec|illegal)' "$log" | tr -d '\r')"; return 0 ;;

@@ -60,7 +60,7 @@ int service_needing(uint8_t need) {
 }
 int console_owner() { return g_info->console_kind ? service_needing(kNeedConsole) : -1; }
 static void debug_take_back(int id) {
-    if (!g_services[id].need) return;
+    if (!(g_services[id].need & kNeedDebugd)) return;
     if (g_services[id].need & kNeedDebug) { // 先清掉它留下的命令：不然剛放開的服務又會被舊的 debug.hold 停住，沒有人會叫它繼續
         svc::skip_all(from_service(id));
         life_debugd_gone(id);
@@ -77,7 +77,7 @@ static void debug_take_back(int id) {
 }
 static bool debug_give(int id, Space& sp) {
     const uint8_t need = g_services[id].need;
-    if (!need) return true;
+    if (!(need & kNeedDebugd)) return true;
     uint32_t next = kDebugCopy + svc::kWindows; // 前面留給窗口（debug_page）
     auto copy = [&](uint32_t frame, uint64_t va, uint8_t rights) { return next < kDebugCopy + kDebugCopies && map_copy(sp, next++, frame, va, rights); };
     static svc::DebugDir dir;
@@ -132,6 +132,14 @@ void service_teardown(int id) {
     // 留著的話，會被當成下一代送的，或讓下一代收到上一代的命令
     svc::skip_all(from_service(id));
     svc::skip_all(to_service(id));
+    if (!(g_services[id].need & kNeedScreen)) return;
+    for (uint32_t i = 0; i < kScreenCopies; ++i) call(kSelf, Method::Delete, kScreenCopy + i);
+    static char gone[48]; // z-screen 正在走的話只先排隊，字串要留著
+    size_t n = 0;
+    for (const char* p = "peer.down."; *p; ++p) gone[n++] = *p;
+    for (const char* p = g_services[id].name; *p; ++p) gone[n++] = *p;
+    gone[n] = 0;
+    screen_event(gone); // 它的記憶體收回來了，不會再畫：z-screen 這時才能自己畫
 }
 
 namespace {
@@ -193,7 +201,7 @@ bool build(int id, uint32_t generation, bool invoked) {
         if (!map_copy(sp, b + kOutsideCopy + i, kOutside + uint32_t(id) * 4 + i, svc::kStatusVa + i * kPage, rights[i])) return false;
     for (uint32_t i = 0; i < svc::kFlightPages; ++i)
         if (!map_copy(sp, b + kFlightCopy + i, kFlight + uint32_t(id) * svc::kFlightPages + i, svc::kFlightVa + i * kPage, R | W)) return false;
-    if (!debug_give(id, sp)) return false;
+    if (!debug_give(id, sp) || !board_give(id, sp)) return false;
     if (!map_lib(sp, b + kLibCopy)) return false;
     uint64_t top = svc::kStackTop;
 #if defined(__x86_64__)
@@ -354,6 +362,8 @@ void pump(int id) { // 服務送來的事件、請求
             life_stop(id, true);
             return;
         case svc::RingOp::ToInit: {
+            static const char* const drawing[] = {"screen.want", "screen.back"}; // 只有拿到畫面的那支可以說
+            for (const char* k : drawing) if (eq(e.name, k) && g_services[id].need & kNeedScreen) screen_event(k);
             static const char* const known[] = {"debug.hold", "debug.resume", "debug.done", "cmd.restart"};
             bool ok = false;
             for (const char* k : known) ok |= eq(e.name, k);

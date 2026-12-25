@@ -5,7 +5,7 @@ set(KERNEL_CORE_SOURCES
   core/kmain.cpp
   core/kernel.cpp
   core/bdm.cpp
-  core/gfx.cpp
+  core/netd.cpp
   core/early.cpp
   core/mm.cpp
   core/cap.cpp

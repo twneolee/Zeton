@@ -43,12 +43,12 @@ class States {
 class Screen {
     volatile uint32_t* fb = nullptr;
     uint32_t stride = 0;
-    bool rgbx = false;
     uint16_t shown[kRows][kCols];
     uint8_t color[kRows];
+    uint32_t ink[kColors][256]; // 每種顏色、每種濃淡在這個畫面上的點，先算好
     uint32_t seen = 0;
     bool fresh = false;
-    void cell(uint32_t row, uint32_t col, uint16_t code, uint32_t rgb, const States& font);
+    void cell(uint32_t row, uint32_t col, uint16_t code, const uint32_t (&ink)[256], const States& font);
   public:
     uint32_t cols = 0, rows = 0;
     static uint32_t fit_cols(uint32_t width);

@@ -56,6 +56,7 @@ add_subdirectory(services/init)
 file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/services)
 set(ZETON_SERVICES_XML ${CMAKE_SOURCE_DIR}/services/services.xml)
 zeton_service(z-debugd DIR services/debugd SOURCES debugd.cpp gdb.cpp target.cpp mailbox.cpp serial.cpp flights.cpp CHARTS z-debugd.scxml z-gdb.scxml z-target.scxml z-mailbox.scxml SESSIONS 8)
+zeton_service(z-gfx DIR services/gfx SOURCES gfx.cpp ../../libs/text/text.cpp CHARTS z-gfx.scxml)
 zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml z-demo-steps.scxml)
 zeton_service(z-echo DIR services/echo SOURCES echo.cpp CHARTS z-echo.scxml)
 zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml)
@@ -64,7 +65,6 @@ zeton_state_table()
 
 set(ZETON_SCXML_MODULES
   ${CMAKE_SOURCE_DIR}/kernel/kernel.scxml
-  ${CMAKE_SOURCE_DIR}/services/gfx/z-gfx.scxml
   ${CMAKE_SOURCE_DIR}/services/net/z-netd.scxml
   ${CMAKE_SOURCE_DIR}/ai/yang/z-yang.scxml
   ${CMAKE_SOURCE_DIR}/ai/yin/z-yin.scxml
@@ -72,6 +72,7 @@ set(ZETON_SCXML_MODULES
 
 # ---- ESP 目錄（QEMU: -drive format=raw,file=fat:rw:build/<arch>/esp；scripts/run-qemu.*）----
 add_custom_target(esp ALL
+  COMMAND ${CMAKE_COMMAND} -E rm -rf ${ZETON_ESP_DIR}/Zeton   # 拿掉的檔案不能留著：核心會照樣載入
   COMMAND ${CMAKE_COMMAND} -E make_directory ${ZETON_ESP_DIR}/EFI/BOOT ${ZETON_ESP_DIR}/EFI/Zeton ${ZETON_ESP_DIR}/Zeton/modules ${ZETON_ESP_DIR}/Zeton/services
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_LOADER_EFI} ${ZETON_ESP_DIR}/EFI/BOOT/${ZETON_LOADER_EFI_NAME}
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_BOOTMGR_EFI} ${ZETON_ESP_DIR}/EFI/Zeton/bootmgr.efi
@@ -105,6 +106,7 @@ list(JOIN _sources ",\n    " _sources)
 file(GENERATE OUTPUT ${CMAKE_BINARY_DIR}/manifest.json CONTENT
 "{\n  \"arch\": \"${ZETON_ARCH}\",\n  \"kernel\": \"kernel.elf\",\n  \"statemap\": \"kernel.statemap\",\n  \"modules\": [${_names}],\n  \"sources\": {\n    ${_sources}\n  }\n}\n")
 add_custom_target(image ALL
+  COMMAND ${CMAKE_COMMAND} -E rm -rf ${ZETON_IMAGE_DIR}
   COMMAND ${CMAKE_COMMAND} -E make_directory ${ZETON_IMAGE_DIR}/modules ${ZETON_IMAGE_DIR}/services
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_KERNEL_ELF} ${ZETON_KERNEL_STATEMAP} ${ZETON_INIT_ELF} ${ZETON_SERVICES_XML} ${CMAKE_BINARY_DIR}/manifest.json ${ZETON_IMAGE_DIR}/
   COMMAND ${CMAKE_COMMAND} -E copy ${ZETON_SERVICE_FILES} ${ZETON_IMAGE_DIR}/services/

@@ -19,7 +19,7 @@ void derail(int instance, uint64_t pc) { // 讓那隻從 pc 跑下去，不管�
 }
 constexpr uint64_t kNowhere = 8; // 空指標那一頁，跳過去就故障
 
-int demo, echo, old, peer, dbg;
+int demo, echo, old, peer, dbg, gfx;
 bool stress() { return find_file("services/stress"); }
 
 Entry& entry(int id) { return table().e[id]; }
@@ -102,6 +102,38 @@ void check_stops() {
     ok = ok && until([&] { return entry(demo).generation == gen + 3 && in(demo, "idle"); }, 5000) && until([] { return life_in(dbg, "running"); }, 3000) && goes(demo, "work", "work") && goes(demo, "back", "idle");
     restart(dbg); // 次數歸零
     check("a stopped service is released when z-debugd is stuck", ok && until([] { return life_in(dbg, "running"); }, 3000) && entry(demo).restarts > 0);
+}
+
+// 看板現在由 z-gfx 畫，而且跟得上；沒有畫面的機器：誰都不畫
+bool gfx_draws() { return board_open() ? screen_in("lent") && !board_drawing() && in(gfx, "framebuffer") && status_of(gfx).progress == board_changes() : screen_in("none") && in(gfx, "headless"); }
+void check_screen() {
+    auto takes_over = [] { return until(gfx_draws, 3000); };
+    check("the board is drawn by z-gfx, and only by z-gfx", takes_over());
+    bool ok = true, seen = !board_open(); // seen：中間有一段是 z-init 自己畫
+    uint32_t n = entry(gfx).restarts;
+    kill(gfx);
+    ok = until([&] { seen |= board_drawing(); return entry(gfx).restarts == n + 1 && gfx_draws(); }, 3000);
+    check("z-init draws the board while z-gfx is restarted", ok && seen);
+    if (board_open()) {
+        restart(gfx);
+        ok = takes_over();
+        n = entry(gfx).restarts;
+        if (dbg >= 0) { // 停著給人看的不算沒在畫
+            life_event(gfx, "debug.hold");
+            say("[z-init] z-gfx is held, this line is not on the screen yet\n");
+            ok = ok && life_in(gfx, "held") && !until([&] { return !screen_in("lent") || entry(gfx).restarts != n; }, 1500);
+            life_event(gfx, "debug.resume");
+            ok = ok && takes_over() && entry(gfx).restarts == n;
+        }
+        call(base(gfx) + kThread, Method::Suspend);
+        say("[z-init] z-gfx is stuck, this line is drawn after it is restarted\n");
+        ok = ok && until([&] { return entry(gfx).restarts == n + 1 && gfx_draws(); }, 4000);
+    }
+    check("z-gfx is restarted when it stops drawing, but not when it is held", ok);
+    for (int i = 0; i < 4 && entry(gfx).state != State::Abandoned; ++i) { const uint32_t r = entry(gfx).restarts; kill(gfx); until([&] { return entry(gfx).state == State::Abandoned || (entry(gfx).restarts != r && gfx_draws()); }, 3000); }
+    ok = entry(gfx).state == State::Abandoned && (!board_open() || (screen_in("own") && board_drawing()));
+    restart(gfx);
+    check("without z-gfx z-init draws the board itself", ok && takes_over());
 }
 
 void run_services() {
@@ -242,6 +274,7 @@ void run_services() {
     }
 
     if (dbg >= 0) check_stops();
+    if (gfx >= 0) check_screen();
 }
 
 // 主的死掉再接手：沒被動到的服務不能重啟
@@ -257,7 +290,7 @@ void expect_takeover(uint32_t phase, uint32_t inject) {
 }
 bool undisturbed() {
     return table().takeovers == table().mark + 1 && entry(demo).generation == table().expect && !table().quarantined &&
-           in(demo, "idle") && goes(demo, "work", "work") && goes(demo, "back", "idle");
+           (gfx < 0 || (table().screen == (board_open() ? entry(gfx).generation : 0) && !board_drawing())) && in(demo, "idle") && goes(demo, "work", "work") && goes(demo, "back", "idle");
 }
 
 void run_storm() { // 一直做事，做到一半隨時會死
@@ -287,6 +320,7 @@ void accept() {
     old = find_service("z-old");
     peer = find_service("z-peer");
     dbg = find_service("z-debugd");
+    gfx = find_service("z-gfx");
     const uint32_t phase = table().phase;
     if (phase >= kDone) return;
     if (demo < 0 || echo < 0 || old < 0 || peer < 0 || !g_services[peer].elf || !g_services[demo].elf || !g_services[echo].elf || !g_services[old].elf) {
@@ -339,6 +373,7 @@ void accept() {
         run_storm();
         restart(demo);
         Line().s("[z-init] killed at a random point ").d(table().takeovers - table().mark).s(" times").end();
+        if (gfx >= 0) check("after all that exactly one side draws the board", until(gfx_draws, 3000));
         check("z-init can die anywhere", idle() && table().takeovers - table().mark == (stress() ? 300u : 20u) && goes(demo, "use", "online") && goes(demo, "talk", "answered") && goes(demo, "back", "idle") &&
                                               entry(echo).state == State::Off);
         finish_all();

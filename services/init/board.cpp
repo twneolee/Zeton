@@ -19,8 +19,16 @@ struct Board {               // 兩隻 z-init 共用：換人接手，字和日�
 static_assert(sizeof(Board) <= kPages * kPage && kPages == kBoardPages);
 Board& board() { return *reinterpret_cast<Board*>(kBoardVa); }
 bool g_ready = false;        // 對映好了
-Screen g_screen;             // 自己畫的時候才用
+Screen g_screen;             // 自己畫的時候才打開（screen.cpp 決定）
 States g_states;
+const FileInfo* states_file() { return find_file("services/states.tbl"); }
+uint64_t fb_low() { return g_info->fb_base & ~0x1FFFFFull; }
+uint64_t fb_bytes() { return uint64_t(g_info->fb_stride) * g_info->fb_height * 4; }
+uint32_t fb_frames() { // 0 = 沒有畫面，或畫面不能用
+    if (!g_info->fb_base || !g_info->fb_size || g_info->fb_format > 1) return 0;
+    const uint32_t n = uint32_t((g_info->fb_base + fb_bytes() - fb_low() + 0x1FFFFF) >> 21);
+    return n <= kFbFrames ? n : 0;
+}
 
 // 從裝置的 Untyped 一路對半切，切出蓋住 [lo, hi) 的 2 MB 頁框
 bool cover(uint32_t slot, uint64_t at, unsigned bits, uint64_t lo, uint64_t hi, uint32_t& next, uint32_t& frames) {
@@ -110,28 +118,54 @@ bool board_map() {
     return g_ready = true;
 }
 
-void board_init() {
-    if (const FileInfo* f = find_file("services/states.tbl"); f && !g_states.open(file_data(f), f->size)) say("[z-init] services/states.tbl: damaged, no state list\n");
-    if (!g_info->fb_base || !g_info->fb_size || g_info->fb_format > 1) return;
-    const uint64_t lo = g_info->fb_base & ~0x1FFFFFull, bytes = uint64_t(g_info->fb_stride) * g_info->fb_height * 4, hi = g_info->fb_base + bytes;
-    const uint32_t frames = uint32_t((hi - lo + 0x1FFFFF) >> 21);
-    if (frames > kFbFrames) return;
-    if (table().takeovers == 0) { // 頁框只切一次，接手的人直接用
+// 畫面的頁框第一次用到時才切，只切一次；接手的人直接用
+bool board_open() {
+    static bool done = false, ok = false;
+    if (done) return ok;
+    done = true;
+    if (const FileInfo* f = states_file(); f && !g_states.open(file_data(f), f->size)) say("[z-init] services/states.tbl: damaged, no state list\n");
+    const uint64_t lo = fb_low();
+    const uint32_t frames = fb_frames();
+    if (!frames) return false;
+    if (table().takeovers == 0) {
         uint32_t next = kSplit, n = 0;
         for (uint32_t i = 0; i < g_info->untyped_count; ++i) {
             const auto& u = g_info->untyped[i];
-            if (u.device && u.size_bits >= 21 && u.base <= g_info->fb_base && g_info->fb_base - u.base < 1ull << u.size_bits) cover(u.slot, u.base, u.size_bits, lo, hi, next, n);
+            if (u.device && u.size_bits >= 21 && u.base <= g_info->fb_base && g_info->fb_base - u.base < 1ull << u.size_bits) cover(u.slot, u.base, u.size_bits, lo, g_info->fb_base + fb_bytes(), next, n);
         }
-        if (n != frames) return;
+        if (n != frames) return false;
     }
     for (uint32_t i = 0; i < frames; ++i)
-        if (!map_copy(g_own, 0, kFb + i, kFbVa + (uint64_t(i) << 21), R | W, 1)) return;
+        if (!map_copy(g_own, 0, kFb + i, kFbVa + (uint64_t(i) << 21), R | W, 1)) return false;
     Page& p = board().page;
     p.cols = Screen::fit_cols(g_info->fb_width);
     p.rows = Screen::fit_rows(g_info->fb_height);
     p.magic = Page::kMagic;
-    g_screen.open(reinterpret_cast<volatile uint32_t*>(kFbVa + (g_info->fb_base - lo)), g_info->fb_width, g_info->fb_height, g_info->fb_stride, g_info->fb_format);
-    board_draw();
+    return ok = true;
+}
+void board_pen(bool mine) {
+    if (!mine) return g_screen.close();
+    g_screen.open(reinterpret_cast<volatile uint32_t*>(kFbVa + (g_info->fb_base - fb_low())), g_info->fb_width, g_info->fb_height, g_info->fb_stride, g_info->fb_format);
+    g_screen.draw(board().page, g_states);
+}
+bool board_drawing() { return bool(g_screen); }
+uint32_t board_changes() { return board().page.changes; }
+
+bool board_give(int id, Space& sp) {
+    if (!(g_services[id].need & kNeedScreen)) return true;
+    uint32_t next = kScreenCopy;
+    auto copy = [&](uint32_t frame, uint64_t va, uint8_t rights, uint64_t kind = 0) { return next < kScreenCopy + kScreenCopies && map_copy(sp, next++, frame, va, rights, kind); };
+    svc::ScreenInfo info{};
+    if (board_open()) {
+        info = {fb_bytes(), g_info->fb_base - fb_low(), g_info->fb_width, g_info->fb_height, g_info->fb_stride, g_info->fb_format, 0};
+        for (uint32_t i = 0; i < fb_frames(); ++i) if (!copy(kFb + i, svc::kFbVa + (uint64_t(i) << 21), R | W, 1)) return false;
+        for (uint32_t i = 0; i < kBoardPages; ++i) if (!copy(kBoard + i, svc::kTextVa + i * kPage, R)) return false;
+        if (const FileInfo* f = states_file(); f && f->pages <= kScreenCopies - kFbFrames - kBoardPages) {
+            info.states_size = f->size;
+            for (uint32_t i = 0; i < f->pages; ++i) if (!copy(f->slot + i, svc::kStatesVa + i * kPage, R)) return false;
+        }
+    }
+    return new_page(sp, svc::kScreenVa, R, reinterpret_cast<const uint8_t*>(&info), sizeof info);
 }
 
 void board_log(const char* s) {
@@ -164,7 +198,7 @@ static void draw_serial() {
 }
 
 void board_draw() {
-    if (!g_screen) return draw_serial();
+    if (!board_open()) return draw_serial();
     Page& p = board().page;
     uint32_t row = 0;
     put(row++, "Zeton", kText);
@@ -205,7 +239,8 @@ void board_draw() {
         put(row++, s, kText);
     }
     while (row < p.rows) put(row++, "", kText);
-    g_screen.draw(p, g_states);
+    g_screen.draw(p, g_states); // 借出去的時候是關著的，什麼都不做
+    screen_tick(p.changes);
 }
 
 } // namespace zeton::zi

@@ -29,6 +29,7 @@ void poll(void (*fn)(), uint32_t ms); // 每次醒來、而且至少每 ms 毫�
 void post(const char* event);
 bool send_parent(const char* event); // 給用 <invoke> 叫起我的那一方
 void log(const char* text);
+void progress(uint64_t n);            // 告訴 z-init 做到哪裡（Status::progress）
 uint32_t id();                       // 自己是第幾支服務
 uint64_t clock_hz();                 // sys::now() 一秒走多少
 const char* event();                 // 正在處理的事件

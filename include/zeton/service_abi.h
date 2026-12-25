@@ -27,6 +27,8 @@ constexpr uint64_t kAllFlightVa = 0x1A0000;  // + 服務編號 × 0x4000：大�
 constexpr uint64_t kAllDebugVa = 0x1E0000;   // + 服務編號 × 0x1000：大家的除錯設定頁，可寫
 constexpr uint64_t kWindowVa = 0x1F0000;     // 看目標記憶體的窗口，一格一頁
 constexpr uint32_t kWindows = 2;
+// 只有 z-gfx 有（<need screen>）：畫面、文字頁和 states.tbl，在堆疊上面
+constexpr uint64_t kScreenVa = 0x50000000, kTextVa = 0x50010000, kStatesVa = 0x50100000, kFbVa = 0x52000000;
 constexpr uint64_t kImageMin = 0x400000, kStackTop = 0x40000000, kStackPages = 8; // 堆疊下面那頁不對映
 
 // ---- 服務自己的權能表（64 格）----
@@ -58,6 +60,11 @@ enum class DebugOp : uint8_t {
 // z-init → z-debugd：service.fault、service.trap、service.held、service.up、service.gone，data = 服務編號 | FaultKind << 8（只有前兩個有）
 // z-debugd → z-init（ToInit）：debug.hold、debug.resume、debug.done、cmd.restart，data = 服務編號。圖在 z-service.scxml、z-target.scxml
 
+struct ScreenInfo {                       // kScreenVa，唯讀。fb_size = 0：這台沒有畫面給它用
+    uint64_t fb_size, fb_offset;          // 第一個點在 kFbVa + fb_offset
+    uint32_t width, height, stride, format;
+    uint64_t states_size;                 // states.tbl，0 = 沒有
+};
 struct Boot {
     uint64_t magic;                       // kBootMagic
     uint32_t abi, id;
@@ -88,6 +95,7 @@ struct Status {
     char event[48];                       // 正在處理的事件；空的 = 沒有
     char note[96];                        // 給人看的一句話，例如為什麼退回內建的圖
     char last[48];                        // 最後一個處理完的事件
+    uint64_t progress;                    // 做到哪裡（zt::progress）：意思由這支服務和 z-init 約定。z-gfx：畫到文字頁第幾次改變
 };
 constexpr uint64_t kStatusMagic = 0x544154535F43565Aull; // "ZVC_STAT"
 

@@ -27,6 +27,8 @@ constexpr uint64_t kAllFlightVa = 0x1A0000;  // + 服務編號 × 0x4000：大�
 constexpr uint64_t kAllDebugVa = 0x1E0000;   // + 服務編號 × 0x1000：大家的除錯設定頁，可寫
 constexpr uint64_t kWindowVa = 0x1F0000;     // 看目標記憶體的窗口，一格一頁
 constexpr uint32_t kWindows = 2;
+constexpr uint64_t kStageVa = 0x50200000;    // 要換上的狀態圖先放這裡，可寫
+constexpr uint32_t kStagePages = 8;
 // 只有 z-gfx 有（<need screen>）：畫面、文字頁和 states.tbl，在堆疊上面
 constexpr uint64_t kSceneVa = 0x50020000; // Scene，唯讀（<need scene>）
 constexpr uint64_t kScreenVa = 0x50000000, kTextVa = 0x50010000, kStatesVa = 0x50100000, kFbVa = 0x52000000;
@@ -57,6 +59,7 @@ enum class DebugOp : uint8_t {
     Page,             // MR2 = 位址、MR3 = 第幾格窗口、MR4 = 1 要能寫 → 對映在 kWindowVa
     Sync,             // MR2 = 第幾格窗口：那一頁的程式改過了
     Event,            // MR2–MR7 = 事件名稱：送給它的主圖
+    Reload,           // MR2 = 幾個 byte（在 kStageVa）：換成這張狀態圖，重啟它。回覆 MR1 = 新的原文的實體位址。失敗：讀不懂、名稱不同、太大，舊的照用
 };
 // z-init → z-debugd：service.fault、service.trap、service.held、service.up、service.gone，data = 服務編號 | FaultKind << 8（只有前兩個有）
 // z-debugd → z-init（ToInit）：debug.hold、debug.resume、debug.done、cmd.restart，data = 服務編號。圖在 z-service.scxml、z-target.scxml

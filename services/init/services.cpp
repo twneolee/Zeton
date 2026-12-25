@@ -75,6 +75,65 @@ static void debug_take_back(int id) {
         call(kIrq, Method::IrqAck);
     }
 }
+// ---- 除錯工具換上的狀態圖（DebugOp::Reload）----
+// 直譯器的字串直接指著原文，所以跑著的時候不能改：先記在 g_pending，它停下來、重建的時候才抄進去
+static struct { int id; uint32_t size; } g_pending = {-1, 0};
+static char g_pending_text[svc::kStagePages * kPage];
+static uint32_t live_slot(int id) { return kLive + uint32_t(id) * kLiveEach; }
+static uint64_t live_phys(int id) { // 切自同一塊 Untyped，所以實體上連續
+    Msg r;
+    return invoke(&r, live_slot(id) + 1, Method::GetPhys) == Status::Ok ? r.mr[0] : 0;
+}
+static bool live_install(int id) {
+    if (g_pending.id != id) return true;
+    g_pending.id = -1;
+    const uint32_t slot = live_slot(id);
+    Msg r;
+    if (invoke(&r, slot + 1, Method::GetPhys) != Status::Ok) {
+        const Space shared{0, kSharedUt, 0, 0};
+        if (!make(shared, Type::Untyped, 15, slot) || call(slot, Method::Retype, Type::Frame, 12, kSelf, slot + 1, svc::kStagePages) != Status::Ok) return g_why = "no memory for the new chart", false;
+    }
+    static_assert(svc::kStagePages * kPage == 1 << 15);
+    for (uint32_t i = 0; i < svc::kStagePages; ++i) {
+        if (!map(g_own, slot + 1 + i, kTempVa, R | W)) return false;
+        memcpy(reinterpret_cast<void*>(kTempVa), g_pending_text + i * kPage, kPage);
+        if (call(g_own.space, Method::Unmap, slot + 1 + i) != Status::Ok) return false;
+    }
+    table().live[id] = g_pending.size;
+    table().builtin = table().builtin & ~(1u << id); // 新的圖：以前試過的不算數
+    table().tried = table().tried & ~(1u << id);
+    return true;
+}
+bool has_chart(int id) { return table().live[id] || g_services[id].chart; }
+bool reload_chart(int id, const char* text, uint32_t size, uint64_t* phys) {
+    const Service& s = g_services[id];
+    uint64_t at = 0, len = 0;
+    if (!size || size >= sizeof g_pending_text || !s.elf || !main_chart({file_data(s.elf), s.elf->size}, &at, &len)) return false;
+    g_pending.id = -1;
+    memset(g_pending_text, 0, sizeof g_pending_text);
+    memcpy(g_pending_text, text, size); // 先抄出來再檢查：對方可能還在改
+    alignas(16) static uint8_t heap[64 << 10];
+    static scxml::Hooks hooks;
+    hooks.on_invoke = [](void*, int, const char*, const char*, const char*) {};
+    char name[2][48] = {};
+    for (int k = 0; k < 2; ++k) { // 讀得懂，而且和內建的同一個名稱
+        scxml::Arena arena{heap, sizeof heap, 0};
+        const char* why = nullptr;
+        scxml::Chart* c = scxml::api().create(&arena);
+        const char* src = k ? reinterpret_cast<const char*>(file_data(s.elf)) + at : g_pending_text;
+        if (!c || !scxml::api().load(c, src, k ? size_t(len) : size, &arena, 0, &hooks, &why)) { Line().s("[z-init] ").s(s.name).s(": the new chart is not usable: ").s(why ? why : "?").end(); return false; }
+        for (size_t i = 0; i < 47 && scxml::api().name(c)[i]; ++i) name[k][i] = scxml::api().name(c)[i];
+    }
+    if (!eq(name[0], name[1])) { Line().s("[z-init] ").s(s.name).s(": the new chart has another name").end(); return false; }
+    g_pending.id = id;
+    g_pending.size = size;
+    restart(id);
+    if (g_pending.id == id) { g_pending.id = -1; return false; } // 它現在沒有在用：沒有重建
+    if (phys) *phys = live_phys(id);
+    if (!g_quiet) Line().s("[z-init] ").s(s.name).s(": new statechart, ").d(size).s(" bytes").end();
+    return true;
+}
+
 static bool debug_give(int id, Space& sp) {
     const uint8_t need = g_services[id].need;
     if (!(need & kNeedDebugd)) return true;
@@ -93,8 +152,11 @@ static bool debug_give(int id, Space& sp) {
         auto& e = dir.e[i];
         for (int k = 0; k < 32; ++k) e.name[k] = s.name[k];
         if (uint64_t at, size; s.elf && main_chart({file_data(s.elf), s.elf->size}, &at, &size)) { e.text[0] = s.elf->phys + at; e.size[0] = uint32_t(size); }
-        if (s.chart) { e.text[1] = s.chart->phys; e.size[1] = uint32_t(s.chart->size); }
+        if (table().live[i]) { e.text[1] = live_phys(i); e.size[1] = table().live[i]; }
+        else if (s.chart) { e.text[1] = s.chart->phys; e.size[1] = uint32_t(s.chart->size); }
     }
+    if (need & kNeedDebug)
+        for (uint32_t k = 0; k < svc::kStagePages; ++k) if (!copy(kStage + k, svc::kStageVa + k * kPage, R | W)) return false;
     if (need & kNeedKlog)
         for (uint32_t k = 0; k < abi::kKlogPages; ++k)
             if (!copy(abi::kSlotKlog + k, svc::kKlogVa + k * kPage, k ? R : R | W)) return false;
@@ -191,7 +253,13 @@ bool build(int id, uint32_t generation, bool invoked) {
     boot.invoked = invoked;
     boot.clock_hz = g_info->clock_hz;
     for (int i = 0; i < 32; ++i) boot.name[i] = s.name[i];
-    if (s.chart && !(table().builtin >> id & 1) && s.chart->size <= svc::kChartMax && s.chart->pages <= kPeerCopy - kChartCopy) {
+    if (!live_install(id)) return false;
+    if (const uint32_t live = table().builtin >> id & 1 ? 0 : table().live[id]) {
+        boot.chart_size = live;
+        static_assert(svc::kStagePages <= kPeerCopy - kChartCopy);
+        for (uint32_t i = 0; i < svc::kStagePages; ++i)
+            if (!map_copy(sp, b + kChartCopy + i, live_slot(id) + 1 + i, svc::kChartVa + i * kPage, R)) return false;
+    } else if (s.chart && !(table().builtin >> id & 1) && s.chart->size <= svc::kChartMax && s.chart->pages <= kPeerCopy - kChartCopy) {
         boot.chart_size = s.chart->size;
         for (uint32_t i = 0; i < s.chart->pages; ++i)
             if (!map_copy(sp, b + kChartCopy + i, s.chart->slot + i, svc::kChartVa + i * kPage, R)) return false;
@@ -293,13 +361,20 @@ bool debug_op(int dbg, svc::DebugOp op, int id, Msg& m) {
         name[47] = 0;
         return !svc::reserved(name) && (life_in(id, "running") || life_in(id, "held")) && send_event(id, name);
     }
+    case svc::DebugOp::Reload: {
+        uint64_t phys = 0;
+        if (!kMayPatch || m.mr[1] > svc::kStagePages * kPage || !reload_chart(id, reinterpret_cast<const char*>(kStageVa), uint32_t(m.mr[1]), &phys)) return false;
+        m.mr[0] = phys;
+        return true;
+    }
     }
     return false;
 }
 void on_debug(int id, Msg& m) {
     const bool ok = g_services[id].need & kNeedDebug && debug_op(id, svc::DebugOp(m.mr[0] & 0xFF), int(m.mr[0] >> 8 & 0xFF), m);
     Msg r;
-    r.tag = uint64_t(!ok) << 32;
+    r.tag = uint64_t(!ok) << 32 | 1;
+    r.mr[0] = m.mr[0];
     ipc(Op::Reply, 0, r);
 }
 

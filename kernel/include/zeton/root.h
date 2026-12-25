@@ -26,7 +26,7 @@ struct KernelRoot {
     volatile uint64_t irqs, timer_irqs;  // 收到的中斷總數、其中計時器的
     volatile uint64_t stray_irqs;        // 沒有人認領的（收到就遮住那條線）
     uint32_t console_irq;       // 0 = 沒有
-    volatile uint32_t wake;              // bdm 還沒看到的中斷
+    volatile uint32_t wake;              // idle 執行緒還沒看到的中斷
     // ---- 權能（zeton/cap.h）----
     cap::CapSlot* root_cnode;   // 要交給 init 的權能表：第 1 格是它自己、16 起是 Untyped
     cap::CapSlot* dying;        // 正在銷毀的 CNode（用第 0 格的 dying_next 串起來）
@@ -41,7 +41,8 @@ struct KernelRoot {
     Thread* handoff;            // IPC 直接接手的那條：時間片接著用，不重新算
     uint32_t no_fast_ipc;       // 1：測試、量測用。2：steps 不是 0
     uint32_t steps;             // 幾條執行緒正在單步
-    volatile uint32_t init_lost; // z-init 全都死了：bdm 要通知 kernel.scxml
+    volatile uint32_t init_lost; // z-init 全都死了（init::lost）
+    uint32_t booted;            // 開到 idle 了
     Thread* timers;             // 設了計時器的執行緒，先到期的在前面
     // ---- 大的表放最後：前面的欄位離開頭 2 KB 以內，RISC-V 一條指令就讀得到 ----
     Queue ready[64];

@@ -95,6 +95,12 @@ foreach(m ${ZETON_SCXML_MODULES})
   # 原始檔位置：模擬器「存回原始檔」只會寫入這裡列出的路徑
   list(APPEND _sources "\"${_we}\": \"${m}\"")
 endforeach()
+foreach(c ${ZETON_STATE_CHARTS})   # 服務的主圖：<服務>=<檔案>
+  string(REPLACE "=" ";" _c ${c})
+  list(GET _c 0 _n)
+  list(GET _c 1 _f)
+  list(APPEND _sources "\"${_n}\": \"${_f}\"")
+endforeach()
 list(APPEND _names "\"z-init.elf\"" "\"services.xml\"")   # 也是開機檔，只是不是狀態圖
 foreach(f ${ZETON_SERVICE_FILES})
   get_filename_component(_n ${f} NAME)

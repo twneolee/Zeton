@@ -14,7 +14,7 @@ void put16(uint16_t v) { put(uint8_t(v)); put(uint8_t(v >> 8)); }
 void put32(uint32_t v) { put16(uint16_t(v)); put16(uint16_t(v >> 16)); }
 void put64(uint64_t v) { put32(uint32_t(v)); put32(uint32_t(v >> 32)); }
 void puts(const char* s) { while (s && *s) put(uint8_t(*s++)); }
-// z-debugd 也寫這個裝置，而且隨時會插進來：一筆要一次寫完。反過來不用防，bdm 是最低優先權，插不進它中間
+// z-debugd 也寫這個裝置，而且隨時會插進來：一筆要一次寫完。反過來不用防，開機這條執行緒是最低優先權，插不進它中間
 struct Whole {
     const bool on = arch::irq_save();
     ~Whole() { arch::irq_restore(on); }
@@ -29,6 +29,7 @@ void init(const BootInfo& bi) {
 }
 
 bool enabled() { return g_base != nullptr; }
+void release() { g_base = nullptr; }
 
 void chart_register(int chart, const void* text, uint32_t size, const char* name) {
     if (!g_base) return;
@@ -42,7 +43,7 @@ void chart_register(int chart, const void* text, uint32_t size, const char* name
 }
 
 void chart_event(int chart, scxml::Trace type, uint16_t a, uint16_t b, const char* text) {
-    if (!g_base) return;
+    if (!g_base || type > scxml::Trace::Exec) return;
     const Whole w;
     put(uint8_t(type)); // scxml::Trace 與 trace::Type 的值相同（2..7）
     put(uint8_t(chart));
@@ -54,7 +55,7 @@ void chart_event(int chart, scxml::Trace type, uint16_t a, uint16_t b, const cha
     case scxml::Trace::Error: puts(text); break;
     case scxml::Trace::Exec: put16(a); break;
     case scxml::Trace::Invoke:
-    case scxml::Trace::Cancel: break; // 核心裡的圖沒有 <invoke>
+    case scxml::Trace::Cancel: break; // 子圖自己的紀錄看得出來；上面不會送到這裡
     }
     commit();
 }

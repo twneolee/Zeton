@@ -80,7 +80,7 @@ Status thread_op(const Call& k, Method m) {
     }
     case Method::SetStep: return k.arg(1) > 1 ? Status::BadArg : thread::set_step(t, k.arg(1));
     case Method::SetPriority:
-        if (!k.arg(1) || k.arg(1) > 63) return Status::BadArg; // 0 級只給 bdm
+        if (!k.arg(1) || k.arg(1) > 63) return Status::BadArg; // 0 級只給 idle
         if (k.arg(1) > k.self->prio) return Status::BadRights;
         if (t->state == ThreadState::Ready) {
             thread::stop(t, ThreadState::Inactive);
@@ -155,6 +155,7 @@ Status invoke(const Call& k) {
     case Type::Thread: return thread_op(k, m);
     case Type::AddressSpace: return address_space(k, m);
     case Type::Frame:
+        if (m == Method::GetPhys) { k.ret(1, k.target->object); return Status::Ok; }
         if (m != Method::SyncCode) return Status::BadOp;
         if (!(k.target->rights & cap::kWrite)) return Status::BadRights;
         if (k.target->flags & cap::kFlagDevice) return Status::BadArg;
@@ -190,9 +191,8 @@ void syscall(arch::Context& c) {
         if (r == Status::Ok && Op(d & 0xFF) != Op::Send && Op(d & 0xFF) != Op::TrySend && Op(d & 0xFF) != Op::Reply && Op(d & 0xFF) != Op::SaveReply) return;
         break;
     }
-    case Op::DebugGetc: { // 讀到的也給 bdm 一份：它照樣印出每個模組在哪個 state
+    case Op::DebugGetc: {
         int ch = arch::early_console_getc();
-        if (ch >= 0) trap::console_feed(ch);
         arch::ctx_mr(c, 1) = uint64_t(int64_t(ch));
         r = Status::Ok;
         break;

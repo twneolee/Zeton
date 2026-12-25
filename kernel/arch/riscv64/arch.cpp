@@ -104,6 +104,7 @@ void reboot() { // SBI System Reset：warm reboot
 }
 
 [[noreturn]] void halt_forever() {
+    asm volatile("csrw sie, zero"); // 不然還在等的中斷會讓 wfi 馬上醒，停住了卻一直空轉
     for (;;) asm volatile("wfi");
 }
 

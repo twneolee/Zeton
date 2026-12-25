@@ -203,6 +203,11 @@ const char* start(const BootInfo& bi, bool* missing) {
     if (!file) return "z-init.elf not found";
     if (!g_root.root_cnode) return "no root cnode";
 
+    if (CapSlot* old = at(abi::kSlotOwnUntyped); old->type != Type::Null) { // degraded 裡再試一次：先收掉上一次做到一半的
+        while (cap::revoke(old) == Status::Again) {}
+        cap::drop(old);
+        g_root.init_lost = 0;
+    }
     // 挑夠大的裡面最小的一塊，切 4 MB 給 init 自己的物件
     uint32_t slot = abi::kSlotUntyped, own = 0;
     for (; at(slot)->type == Type::Untyped; ++slot)
@@ -260,6 +265,18 @@ const char* start(const BootInfo& bi, bool* missing) {
     if (!ok([&] { return thread::set_regs(t, entry, kStackTop, kInfoVa); }, "bad init entry")) return g_why;
     if (!ok([&] { return thread::resume(t); }, "cannot start init")) return g_why;
     return nullptr;
+}
+
+void lost() {
+    if (!g_root.booted) return;
+    g_root.init_lost = 0;
+    klog::reclaim();
+    klog::line("root", "z-init is gone");
+#ifdef ZETON_RELEASE
+    if (!klog::collecting()) arch::reboot(); // 收日誌的開機：下面會先收尾再重開
+#endif
+    klog::line("kern", "halted"); // 開發版：記憶體留著給人查
+    klog::die();
 }
 
 } // namespace zeton::init

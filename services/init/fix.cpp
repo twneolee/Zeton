@@ -29,7 +29,7 @@ class fix {
     ZT_ENTER(fix, checking) {
         const uint32_t bit = 1u << target;
         if (table().e[target].state == State::Off) return result("error.off");
-        if (!g_services[target].chart || table().builtin & bit) return result("error.same");
+        if (!has_chart(target) || table().builtin & bit) return result("error.same");
         if (table().tried & bit) return result("error.tried");
         result("done");
     }

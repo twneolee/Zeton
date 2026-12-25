@@ -30,7 +30,7 @@ _start:
     la      t0, zeton_trap
     csrw    stvec, t0
     la      t0, trap_stack_top
-    csrw    sscratch, t0            // 執行 bdm 時，sscratch 一直是例外處理用的堆疊頂
+    csrw    sscratch, t0            // 執行 idle 時，sscratch 一直是例外處理用的堆疊頂
     li      s0, 0
     mv      a0, s1
     mv      a1, s2

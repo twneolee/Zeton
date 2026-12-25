@@ -4,7 +4,7 @@
 namespace zeton::arch {
 struct alignas(16) Context {
     uint64_t x[31];
-    uint64_t sp, elr, spsr; // sp = SP_EL0（bdm 和使用者程式都用它；SP_EL1 只給例外處理）
+    uint64_t sp, elr, spsr; // sp = SP_EL0（idle 和使用者程式都用它；SP_EL1 只給例外處理）
 };
 inline uint64_t ctx_pc(const Context& c) { return c.elr; }
 inline void ctx_set_pc(Context& c, uint64_t pc) { c.elr = pc; }

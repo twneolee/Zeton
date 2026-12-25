@@ -114,7 +114,9 @@ void reboot() { // PSCI SYSTEM_RESET，走 HVC。韌體要的是 SMC 時會變�
     asm volatile("hvc #0" : "+r"(x0)::"x1", "x2", "x3", "memory");
 }
 
+void irq_stop(); // irq.cpp
 [[noreturn]] void halt_forever() {
+    irq_stop(); // 不然還在等的中斷會讓 wfi 馬上醒，停住了卻一直空轉
     for (;;) asm volatile("wfi");
 }
 

@@ -46,11 +46,8 @@ class debugd {
         zt::post("cmd.gdb");
     }
     void read_keys() {
-        for (;;) { // 經核心讀：bdm 也要知道有人按鍵（P3 模組搬走後改成自己讀）
-            sys::Msg m;
-            sys::raw(abi::Op::DebugGetc, 0, m);
-            if (int64_t(m.mr[0]) < 0) return;
-            const char c = char(m.mr[0]);
+        for (int k; (k = rx()) >= 0;) {
+            const char c = char(k);
             if (c == '\r' || c == '\n') { command(); continue; }
             if (typed < sizeof line) line[typed++] = c;
             zt::log(Text().s("key ").s(uint8_t(c) < 100 ? "0" : "").s(uint8_t(c) < 10 ? "0" : "").d(uint8_t(c)).b);

@@ -8,6 +8,7 @@ namespace zeton::trace {
 
 void init(const BootInfo& bi);
 bool enabled();
+void release();                      // 開機完成：裝置交給 z-debugd，核心不再寫
 void chart_register(int chart, const void* text, uint32_t size, const char* name);
 void chart_event(int chart, scxml::Trace type, uint16_t a, uint16_t b, const char* text);
 

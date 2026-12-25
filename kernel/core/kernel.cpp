@@ -11,10 +11,10 @@
 #include <zeton/arch.h>
 #include <zeton/boot_info.h>
 #include <zeton/cap_boot.h>
+#include <zeton/charts.h>
 #include <zeton/framebuffer.h>
 #include <zeton/klog.h>
 #include <zeton/mm.h>
-#include <zeton/module.h>
 #include <zeton/root.h>
 #include <zeton/state_action.h>
 #include <zeton/state_section.h>
@@ -33,8 +33,9 @@ class kernel {
     const BootInfo* boot = nullptr;
     uint64_t usable_bytes = 0;
     const char* event = "done"; // 這個 state 做完要送的事件
-    bool irqs_on = false;       // traps 做完了：主迴圈可以睡
-    ZETON_STATE_DATA(kernel, modules) static inline uint32_t registered = 0; // 只有 modules 用
+    bool irqs_on = false;       // traps 做完了：可以睡
+    uint64_t finish_at = 0;     // 收日誌的開機：什麼時候重開機。0 = 沒有這回事
+    ZETON_STATE_DATA(kernel, statemap) static inline uint32_t described = 0; // 只有 statemap 用
 
     void report(const char* e) { event = e; }
     // 成員函式指標的第一個字就是位址（Itanium ABI，三個架構都是）
@@ -82,7 +83,7 @@ class kernel {
         if (a.bad) report("error.wx");
     }
 
-    // 中斷控制器、計時器；真的收到一次計時器中斷才算好。之後 bdm 一直開著中斷執行
+    // 中斷控制器、計時器；真的收到一次計時器中斷才算好。之後一直開著中斷執行
     ZT_ENTER(kernel, traps) {
         const PlatformInfo& p = boot->platform;
         trap::init(p);
@@ -158,16 +159,7 @@ class kernel {
         if (!cap::boot_init(*boot)) report("error.memory"); // 剩下的 RAM 變成權能
     }
 
-    ZT_ENTER(kernel, modules) {
-        module::start_all();  // 啟動其他模組的狀態圖（kernel 自己的已在執行）
-        registered = module::count();
-        klog::puts("[module] ");
-        klog::dec(registered);
-        klog::puts(" SCXML module(s) registered");
-        klog::puts(trace::enabled() ? " (trace on)\n" : "\n");
-    }
-
-    // 啟動使用者空間的第一支程式。它比 bdm 優先，所以馬上就會開始跑
+    // 啟動使用者空間的第一支程式。它比這條執行緒優先，所以馬上就會開始跑
     ZT_ENTER(kernel, root) {
         bool missing = false;
         arch::irq_disable(); // 從這裡起動到的東西，中斷裡也會用（排程佇列、權能）
@@ -176,15 +168,17 @@ class kernel {
         if (!err) sched::kick();
         arch::irq_enable();
         if (!err) { // 等 init 真的接手再往下，不然後面的日誌會印到一半被切走。中斷不來也不能卡在這裡
-            for (uint64_t t0 = arch::now(); g_root.timer_irqs == seen && arch::now() - t0 < g_root.slice * 10;) {}
-            return;
+            for (uint64_t t0 = arch::now(); g_root.timer_irqs == seen && !g_root.init_lost && arch::now() - t0 < g_root.slice * 10;) {}
+            if (!g_root.init_lost) return;
+            klog::reclaim(); // 一起來就當掉：原因已經印了
+            err = "z-init died right away";
         }
         klog::line("root", err);
         report(missing ? "error.root.missing" : "error.root");
     }
 
     ZT_ENTER(kernel, degraded) {
-        klog::line("kern", "DEGRADED: z-init is not running, host commands still work");
+        klog::line("kern", "DEGRADED: z-init is not running");
     }
 
     ZT_ENTER(kernel, statemap) {
@@ -195,11 +189,12 @@ class kernel {
         klog::puts("[statemap] ");
         klog::dec(statemap::count());
         klog::puts(" state section(s)\n");
+        described = 1;
         // 自我測試：查詢幾個已知位址
         statemap::describe(address_of(&kernel::ipc));
-        statemap::describe(reinterpret_cast<uint64_t>(&registered));
+        statemap::describe(reinterpret_cast<uint64_t>(&described));
         statemap::describe(reinterpret_cast<uint64_t>(&usable_bytes));
-        statemap::describe(reinterpret_cast<uint64_t>(&module::count));
+        statemap::describe(reinterpret_cast<uint64_t>(&charts::kernel));
     }
 
     // ---- 故意犯錯的 state：平常的圖上沒有，測試把開機檔的 kernel.scxml 換成有這些 state 的版本 ----
@@ -231,34 +226,67 @@ class kernel {
         if (e) klog::line("", e);
     }
 
+    void sleep() { // 睡到有中斷。清掉記號以後進來過中斷，就不睡
+        if (!irqs_on) return arch::cpu_relax();
+        arch::irq_disable();
+        if (!trap::wake_pending()) {
+            if (finish_at) sched::set_alarm(finish_at);
+            if (charts::child() && trace::enabled()) sched::set_alarm(arch::now() + boot->platform.clock_hz / 100); // 主機命令信箱沒有中斷：每 10 ms 看一次
+            arch::wait_for_interrupt();
+        }
+        trap::clear_wake();
+        arch::irq_enable();
+    }
+
     [[noreturn]] void run(const BootInfo& bi) {
         boot = &bi;
-        module::load_all(bi); // 還不輸出日誌
-        scxml::Chart* k = module::chart("kernel");
+        const char* why = nullptr;
+        scxml::Chart* k = charts::load(bi, &why); // 還不輸出日誌
         if (!k) { // 內建的也讀不懂：建置時 scxml-check 就該擋下來
             klog::line("kern", "FATAL: no usable kernel.scxml");
             klog::die();
         }
         k->start(); // → 圖上的第一個 state
-        if (const char* why = module::kernel_chart_problem()) {
+        if (why) {
             klog::puts("[kern] kernel.scxml: ");
             klog::puts(why);
             klog::puts("; using the built-in one\n");
         }
-        for (int i = 0; i < 32 && !k->is("idle") && !k->is("degraded"); ++i) {
+        for (int i = 0; i < 64 && !k->is("idle") && !k->is("panic");) {
+            bdm_look(); // 兩步之間
+            if (k->is("degraded")) {
+                if (k->has_pending()) k->process(); // retry → root()：又做了一步，下面照樣送結果
+                if (k->is("degraded")) { event = "done"; sleep(); continue; }
+            }
             const char* e = event;
             event = "done";
             k->send(e);
-            module::run_pending();
+            ++i;
         }
         if (k->is("panic")) {
             klog::line("kern", "PANIC (kernel.scxml)");
             klog::die();
         }
-        if (!k->is("idle") && !k->is("degraded")) klog::line("kern", "kernel.scxml did not reach idle");
-
+        if (!k->is("idle")) {
+            klog::line("kern", "FATAL: kernel.scxml did not reach idle");
+            klog::die();
+        }
         klog::line("kern", "init complete, idle");
-        bdm_run(irqs_on);
+        trace::release(); // 之後是 z-debugd 的
+        g_root.booted = 1;
+        if (g_root.init_lost) init::lost();
+
+        // 開機完成：這條執行緒是最低優先權的 idle，之後只會睡
+        if (klog::collecting()) { // 跑 20 秒（init 的自我檢查幾秒就做完），然後自己重開機（K8 做好以後由 z-init 計時）
+            finish_at = arch::now() + 20 * bi.platform.clock_hz;
+            klog::puts("[log] this boot collects a log: restarting in 20 s\n");
+        }
+        for (;;) {
+            sleep();
+            if (!finish_at || arch::now() < finish_at) continue;
+            finish_at = 0;
+            klog::finish();
+        }
     }
 };
 ZETON_MODEL(kernel) static constinit kernel g_kernel;

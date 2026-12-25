@@ -5,7 +5,7 @@
 // 主機端測試（kernel/test/host/ipc_test.cpp）替每次進出對答案。
 //
 // 各架構的入口（entry.S）把暫存器存成 arch::Context，再叫這裡的函式。IPC 從 ipc::enter 進來，快的直接換到對方。
-// 核心裡只有 bdm（bdm.cpp 的主迴圈和它執行的 SCXML 動作）會被中斷；處理例外、中斷的程式全程關中斷，
+// 核心裡只有 idle（開機時跑 kernel.scxml 的那條執行緒）會被中斷；處理例外、中斷的程式全程關中斷，
 // 而且用自己的堆疊，所以核心堆疊爆掉時也能處理。
 #pragma once
 #include <stdint.h>
@@ -48,11 +48,9 @@ class trap {
 
     // ---- 工具 ----
     static void init(const PlatformInfo& p);   // 記下主控台的中斷號
-    // bdm 的主迴圈用：上次 clear_wake 之後有沒有中斷進來。關著中斷時看，才不會漏掉
+    // idle 執行緒用：上次 clear_wake 之後有沒有中斷進來。關著中斷時看，才不會漏掉
     static bool wake_pending();
     static void clear_wake();
-    static void console_feed(int ch);          // 主控台收到一個字（關著中斷呼叫）
-    static int console_char();                 // 主控台收到的字；沒有是 -1
 
   private:
     [[noreturn]] static void panic(const arch::Context& c, const FaultInfo& f);

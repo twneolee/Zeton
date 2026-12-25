@@ -1,0 +1,9 @@
+<!-- bdm：Boot Debug Monitor，開機時的主機命令（階段二 §6.2）。只有開發版有；由 kernel.scxml 的 boot 叫起，離開 boot 就收掉 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="bdm" initial="waiting">
+  <state id="waiting"> <!-- 等命令：開機每一步之間、降級時每 10 ms 看一次信箱，有命令才進圖 -->
+    <transition event="host.command" target="serving"/> <!-- 有命令 -->
+  </state>
+  <state id="serving"> <!-- 做命令：送事件給 kernel 的圖 -->
+    <transition event="done error.*" target="waiting"/> <!-- 做完／命令看不懂 -->
+  </state>
+</scxml>

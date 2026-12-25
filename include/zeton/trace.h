@@ -4,12 +4,12 @@
 // 暫存器（kernel → 主機：trace 紀錄）：
 //   +0x0  DATA    寫入 1 byte，附加到目前的紀錄
 //   +0x4  COMMIT  寫入任意值，送出目前的紀錄
-// 暫存器（主機 → kernel：命令信箱；kernel 的 idle 迴圈輪詢，目前沒有中斷）：
+// 暫存器（主機 → guest：命令信箱，沒有中斷；開機時 bdm 看，z-init 起來以後 z-debugd 看）：
 //   +0x08 CMD      讀：0 無、1 Reload、2 Event
 //   +0x0C LEN      讀：payload 長度
 //   +0x10 PAYLOAD  讀：依序讀出 payload 的下一個 byte
 //   +0x14 ACK      寫：處理結果（0 成功、其他失敗），寫入後信箱清空
-// 模組名稱是使用者空間的服務時，bdm 轉給 z-debugd，做完才 ACK。這時還可以用：
+// 名稱是 kernel（開機時）或服務。給服務的還可以用：
 //   CMD：3 SetStop、4 ClearStop（內容是空的 = 全部清掉）、5 Continue（內容不看）
 //   SetStop、ClearStop 的內容：種類 1 byte（'1' 事件、'2' 離開、'3' 轉移、'4' 進入、'5' 可執行動作，和 svc::Stop 相同）＋名稱，空的 = 每一個
 // payload：模組名稱 '\0' 內容（Reload：新的 SCXML 原文；Event：事件名稱）

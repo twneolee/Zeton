@@ -25,7 +25,6 @@
 #include <zeton/klog.h>
 #include <zeton/mm.h>
 #include <zeton/root.h>
-#include <zeton/module.h>
 #include <zeton/scxml/chart.h>
 #include <zeton/statemap_lookup.h>
 #include <zeton/trap.h>
@@ -44,7 +43,8 @@ uint64_t v2p(const void* va) { return kPhys + uint64_t(static_cast<const uint8_t
 }
 struct Halted {}; // 核心停機
 namespace zeton::klog { void flush() {} void puts(const char*) {} void putc(char) {} void hex(uint64_t) {} void dec(uint64_t) {} void line(const char*, const char*) {} void die() { throw Halted{}; } }
-namespace zeton::module { scxml::Chart* chart(const char*) { return nullptr; } }
+namespace zeton::charts { void print_active(const char*) {} }
+namespace zeton::init { void lost() { g_root.init_lost = 0; } }
 namespace zeton::statemap { void describe(uint64_t) {} }
 static uint64_t g_now, g_alarm, g_active_root;
 extern "C" void zeton_guard_fail() {}
@@ -92,7 +92,7 @@ static void chart_for(Thread* t) { // 新的執行緒
 }
 void zeton::thread_state_changes(void* cell, ThreadState from, ThreadState to) {
     auto it = g_charts.find(cell);
-    if (it == g_charts.end() || from == to) return; // bdm：從頭到尾不是在跑就是在佇列裡
+    if (it == g_charts.end() || from == to) return; // idle：從頭到尾不是在跑就是在佇列裡
     it->second->c->send(kStateNames[int(to)]);
     if (!it->second->c->is(kStateNames[int(to)])) {
         printf("失敗 種子 %llu 第 %llu 步：thread.scxml 沒有 %s → %s\n", (unsigned long long)g_seed, (unsigned long long)g_step, kStateNames[int(from)], kStateNames[int(to)]);
@@ -383,7 +383,7 @@ struct Run {
         sched::leave();
     }
 
-    int index(const Thread* t) { if (!t) return -1; if (sched::is_bdm(t)) return 99; for (int i = 0; i < kThreads; ++i) if (thr(i) == t) return i; CHECK(!"指到不存在的執行緒"); return -2; }
+    int index(const Thread* t) { if (!t) return -1; if (sched::is_idle(t)) return 99; for (int i = 0; i < kThreads; ++i) if (thr(i) == t) return i; CHECK(!"指到不存在的執行緒"); return -2; }
     void check() {
         uint64_t h = 1469598103934665603ull;
         auto add = [&](uint64_t v) { h = (h ^ v) * 1099511628211ull; h ^= h >> 29; };
@@ -441,9 +441,9 @@ struct Run {
         }
         for (int i = 0; i < 4; ++i) { CapSlot* s = at(kFree + 10 + i); if (s->type == Type::Reply) CHECK(reinterpret_cast<Thread*>(s->object)->reply_cap == s); }
         Thread* c = g_root.current;
-        CHECK(sched::is_bdm(c) || !g_root.ready[c->prio].head || g_root.alarm <= g_root.slice_end); // 同級有人在等，時間到一定會醒
+        CHECK(sched::is_idle(c) || !g_root.ready[c->prio].head || g_root.alarm <= g_root.slice_end); // 同級有人在等，時間到一定會醒
         CHECK(63 - __builtin_clzll(g_root.ready_bits | 1) <= c->prio);
-        CHECK(g_active_root == (sched::is_bdm(c) ? 0 : mm::v2p(reinterpret_cast<void*>(c->vspace.object))) || (sched::is_bdm(c) && !g_root.active_aspace));
+        CHECK(g_active_root == (sched::is_idle(c) ? 0 : mm::v2p(reinterpret_cast<void*>(c->vspace.object))) || (sched::is_idle(c) && !g_root.active_aspace));
         add(uint64_t(index(c))); add(g_root.slice_end); add(g_alarm); add(g_now);
         digests.push_back(h);
         wiped = false;
@@ -470,7 +470,7 @@ struct Run {
             const Thread* before = g_root.current;
             g_now += rnd(4);
             if (g_now >= g_alarm) timer_due();
-            else if (sched::is_bdm(g_root.current) || !rnd(12)) outside();
+            else if (sched::is_idle(g_root.current) || !rnd(12)) outside();
             else user_op(g_root.current);
             if (g_root.current != before) ++switches;
             check();

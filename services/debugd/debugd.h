@@ -29,6 +29,7 @@ struct Text { // 拼一行字
 };
 
 // 請 z-init 做（DebugOp）
+inline uint64_t g_answer = 0;             // 上一次 ask 回覆的 MR1
 template <class... A> bool ask(svc::DebugOp op, uint32_t id, A... args) {
     for (;;) {
         sys::Msg m;
@@ -38,6 +39,7 @@ template <class... A> bool ask(svc::DebugOp op, uint32_t id, A... args) {
         ((m.mr[i++] = uint64_t(args)), ...);
         const auto s = sys::ipc(abi::Op::Call, svc::kSlotInit, m);
         if (s == abi::Status::Aborted) continue; // z-init 換人了：重送，做兩次也沒關係
+        g_answer = m.mr[0];
         return s == abi::Status::Ok && m.tag >> 32 == 0;
     }
 }
@@ -49,6 +51,7 @@ int rx();                              // 沒有字是 -1
 // ---- flights.cpp ----
 bool forward(uint32_t id);             // 飛行紀錄 → trace 裝置。true = 還有
 void trace_reset();                    // 上一次可能死在寫到一半
+void trace_chart(uint32_t id, uint64_t phys, uint32_t size); // 這支服務換了狀態圖，原文在這裡
 void trace_stopped(uint32_t id);       // 告訴面板它停在停點
 void keep_place(uint32_t id);          // 記著往回幾 KB 的位置，故障時才讀得出最後幾筆
 void say_last(uint32_t id);            // 印出最後幾件事
@@ -179,13 +182,16 @@ extern gdb g_gdb;
 class mailbox {
     char text[160];
     uint32_t body;                              // 內容從哪裡開始
+    uint32_t size;                              // host.reload：原文有幾個 byte，已經放在 kStageVa
+    bool device;                                // 命令從 trace 裝置來的（不然是共用頁）：回答寫回同一邊
+    void take(uint32_t cmd, uint32_t len, char (*next)(uint32_t));
     trace::Ack answer;
     void result(trace::Ack a);                  // 記住怎麼回答，送 done 或 error.*
     bool known();                               // 有這支服務，而且可以停
 
   public:
     int id, session;                            // 這個命令說的是哪一支；-1 = 沒有
-    void tick();                                // 看共用頁有沒有命令
+    void tick();                                // 看信箱有沒有命令
 
     ZT_ENTER(mailbox, sending);
     ZT_ENTER(mailbox, arming);

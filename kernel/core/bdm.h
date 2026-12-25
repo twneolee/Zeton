@@ -1,4 +1,8 @@
-// Zeton kernel — bdm（Boot Debug Monitor）：開機完成後核心自己的主迴圈（class bdm，bdm.cpp），不會回來
+// Zeton kernel — bdm（Boot Debug Monitor，class bdm，bdm.cpp）：開機每一步之間看一次有沒有主機命令
 #pragma once
 
-[[noreturn]] void bdm_run(bool irqs_on); // irqs_on：中斷可用，沒事時可以睡
+#ifdef ZETON_RELEASE
+inline void bdm_look() {}
+#else
+void bdm_look();
+#endif

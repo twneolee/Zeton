@@ -2,13 +2,13 @@
 # 在真的 QEMU＋EDK2 上開 Zeton，看序列埠有沒有開到 idle、硬體資訊對不對（沒有視窗，自動結束）
 #   scripts/test-qemu.sh [情境…]     不給 = 全部
 #   情境：x86_64  x86_64-max  aarch64  aarch64-dtb  aarch64-max  aarch64-gicv2  riscv64  riscv64-dtb  riscv64-dtb-smp
-#         開到 idle 以後再看兩件事：QEMU 幾乎不用 CPU（真的睡了，只在 Linux 量）；序列埠送一個字，kernel 會印出各模組的 state
+#         開到 idle 以後再看兩件事：QEMU 幾乎不用 CPU（真的睡了，只在 Linux 量）；序列埠送一個字，z-debugd 會印出來
 #         <架構>-occupied   kernel.elf 改成要求載入到不存在的位址：loader 要搬到別的地方，一樣開到 idle
 #         <架構>-test_<名稱>  kernel 故意犯錯（kernel/core/selftest.cpp）：要故障，而且指得出 state
 #         <架構>-caps         在真的 RAM 上切、複製、撤銷權能（kernel/core/selftest.cpp 的 test_caps）
 #         <架構>-noinit       沒有 z-init.elf：進 degraded，其他照常
 #         <架構>-stress       服務重啟 1000 次、<invoke> 1000 次、在隨機的位置弄死主 z-init 300 次（平常是 50、50、20）
-#         <架構>-bothdead     主、備 z-init 都死：kernel 印出兩隻的故障、進 degraded
+#         <架構>-bothdead     主、備 z-init 都死：kernel 印出兩隻的故障、停住（出貨版重開機）
 #         <架構>-chart        開機檔換一份 z-demo.scxml：用新的；-badchart：缺了程式要的 state，退回內建的；-badxml：services.xml 壞掉，用內建清單
 #         <架構>-initchart    z-init 自己的兩張圖換成開機檔的；-badinit：換成壞掉的，要退回內建的
 #         <架構>-nokernelchart、-badkernelchart   開機檔沒有 kernel.scxml、讀不懂：用映像裡內建的，一樣開到 idle
@@ -29,7 +29,7 @@ BREW="$(brew --prefix 2>/dev/null || echo /usr/local)/share/qemu"
 fw() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; }
 
 KERNEL_OK='\[kern\] init complete, idle'
-CHECKS=79   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
+CHECKS=80   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
   esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$arch/esp"; return 1; }
@@ -61,7 +61,7 @@ PY
     *-caps) python3 - "$esp/Zeton/modules/kernel.scxml" <<'PY' || return 1
 import re, sys
 f = sys.argv[1]; s = open(f, encoding='utf-8').read()
-s, n = re.subn(r'(<state id="ipc">.*?target=")modules(".*?</state>)', r'\1test_caps\2\n  <state id="test_caps"><transition event="done" target="modules"/></state>', s, count=1, flags=re.S)
+s, n = re.subn(r'(<state id="ipc">.*?target=")statemap(".*?</state>)', r'\1test_caps\2\n  <state id="test_caps"><transition event="done" target="statemap"/></state>', s, count=1, flags=re.S)
 assert n == 1
 open(f, 'w', encoding='utf-8').write(s)
 PY
@@ -103,33 +103,32 @@ PY
   "${args[@]}" -m 512M -display none -monitor none -net none -no-reboot -chardev "file,id=ser,path=$log,input-path=$OUT/$name.in" -serial chardev:ser 2>"$OUT/$name.err" &
   local pid=$! t=0 done_re="$KERNEL_OK|BOOT FAILED|\[trap\]|\[irq\] no "
   local limit=$LIMIT init_done='\[z-init\] (all ok|FAILED)|DEGRADED|\[z-init\] #[01] .*cannot start'
-  case "$name" in *-bothdead) init_done='DEGRADED' ;; *-stress) limit=$((LIMIT * 4)) ;; esac
+  case "$name" in *-bothdead) init_done='\[kern\] halted' ;; *-stress) limit=$((LIMIT * 4)) ;; esac
+  local up=$KERNEL_OK; case "$name" in *-noinit) up='DEGRADED: '; done_re="$up|$done_re" ;; esac # 沒有 z-init：停在 degraded
   while kill -0 $pid 2>/dev/null && [ $t -lt $((limit * 2)) ] && ! grep -aqE "$done_re" "$log" 2>/dev/null; do sleep 0.5; t=$((t + 1)); done
-  # bdm 印出 idle 時 z-init 還在做驗收（它在等服務，CPU 有空）：等它做完。kernel 自己停掉的情境不用等
+  # 核心說 idle 時 z-init 還在做驗收（它在等服務，CPU 有空）：等它做完。kernel 自己停掉的情境不用等
   case "$name" in *-test_*) ;; *)
     while kill -0 $pid 2>/dev/null && [ $t -lt $((limit * 2)) ] && grep -aqE "$KERNEL_OK" "$log" && ! grep -aqE "$init_done" "$log"; do sleep 0.5; t=$((t + 1)); done ;; esac
   sleep 0.3
   local busy="" keys=skip
   case "$name" in *-test_*) ;; *)
-    if grep -aqE "$KERNEL_OK" "$log" && kill -0 $pid 2>/dev/null; then
+    if grep -aqE "$up" "$log" && kill -0 $pid 2>/dev/null; then
       if [ -r "/proc/$pid/stat" ]; then # 睡著時 2 秒內用掉的 CPU 時間（單位 1/100 秒）
         local a b; a=$(awk '{print $14+$15}' "/proc/$pid/stat"); sleep 2; b=$(awk '{print $14+$15}' "/proc/$pid/stat"); busy=$(((b - a) / 2))
       fi
-      if ! grep -aqE 'console=4' "$log"; then # SBI 主控台沒有中斷
-# 按兩次：第一次之後中斷線要重新放開，第二次才會來。init 印出收到的字，bdm 印出各模組的 state
-        local n ch code; keys=ok
+      case "$name" in *-noinit|*-bothdead) ;; *) if ! grep -aqE 'console=4' "$log"; then # SBI 主控台沒有中斷
+        # 按兩次：第一次之後中斷線要重新放開，第二次才會來。z-debugd（它不在時是 z-init）印出收到的字
+        local ch code; keys=ok
         for ch in x:120 y:121; do
-          n=$(grep -ac '\[module\] kernel  active=' "$log"); code=${ch#*:}; printf %s "${ch%:*}" >&9
+          code=${ch#*:}; printf %s "${ch%:*}" >&9
           local got=""
           for _ in 1 2 3 4 5 6 7 8 9 10; do
             sleep 0.2
-            [ "$(grep -ac '\[module\] kernel  active=' "$log")" -gt "$n" ] || continue
-            case "$name" in *-noinit|*-bothdead) ;; *) grep -aqE "\[z-(init|debugd)\] key 0*$code\b" "$log" || continue ;; esac
-            got=1; break
+            grep -aqE "\[z-(init|debugd)\] key 0*$code\b" "$log" && { got=1; break; }
           done
           [ -n "$got" ] || keys=bad
         done
-      fi
+      fi ;; esac
     fi ;;
   esac
   kill $pid 2>/dev/null; wait $pid 2>/dev/null; exec 9>&-; rm -f "$OUT/$name.in"
@@ -144,7 +143,7 @@ PY
     *-occupied) grep -aq 'relocating to' "$log" || { echo "失敗 $name：loader 沒有搬移"; return 1; } ;;
   esac
   case "$name" in
-    *-bothdead) grep -aq 'z-init is gone' "$log" && grep -aq 'DEGRADED' "$log" && [ "$(grep -ac '\[fault\] thread .*exec\|\[fault\] thread .*write' "$log")" -ge 2 ] || { echo "失敗 $name：兩隻 z-init 都死了，kernel 沒有進 degraded 或沒印出原因"; tail -n 8 "$log"; return 1; } ;;
+    *-bothdead) grep -aq 'z-init is gone' "$log" && grep -aq '\[kern\] halted' "$log" && [ "$(grep -ac '\[fault\] thread .*exec\|\[fault\] thread .*write' "$log")" -ge 2 ] || { echo "失敗 $name：兩隻 z-init 都死了，kernel 沒有停住或沒印出原因"; tail -n 8 "$log"; return 1; } ;;
     *-chart) grep -aq 'z-demo chart: replaced' "$log" && grep -aq '\[z-demo\] replaced chart' "$log" || { echo "失敗 $name：沒有用替換的圖"; return 1; } ;;
     *-badchart) grep -aq 'z-demo chart: built-in (missing state: crash)' "$log" || { echo "失敗 $name：缺 state 的圖應該退回內建的"; return 1; } ;;
     *-initchart) grep -aq 'using services/z-init.scxml' "$log" && grep -aq 'using services/z-service.scxml' "$log" || { echo "失敗 $name：z-init 沒有用替換的圖"; return 1; } ;;
@@ -154,12 +153,12 @@ PY
     *-badkernelchart) grep -aqE 'kernel.scxml: .+; using the built-in one' "$log" || { echo "失敗 $name：壞掉的 kernel.scxml 應該改用內建的"; return 1; } ;;
     *-stress) grep -aq 'restarted z-demo 1000 times' "$log" && grep -aq 'random point 300 times' "$log" || { echo "失敗 $name：次數不對"; tail -n 5 "$log"; return 1; } ;;
   esac
-  if ! grep -aqE "$KERNEL_OK" "$log"; then echo "失敗 $name：沒開到 idle（$log）"; tail -n 5 "$log" "$OUT/$name.err"; return 1; fi
+  if ! grep -aqE "$up" "$log"; then echo "失敗 $name：沒開到 idle（$log）"; tail -n 5 "$log" "$OUT/$name.err"; return 1; fi
   case "$name" in *-noinit) ;; *)
     if ! grep -aq '\[z-init\] all ok' "$log" || grep -aqE '^not ok|WARNING: running without a standby' "$log" || [ "$(grep -acE '^ok [0-9]+ - ' "$log")" -ne $CHECKS ]; then echo "失敗 $name：init 的自我檢查沒有全過（$log）"; grep -aE '^not ok|WARNING|init' "$log" | tail -n 5; return 1; fi ;;
   esac
   if ! grep -aqE "$want" "$log"; then echo "失敗 $name：硬體資訊不對"; grep -aE '\[plat\]|platform:' "$log"; echo "  應該符合：$want"; return 1; fi
-  [ $keys = bad ] && { echo "失敗 $name：按鍵的中斷沒有走到 z-init 和 bdm"; return 1; }
+  [ $keys = bad ] && { echo "失敗 $name：按鍵的中斷沒有走到 z-debugd 或 z-init"; return 1; }
   [ -n "$busy" ] && [ "$busy" -gt 25 ] && { echo "失敗 $name：idle 時還用掉 $busy% CPU，沒有真的睡"; return 1; }
   echo "通過 $name（$((t / 2)) 秒，idle ${busy:-?}% CPU，按鍵 $keys）$(grep -a "us, longest" "$log" | tr -d "\r" | sed "s/.*selftest\]/ /")  $(grep -a '\[plat\]' "$log" | tr -d '\r')"
 }

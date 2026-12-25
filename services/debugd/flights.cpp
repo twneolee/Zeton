@@ -2,7 +2,7 @@
 #include "debugd.h"
 
 namespace {
-// ---- trace 裝置：格式見 zeton/trace.h。核心也寫它，但插不進來：它的那一方是最低優先權 ----
+// ---- trace 裝置：格式見 zeton/trace.h。核心開機時也寫它，但插不進來：它的那一方是最低優先權；開到 idle 就不寫了 ----
 volatile uint8_t* const g_trace = reinterpret_cast<volatile uint8_t*>(svc::kTraceVa);
 void put(uint64_t v, int bytes) { for (int i = 0; i < bytes; ++i) g_trace[trace::kDataReg] = uint8_t(v >> (8 * i)); }
 void puts(const char* s, uint32_t max) { for (uint32_t i = 0; i < max && s[i]; ++i) g_trace[trace::kDataReg] = uint8_t(s[i]); }
@@ -10,16 +10,19 @@ void commit() { *reinterpret_cast<volatile uint32_t*>(g_trace + trace::kCommitRe
 
 constexpr uint8_t kFirstChart = 64; // 圖編號 = 這個 + 服務編號；前面的是核心裡的模組
 struct { uint64_t at; bool known; } g_seen[16];
+struct { uint64_t phys; uint32_t size; } g_live[16]; // 我們起來以後才換的圖：dir() 裡還沒有
 
 bool announce(uint32_t id, uint32_t from) { // 面板看到同一個編號再登記一次，就從頭來過
     const auto& e = dir().e[id];
+    const bool live = from == 1 && g_live[id].phys;
     from = from == 1 && e.text[1] ? 1 : 0;
-    g_seen[id].known = e.text[from];
+    const uint64_t text = live ? g_live[id].phys : e.text[from];
+    g_seen[id].known = text;
     if (!g_seen[id].known) return false;
     put(uint8_t(trace::Type::Register), 1);
     put(kFirstChart + id, 1);
-    put(e.text[from], 8);
-    put(e.size[from], 4);
+    put(text, 8);
+    put(live ? g_live[id].size : e.size[from], 4);
     puts(e.name, 32);
     commit();
     return true;
@@ -63,6 +66,7 @@ Next next(uint32_t id, uint64_t& at, Rec& e) { // 從 at 讀一筆，往前走�
 
 } // namespace
 
+void trace_chart(uint32_t id, uint64_t phys, uint32_t size) { g_live[id] = {phys, size}; }
 bool forward(uint32_t id) { // true = 還有
     for (int n = 0; n < 256; ++n) { // 一次最多這麼多，別的服務和日誌才輪得到
         Rec e;

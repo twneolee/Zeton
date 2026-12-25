@@ -65,6 +65,11 @@ uint64_t now() { uint64_t v; asm volatile("isb\n mrs %0, cntvct_el0" : "=r"(v));
 
 const char* irq_name() { return g_sgi ? "GICv3" : "GICv2"; }
 
+void irq_stop() { // 停機：什麼中斷都不要再來。還沒 irq_init 也可以叫
+    asm volatile("msr cntv_ctl_el0, %0\n isb" ::"r"(2ul));
+    if (g_dist) *reinterpret_cast<volatile uint32_t*>(g_dist) = 0; // GICD_CTLR
+    asm volatile("dsb sy");
+}
 const char* irq_init(const PlatformInfo& p) {
     bool v3 = p.irqchip == IrqChip::GicV3;
     if (!v3 && p.irqchip != IrqChip::GicV2) return "no GIC";

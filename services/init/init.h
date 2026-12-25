@@ -56,6 +56,8 @@ constexpr uint32_t kChannel = 984, kMaxChannels = 32; // 服務之間的事件�
 constexpr uint32_t kFlight = abi::kSlotKernel + 64; // 每支服務 svc::kFlightPages 頁：飛行紀錄。也一樣死了還在
 constexpr uint32_t kDebugCopy = abi::kSlotKernel + 128, kDebugCopies = 192; // 只給 z-debugd 的對映
 constexpr uint32_t kScreenCopy = kDebugCopy + kDebugCopies, kScreenCopies = 64; // 只給 z-gfx 的對映
+constexpr uint32_t kLive = kScreenCopy + kScreenCopies, kLiveEach = 1 + svc::kStagePages; // 除錯工具換上的狀態圖，每支服務一份：一塊 Untyped、切成連續的頁
+constexpr uint32_t kStage = kLive + 16 * kLiveEach; // z-debugd 交圖過來的地方
 constexpr uint32_t kServiceSlots = 5120, kSlotsPer = 192; // 到 8192，表的尾端
 constexpr uint32_t kSlotsPerInstance = 1024;
 constexpr uint32_t instance_slots(int me) { return 3072 - uint32_t(me) * kSlotsPerInstance; } // 第 0 隻從 3072 起：核心定的（core/init.cpp 的 kImageFirst）
@@ -81,6 +83,7 @@ constexpr uint64_t kOutsideVa = 0x22000000;    // + 服務編號 × 0x10000
 constexpr uint64_t kFilesVa = 0x24000000;
 constexpr uint64_t kFbVa = 0x28000000;
 constexpr uint64_t kKlogCtlVa = 0x2A000000;    // 核心日誌環的第一頁
+constexpr uint64_t kStageVa = 0x2A200000;
 constexpr uint64_t kBoardVa = 0x2A100000;
 constexpr uint64_t kSceneVa = 0x2A110000;
 
@@ -174,6 +177,7 @@ struct Table {
     volatile uint32_t phase;      // 開機做到哪裡（accept.cpp；接手的人才知道要不要接著做）
     volatile uint32_t passed, failed; // 檢查的編號接著算
     volatile uint32_t rebuilt;    // 備的死過幾次
+    volatile uint32_t live[kMaxServices]; // 除錯工具換上的狀態圖有多大；0 = 沒有
     volatile uint32_t builtin;    // 這些服務（位元 = 編號）不用開機檔換過的圖，改用內建的（fix.cpp）
     volatile uint32_t tried;      // 這些試過內建的圖，還是會當掉：不再試
     volatile uint32_t screen;     // 畫面借給了第幾代的 z-gfx；0 = z-init 自己畫（screen.cpp）
@@ -210,6 +214,8 @@ extern LastFault g_last;
 void report_fault(int id);
 void write_scene(int id);         // g_last 記到現場頁
 inline svc::Scene& scene() { return *reinterpret_cast<svc::Scene*>(kSceneVa); }
+bool has_chart(int id);           // 有換過的圖可以用：除錯工具換上的，或開機檔的
+bool reload_chart(int id, const char* text, uint32_t size, uint64_t* phys); // 換狀態圖，重啟它。讀不懂就不換
 bool service_build(int id, bool* refused); // 失敗：原因在 g_why；*refused = 這個檔不能用，再試也一樣
 void service_teardown(int id);
 void publish(int id);             // 告訴往來對象它現在在不在。沒變就什麼都不做

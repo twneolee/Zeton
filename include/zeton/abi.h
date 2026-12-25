@@ -87,6 +87,7 @@ enum class Method : uint32_t {
     IrqAck,               // 解除遮罩。中斷來了核心就遮住那條線，處理完才 Ack
     // Frame
     SyncCode = 80,        // 這一頁的程式剛改過：讓 CPU 重新讀。要有 W
+    GetPhys,              // → 實體位址。給模擬器讀 SCXML 原文、之後的驅動做 DMA
 };
 
 enum class MapKind : uint8_t { Default = 0, WriteCombine = 1 }; // Default：RAM 可快取、裝置不快取
@@ -144,7 +145,7 @@ struct KlogCtl {
     volatile uint32_t taken;                 // 2：有人負責，但現在先不要印（序列埠正在給 GDB 用），核心也不要補印
 };
 constexpr uint64_t kKlogMagic = 0x474F4C4B5F54455Aull; // "ZET_KLOG"
-// 同一頁的後半：主機（模擬器面板）給服務的命令。bdm 讀信箱，找不到模組的放到這裡，z-debugd 做完把回答也寫在這裡
+// 同一頁的後半：給 z-debugd 的命令，和 trace 裝置的信箱一樣。z-init 驗收用（QEMU、實機沒有那個裝置），z-debugd 做完把回答也寫在這裡
 struct HostMail {
     static constexpr uint32_t kOffset = 1024, kTextMax = 2048;
     enum State : uint32_t { Empty = 0, Asked = 1, Answered = 2 };

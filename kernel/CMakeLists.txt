@@ -19,7 +19,7 @@ set(KERNEL_CORE_SOURCES
   core/framebuffer.cpp
   core/ipc.cpp
   core/irq.cpp
-  core/module_manager.cpp
+  core/charts.cpp
   core/statemap.cpp
   core/kheap.cpp
   core/trace.cpp
@@ -28,6 +28,7 @@ set(KERNEL_CORE_SOURCES
   ${CMAKE_SOURCE_DIR}/libs/scxml/src/xml.cpp
   ${CMAKE_SOURCE_DIR}/libs/scxml/src/chart.cpp)
 
+set_source_files_properties(core/bdm.cpp PROPERTIES COMPILE_DEFINITIONS "ZT_CHART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"" OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bdm.scxml)
 set_source_files_properties(core/kernel.cpp PROPERTIES COMPILE_DEFINITIONS "ZT_CHART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"" OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kernel.scxml)
 
 set(KERNEL_ARCH_SOURCES

@@ -1,38 +1,39 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!-- Zeton kernel 開機流程。每個 state 的程式在 .zeton.text.kernel.<state>（見 kernel/core/kernel.cpp 的 class kernel）
-     正式頁表在狀態圖之前就建好（狀態圖的原文要有頁表才讀得到）；memory 是檢查與回報。 -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="console">
-  <state id="console"> <!-- 主控台：序列埠可以印字 -->
-    <transition event="done" target="memory"/>
+     正式頁表在狀態圖之前就建好（狀態圖的原文要有頁表才讀得到）；memory 是檢查與回報。
+     開到 idle 就不再走：之後每次進核心做的事在 trap.scxml，兩隻 z-init 都死了由核心直接處理 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="boot">
+  <state id="boot" initial="console"> <!-- 開機：一步一步把核心準備好，直到 z-init 開始跑 -->
+    <invoke id="bdm" type="scxml" src="bdm.scxml"/> <!-- 開發版才有：主機命令。離開 boot 就收掉 -->
+    <state id="console"> <!-- 主控台：序列埠可以印字 -->
+      <transition event="done" target="memory"/>
+    </state>
+    <state id="memory"> <!-- 檢查記憶體：可寫的都不能執行 -->
+      <transition event="done" target="traps"/>
+      <transition event="error.*" target="panic"/> <!-- error.wx：有記憶體可寫又可執行 -->
+    </state>
+    <state id="traps"> <!-- 中斷與計時器：等到第一次計時器中斷才算過 -->
+      <transition event="done" target="framebuffer"/>
+      <transition event="error.*" target="panic"/> <!-- error.irq：中斷控制器不能用；error.timer：1 秒內沒有計時器中斷 -->
+    </state>
+    <state id="framebuffer"> <!-- 畫面：沒有螢幕也繼續 -->
+      <transition event="done" target="ipc"/>
+    </state>
+    <state id="ipc"> <!-- 權能：剩下的記憶體變成權能 -->
+      <transition event="done" target="statemap"/>
+      <transition event="error.*" target="panic"/> <!-- error.memory：記憶體不夠 -->
+    </state>
+    <state id="statemap"> <!-- state 對照表：試查幾個已知位址，當掉時才查得出 state -->
+      <transition event="done" target="root"/>
+    </state>
+    <state id="root"> <!-- 叫起 z-init：交出記憶體和硬體 -->
+      <transition event="done" target="idle"/> <!-- z-init 開始跑了：離開 boot，bdm 收掉 -->
+      <transition event="error.*" target="degraded"/> <!-- error.root：z-init 起不來；error.root.missing：沒有 z-init.elf -->
+    </state>
+    <state id="degraded"> <!-- 降級：z-init 起不來。還在 boot 裡，bdm 繼續有效，方便查問題 -->
+      <transition event="retry" target="root"/> <!-- 主機送來的：再試一次 -->
+    </state>
   </state>
-  <state id="memory"> <!-- 檢查記憶體：可寫的都不能執行 -->
-    <transition event="done" target="traps"/>
-    <transition event="error.*" target="panic"/> <!-- error.wx：有記憶體可寫又可執行 -->
-  </state>
-  <state id="traps"> <!-- 中斷與計時器：等到第一次計時器中斷才算過 -->
-    <transition event="done" target="framebuffer"/>
-    <transition event="error.*" target="panic"/> <!-- error.irq：中斷控制器不能用；error.timer：1 秒內沒有計時器中斷 -->
-  </state>
-  <state id="framebuffer"> <!-- 畫面：沒有螢幕也繼續 -->
-    <transition event="done" target="ipc"/>
-  </state>
-  <state id="ipc"> <!-- 權能：剩下的記憶體變成權能 -->
-    <transition event="done" target="modules"/>
-    <transition event="error.*" target="panic"/> <!-- error.memory：記憶體不夠 -->
-  </state>
-  <state id="modules"> <!-- 模組：啟動還在核心裡的 5 個 -->
-    <transition event="done" target="statemap"/>
-  </state>
-  <state id="statemap"> <!-- state 對照表：試查幾個已知位址，當掉時才查得出 state -->
-    <transition event="done" target="root"/>
-  </state>
-  <state id="root"> <!-- 叫起 z-init：交出記憶體和硬體 -->
-    <transition event="done" target="idle"/> <!-- z-init 開始跑了 -->
-    <transition event="error.*" target="degraded"/> <!-- error.root：z-init 起不來；error.root.missing：沒有 z-init.elf -->
-  </state>
-  <state id="idle"> <!-- 開機完成：平常都停在這裡，每次進核心做的事在 trap.scxml -->
-    <transition event="root.lost" target="degraded"/> <!-- 兩隻 z-init 都死了 -->
-  </state>
-  <state id="degraded"/> <!-- 降級：核心、模組、主機命令還活著，方便查問題 -->
+  <state id="idle"/> <!-- 開機完成：狀態圖停在這裡，這條執行緒之後只會睡 -->
   <final id="panic"/> <!-- 停機：印出原因和停在哪個 state -->
 </scxml>

@@ -184,6 +184,7 @@ bool init(const Framebuffer& fb) {
 }
 
 bool active() { return g_on; }
+void off() { g_on = false; }
 
 void draw(int node_count, const char* footer) {
     if (!g_on) return;

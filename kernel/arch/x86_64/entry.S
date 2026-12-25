@@ -16,7 +16,7 @@ _start:
     test    %rax, %rax
     jz      9f
     mov     %cr4, %rcx                      // 關 PGE：清掉韌體的 global TLB 項目；PCIDE 也關，cpu_init 再開
-    and     $~0x20080, %rcx
+    and     $~0x820080, %rcx                // CET 也關：新韌體可能開了影子堆疊，換堆疊後的 ret 會 #CP
     mov     %rcx, %cr4
     mov     %rax, %cr3
     movabs  $1f, %rax

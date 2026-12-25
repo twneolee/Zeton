@@ -503,10 +503,13 @@ class loader {
         }
         C.bi->memory_region_count = count;
 
-        splash::status("leaving firmware (ExitBootServices)"); // 只寫 framebuffer，不會動到記憶體地圖
+        set_node(F.active_node, splash::Node::Done); // 最後一次畫：接著就是 kernel 的畫面
+        splash::status("leaving firmware, starting kernel"); // 只寫 framebuffer，不會動到記憶體地圖
         st = C.bs->ExitBootServices(C.image, map_key);
         if (EFI_ERROR(st)) return report("error.mapkey"); // map key 失效：地圖在中間變了，狀態圖決定要不要重試
         C.exited = true;
+        // 從這裡起不碰畫面：頁表還是韌體的，新筆電的 framebuffer 在 4 GB 以上（Acer TMP214-54：256 GB），交出控制權後不保證還對映著
+        splash::off();
         log_boot_services_exited();
     }
 

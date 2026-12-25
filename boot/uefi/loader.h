@@ -83,6 +83,7 @@ namespace splash {
 enum class Node : uint8_t { Pending, Active, Done, Failed };
 bool init(const Framebuffer& fb);      // 不能用（沒有 GOP、PixelBitMask…）回傳 false
 bool active();
+void off();                             // 之後的都不畫（離開韌體以後）
 // 畫底圖：背景、太極圖示、「無極」、流程列（每個 loader.scxml 的 state 一個節點）
 void draw(int node_count, const char* footer);
 void node(int index, Node state, const char* name);   // 更新節點；Active 時 name 顯示在流程列下方

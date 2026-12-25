@@ -161,6 +161,16 @@ class loader {
     ZT_ENTER(loader, banner) {
         log().s("Zeton UEFI Loader ").s(kVersion).s(" (").s(kArchName).s(")  J.A.R.V.I.S").end();
         log().s("firmware: ").w(C.st->FirmwareVendor).s(" rev ").hex(C.st->FirmwareRevision).end();
+#if defined(__x86_64__)
+        uint32_t name[13] = {}, a = 0x80000000, b, c = 0, d; // 實機除錯：是哪一顆 CPU、韌體開了哪些保護
+        asm volatile("cpuid" : "+a"(a), "=b"(b), "+c"(c), "=d"(d));
+        if (a >= 0x80000004)
+            for (uint32_t i = 0; i < 3; ++i) {
+                name[i * 4] = 0x80000002 + i;
+                asm volatile("cpuid" : "+a"(name[i * 4]), "=b"(name[i * 4 + 1]), "=c"(name[i * 4 + 2]), "=d"(name[i * 4 + 3]));
+            }
+        log().s("cpu: ").s(reinterpret_cast<const char*>(name)).end();
+#endif
     }
 
     ZT_ENTER(loader, graphics) {
@@ -454,7 +464,7 @@ class loader {
         if (++C.ebs_attempts > 4) return fail("error.exit", "ExitBootServices keeps failing");
         if (C.ebs_attempts == 1) {
             log().s("ExitBootServices, jumping to kernel").end();
-            splash::status("leaving firmware");
+            splash::status("saving the loader log"); // 每一步先寫在畫面上再做：卡住時，照片看得出卡在哪一步
             EFI_FILE_PROTOCOL* dir = nullptr;
             if (C.box && C.root && !EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\logs", EFI_FILE_MODE_READ, 0))) { // 要在拿記憶體地圖以前
                 CHAR16 name[11] = u"ldr-00.txt";
@@ -462,6 +472,7 @@ class loader {
                 dir->Close(dir);
             }
         }
+        splash::status("reading the memory map");
         UINTN map_size = 0, map_key = 0, desc_size = 0;
         uint32_t desc_ver = 0;
         C.bs->GetMemoryMap(&map_size, nullptr, &map_key, &desc_size, &desc_ver);
@@ -492,6 +503,7 @@ class loader {
         }
         C.bi->memory_region_count = count;
 
+        splash::status("leaving firmware (ExitBootServices)"); // 只寫 framebuffer，不會動到記憶體地圖
         st = C.bs->ExitBootServices(C.image, map_key);
         if (EFI_ERROR(st)) return report("error.mapkey"); // map key 失效：地圖在中間變了，狀態圖決定要不要重試
         C.exited = true;

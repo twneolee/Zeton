@@ -14,10 +14,17 @@ namespace zeton::charts {
 
 namespace {
 scxml::Chart *g_kernel = nullptr, *g_child = nullptr;
+#ifndef ZETON_RELEASE
 const char* g_child_id = ""; // <invoke> 的 id
+#endif
 
 void run_actions(int chart, zt::On on, const char* state, const char* event) { // 動作故障就停機
+#ifdef ZETON_RELEASE
+    const char* name = "kernel";
+    (void)chart;
+#else
     const char* name = chart ? "bdm" : "kernel";
+#endif
     for (const zt::Object* o = __start_zt_objects; o != __stop_zt_objects; ++o)
         if (names::same_module(o->module, name)) zt::each_action(name, on, state, event, [&](const zt::Binding& act) { act.fn(o->self); });
 }
@@ -31,7 +38,9 @@ void cancel(void*, int, const char* id) {
 #endif
 scxml::Hooks hooks() {
     scxml::Hooks h;
+#ifndef ZETON_RELEASE
     h.trace = [](void*, int chart, scxml::Trace t, uint16_t a, uint16_t b, const char* text) { trace::chart_event(chart, t, a, b, text); };
+#endif
     h.on_enter = [](void*, int chart, const char* state) { run_actions(chart, zt::On::Enter, state, nullptr); };
     h.on_exit = [](void*, int chart, const char* state) { run_actions(chart, zt::On::Exit, state, nullptr); };
     h.on_transition = [](void*, int chart, const char* state, const char* event) { run_actions(chart, zt::On::Event, state, event); };

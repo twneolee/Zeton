@@ -20,10 +20,13 @@
 # 先建置：scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
 #   Ubuntu／Debian：apt install qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64
 #   macOS：brew install qemu
+# 出貨版（build.sh <架構> release）：第一個參數寫 --release，跑同一套，只少了 -gdb（出貨版不能改程式頁）；另外檢查核心裡沒有 bdm、trace、命令信箱
 # 環境變數：ZETON_QEMU_TIMEOUT（秒，預設 120）；日誌留在 build/qemu-test/
 set -uo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-OUT="$ROOT/build/qemu-test"; mkdir -p "$OUT"
+[ "${1:-}" = --release ] && { export ZETON_RELEASE=1; shift; }
+REL="${ZETON_RELEASE:+release-}"
+OUT="$ROOT/build/${REL}qemu-test"; mkdir -p "$OUT"
 LIMIT="${ZETON_QEMU_TIMEOUT:-120}"
 BREW="$(brew --prefix 2>/dev/null || echo /usr/local)/share/qemu"
 fw() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; }
@@ -32,7 +35,7 @@ KERNEL_OK='\[kern\] init complete, idle'
 CHECKS=80   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
-  esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$arch/esp"; return 1; }
+  esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$REL$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$REL$arch/esp"; return 1; }
   case "$name" in
     *-occupied) python3 - "$esp/Zeton/kernel.elf" <<'PY' || return 1
 import struct, sys
@@ -131,6 +134,7 @@ PY
       fi ;; esac
     fi ;;
   esac
+  local gone=""; kill -0 $pid 2>/dev/null || gone=1 # 出貨版兩隻 z-init 都死會重開機，QEMU 加了 -no-reboot 就結束
   kill $pid 2>/dev/null; wait $pid 2>/dev/null; exec 9>&-; rm -f "$OUT/$name.in"
   case "$name" in
     *-test_*)
@@ -143,7 +147,7 @@ PY
     *-occupied) grep -aq 'relocating to' "$log" || { echo "失敗 $name：loader 沒有搬移"; return 1; } ;;
   esac
   case "$name" in
-    *-bothdead) grep -aq 'z-init is gone' "$log" && grep -aq '\[kern\] halted' "$log" && [ "$(grep -ac '\[fault\] thread .*exec\|\[fault\] thread .*write' "$log")" -ge 2 ] || { echo "失敗 $name：兩隻 z-init 都死了，kernel 沒有停住或沒印出原因"; tail -n 8 "$log"; return 1; } ;;
+    *-bothdead) grep -aq 'z-init is gone' "$log" && { [ -n "$REL" ] && [ -n "$gone" ] || grep -aq '\[kern\] halted' "$log"; } && [ "$(grep -ac '\[fault\] thread .*exec\|\[fault\] thread .*write' "$log")" -ge 2 ] || { echo "失敗 $name：兩隻 z-init 都死了，kernel 沒有停住（出貨版：重開機）或沒印出原因"; tail -n 8 "$log"; return 1; } ;;
     *-chart) grep -aq 'z-demo chart: replaced' "$log" && grep -aq '\[z-demo\] replaced chart' "$log" || { echo "失敗 $name：沒有用替換的圖"; return 1; } ;;
     *-badchart) grep -aq 'z-demo chart: built-in (missing state: crash)' "$log" || { echo "失敗 $name：缺 state 的圖應該退回內建的"; return 1; } ;;
     *-initchart) grep -aq 'using services/z-init.scxml' "$log" && grep -aq 'using services/z-service.scxml' "$log" || { echo "失敗 $name：z-init 沒有用替換的圖"; return 1; } ;;
@@ -168,7 +172,7 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
   code=$(fw /usr/share/OVMF/OVMF_CODE_4M.fd "$BREW/edk2-x86_64-code.fd"); vars=$(fw /usr/share/OVMF/OVMF_VARS_4M.fd "$BREW/edk2-i386-vars.fd")
   [ -n "$code" ] && [ -n "$vars" ] && command -v node >/dev/null || { echo "略過 $name：沒有 EDK2 韌體或 node"; return 2; }
   if [ "$name" = x86_64-usblog-crash ]; then # 映像裡的 kernel.scxml 換成會故障的
-    cp -r "$ROOT/build/x86_64/esp" "$d/esp"; mkdir "$d/esp/Zeton/logs"; echo > "$d/esp/Zeton/logs/README.txt"
+    cp -r "$ROOT/build/${REL}x86_64/esp" "$d/esp"; mkdir "$d/esp/Zeton/logs"; echo > "$d/esp/Zeton/logs/README.txt"
     printf '%s' '<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="kernel" initial="test_null"><state id="test_null"/></scxml>' > "$d/esp/Zeton/modules/kernel.scxml"
     node "$ROOT/tools/mkdisk/mkdisk.mjs" --esp "$d/esp" -o "$d/usb.img" --size 64 >/dev/null
   else "$ROOT/scripts/mkusb.sh" x86_64 "$d/usb.img" >/dev/null; fi || { echo "失敗 $name：做不出映像"; return 1; }
@@ -203,9 +207,16 @@ if [ $# -eq 0 ]; then
     set -- "$@" "$a-occupied" "$a-caps" "$a-noinit" "$a-stress" "$a-bothdead" "$a-chart" "$a-badchart" "$a-badxml" "$a-initchart" "$a-badinit" "$a-nokernelchart" "$a-badkernelchart"
     for t in write_text write_rodata write_alias exec_data null guard stack illegal helper; do set -- "$@" "$a-test_$t"; done
   done
-  set -- "$@" x86_64-gdb aarch64-gdb riscv64-gdb x86_64-usblog x86_64-usblog-crash x86_64-usblog-noserial
+  [ -n "$REL" ] || set -- "$@" x86_64-gdb aarch64-gdb riscv64-gdb
+  set -- "$@" x86_64-usblog x86_64-usblog-crash x86_64-usblog-noserial
 fi
 bad=0; skip=0
+if [ -n "$REL" ]; then # 編譯時就拿掉，不是用設定關掉
+  for a in x86_64 aarch64 riscv64; do
+    k="$ROOT/build/$REL$a"; [ -f "$k/kernel.elf" ] || continue
+    if grep -aqE 'bdm\.|N5zeton5trace|N5zeton3abi8HostMail|host\.command' "$k/kernel.elf" || grep -q '<invoke' "$k/esp/Zeton/modules/kernel.scxml" || ! grep -q 'kernel' "$k/kernel.statemap.txt"; then echo "失敗 出貨版 $a：核心裡還有 bdm、trace 或命令信箱"; bad=$((bad + 1)); fi
+  done
+fi
 for s in "$@"; do case "$s" in *-usblog*) usblog "$s" ;; *-gdb) debug "$s" ;; *) run "$s" ;; esac; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
-echo "QEMU：$(($# - bad - skip)) 個通過、$bad 個失敗、$skip 個略過"
+echo "QEMU${REL:+（出貨版）}：$(($# - bad - skip)) 個通過、$bad 個失敗、$skip 個略過"
 [ $bad -eq 0 ]

@@ -37,6 +37,12 @@ set(ZETON_COMMON_FLAGS
   -ffreestanding -fno-exceptions -fno-rtti -fno-stack-protector
   -fno-builtin -Wall -Wextra -O2 -g0)
 
+# 出貨版：核心裡沒有 bdm、trace、命令信箱，程式頁不給人改（沒有中斷點、不能換狀態圖）；兩隻 z-init 都死就重開機
+option(ZETON_RELEASE "出貨版" OFF)
+if(ZETON_RELEASE)
+  list(APPEND ZETON_COMMON_FLAGS -DZETON_RELEASE)
+endif()
+
 set(ZETON_ESP_DIR "${CMAKE_BINARY_DIR}/esp")
 
 # 主機端工具（tools/）：用主機預設目標編譯，不套用 freestanding 旗標
@@ -66,8 +72,7 @@ zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml)
 zeton_service(z-old DIR services/old SOURCES old.cpp CHARTS z-old.scxml INTERPRETER 999)  # 測試用：z-init 要拒絕它
 zeton_state_table()
 
-set(ZETON_SCXML_MODULES
-  ${CMAKE_SOURCE_DIR}/kernel/kernel.scxml)
+set(ZETON_SCXML_MODULES ${ZETON_KERNEL_SCXML})   # 出貨版拿掉了 <invoke>，見 kernel/CMakeLists.txt
 
 # ---- ESP 目錄（QEMU: -drive format=raw,file=fat:rw:build/<arch>/esp；scripts/run-qemu.*）----
 add_custom_target(esp ALL

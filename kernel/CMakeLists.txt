@@ -4,7 +4,6 @@ set(ZETON_KERNEL_TARGET ${ZETON_ARCH}-unknown-elf)
 set(KERNEL_CORE_SOURCES
   core/kmain.cpp
   core/kernel.cpp
-  core/bdm.cpp
   core/early.cpp
   core/mm.cpp
   core/cap.cpp
@@ -22,14 +21,29 @@ set(KERNEL_CORE_SOURCES
   core/charts.cpp
   core/statemap.cpp
   core/kheap.cpp
-  core/trace.cpp
   core/trap.cpp
   core/cxxrt.cpp
   ${CMAKE_SOURCE_DIR}/libs/scxml/src/xml.cpp
   ${CMAKE_SOURCE_DIR}/libs/scxml/src/chart.cpp)
 
+# 開發版才有 bdm、trace 裝置和它的命令信箱。出貨版的圖從同一份拿掉 <invoke>
+if(ZETON_RELEASE)
+  set(ZETON_KERNEL_SCXML ${CMAKE_BINARY_DIR}/kernel.scxml)
+  add_custom_command(OUTPUT ${ZETON_KERNEL_SCXML}
+    COMMAND ${CMAKE_COMMAND} -DIN=${CMAKE_CURRENT_SOURCE_DIR}/kernel.scxml -DOUT=${ZETON_KERNEL_SCXML} -P ${CMAKE_SOURCE_DIR}/cmake/release-chart.cmake
+    DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kernel.scxml ${CMAKE_SOURCE_DIR}/cmake/release-chart.cmake
+    COMMENT "產生出貨版的 kernel.scxml")
+  add_custom_target(zeton_kernel_scxml DEPENDS ${ZETON_KERNEL_SCXML})
+else()
+  set(ZETON_KERNEL_SCXML ${CMAKE_CURRENT_SOURCE_DIR}/kernel.scxml)
+  add_custom_target(zeton_kernel_scxml)
+  list(APPEND KERNEL_CORE_SOURCES core/bdm.cpp core/trace.cpp)
+endif()
+set(ZETON_KERNEL_SCXML ${ZETON_KERNEL_SCXML} PARENT_SCOPE)
+get_filename_component(_chart_dir ${ZETON_KERNEL_SCXML} DIRECTORY)
+
 set_source_files_properties(core/bdm.cpp PROPERTIES COMPILE_DEFINITIONS "ZT_CHART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"" OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/bdm.scxml)
-set_source_files_properties(core/kernel.cpp PROPERTIES COMPILE_DEFINITIONS "ZT_CHART_DIR=\"${CMAKE_CURRENT_SOURCE_DIR}\"" OBJECT_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/kernel.scxml)
+set_source_files_properties(core/kernel.cpp PROPERTIES COMPILE_DEFINITIONS "ZT_CHART_DIR=\"${_chart_dir}\"" OBJECT_DEPENDS ${ZETON_KERNEL_SCXML})
 
 set(KERNEL_ARCH_SOURCES
   arch/${ZETON_ARCH}/entry.S
@@ -37,6 +51,7 @@ set(KERNEL_ARCH_SOURCES
   arch/${ZETON_ARCH}/irq.cpp)
 
 add_library(zeton_kernel_obj OBJECT ${KERNEL_CORE_SOURCES} ${KERNEL_ARCH_SOURCES})
+add_dependencies(zeton_kernel_obj zeton_kernel_scxml)
 target_include_directories(zeton_kernel_obj PRIVATE
   ${CMAKE_SOURCE_DIR}/include
   ${CMAKE_SOURCE_DIR}/libs/scxml/include

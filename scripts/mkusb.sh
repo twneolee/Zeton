@@ -5,10 +5,10 @@
 # 怎麼用：docs/實機測試.md
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-ARCH="${1:-x86_64}"; OUT="${2:-$ROOT/build/$ARCH/zeton-usb.img}"
-[ -d "$ROOT/build/$ARCH/esp/EFI" ] || { echo "找不到 build/$ARCH/esp（先執行 scripts/build.sh $ARCH）"; exit 1; }
+ARCH="${1:-x86_64}"; OUT="${2:-$ROOT/build/${ZETON_RELEASE:+release-}$ARCH/zeton-usb.img}"
+[ -d "$ROOT/build/${ZETON_RELEASE:+release-}$ARCH/esp/EFI" ] || { echo "找不到 build/${ZETON_RELEASE:+release-}$ARCH/esp（先執行 scripts/build.sh $ARCH）"; exit 1; }
 T="$(mktemp -d)"; trap 'rm -rf "$T"' EXIT
-cp -r "$ROOT/build/$ARCH/esp" "$T/esp"
+cp -r "$ROOT/build/${ZETON_RELEASE:+release-}$ARCH/esp" "$T/esp"
 mkdir -p "$T/esp/Zeton/logs" # 有這個目錄，loader 和 kernel 才會收日誌
 printf 'Zeton writes one log-NN.txt here for every boot.\r\n' > "$T/esp/Zeton/logs/README.txt"
 node "$ROOT/tools/mkdisk/mkdisk.mjs" --esp "$T/esp" -o "$OUT" --size 64

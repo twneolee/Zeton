@@ -8,6 +8,7 @@
 #include <zeton/mm.h>
 #include <zeton/root.h>
 #include <zeton/thread.h>
+#include <zeton/trace_out.h>
 
 namespace zeton::init {
 
@@ -185,7 +186,7 @@ void give_debug(const BootInfo& bi, abi::InitInfo* info) {
         info->console_base = p.console_base;
     }
     for (uint32_t i = 0; i < bi.memory_region_count; ++i)
-        if (bi.memory[i].type == MemoryType::TraceDevice) {
+        if (trace::enabled() && bi.memory[i].type == MemoryType::TraceDevice) {
             cap::put_root(at(abi::kSlotTrace), Type::Frame, bi.memory[i].base, 12, cap::kFlagDevice);
             info->trace = 1;
         }

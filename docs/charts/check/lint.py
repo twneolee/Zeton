@@ -31,6 +31,21 @@ for n,d in ev.items():
     for a in s:
         for b in s:
             if b.startswith(a+'.'): print(n,f'{b} 也會被 {a} 收走，要改名');bad+=1
+# messages.xml：跨服務的 event 都要列在裡面；編號連續、不超過 40 bytes、同一張圖跑好幾份的要有 key
+SZ=dict(u8=1,bool=1,u16=2,u32=4,i32=4,u64=8,i64=8); MS={}
+for m in ET.parse(sys.argv[1]+'/messages.xml').getroot():
+    e=m.get('event'); fs=list(m); at=0
+    if e in MS: print('messages.xml 重複',e);bad+=1
+    MS[e]=fs
+    if [int(f.get('id')) for f in fs]!=list(range(1,len(fs)+1)) or len({f.get('name') for f in fs})!=len(fs): print('messages.xml',e,'編號或名稱不對');bad+=1
+    for f in fs: s=SZ[f.get('type')]; at=(at+s-1)//s*s+s
+    if at>40: print('messages.xml',e,'超過 40 bytes');bad+=1
+    if sum(f.get('key')=='1' for f in fs)>1: print('messages.xml',e,'只能有一個 key');bad+=1
+SAME={'_parent','_target','_watchers','_service','_fix'} # 同一支服務裡面的，不經過通道
+for n,r in C.items():
+    for s in r.iter(N+'send'):
+        if s.get('target')[1:] in SAME: continue
+        if s.get('event') not in MS: print(n,'送',s.get('event'),'，messages.xml 沒有');bad+=1
 # 2026-12-25 起新畫的圖：每個 state 都要對到函式（列在 board.py 的 FN）。以前畫的不查
 OLD='z-taiji z-watcher z-fix z-init z-service z-debugd z-gdb z-target z-mailbox trap'.split()
 B=open(os.path.dirname(os.path.abspath(__file__))+'/board.py').read()

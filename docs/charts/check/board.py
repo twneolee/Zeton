@@ -71,6 +71,16 @@ FN={'z-devd':'tables pci reporting idle',
  'z-stick':'identifying ready rejected gone',
  'z-shell':'waiting serving','z-session':'offline online prompt parsing confirming running working cancelling printing absent','kernel':'console memory traps framebuffer ipc modules statemap root degraded panic','z-gfx':'claiming showing framebuffer probing native headless','z-screen':'adopt own lent recalling none','z-taiji':'choosing yang_monitors yin_monitors','z-watcher':'monitoring diagnosing proposing','z-fix':'checking trial reverting','trap':'syscall timer irq fault leaving','z-init':'suspend check reclaim backup services alone rebooting','z-service':'adopt waiting starting running inspecting held stopping retiring quarantined gave_up',
  'z-debugd':'attach gdb flushing','z-gdb':'halted session_on_target_gone','z-target':'noting skipping joining holding halted resuming releasing watched_on_watch_off','z-mailbox':'sending arming clearing continuing reloading answering'}
+def msgs():                                # messages.xml：event → (說明, [(欄位, 型別, 說明, key)])，和分組
+    out=[];g='';root=ET.fromstring(open(D+'messages.xml').read().split('?>',1)[1],ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))); k=list(root); i=0
+    while i<len(k):
+        if k[i].tag is ET.Comment: g=k[i].text.strip(); i+=1; continue
+        m=k[i]; c=[x for x in m]; F=[(f.get('name'),f.get('type'),c[j+1].text.strip(),f.get('key')=='1') for j,f in enumerate(c) if f.tag=='field']
+        if F: d=c[0].text.strip(); i+=1
+        else: d=k[i+1].text.strip(); i+=2
+        out.append((g,m.get('event'),d,F))
+    return out
+MSG={e:F for _,e,_,F in msgs()}
 cls=lambda n:(n[2:] if n.startswith('z-') else n).replace('-','_')
 def chart(n,page,x0,y0,done=(),title=None,todo=()):
     # 直列：state 由上往下排。往下走的線在右邊，往回走的在左邊；文字擺在線旁邊、一個 event 一行
@@ -190,6 +200,12 @@ def chart(n,page,x0,y0,done=(),title=None,todo=()):
     # 橫的範圍，左上角放 class
     fn=[s+'()' for s in FN[n].split()] if n in FN else [s['id']+'()' for s in leaf if s['act']]
     cb=[f"**class {cls(n)}**",f"{n}.scxml","────────",*DATA.get(n,'資料：之後補').split('\n'),"────────"]+(fn or ['（還沒有函式）'])
+    use=[]                                 # 這張圖收的、送的 event 帶什麼
+    for x in root.iter():
+        if x.tag in(N+'send',N+'transition'):
+            for e in (x.get('event') or '').split():
+                if MSG.get(e) and e not in use: use.append(e)
+    if use: cb+=['────────','**event 帶的資料**']+[y for e in sorted(use) for y in(e,'　'+'、'.join(f[0] for f in MSG[e]))]
     bh=len(cb)*21+26; cbw=230
     L=[(W/2+20,0,bot)]+[(o[4]+12+o[6],min(cy(o[0]),cy(o[1]))-30,max(cy(o[0]),cy(o[1]))) for o in placed.values() if o[3]<0]+[(ext[k][0],*box[k]) for k in box]
     rt=max([W/2+20]+[b_[1]+10 for b_ in SB]+[o[4]+12+o[6] for o in placed.values() if o[3]>0]+[ext[k][1] for k in box])
@@ -268,6 +284,19 @@ if __name__=='__main__':
         T(pg,-150,s+'：'+t,size='title'); T(pg,-76,({'z-debugd':'P2 已經做完，綠色已經在跑。term.ready、term.gone、term.none、term.query 是 P4 要加的：告訴 z-shell 序列埠能不能打字。','z-target':'P2 已經做完。綠色已經在跑。','z-mailbox':'P2 已經做完。','z-shell':'流程補完了，P4 做。每個終端機一份 z-session：序列埠一份、鍵盤一份，互相不等。走網路時，配對碼由 z-dbgnet 管。','z-gfx':'P3 已經做完，綠色已經在跑；藍色是顯示卡驅動，之後做。z-screen 由 z-init 跑，決定畫面歸誰，任何時候只有一邊在畫。','AI 診斷':'流程補完了，P3 做。重啟由 z-init 立刻做；AI 只找原因、提案，換不換由 z-init 決定。z-yang、z-yin 都跑 z-watcher。'}.get(s) or NOTE[s]+f'　{p} 做。'),wrap=1100)
         x=-24
         for c in cs: x,_=chart(c,pg,x,28,DONE.get(c,()),todo=TODO.get(c,())); x+=60
+    # event 帶的資料：從 messages.xml 產生
+    pages['p29']=dict(at=29,name='event 帶的資料',parent='p12')
+    T('p29',-150,'event 帶的資料',size='title'); T('p29',-76,'正本是 docs/charts/messages.xml，送的和收的都用它產生的程式。規則和 protobuf 一樣：只能在最後面加新欄位，舊的不能改。一個 event 最多 40 bytes，大的資料放共用記憶體。P3b 做。',wrap=1100)
+    L=msgs(); G=[]
+    for g,*_ in L:
+        if g not in G: G.append(g)
+    y=[28,28]
+    for g in G:
+        q=[x for x in L if x[0]==g]; c=0 if y[0]<=y[1] else 1; x0=-24+c*900
+        rs={'r0':dict(at=0,a='event',b='什麼時候',c='帶什麼')}
+        for j,(_,e,d,F) in enumerate(q,1): rs[f'r{j}']=dict(at=j,a=e,b=d,c='\n'.join(f'{n}：{x}' for n,_,x,_ in F) or '—')
+        add(dict(page='p29',type='text',x=x0,y=y[c],text='**'+g+'**')); add(dict(page='p29',type='table',x=x0,y=y[c]+34,cols={'a':dict(at=1,w=150),'b':dict(at=2,w=250),'c':dict(at=3,w=440)},rows=rs))
+        y[c]+=34+40+sum(max(1,len(F))*24+16 for *_,F in q)+56
     # 核心和 z-init 的四頁
     def P(pg,title,t,y=-76):
         T(pg,-150,title,size='title'); T(pg,y,t,wrap=1100)

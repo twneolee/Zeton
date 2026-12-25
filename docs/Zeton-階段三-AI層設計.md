@@ -384,6 +384,17 @@ sequenceDiagram
 - **不綁一家**：可以設好幾家，照工作挑；一家斷線就換下一家或退回本機。各家怎麼使用送過去的資料不一樣，設定時列出來給管理者看。
 - **雲端的回答也是不可信的輸入**：一樣經過太極和 z-init，要改東西一樣要你同意（§5）。它不能直接連進來操作。
 - 答案標明是本機還是哪一家雲端回答的。
+- **接上使用者已經付費的帳號〔定〕**（2026-12-26 使用者決定），只用各家**正式開放**的方式，由使用者自己登入或貼金鑰：
+
+  | 方式 | 怎麼接 | 費用 |
+  |---|---|---|
+  | API 帳號 | 貼金鑰，只存在 z-cloudd | 用多少算多少 |
+  | 用帳號登入授權 | 在瀏覽器登入那一家，授權給 Zeton；不經過 Zeton 輸入密碼 | 看那一家：算在月費的額度，或另外計費 |
+
+  - **月費和 API 多半是分開算的**：付了聊天的月費，不一定能給別的程式用。設定時說明清楚，不讓人以為已經包含。
+  - 2026-12-26 查到的：OpenAI 開放參加的工具用「Sign in with ChatGPT」使用 Plus 的額度，API 另外計費；Anthropic 建議別的軟體用 API 金鑰或 linked billing（測試中），Max、Ultra、Team 的月費附每月 API 額度，Pro 沒有；Google 的月費沒有給一般第三方程式用的正式方法，用 Gemini API 金鑰。**規定常改，A7 開工時再查一次。**
+  - **不借用別的軟體的登入憑證，也不去模仿官方程式**：違反規定，使用者的帳號可能被停。
+  - 金鑰和授權加密存放、只有 z-cloudd 讀得到，日誌和 AI 都看不到；隨時可以解除。每個人接自己的帳號，不共用；要大家共用的由管理者用 API 帳號設定，並分配每個人的上限。
 - 家裡另一台比較快的電腦也可以當「雲端」用：跑相容的服務，資料不出家門。
 
 ### 8.1 上網找資料、分析、學習〔定〕（A7b）
@@ -503,6 +514,7 @@ sequenceDiagram
 | 2 | 第一個語言模型？ | **先用 Qwen3.5-0.8B 做通**，再和 Gemma 4 E2B 比 | 小，載入快，除錯時等得起；授權寬鬆 |
 | 3 | 雲端模型預設開還是關？ | **關** | 系統不連網也要能用；資料送出去要使用者知道 |
 | 4 | 沒有 NPU 硬體，NPU 後端要不要先做？ | **先不做，只留介面** | 沒有硬體就測不了；有了開發板再說 |
+| 17 | 能不能接上已付費的帳號？ | **可以**（2026-12-26，§8），只用各家正式開放的方式 | 不必重複付錢；用不正式的方法可能害使用者的帳號被停 |
 | 16 | 什麼時候用雲端的 AI？ | **需要更多協助時才用，每次先問**（2026-12-26，§8）；預設仍然關閉；安全的判斷只在本機 | 本機的小模型做不了大的工作；資料和花費要自己掌握 |
 | 15 | 助手能不能用語音、視訊互動？ | **可以，和文字是同一個助手**（2026-12-26，§6.1）；先用瀏覽器的麥克風和鏡頭；重要的事不能用聲音同意 | 不必先寫音效和鏡頭的驅動；聲音可以假冒 |
 | 14 | AI 的限制由誰把關？ | **太極仲裁**（2026-12-26，§5）；絕對不能破的由 z-init 和核心擋，太極只能更嚴 | 太極也是 AI，也可能被騙 |
@@ -523,3 +535,4 @@ sequenceDiagram
 - ggml、llama.cpp：<https://github.com/ggml-org/llama.cpp>；移植到自製核心的例子：<https://fosdem.org/2025/events/attachments/fosdem-2025-5975-porting-ggml-to-the-nux-kernel-development-framework-/slides/237654/GGML_to_N_OshRkPA.pdf>
 - 小模型比較（大小、授權，都是第三方整理，開工前要看模型卡）：<https://vdf.ai/blog/best-small-language-models/>
 - whisper.cpp（2026-12-26 查）：<https://github.com/ggml-org/whisper.cpp>，MIT，建在 ggml 上，只用 CPU 也能跑；最小的模型 75 MiB
+- 雲端帳號的規定（2026-12-26 查）：OpenAI <https://help.openai.com/en/articles/6950777-what-is-chatgpt-plus>；Anthropic <https://support.claude.com/en/articles/13189465-log-in-to-your-claude-account>、<https://support.claude.com/en/articles/17154008-monthly-api-credits-for-max-ultra-and-team-plans>；Google <https://ai.google.dev/gemini-api/docs/google-ai-plans>

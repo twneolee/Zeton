@@ -342,11 +342,18 @@ class loader {
         return ok;
     }
 
-    void wait_enter() {
+    // 等人按 B（這次照平常開機，看得到看板）或 Enter（這次一樣收日誌）。tenths：最多等幾個 0.1 秒，0 = 一直等。true = 按了 B
+    bool wait_board(uint32_t tenths) {
         EFI_INPUT_KEY k;
-        if (!C.st->ConIn) for (;;) C.bs->Stall(1000000);
-        C.st->ConIn->Reset(C.st->ConIn, false); // 之前按的不算
-        while (EFI_ERROR(C.st->ConIn->ReadKeyStroke(C.st->ConIn, &k)) || k.UnicodeChar != 0x0D) C.bs->Stall(100000);
+        if (C.st->ConIn) C.st->ConIn->Reset(C.st->ConIn, false); // 之前按的不算
+        for (uint32_t i = 0; !tenths || i < tenths; ++i) {
+            if (C.st->ConIn && !EFI_ERROR(C.st->ConIn->ReadKeyStroke(C.st->ConIn, &k))) {
+                if (k.UnicodeChar == u'b' || k.UnicodeChar == u'B') return true;
+                if (k.UnicodeChar == 0x0D) return false;
+            }
+            C.bs->Stall(100000);
+        }
+        return false;
     }
 
     ZT_ENTER(loader, save_log) {
@@ -354,12 +361,12 @@ class loader {
         if (!C.root || EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\logs", EFI_FILE_MODE_READ, 0))) return;
         uint64_t box = 0;
         bool found = false;
-        uint64_t seen = 0; // 沒找到時，第一個位址現在的內容：看得出 RAM 是被清掉還是被改掉
+        LogBox seen{}; // 沒找到時，第一個位址現在的開頭：看得出 RAM 是被清掉還是被改掉
         for (uint64_t off : kLogBoxAt) {
             EFI_PHYSICAL_ADDRESS a = kRamBase + off;
             if (EFI_ERROR(C.bs->AllocatePages(AllocateAddress, EFI_MEMORY_TYPE(kEfiZetonBootData), kLogBoxBytes / 0x1000, &a))) continue; // 配置得到 = 真的是空閒的 RAM，才可以讀
             auto* b = reinterpret_cast<LogBox*>(a);
-            if (!box) seen = b->magic;
+            if (!box) { seen.magic = b->magic; seen.version = b->version; seen.state = b->state; seen.written = b->written; seen.check = b->check; }
             if (logbox_valid(b)) {
                 CHAR16 name[11] = u"log-00.txt";
                 found = true;
@@ -372,15 +379,19 @@ class loader {
             else box = a;
         }
         dir->Close(dir);
-        if (found) {
-            Line l;
-            l.s(log_last()).s(".  Switch the PC off now, or press Enter to start again.");
-            log().s("Switch the PC off now, or press Enter to start again.").end();
-            splash::status(l.text(), 0xFFD27F);
-            wait_enter();
+        static const char* const ask = "Press Enter to collect another log, B for the normal screen, or switch the PC off.";
+        Line l;
+        if (found) l.s(log_last()).s(".  ").s(ask);
+        else l.s("Collecting a log. Press B within 3 s for the normal screen instead.");
+        log().s(found ? ask : l.text()).end();
+        splash::status(l.text(), 0xFFD27F);
+        if (wait_board(found ? 0 : 30)) {
+            if (box) C.bs->FreePages(box, kLogBoxBytes / 0x1000);
+            log().s("logs: B pressed, this boot is not recorded").end();
+            return;
         }
         if (!box) { log().s("logs: no free RAM at the usual addresses, this boot is not recorded").end(); return; }
-        if (!found) log().s("logs: nothing from a previous boot in RAM, found ").hex(seen).s(" at ").hex(box).end();
+        if (!found) log().s("logs: nothing from a previous boot in RAM, found ").hex(seen.magic).s(" ").hex(seen.version).s(" ").hex(uint64_t(seen.state)).s(" ").hex(seen.written).s(" ").hex(seen.check).s(" at ").hex(box).end();
         logbox_init(reinterpret_cast<LogBox*>(box));
         C.box = reinterpret_cast<LogBox*>(box);
         log_attach(reinterpret_cast<LogBox*>(box));

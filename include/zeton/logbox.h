@@ -35,8 +35,9 @@ struct LogBox {
 };
 static_assert(offsetof(LogBox, text) == 64 && sizeof(LogBox) <= kLogBoxBytes);
 
+// magic 只看後半：MacBook Air 2014 的韌體重開機時把最前面 4 bytes 寫成 0xA5A5A5A5，後面的都還在（2026-12-25 實機）
 inline bool logbox_valid(const LogBox* b) {
-    return b->magic == kLogBoxMagic && b->version == kLogBoxVersion && b->check == ~b->written &&
+    return b->magic >> 32 == kLogBoxMagic >> 32 && b->version == kLogBoxVersion && b->check == ~b->written &&
            b->state >= LogState::Loader && b->state <= LogState::Crashed;
 }
 

@@ -168,7 +168,7 @@ PY
 }
 
 usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能用 run 的 -no-reboot
-  local name=$1 d="$OUT/$1" code vars log="$OUT/$1.log" ser="file:$OUT/$1.log"; [ "$name" = x86_64-usblog-noserial ] && ser=none; rm -rf "$d"; mkdir -p "$d"
+  local name=$1 d="$OUT/$1" code vars LIMIT=$((LIMIT + 60)) log="$OUT/$1.log" ser="file:$OUT/$1.log"; [ "$name" = x86_64-usblog-noserial ] && ser=none; rm -rf "$d"; mkdir -p "$d"
   code=$(fw /usr/share/OVMF/OVMF_CODE_4M.fd "$BREW/edk2-x86_64-code.fd"); vars=$(fw /usr/share/OVMF/OVMF_VARS_4M.fd "$BREW/edk2-i386-vars.fd")
   [ -n "$code" ] && [ -n "$vars" ] && command -v node >/dev/null || { echo "略過 $name：沒有 EDK2 韌體或 node"; return 2; }
   if [ "$name" = x86_64-usblog-crash ]; then # 映像裡的 kernel.scxml 換成會故障的
@@ -177,11 +177,15 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
     node "$ROOT/tools/mkdisk/mkdisk.mjs" --esp "$d/esp" -o "$d/usb.img" --size 64 >/dev/null
   else "$ROOT/scripts/mkusb.sh" x86_64 "$d/usb.img" >/dev/null; fi || { echo "失敗 $name：做不出映像"; return 1; }
   cp "$vars" "$d/vars.fd"; chmod u+w "$d/vars.fd"; rm -f "$log"
-  qemu-system-x86_64 -machine q35 -m 1G -display none -monitor none -net none -device qemu-xhci -drive "if=none,id=usb,format=raw,file=$d/usb.img" -device usb-storage,drive=usb,bootindex=0 \
+  qemu-system-x86_64 -machine q35 -m 1G -display none -monitor "unix:$d/mon,server,nowait" -gdb "unix:$d/gdb,server,nowait" -net none -device qemu-xhci -drive "if=none,id=usb,format=raw,file=$d/usb.img" -device usb-storage,drive=usb,bootindex=0 \
     -drive "if=pflash,format=raw,readonly=on,file=$code" -drive "if=pflash,format=raw,file=$d/vars.fd" -serial "$ser" 2>"$d/err" &
   local pid=$! t=0
+  [ "$name" = x86_64-usblog ] && python3 "$ROOT/scripts/test-usblog.py" "$d" "$log" "$LIMIT" > "$d/py" 2>&1 &
+  local py=$!
   while kill -0 $pid 2>/dev/null && [ $t -lt "$LIMIT" ] && ! grep -aqE 'Zeton log \(x86_64\): (boot|the) ' "$d/usb.img"; do sleep 1; t=$((t + 1)); done
+  wait $py; local pok=$?
   sleep 3; kill $pid 2>/dev/null; wait $pid 2>/dev/null
+  [ "$name" != x86_64-usblog ] || [ $pok = 0 ] || { echo "失敗 $name：$(tail -1 "$d/py")"; return 1; }
   node --input-type=module -e "
     import { readFileSync, writeFileSync } from 'node:fs';
     const { readDisk, walk } = await import('$ROOT/tools/mkdisk/read.mjs');

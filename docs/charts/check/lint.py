@@ -5,8 +5,8 @@ N='{http://www.w3.org/2005/07/scxml}'; C={}
 F={}
 for f in sorted(glob.glob(sys.argv[1]+'/*.scxml'))+sorted(glob.glob(sys.argv[1]+'/next/*.scxml')): # next/ 是下一步要換上的新版，有就用它
     r=ET.parse(f).getroot(); n=r.get('name'); assert n==os.path.basename(f)[:-6]; C[n]=r; F[n]=f
-HOST={'z-screen':'z-init','z-fix':'z-init','z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd','z-tcp':'z-netd','z-session':'z-shell','z-keys':'z-inputd','z-tls':'z-tlsd','z-usbdev':'z-usbd','z-stick':'z-usbblkd'}
-PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd'],'z-session':['z-debugd','z-inputd'],'z-keys':['z-usbd'],'z-stick':['z-usbd']}
+HOST={'z-screen':'z-init','z-fix':'z-init','z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd','z-tcp':'z-netd','z-session':'z-shell','z-login':'z-logind','z-keys':'z-inputd','z-tls':'z-tlsd','z-usbdev':'z-usbd','z-stick':'z-usbblkd'}
+PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd'],'z-session':['z-debugd','z-inputd','z-login'],'z-login':['z-debugd','z-inputd'],'z-keys':['z-usbd'],'z-stick':['z-usbd']}
 match=lambda d,e: any(p=='*' or e==p.removesuffix('.*') or e.startswith(p.removesuffix('.*')+'.') for p in d.split())
 ev={n:[t.get('event') for t in r.iter(N+'transition')] for n,r in C.items()}
 bad=0
@@ -16,7 +16,7 @@ for n,r in C.items():
         if t.get('target') and t.get('target') not in ids: print(n,'沒有這個 state',t.get('target'));bad+=1
     for s in r.iter(N+'send'):
         e,t=s.get('event'),s.get('target')[1:]
-        to=PEER[n] if t=='_peer' else {'_service':['z-service'],'_fix':['z-fix'],'_asker':['z-watcher'],'z-yang':['z-watcher'],'z-yin':['z-watcher'],'z-init':['z-screen','z-fix']}[t] if t in('_service','_fix','_asker','z-yang','z-yin','z-init') else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
+        to=PEER[n] if t=='_peer' else {'_terminal':['z-session','z-login'],'_session':['z-session'],'_service':['z-service'],'_fix':['z-fix'],'_asker':['z-watcher'],'z-yang':['z-watcher'],'z-yin':['z-watcher'],'z-init':['z-screen','z-fix']}[t] if t in('_terminal','_session','_service','_fix','_asker','z-yang','z-yin','z-init') else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
         if t=='z-init': to=[x for x in to if any(match(d,e) for d in ev[x])] or to
         for x in to:
             fam=[x]+[k for k,h in HOST.items() if h==x and {n,HOST.get(n,n)}&set(PEER.get(k,[]))]

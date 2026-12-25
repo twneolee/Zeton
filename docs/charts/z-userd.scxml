@@ -1,0 +1,25 @@
+<!-- z-userd：帳號：誰、密碼對不對、是不是管理者。查詢和核對走 Call，不經過圖（多人使用設計 §3，P15） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-userd" initial="loading">
+  <state id="loading"> <!-- 讀帳號檔：檢查碼不對就讀備份那一份 -->
+    <transition event="done" target="ready"/>
+    <transition event="error.none" target="empty"/> <!-- 資料分區好的，但還沒有任何帳號 -->
+    <transition event="error.absent" target="waiting"/> <!-- 資料分區還沒掛上 -->
+    <transition event="error.*" target="broken"/> <!-- error.damaged：兩份都壞了，不能當成「沒有帳號」 -->
+  </state>
+  <state id="waiting"> <!-- 等資料分區：登入都回「帳號還讀不到」 -->
+    <transition event="timeout" target="loading"/> <!-- 每 5 秒看一次 -->
+  </state>
+  <state id="empty"> <!-- 還沒有帳號：只准本機建第一個，建好就是管理者 -->
+    <transition event="accounts.changed" target="saving"/> <!-- 建了第一個 -->
+  </state>
+  <state id="ready"> <!-- 可以用：核對密碼、查帳號 -->
+    <transition event="accounts.changed" target="saving"/> <!-- 加人、刪人、改密碼、改身分 -->
+  </state>
+  <state id="saving"> <!-- 存檔：先寫新檔再換名，寫好才回覆「改好了」 -->
+    <transition event="done" target="ready"/>
+    <transition event="error.*" target="loading"/> <!-- error.write：寫不進去，這次的不算，從檔案重讀 -->
+  </state>
+  <state id="broken"> <!-- 帳號檔壞了：誰都不能登入，本機可以進救援 -->
+    <transition event="cmd.reload" target="loading"/> <!-- 救援時把備份放回來了 -->
+  </state>
+</scxml>

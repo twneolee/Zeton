@@ -1,0 +1,55 @@
+<!-- z-login：一個終端機的登入，由 z-logind 跑，每個一份；#_peer 是送字的那支，#_session 是登入的那個人的 z-shell（多人使用設計 §4，P15） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-login" initial="offline">
+  <state id="offline"> <!-- 還不能用：忘掉剛才是誰，問一次好了沒 -->
+    <onentry><send event="term.query" target="#_peer"/></onentry>
+    <transition event="term.ready" target="online"/> <!-- 可以用了 -->
+    <transition event="term.none" target="absent"/> <!-- 這台沒有這個終端機 -->
+    <transition event="peer.up timeout" target="offline"/> <!-- 送字的那支起來了／5 秒沒回答，再問一次 -->
+  </state>
+  <state id="online" initial="asking"> <!-- 可以用：接上字的佇列 -->
+    <onentry><send event="terminal.ready" target="#_parent"/></onentry>
+    <onexit><send event="terminal.lost" target="#_parent"/></onexit>
+    <transition event="term.gone peer.down" target="offline"/> <!-- 斷線了，或序列埠交給 GDB／送字的那支當掉；那個人的工作照做，回來要重新登入 -->
+    <transition event="term.none" target="absent"/> <!-- 重啟以後發現沒有這個終端機 -->
+    <state id="asking"> <!-- 問名稱和密碼：先清畫面、忘掉上一個人，密碼不顯示 -->
+      <transition event="login.entered" target="checking"/> <!-- 打好了 -->
+      <transition event="login.auto" target="starting"/> <!-- 開發版的序列埠設成不用登入 -->
+      <transition event="timeout"><send event="term.query" target="#_peer"/></transition> <!-- 每 30 秒再問一次，免得漏掉「不能用了」 -->
+    </state>
+    <state id="checking"> <!-- 核對：問 z-userd，馬上清掉密碼，開始算 10 秒 -->
+      <transition event="done" target="starting"/>
+      <transition event="error.empty" target="creating"/> <!-- 還沒有任何帳號，而且是本機的終端機 -->
+      <transition event="error.denied" target="denied"/> <!-- 名稱或密碼不對；不說是哪一個 -->
+      <transition event="error.* timeout" target="asking"/> <!-- error.absent：帳號還讀不到；error.full：太多人登入了／沒有回答 -->
+    </state>
+    <state id="denied"> <!-- 不對：等一下才能再試，1、2、4 秒，最久 60 秒 -->
+      <transition event="timeout" target="asking"/> <!-- 時間到 -->
+    </state>
+    <state id="creating"> <!-- 建第一個帳號：它就是管理者；只有本機能做；帳號檔存好了才算 -->
+      <transition event="done" target="starting"/>
+      <transition event="key.cancel error.* timeout" target="asking"/> <!-- 按了 Ctrl+C／error.busy：別的終端機先建好了；error.write：存不進去／3 分鐘沒打完 -->
+    </state>
+    <state id="starting"> <!-- 接上他的 z-shell：還沒有就請 z-init 開一份，只給他該有的權限；開始算 10 秒 -->
+      <transition event="session.up" target="using"/> <!-- 起來了，或本來就在 -->
+      <transition event="session.ended error.* timeout" target="asking"/> <!-- 起來前就被收掉／error.full：位置滿了／太久 -->
+    </state>
+    <state id="using"> <!-- 使用中：把終端機交給他的 z-shell，之後的字不經過這裡 -->
+      <onentry><send event="term.ready" target="#_session"/></onentry>
+      <onexit><send event="term.gone" target="#_session"/></onexit>
+      <transition event="term.query"><send event="term.ready" target="#_session"/></transition> <!-- 他的 z-shell 問能不能用 -->
+      <transition event="session.down" target="resuming"/> <!-- 他的 z-shell 當掉，z-init 會重啟 -->
+      <transition event="session.lock session.ended" target="asking"/> <!-- 鎖定，或換人用；工作照做／登出了 -->
+      <transition event="timeout"><send event="term.query" target="#_peer"/></transition> <!-- 每 30 秒再問一次，免得漏掉「不能用了」 -->
+    </state>
+    <state id="resuming"> <!-- 等他的 z-shell 重啟：同一個人，不用重新登入；開始算 10 秒 -->
+      <transition event="session.up" target="using"/> <!-- 起來了 -->
+      <transition event="session.ended timeout" target="asking"/> <!-- 被收掉了／起不來 -->
+    </state>
+  </state>
+  <state id="absent"> <!-- 沒有這個終端機：停止收字，不算故障；改成每 30 秒問一次 -->
+    <transition event="timeout"><send event="term.query" target="#_peer"/></transition> <!-- 30 秒到了 -->
+    <transition event="term.gone" target="offline"/> <!-- 有，只是暫時不行 -->
+    <transition event="peer.up" target="offline"/> <!-- 送字的那支重啟了，再問一次 -->
+    <transition event="term.ready" target="online"/> <!-- 可以用了 -->
+  </state>
+</scxml>

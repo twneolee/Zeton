@@ -49,9 +49,10 @@ def parse(n):
     if n in FN:
         for s in S: s['act']=s['id'] in FN[n].split()
     return root,S,C,T
-def who(t): return '送字的那支' if t=='#_peer' and CUR[0]=='z-session' else {'#_peer':'它的驅動','#_parent':'主圖','#_target':'z-target','#_watchers':'看的人','#_init':'z-init','#_service':'z-service','#_asker':'提案的 AI','#_fix':'z-fix'}.get(t,t[1:])
+def who(t): return '送字的那支' if t=='#_peer' and CUR[0] in('z-session','z-login') else {'#_peer':'它的驅動','#_parent':'主圖','#_target':'z-target','#_watchers':'看的人','#_init':'z-init','#_service':'z-service','#_asker':'提案的 AI','#_fix':'z-fix','#_terminal':'接終端機的那支','#_session':'他的 z-shell'}.get(t,t[1:])
 # 有函式的 state：沒列的圖用猜的（會自己送 done、error.* 的才有）
-FN={'z-devd':'tables pci reporting idle',
+FN={'z-logind':'waiting serving','z-login':'offline online asking checking denied creating starting using resuming absent','z-userd':'loading waiting empty ready saving broken','bdm':'serving',
+ 'z-devd':'tables pci reporting idle',
  'z-blkd':'probing queueing ready resetting broken absent',
  'z-fsd':'empty serving',
  'z-disk':'waiting scanning attached serving paused verifying unusable absent',
@@ -69,7 +70,7 @@ FN={'z-devd':'tables pci reporting idle',
  'z-usbdev':'settling addressing retrying choosing storage keyboard hub ignored gone',
  'z-usbblkd':'waiting serving',
  'z-stick':'identifying ready rejected gone',
- 'z-shell':'waiting serving','z-session':'offline online prompt parsing confirming running working cancelling printing absent','kernel':'console memory traps framebuffer ipc modules statemap root degraded panic','z-gfx':'claiming showing framebuffer probing native headless','z-screen':'adopt own lent recalling none','z-taiji':'choosing yang_monitors yin_monitors','z-watcher':'monitoring diagnosing proposing','z-fix':'adopt idle checking applying trial reverting','trap':'syscall timer irq fault leaving','z-init':'suspend check reclaim backup services alone rebooting','z-service':'adopt waiting starting running inspecting held stopping retiring quarantined gave_up',
+ 'z-shell':'waiting serving','z-session':'offline online prompt parsing confirming running working cancelling printing absent','kernel':'console memory traps framebuffer ipc statemap root degraded panic','z-gfx':'claiming showing framebuffer probing native headless','z-screen':'adopt own lent recalling none','z-taiji':'choosing yang_monitors yin_monitors','z-watcher':'monitoring diagnosing proposing','z-fix':'adopt idle checking applying trial reverting','trap':'syscall timer irq fault leaving','z-init':'suspend check reclaim backup services alone rebooting','z-service':'adopt waiting starting running inspecting held stopping retiring quarantined gave_up',
  'z-debugd':'attach gdb flushing','z-gdb':'halted session_on_target_gone','z-target':'noting skipping joining holding halted resuming releasing watched_on_watch_off','z-mailbox':'sending arming clearing continuing reloading answering'}
 def msgs():                                # messages.xml：event → (說明, [(欄位, 型別, 說明, key)])，和分組
     out=[];g='';root=ET.fromstring(open(D+'messages.xml').read().split('?>',1)[1],ET.XMLParser(target=ET.TreeBuilder(insert_comments=True))); k=list(root); i=0
@@ -242,8 +243,10 @@ def chart(n,page,x0,y0,done=(),title=None,todo=()):
         add(dict(page=page,type='arrow',**{'from':ids[a]},to=ids[b],bends=['h',round(X(d,x)-mid[a])]))
         txt(X(1,x)+8 if d>0 else X(-1,x)-8-w,y0+ly,l)
     return x0+fw,round(y0+H)
-DATA={'z-fix':'服務表：哪一支、做到哪一步\n誰提案的、什麼時候到期','z-taiji':'現在用哪一支','z-watcher':'正在看哪一支\n忙的時候記下來的','z-devd':'表、設定空間的位址\n報到第幾個','z-blkd':'裝置、佇列記憶體\n等著的請求和時間\n第幾次準備好、重設次數','z-fsd':'掛載表\n誰開了哪個檔案','z-disk':'磁碟識別碼、分區表\n第幾次準備好\n等著的讀寫','z-volume':'格式、掛載點\n能不能寫\n開著的檔案','z-inputd':'有哪些鍵盤','z-keys':'哪一種、第幾次插上\n按著的鍵、重設次數','z-nicd':'裝置、收送佇列\n第幾次接上、重設次數','z-netd':'路由、優先的那張\n開著的連線','z-link':'位址、路由、DNS\n租期、固定或 DHCP\n第幾次接上','z-tcp':'兩邊的位址和號碼\n序號、收送緩衝\n結束的原因','z-tlsd':'亂數、時間、憑證清單\n開著的連線','z-tls':'金鑰、對方的名稱\n用哪條 TCP\n結束的原因','z-tensor-pool':'帳本：誰的第幾代拿哪塊\n還沒收的、世代','z-usbd':'控制器、命令佇列\n每個孔的狀態、重設次數','z-usbdev':'位置、第幾次插上\n說明、試了幾次\n集線器：它的孔','z-usbblkd':'有哪幾支','z-stick':'大小、第幾次插上\n這個裝置的佇列\n等著的請求','z-shell':'終端機清單','z-session':'打到一半的字、按著的鍵\n這次的命令、工作編號\n輸出排隊的字','z-gfx':'文字頁（唯讀）、上次畫的字\n畫面位址、現在畫到哪裡','z-screen':'文字頁、畫面位址\nz-gfx 上次畫到第幾版'}
-NOTE={'z-devd':'流程補完了。一個一個回報給 z-init，每個都說清楚怎麼讓它停下來；找完就睡著。',
+DATA={'z-logind':'終端機清單','z-login':'現在是誰（沒登入就沒有）\n打到一半的名稱、錯幾次\n字的佇列','z-userd':'帳號：編號、名稱、身分\n密碼的雜湊，不存密碼\n錯了幾次','bdm':'收到的命令','kernel':'開機資訊（loader 交來的）\\nz-init 用的東西','z-fix':'服務表：哪一支、做到哪一步\n誰提案的、什麼時候到期','z-taiji':'現在用哪一支','z-watcher':'正在看哪一支\n忙的時候記下來的','z-devd':'表、設定空間的位址\n報到第幾個','z-blkd':'裝置、佇列記憶體\n等著的請求和時間\n第幾次準備好、重設次數','z-fsd':'掛載表\n誰開了哪個檔案','z-disk':'磁碟識別碼、分區表\n第幾次準備好\n等著的讀寫','z-volume':'格式、掛載點\n能不能寫\n開著的檔案','z-inputd':'有哪些鍵盤','z-keys':'哪一種、第幾次插上\n按著的鍵、重設次數','z-nicd':'裝置、收送佇列\n第幾次接上、重設次數','z-netd':'路由、優先的那張\n開著的連線','z-link':'位址、路由、DNS\n租期、固定或 DHCP\n第幾次接上','z-tcp':'兩邊的位址和號碼\n序號、收送緩衝\n結束的原因','z-tlsd':'亂數、時間、憑證清單\n開著的連線','z-tls':'金鑰、對方的名稱\n用哪條 TCP\n結束的原因','z-tensor-pool':'帳本：誰的第幾代拿哪塊\n還沒收的、世代','z-usbd':'控制器、命令佇列\n每個孔的狀態、重設次數','z-usbdev':'位置、第幾次插上\n說明、試了幾次\n集線器：它的孔','z-usbblkd':'有哪幾支','z-stick':'大小、第幾次插上\n這個裝置的佇列\n等著的請求','z-shell':'終端機清單','z-session':'打到一半的字、按著的鍵\n這次的命令、工作編號\n輸出排隊的字','z-gfx':'文字頁（唯讀）、上次畫的字\n畫面位址、現在畫到哪裡','z-screen':'文字頁、畫面位址\nz-gfx 上次畫到第幾版'}
+NOTE={'z-logind':'流程畫好了。每個終端機一份 z-login：序列埠、鍵盤、網路。登入後把終端機交給那個人自己的 z-shell；斷線、鎖定、換人都要重新登入。',
+'z-userd':'流程畫好了。只有它碰得到帳號檔，密碼只存雜湊。帳號檔壞了誰都不能登入，不會當成「還沒有帳號」。',
+'z-devd':'流程補完了。一個一個回報給 z-init，每個都說清楚怎麼讓它停下來；找完就睡著。',
 'z-blkd':'流程補完了。讀寫不經過圖。重設以前的請求不會在重設以後才寫進去。',
 'z-fsd':'流程補完了。每顆磁碟一份 z-disk，每個分區一份 z-volume，壞一個不影響別的。磁碟重設時開著的檔案不斷；換了一顆就當成拔掉。',
 'z-inputd':'流程補完了。virtio、PS/2、每個 USB 鍵盤各一份 z-keys，可以同時用，一個壞了別的照常。',
@@ -257,14 +260,15 @@ TODO={'z-gfx':('probing','native'),'z-fix':('adopt','applying')}
 DONE={'z-taiji':1,'z-watcher':1,'z-fix':1,'z-gfx':1,'z-screen':1,'z-debugd':1,'z-gdb':1,'z-target':1,'z-mailbox':1}
 SV=[('z-devd',['z-devd'],'P5','找裝置，回報給 z-init'),('z-blkd',['z-blkd'],'P5','磁碟驅動'),('z-fsd',['z-fsd','z-disk','z-volume'],'P5、P12','檔案系統、掛載、卸載'),('z-inputd',['z-inputd','z-keys'],'P6','鍵盤驅動'),('z-gfx',['z-gfx','z-screen'],'P3、P6','畫面'),('z-shell',['z-shell','z-session'],'P4','命令列'),('z-nicd',['z-nicd'],'P7','網路卡驅動，一張卡一份'),('z-netd',['z-netd','z-link','z-tcp'],'P7、P11','網路協定、TCP'),('z-tlsd',['z-tlsd','z-tls'],'P11','TLS 加密連線'),('z-tensor-pool',['z-tensor-pool'],'P8','共用大塊記憶體'),('z-usbd',['z-usbd','z-usbdev'],'P13','USB 控制器'),('z-usbblkd',['z-usbblkd','z-stick'],'P13','隨身碟'),('z-debugd',['z-debugd','z-gdb'],'P2','序列埠給誰用、GDB 連線'),
 ('z-target',['z-target'],'P2','被除錯的一支服務（z-debugd 的圖）'),('z-mailbox',['z-mailbox'],'P2','面板的命令（z-debugd 的圖）'),
-('AI 診斷',['z-taiji','z-watcher','z-fix'],'P3','太極、陽、陰，和 z-init 的提案檢查')]
-def steps(page,x0,y0,title,L,loop=False):
+('AI 診斷',['z-taiji','z-watcher','z-fix'],'P3','太極、陽、陰，和 z-init 的提案檢查'),
+('z-logind',['z-logind','z-login'],'P15','登入'),('z-userd',['z-userd'],'P15','帳號和密碼')]
+def steps(page,x0,y0,title,L,loop=False,color='green'):
     # 不是狀態圖，只是一步接一步：一樣直列
     W=300;y=64;ids=[]; lx=100 if loop else 40
     f=dict(page=page,type='container',x=x0,y=y0,w=W+lx+40,h=0,text=title); add(f)
     for t in L:
         h=(t.count('\n')+1)*20+26
-        ids.append(add(dict(page=page,type='shape',kind='rounded',x=x0+lx,y=y0+y,w=W,h=h,color='green',size='small',text=t))); y+=h+44
+        ids.append(add(dict(page=page,type='shape',kind='rounded',x=x0+lx,y=y0+y,w=W,h=h,color=color,size='small',text=t))); y+=h+44
     for a,b in zip(ids,ids[1:]): add(dict(page=page,type='arrow',**{'from':a},to=b,fromSide='bottom',toSide='top'))
     if loop: add(dict(page=page,type='arrow',**{'from':ids[-1]},to=ids[0],bends=['h',-(W//2+50)]))
     f['h']=y; return x0+f['w']
@@ -272,7 +276,7 @@ if __name__=='__main__':
     pages={'p12':dict(at=12,name='基本服務',parent=None)}
     T=lambda pg,y,t,**k: add(dict(page=pg,type='text',x=-24,y=y,text=t,**k))
     T('p12',-166,'基本服務：先畫流程，再寫程式',size='title')
-    T('p12',-88,'14 組、29 張圖，每組一個子頁。階段二要用的流程都補完了：z-debugd、z-gfx、AI 診斷已經做好，其他照步驟寫程式。圖從 .scxml 自動產生，畫法照 UML 狀態圖。都用直譯器放在一起跑過，隨機當掉、裝置出錯、拔插、漏掉 event 之後都能回到正常；驗的是流程，不是程式。',wrap=1000)
+    T('p12',-88,'16 組、32 張圖，每組一個子頁。階段二要用的流程都補完了：z-debugd、z-gfx、AI 診斷已經做好，其他照步驟寫程式。圖從 .scxml 自動產生，畫法照 UML 狀態圖。都用直譯器放在一起跑過，隨機當掉、裝置出錯、拔插、漏掉 event 之後都能回到正常；驗的是流程，不是程式。',wrap=1000)
     rows={'r0':dict(at=0,a='服務',b='做什麼',c='圖（一張圖一個 class）',d='哪一步做',e='進度')}
     ds=[x for x in SV if x[0] not in('z-target','z-mailbox')]
     for k,(s,cs,p,t) in enumerate(ds,1): rows[f'r{k}']=dict(at=k,a=s,b='序列埠、日誌、GDB、停點' if s=='z-debugd' else t,c='z-debugd、z-gdb、z-target、z-mailbox' if s=='z-debugd' else '、'.join(cs),d=p,e={'z-debugd':'做完了（P2）','z-gfx':'做完了（P3）','AI 診斷':'做完了（P3），z-fix 要換新版'}.get(s,'流程補完了'))
@@ -280,7 +284,7 @@ if __name__=='__main__':
     add(dict(page='p12',type='text',x=1130,y=20,wrap=400,text='**怎麼看圖**\n- 黑點：從這裡開始\n- 圓角方塊：state，第二行是中文說明\n- entry / 進來時執行；exit / 離開時執行\n- 事件 / 動作：不換 state，只做這件事\n- 箭頭：收到這個 event 就走過去，括號是說明\n- 大框裡面還有 state：在裡面任何一格都適用\n- 灰色：終點，不再自己動作\n- 灰色方框：這張圖的 class'))
     add(dict(page='p12',type='text',x=1130,y=330,wrap=400,text='**畫圖時就抓到的錯**（最近的）\n- 反悔叫 drain.cancel，會被當成又一次收尾。改叫 undrain\n- 漏聽「網路線拔掉了」，會一直以為有網路。改成每 30 秒問一次\n- 驅動當掉前說的「沒有卡」留在通道裡，好了還以為沒有\n- 漏聽「拔掉了」又插上另一支，會寫錯隨身碟。改成先核對\n- 張量池收到一半又有一支當掉，緩衝收不回來。改成先記下來\n- 所有鍵盤、所有隨身碟各共用一張圖，一個壞了全部不能用。改成每個一份'))
     for k,(s,cs,p,t) in enumerate(SV):
-        pg=f'p{13+k}'; pages[pg]=dict(at=13+k,name=s,parent='p25' if s in('z-target','z-mailbox') else 'p12')
+        pg=f'p{13+k+(k>15)}'; pages[pg]=dict(at=13+k+(k>15),name=s,parent='p25' if s in('z-target','z-mailbox') else 'p12')
         T(pg,-150,s+'：'+t,size='title'); T(pg,-76,({'z-debugd':'P2 已經做完，綠色已經在跑。term.ready、term.gone、term.none、term.query 是 P4 要加的：告訴 z-shell 序列埠能不能打字。','z-target':'P2 已經做完。綠色已經在跑。','z-mailbox':'P2 已經做完。','z-shell':'流程補完了，P4 做。每個終端機一份 z-session：序列埠一份、鍵盤一份，互相不等。走網路時，配對碼由 z-dbgnet 管。','z-gfx':'P3 已經做完，綠色已經在跑；藍色是顯示卡驅動，之後做。z-screen 由 z-init 跑，決定畫面歸誰，任何時候只有一邊在畫。','AI 診斷':'綠色已經在跑；藍色是新加的：z-init 在試用中換人，接手的會接著做完。重啟由 z-init 立刻做；AI 只找原因、提案，換不換由 z-init 決定。z-yang、z-yin 都跑 z-watcher。'}.get(s) or NOTE[s]+f'　{p} 做。'),wrap=1100)
         x=-24
         for c in cs: x,_=chart(c,pg,x,28,DONE.get(c,()),todo=TODO.get(c,())); x+=60
@@ -297,6 +301,16 @@ if __name__=='__main__':
         for j,(_,e,d,F) in enumerate(q,1): rs[f'r{j}']=dict(at=j,a=e,b=d,c='\n'.join(f'{n}：{x}' for n,_,x,_ in F) or '—')
         add(dict(page='p29',type='text',x=x0,y=y[c],text='**'+g+'**')); add(dict(page='p29',type='table',x=x0,y=y[c]+34,cols={'a':dict(at=1,w=150),'b':dict(at=2,w=250),'c':dict(at=3,w=440)},rows=rs))
         y[c]+=34+40+sum(max(1,len(F))*24+16 for *_,F in q)+56
+    # 多人使用
+    pages['p32']=dict(at=32,name='多人使用',parent=None)
+    T('p32',-150,'多人使用',size='title'); T('p32',-76,'三種都要：輪流用一台、同時從網路連進來、多人共用 AI。做法只有一套：先登入，再給每個人自己的一份程式，只拿得到他自己的東西。核心不用懂「使用者」。',wrap=1100)
+    def tab(x,y,title,w,R):
+        add(dict(page='p32',type='text',x=x,y=y,text='**'+title+'**'))
+        add(dict(page='p32',type='table',x=x,y=y+34,cols={k:dict(at=i+1,w=v) for i,(k,v) in enumerate(zip('abcd',w))},rows={f'r{i}':dict(at=i,**dict(zip('abcd',q))) for i,q in enumerate(R)}))
+    x1=steps('p32',-24,28,'登入到使用：箭頭是順序',['**終端機**\n鍵盤、序列埠、網頁','**z-logind**\n問名稱和密碼','**z-userd**\n核對；只有它碰得到帳號檔','**z-init**\n開他自己的 z-shell，只給他的權限','**他的 z-shell**\n看得到自己的檔案、自己的工作'],color='blue')+60
+    tab(x1,28,'誰能做什麼',(330,150,150),[('','管理者','一般人'),('看服務狀態','可以','可以'),('自己的檔案、共用資料夾','可以','可以'),('用 AI','可以','可以'),('別人的檔案','不行，要取回才行，會留紀錄','不行'),('日誌、別人的工作','可以','不行'),('重啟、換版、掛載、加服務','可以','不行'),('加人、刪人','可以','不行；可以改自己的密碼')])
+    tab(x1,520,'什麼時候做',(90,560,150),[('步驟','內容','要先完成'),('P4','先留位置：每個命令都帶著「是誰」，由 z-init 檢查。先只有一個管理者','P3b'),('P15','帳號、登入、每人自己的目錄、用量上限；本機輪流用','P6、P12'),('P16','讓別人連進來：網頁版終端機，全程加密','P11、P15'),('A5','AI 每人一份記憶，互相看不到','P15')])
+    add(dict(page='p32',type='text',x=x1+860,y=28,wrap=420,text='**規則**\n- 沒有預設密碼。第一次開機在本機建第一個帳號，它就是管理者\n- 斷線、鎖定、換人之後都要重新登入；原本的工作照做\n- 一個人的程式當掉、用滿記憶體，不影響別人\n- 預設只准本機用，網路要管理者打開，先只給區域網路\n- AI 只能做叫它的那個人能做的事\n\n**擋不住的**\n- 隨身碟拔去別台電腦，裡面的檔案都看得到（FAT32 沒有權限）。之後再做加密'))
     # 核心和 z-init 的四頁
     def P(pg,title,t,y=-76):
         T(pg,-150,title,size='title'); T(pg,y,t,wrap=1100)
@@ -304,13 +318,13 @@ if __name__=='__main__':
     chart('z-init','p4',-24,28,1,todo=('rebooting',))
     P('p5','每支服務的一生','每支服務各一份，由 z-init 跑。當掉先自動重啟，30 秒內超過 3 次才放棄。已經在跑；P5 補「回收前先停裝置」。')
     chart('z-service','p5',-24,28,1)
-    P('p6','kernel.scxml 流程圖','左邊是狀態圖載入前的流程，寫在程式裡；中間是 kernel.scxml；右邊是開機完一直重複的 bdm。P3 以後 bdm 只留在開發版，z-init 準備好就停用。')
-    x=steps('p6',-24,28,'狀態圖載入前：箭頭是執行順序',['**韌體** UEFI\n從 USB 找到 loader\n（韌體自己的程式）','**loader** 跑 loader.scxml\n讀核心、服務、硬體資訊\nefi_main → act_*','**進入核心** entry.S\n暫時頁表，跳到高位址\n_start → zeton_early_map','**設好 CPU**\n檢查 loader 交來的資料\nkmain → arch::cpu_init','**正式頁表**\n拿掉低位址的對映\nmm::init','**畫面、state 對照表**\n之後停機看得到原因\nfb::init、statemap::init','**讀狀態圖**\n核心模組的 .scxml\nmodule::load_all','**開始跑圖**\n沒有圖就照內建順序\nChart::start'])
-    x,_=chart('kernel','p6',x+60,28,1,title='kernel.scxml：由 bdm 這條執行緒執行')
-    steps('p6',x+60,28,'bdm：開機完一直重複，箭頭是執行順序',['**收主機命令**\n送事件、熱重載模組\nbdm::host_command()','**看 z-init 還在不在**\n都死了就送 root.lost\nbdm::check_init()','**看有沒有按鍵**\n印出每個模組的 state\nbdm::check_keys()','**收日誌的開機**\n滿 20 秒就重開機\nbdm::finish_log()','**沒事就睡**\n有中斷醒來，從頭再做\nbdm::sleep()'],True)
+    P('p6','kernel.scxml 流程圖','左邊是狀態圖載入前的流程，寫在程式裡；中間是 kernel.scxml，開到 idle 就不再走；右邊是 bdm：只有開發版有，開機時收主機命令，z-init 開始跑就收掉。')
+    x=steps('p6',-24,28,'狀態圖載入前：箭頭是執行順序',['**韌體** UEFI\n從 USB 找到 loader\n（韌體自己的程式）','**loader** 跑 loader.scxml\n讀核心、服務、硬體資訊\nefi_main → act_*','**進入核心** entry.S\n暫時頁表，跳到高位址\n_start → zeton_early_map','**設好 CPU**\n檢查 loader 交來的資料\nkmain → arch::cpu_init','**正式頁表**\n拿掉低位址的對映\nmm::init','**畫面、state 對照表**\n之後停機看得到原因\nfb::init、statemap::init','**讀狀態圖**\nkernel 和 bdm 的 .scxml\nmodule::load_all','**開始跑圖**\n沒有圖就照內建順序\nChart::start'])
+    x,_=chart('kernel','p6',x+60,28,1,title='kernel.scxml：開機')
+    chart('bdm','p6',x+60,28,1)
     P('p7','kernel 平常在做什麼','開機完成後 kernel.scxml 停在 idle，每次進核心都走一趟 trap.scxml。這張圖是規格，用來對答案，不由直譯器跑：一次 IPC 整趟約 221 條指令，光是走圖就要約 2,700 條。')
     x,_=chart('trap','p7',-24,28,1,title='trap.scxml：kernel.scxml 停在 idle 時，每次進核心都走一趟')
-    T('p7',28,'**另外三件事**\n- 進核心時先關中斷，把暫存器存進這條執行緒（entry.S），才看是哪一種 event\n- 核心裡已經沒有模組；bdm 接下來只留在開發版管開機\n- 多核還沒做（P9），現在只用一顆 CPU',wrap=380); list(els.values())[-1]['x']=x+50
+    T('p7',28,'**另外三件事**\n- 進核心時先關中斷，把暫存器存進這條執行緒（entry.S），才看是哪一種 event\n- 核心裡已經沒有模組；bdm 只有開發版有，開完機就收掉\n- 多核還沒做（P9），現在只用一顆 CPU',wrap=380); list(els.values())[-1]['x']=x+50
     json.dump(dict(pages=pages,els=els),open('board.json','w'),ensure_ascii=False)
     print(len(els),'元件'); 
     for pg in ['p4','p5','p6','p7']+list(pages):

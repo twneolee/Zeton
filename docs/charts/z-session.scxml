@@ -47,7 +47,9 @@
       <transition event="key.cancel" target="prompt"/> <!-- 按了 Ctrl+C，後面不印了 -->
     </state>
   </state>
-  <state id="absent"> <!-- 沒有這個終端機：停止收字，不算故障 -->
+  <state id="absent"> <!-- 沒有這個終端機：停止收字，不算故障；改成每 30 秒問一次 -->
+    <transition event="timeout"><send event="term.query" target="#_peer"/></transition> <!-- 30 秒到了 -->
+    <transition event="term.gone" target="offline"/> <!-- 有，只是暫時不行 -->
     <transition event="peer.up" target="offline"/> <!-- 送字的那支重啟了，再問一次 -->
     <transition event="term.ready" target="online"/> <!-- 可以用了 -->
   </state>

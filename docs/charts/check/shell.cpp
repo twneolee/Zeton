@@ -47,6 +47,7 @@ void on_send(void* x, int, const char* ev, const char* to) {
     const string t = to;
     if (t == "#_parent") { inner.push_back({&shell, ev}); return; }
     if (t == "#_peer") { put(b.host, b.peer, ev); return; }
+    if (t == "#_terminal") { put(b.host, Shell, ev); return; } // 這裡沒有 z-logind，直接接 z-shell；登入在 login.cpp
     if (t == "#z-usbd") return; // USB 那邊在 services.cpp
     const int id = who(t.substr(1));
     if (id < 0) die("不認得 " + t);

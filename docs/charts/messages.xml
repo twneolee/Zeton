@@ -63,6 +63,9 @@
   <message event="term.ready"/> <!-- 可以打字 -->
   <message event="term.gone"/> <!-- 暫時不行 -->
   <message event="term.none"/> <!-- 這台沒有 -->
+  <message event="session.lock"> <!-- 鎖定，或換人用 -->
+    <field id="1" name="terminal" type="u8" key="1"/> <!-- 哪個終端機 -->
+  </message>
   <message event="cmd.gdb"> <!-- 用 gdb 看一支服務 -->
     <field id="1" name="service" type="u8"/> <!-- 哪一支服務 -->
   </message>

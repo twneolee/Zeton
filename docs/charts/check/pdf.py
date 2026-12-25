@@ -59,7 +59,7 @@ def wrap(t,w):
         cur+=ch
     return r+[cur]
 P=[]                                          # (頁, 標題, svg, 寬, 高)
-order=['p4','p5','p6','p7']+sorted((p for p in B['pages'] if p!='p12'),key=lambda p:int(p[1:]))
+order=['p4','p5','p6','p7']+sorted((p for p in B['pages'] if p not in('p12','p32')),key=lambda p:int(p[1:]))
 for pg in order:
     G={k:e for k,e in E.items() if e['page']==pg}; H=[e for e in G.values() if e['type']=='text' and e['y']<0]
     title,note=H[0]['text'],H[1]['text']

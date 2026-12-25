@@ -1,0 +1,10 @@
+<!-- z-logind：登入的主圖；每個終端機一份 z-login（多人使用設計 §4，P15） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-logind" initial="waiting">
+  <state id="waiting"> <!-- 沒有終端機可以用：看板標「沒有終端機」 -->
+    <transition event="terminal.ready" target="serving"/> <!-- 有一個可以用了 -->
+  </state>
+  <state id="serving"> <!-- 可以登入：看板標出哪個終端機是誰在用 -->
+    <transition event="terminal.lost"/> <!-- 少了一個，數一數還剩幾個 -->
+    <transition event="terminals.none" target="waiting"/> <!-- 一個都不剩 -->
+  </state>
+</scxml>

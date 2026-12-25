@@ -97,11 +97,13 @@ P2 的和 `trap` 已經做好，其他等寫程式：
 | z-tlsd | `z-tlsd`；每條連線 `z-tls` | P11，§9.5 |
 | z-usbd | `z-usbd`；每個裝置 `z-usbdev` | P13，§9.5 |
 | z-usbblkd | `z-usbblkd`；每支隨身碟 `z-stick` | P13，§9.5 |
+| z-logind | `z-logind`；每個終端機 `z-login` | P15，`Zeton-多人使用設計.md` §4 |
+| z-userd | `z-userd` | P15，同上 §3 |
 | z-init | `z-init`、`z-service` | ✅ P3-2 已換上 |
 
 **`docs/charts/next/`**：已經做好的圖在 `docs/charts/` 裡是連結，指到程式旁邊的正本，直接改會動到程式的測試。所以下一步要換的新版先放 `next/`；檢查時用新版。開發換上後，把 `next/` 裡那一張刪掉。
 
-**之後才畫的**：第二種檔案系統的格式服務（階段二 §9.2）、z-gfx 的顯示卡驅動、交接換版用的 `handover`（P7b）。
+**之後才畫的**：讓別人連進來的 `z-tcp`、`z-webd`（P16 以前）、第二種檔案系統的格式服務（階段二 §9.2）、z-gfx 的顯示卡驅動、交接換版用的 `handover`（P7b）。
 
 ## 4. 框架要先有的東西
 
@@ -121,7 +123,7 @@ P5 起再加：
 
 ## 5. 怎麼檢查
 
-改了圖就跑 `docs/charts/check/run.sh`，六關都要過：
+改了圖就跑 `docs/charts/check/run.sh`，七關都要過：
 
 1. **靜態檢查**：目標 state 都存在、送出去的 event 有人收、每個 state 和 event 都有註解、新圖的每個 state 都對到函式、沒有一個 event 名稱是另一個的開頭、跨服務的 event 都列在 `messages.xml`。
 2. **終點**：51 串 event，各自要停在指定的 state（沒有裝置、放棄、不支援……）。
@@ -132,6 +134,7 @@ P5 起再加：
 4. **除錯流程放在一起跑**：z-init 照顧兩支服務、z-debugd 的四張圖，兩邊的通道先後順序隨機；GDB 和面板搶同一支服務、服務和 z-debugd 隨機當掉、等太久、動作失敗，20000 輪。隨時檢查兩邊對「停著」的看法一致，最後都要放開。故意拿掉 5 條規則各試一次，每次都抓得到：不清 z-debugd 留下的命令、`held` 不理 `debug.gone`、`running` 不理 `service.held`、`halted` 不理 `service.up`、`z-gdb` 離開不送 `watch.off`。
 5. **畫面和 AI 放在一起跑**：z-gfx、z-taiji、z-yang、z-yin 和 z-init 的 z-screen、z-fix、每支服務的 z-service。隨機當掉、卡住、漏掉 event、要求互換、z-init 換人，6000 輪。隨時檢查不會兩邊同時畫；最後畫面有人畫、剛好一支值班、沒有提案卡著。隨時檢查新的圖沒有試滿 30 秒就不會留著用。33 個 state 都走過，只有 z-gfx 的 `probing`、`native`（之後才做）沒有。故意拿掉 12 條規則各試一次，每次都抓得到：接手後不接著試、換圖到一半不重做、退回到一半不重做、試用中不理當掉、不清通道、`lent` 不理 `peer.down`、`lent` 不再說一次、`claiming` 不重問、太極不再說角色、太極不理值班的當掉、互換不看對方在不在、`proposing` 不等 `timeout`。
 6. **命令列放在一起跑**：z-shell、兩份 z-session、新版的 z-debugd、z-inputd。隨機當掉、進出 GDB、核心收回序列埠、鍵盤壞掉、按 Ctrl+C、等太久、漏掉 event，20000 輪，每個 state 都走過。隨時檢查沒有同意就不會執行；最後送字的那支說可以用，就一定在等命令。拿掉 10 條規則各試一次，9 條抓得到；「不理對方當掉」抓不到，因為每 30 秒的重問會救回來，只是比較慢。
+7. **登入放在一起跑**：z-logind、三份 z-login、z-userd，10,000 輪，18 個 state 都走過。檢查什麼、拿掉哪些規則見 `Zeton-多人使用設計.md` §4。
 
 測不到的：動作裡的程式、時間、記憶體。
 

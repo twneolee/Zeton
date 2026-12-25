@@ -19,3 +19,5 @@
 | `diagrams/` | 推演時的流程圖、架構圖（原圖 `.mmd`＋轉成的 `.scxml`） |
 
 這裡就是正本，**只由「Zeton 作業系統討論」對話修改**（規則見根目錄 `CLAUDE.md`）。claude.ai 專案文件跟著這裡更新：`Zeton-*.md` 同名，`實機測試.md`、`architecture.md`、`開發回報.md` 在專案裡叫 `claude/Zeton-實機測試.md`、`claude/Zeton-程式架構摘要.md`、`claude/Zeton-開發回報.md`。
+
+**手機看**：`python3 docs/pdf.py [輸出資料夾] [檔案.md …]` 把文件轉成 PDF（A5、有目錄）。PDF 不進 git，隨時可以重做。

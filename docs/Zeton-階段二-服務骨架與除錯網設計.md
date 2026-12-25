@@ -897,7 +897,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 ### 9.1 z-gfx
 
 - 擁有 framebuffer。提供「文字區塊」：上半部服務看板（z-init 的資料）、下半部 z-shell。
-- 沒有視窗；圖形只有 P6 的方塊、線、字（下面「在螢幕上看 state」）。
+- 階段二沒有視窗（之後由 `z-windowd` 管，階段三 §6.3）；圖形只有 P6 的方塊、線、字（下面「在螢幕上看 state」）。
 - 圖裡的 `display.found` → `probing` → `native`（顯示卡驅動）保留，virtio-gpu 之後再接。
 
 **文字頁〔定〕**（2026-12-25，P3）：看板的字放在一塊共用記憶體，z-init 寫、z-gfx 只能讀。

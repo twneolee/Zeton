@@ -30,11 +30,12 @@ struct Text { // 拼一行字
 
 // 請 z-init 做（DebugOp）
 inline uint64_t g_answer = 0;             // 上一次 ask 回覆的 MR1
+inline uint32_t me() { return zt::id() - 1; } // 自己在陣列裡是第幾格。這支程式裡的 id 都是格子，送出去才換成服務編號
 template <class... A> bool ask(svc::DebugOp op, uint32_t id, A... args) {
     for (;;) {
         sys::Msg m;
         m.tag = uint64_t(svc::kCallDebug) << 32 | 7;
-        m.mr[0] = uint64_t(op) | uint64_t(id) << 8;
+        m.mr[0] = uint64_t(op) | uint64_t(svc::number_of_index(id)) << 8;
         int i = 1;
         ((m.mr[i++] = uint64_t(args)), ...);
         const auto s = sys::ipc(abi::Op::Call, svc::kSlotInit, m);
@@ -112,10 +113,10 @@ class target {
     bool open();                      // 沒開的話開一份。false = 開不了
     void tick();
 
-    void fill(msg::debug_hold& m) { m.service = uint8_t(id); }
-    void fill(msg::debug_resume& m) { m.service = uint8_t(id); }
-    void fill(msg::debug_done& m) { m.service = uint8_t(id); }
-    void fill(msg::cmd_restart& m) { m.service = uint8_t(id); }
+    void fill(msg::target::hold& m) { m.service = svc::number_of_index(id); }
+    void fill(msg::target::resume& m) { m.service = svc::number_of_index(id); }
+    void fill(msg::target::done& m) { m.service = svc::number_of_index(id); }
+    void fill(msg::cmd::restart& m) { m.service = svc::number_of_index(id); }
 
     // ---- 圖上的 state ----
     ZT_ENTER(target, noting) { // 抄不到也沒關係：z-init 照樣重啟它

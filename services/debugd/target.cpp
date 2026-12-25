@@ -13,7 +13,7 @@ target* target::by_session(int s) {
     return nullptr;
 }
 bool target::open() {
-    if (session < 0) session = zt::open("z-target.scxml", this, id);
+    if (session < 0) session = zt::open("z-target.scxml", this, svc::number_of_index(id));
     return session >= 0;
 }
 void target::tick() {

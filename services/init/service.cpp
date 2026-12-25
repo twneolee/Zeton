@@ -37,6 +37,17 @@ bool deps_ready(int id) { // after 只決定順序：等過一次就好，之後
 
 } // namespace
 
+// service.proto 的 fault_kind 要和核心的 FaultKind 一樣（多一種也要兩邊一起加）
+constexpr bool same_kinds() {
+    constexpr abi::FaultKind k[] = {abi::FaultKind(0), abi::FaultKind::Page, abi::FaultKind::Illegal, abi::FaultKind::Break, abi::FaultKind::Arith, abi::FaultKind::Fpu, abi::FaultKind::Other};
+    constexpr uint8_t m[] = {msg::service::FAULT_KIND_UNSPECIFIED, msg::service::FAULT_KIND_PAGE, msg::service::FAULT_KIND_ILLEGAL, msg::service::FAULT_KIND_BREAK, msg::service::FAULT_KIND_ARITH, msg::service::FAULT_KIND_FPU, msg::service::FAULT_KIND_OTHER};
+    size_t names = 0;
+    while (msg::e_service_fault_kind[names].name) ++names;
+    for (size_t i = 0; i < sizeof m; ++i) if (m[i] != i || uint32_t(k[i]) != i) return false;
+    return names == sizeof m;
+}
+static_assert(same_kinds(), "service.proto 的 fault_kind 和 abi.h 的 FaultKind 不一樣");
+
 class service {
     int id;
     scxml::Chart* chart;
@@ -54,11 +65,11 @@ class service {
 
   public:
     // 圖上送出去的都說是哪一支
-    void fill(msg::service_fault& m) { m = {.service = uint8_t(id), .kind = uint8_t(g_last.id == id ? uint32_t(g_last.kind) : 0)}; }
-    void fill(msg::service_trap& m) { m = {.service = uint8_t(id), .kind = uint8_t(g_last.kind)}; }
-    void fill(msg::service_up& m) { m.service = uint8_t(id); }
-    void fill(msg::service_held& m) { m.service = uint8_t(id); }
-    void fill(msg::service_gone& m) { m.service = uint8_t(id); }
+    void fill(msg::service::fault& m) { m = {.service = svc::number_of_index(uint32_t(id)), .kind = uint8_t(g_last.id == id ? uint32_t(g_last.kind) : 0)}; }
+    void fill(msg::service::trap& m) { m = {.service = svc::number_of_index(uint32_t(id)), .kind = uint8_t(g_last.kind)}; }
+    void fill(msg::service::up& m) { m.service = svc::number_of_index(uint32_t(id)); }
+    void fill(msg::service::held& m) { m.service = svc::number_of_index(uint32_t(id)); }
+    void fill(msg::service::gone& m) { m.service = svc::number_of_index(uint32_t(id)); }
 
     ZT_ENTER(service, adopt) {
         const Entry& e = entry(id);
@@ -109,12 +120,12 @@ class service {
         if (!trap && !g_quiet) report_fault(id);
         cause = Cause::Fault;
         if (!trap) write_scene(id);
-        if (g_last.id == id && g_last.kept && (trap ? tell(msg::service_trap{}) : tell(msg::service_fault{}))) {
+        if (g_last.id == id && g_last.kept && (trap ? tell(msg::service::trap{}) : tell(msg::service::fault{}))) {
             deadline = now() + g_info->clock_hz / 2;
             return;
         }
         if (trap) debug_of(id).enabled = 0; // 停點還開著，可是沒有人會叫它繼續
-        result("debug.done");
+        result("target.done");
     }
     ZT_ENTER(service, held) {
         entry(id).state = State::Held;
@@ -293,7 +304,7 @@ void restart(int id) { g_life[id].again(); }
 // 誰有權叫別人停住、繼續：只有 <need debug="1"> 的那支，而且只能送這幾個（services.cpp 的 pump 檢查過）
 void life_command(int id, const char* ev) { eq(ev, "cmd.restart") ? restart(id) : life_event(id, ev); }
 void life_debugd_gone(int dbg) {
-    for (int id = 0; id < g_count; ++id) if (id != dbg) life_event(id, "debug.gone");
+    for (int id = 0; id < g_count; ++id) if (id != dbg) life_event(id, "target.gone");
 }
 void life_stalled(int id) { g_life[id].stalled(); }
 void life_refuse(int id) { g_life[id].refuse(); }

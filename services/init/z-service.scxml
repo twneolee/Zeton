@@ -27,20 +27,20 @@
     <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
     <transition event="cmd.restart" target="stopping"/> <!-- 要求重啟 -->
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
-    <transition event="debug.hold" target="held"/> <!-- 有人要它停住 -->
+    <transition event="target.hold" target="held"/> <!-- 有人要它停住 -->
   </state>
   <state id="inspecting"> <!-- 查看故障：記下停在哪個 state；有 z-debugd 就等它抄現場 -->
-    <transition event="debug.hold" target="held"/> <!-- 有人在看 -->
-    <transition event="debug.done timeout" target="stopping"><send event="service.fault" target="#_fix"/><send event="service.fault" target="#z-taiji"/></transition> <!-- 抄完現場／等太久 -->
+    <transition event="target.hold" target="held"/> <!-- 有人在看 -->
+    <transition event="target.done timeout" target="stopping"><send event="service.fault" target="#_fix"/><send event="service.fault" target="#z-taiji"/></transition> <!-- 抄完現場／等太久 -->
     <transition event="cmd.restart" target="stopping"/> <!-- 要求重啟，不等現場了 -->
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
   </state>
   <state id="held"> <!-- 停給 GDB 看：也可以直接重啟 -->
     <onentry><send event="service.held" target="#z-debugd"/></onentry>
-    <transition event="debug.resume" target="running"/> <!-- 繼續執行 -->
-    <transition event="debug.done cmd.restart" target="stopping"/> <!-- 看完了／要求重啟 -->
+    <transition event="target.resume" target="running"/> <!-- 繼續執行 -->
+    <transition event="target.done cmd.restart" target="stopping"/> <!-- 看完了／要求重啟 -->
     <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
-    <transition event="debug.gone" target="stopping"/> <!-- z-debugd 當掉，沒有人會叫它繼續 -->
+    <transition event="target.gone" target="stopping"/> <!-- z-debugd 當掉，沒有人會叫它繼續 -->
   </state>
   <state id="stopping"> <!-- 回收：驅動先停裝置，再回收記憶體，算次數 -->
     <onentry><send event="service.gone" target="#z-debugd"/></onentry>

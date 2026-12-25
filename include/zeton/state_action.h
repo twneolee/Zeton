@@ -6,7 +6,7 @@
 //     public:
 //       ZT_ENTER(demo, work) { … }                    // 進入 state（在 <onentry> 之前）      demo::work()
 //       ZT_EXIT(demo, work) { … }                     // 離開 state（在 <onexit> 之後）        demo::work_exit()
-//       ZT_ON(demo, idle, number_back) { … }          // 走從 idle 出發、事件是 number.back 的轉移   demo::idle_on_number_back()
+//       ZT_ON(demo, idle, number_back) { … }          // 走從 idle 出發、事件是 number_back 的轉移   demo::idle_on_number_back()
 //   };
 //
 // 名稱由圖和 state 決定，不另外取：當機紀錄、GDB、反組譯看到的就是圖上的名稱。同一個 state 綁兩次，編譯就失敗；

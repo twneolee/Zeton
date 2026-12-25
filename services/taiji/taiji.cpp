@@ -14,7 +14,7 @@ class taiji {
     }
 
   public:
-    void fill(msg::service_fault& m) { m = zt::get<msg::service_fault>(); }
+    void fill(msg::service::fault& m) { m = zt::get<msg::service::fault>(); }
 
     ZT_ENTER(taiji, choosing) {
         if (zt::same(zt::event(), "swap")) yin = !yin;

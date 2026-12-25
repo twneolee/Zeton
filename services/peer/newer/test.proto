@@ -1,0 +1,14 @@
+// 測試用：z-peer 用比別人新的定義，z-demo 用原來的，兩邊互送都要對。前面的欄位要和 zeton/msg/test.proto 一樣（工具會查）
+syntax = "proto3";
+
+// z-demo 給一個數字
+message number {
+  uint64 value = 1;  // 多少
+  uint64 twice = 2;  // 兩倍
+}
+
+// z-peer 加一還回來
+message number_back {
+  uint64 value = 1;  // 多少
+  uint64 twice = 2;  // 兩倍
+}

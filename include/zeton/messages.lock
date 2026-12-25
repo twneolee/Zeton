@@ -1,11 +1,9 @@
-# 由 tools/messages 維護，不要手改；和 messages.xml 一起 commit。已經有的欄位不能改
+# 由 tools/messages 維護，不要手改；和 zeton/msg/*.proto 一起 commit。已經有的欄位不能改
+agent.propose 1:u8:service
 ball
-ball.back
+ball_back
 cmd.gdb 1:u8:service
 cmd.restart 1:u8:service
-debug.done 1:u8:service
-debug.hold 1:u8:service
-debug.resume 1:u8:service
 disk.gone 1:u16:disk 2:u32:times
 disk.lost 1:u16:disk 2:u32:times
 disk.none 1:u16:disk
@@ -17,28 +15,23 @@ echo.reply
 errors
 finish
 fix.accepted 1:u8:service
-fix.propose 1:u8:service
 fix.rejected 1:u8:service
+gfx.back
+gfx.want
 hello
-keyboard.found 1:u16:port 2:u32:times
-keyboard.gone 1:u16:port 2:u32:times
-link.down
-link.none
-link.on 1:u32:times
+inputd.query
 link.query
-link.up 1:u32:times
-net.down
-net.query
-net.up
+netd.down
+netd.up
+nicd.down
+nicd.none
+nicd.on 1:u32:times
+nicd.up 1:u32:times
 noise
 nothing
 number 1:u64:value
-number.back 1:u64:value
-role.monitor
-role.train
-screen.back
+number_back 1:u64:value
 screen.none
-screen.want
 screen.yours
 service.fault 1:u8:service 2:u8:kind
 service.gone 1:u8:service
@@ -46,10 +39,16 @@ service.held 1:u8:service
 service.trap 1:u8:service 2:u8:kind
 service.up 1:u8:service
 session.lock 1:u8:terminal
-storage.found 1:u16:port 2:u32:times
-storage.gone 1:u16:port 2:u32:times
+taiji.monitor
+taiji.train
+target.done 1:u8:service
+target.hold 1:u8:service
+target.resume 1:u8:service
 term.gone
 term.none
 term.query
 term.ready
-usb.query
+tlsd.query
+usbblkd.query
+usbdev.found 1:u16:port 2:u32:times
+usbdev.gone 1:u16:port 2:u32:times

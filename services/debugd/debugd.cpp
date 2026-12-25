@@ -42,7 +42,7 @@ class debugd {
         typed = 0;
         if (n < 5 || n >= sizeof line || line[0] != 'g' || line[1] != 'd' || line[2] != 'b' || line[3] != ' ') return;
         const int id = find_service(line + 4, n - 4);
-        if (id < 0 || uint32_t(id) == zt::id()) return zt::log(id < 0 ? "gdb: no such service" : "gdb: cannot debug myself");
+        if (id < 0 || uint32_t(id) == me()) return zt::log(id < 0 ? "gdb: no such service" : "gdb: cannot debug myself");
         g_gdb.begin(uint32_t(id));
         zt::log("gdb: connect now; the log waits until gdb detaches");
         zt::post("cmd.gdb");
@@ -108,16 +108,17 @@ class debugd {
 // ---- 圖和圖之間、和 z-init 之間 ----
 // z-init 說某一支服務怎麼了
 static bool on_message(const char* ev, const svc::Body& body) { // 開著的那一份圖由框架照 key 交給它；這裡先補圖以外的
-    const auto fault = svc::unpack<msg::service_fault>(body);     // service.* 開頭都一樣
+    const auto fault = svc::unpack<msg::service::fault>(body);     // service.* 開頭都一樣
+    const int id = svc::index_of_number(fault.service, services());
+    if (id < 0) { zt::log("a service.* event does not name a service, ignored"); return true; }
+    target& t = target::of(uint32_t(id));
     if (!eq(ev, "service.fault") && !eq(ev, "service.trap")) {
-        if (eq(ev, "service.gone") && fault.service < services() && target::of(fault.service).session < 0) target::of(fault.service).gone();
+        if (eq(ev, "service.gone") && t.session < 0) t.gone();
         return false;
     }
-    if (fault.service >= services()) return true;
-    target& t = target::of(fault.service);
     t.kind = abi::FaultKind(fault.kind);
     if (t.open()) return false;
-    zt::to_init(msg::debug_done{.service = fault.service}); // 沒有位置了：不看，讓它照常重啟
+    zt::to_init(msg::target::done{.service = fault.service}); // 沒有位置了：不看，讓它照常重啟
     return true;
 }
 static zt::Sent on_send(int from, const char* to, const char* ev, const svc::Body& body) {

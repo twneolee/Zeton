@@ -1,5 +1,5 @@
 // z-peer — 和 z-demo 直接互送事件的測試服務，也負責故意搞破壞
-// 它的 number、number.back 比 z-demo 的多一個欄位（newer.xml）：新的收舊的，沒有的是 0；舊的收新的，多的略過
+// 它的 number、number_back 比 z-demo 的多一個欄位（newer/）：新的收舊的，沒有的是 0；舊的收新的，多的略過
 #include <zeton/service.h>
 #include <zeton/service_abi.h>
 

@@ -9,9 +9,9 @@
     <transition event="sub" target="sub"/>
     <transition event="ping"><log label="pong"/></transition>
     <transition event="serve"><send event="ball" target="#z-peer"/></transition>
-    <transition event="ball.back" target="caught"/>
+    <transition event="ball_back" target="caught"/>
     <transition event="count"/>        <!-- 這四個的動作在 demo.cpp，做對了就給自己 right -->
-    <transition event="number.back"/>
+    <transition event="number_back"/>
     <transition event="stranger"/>
     <transition event="flood"/>
     <transition event="right" target="caught"/>

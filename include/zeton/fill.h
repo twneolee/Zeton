@@ -1,6 +1,6 @@
 // Zeton — 圖上的 <send> 帶什麼：那張圖的 class 裡寫一次 fill()（階段二 §4.2）
 //
-//   void fill(msg::disk_query& m) { m.disk = number_; }
+//   void fill(msg::disk::query& m) { m.disk = number_; }
 //
 // 送一個有欄位的 event 之前，由走圖的人（libs/service、z-init）呼叫。用的是那一份圖自己的物件，所以同一張圖跑好幾份時號碼不會弄錯。
 // 寫了哪些記在 section zt_fills，tools/scxml-check 比對圖：少寫一個就建置失敗。

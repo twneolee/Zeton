@@ -1,12 +1,13 @@
 // zeton-scxml-check — 建置服務時比對狀態圖和程式（設計 §10.2）
-//   zeton-scxml-check <服務.elf> [services.xml [messages.xml]]
-//   zeton-scxml-check --elf <kernel.elf 或 z-init.elf> [messages.xml]   不是服務、但一樣用 ZT_CHART 和 class 寫的。test_* 是測試換圖時才有的 state，不查
+//   zeton-scxml-check <服務.elf> [services.xml [zeton/msg 目錄]]
+//   zeton-scxml-check --elf <kernel.elf 或 z-init.elf> [zeton/msg 目錄]   不是服務、但一樣用 ZT_CHART 和 class 寫的。test_* 是測試換圖時才有的 state，不查
 //   zeton-scxml-check --table <執行檔> <圖.scxml>…   UEFI 程式（ZT_UEFI）：動作的名稱在執行檔裡另外有一段文字
 // 圖和綁定都從 ELF 裡讀（section zt_charts、zt_bindings），所以檢查的就是真的會跑的那一份。
 //   錯誤：圖讀不懂；綁了圖上沒有的圖、state、事件（那個動作永遠不會執行）；<invoke type="scxml"> 的 src 沒有放進程式
 //   有給服務清單：圖上每個 <send target="#z-x">、<invoke type="zeton:service" src="z-x"> 都要在清單裡，不然執行時一定失敗
-//   <send target="#z-init"> 只收 screen.*（給 z-screen）、fix.*（給 z-fix）；z-init 自己的圖只能送給 #z-… 和 #_service、#_fix、#_asker
-//   有給 messages.xml：送到別的服務的 event 都要列在裡面；有欄位的，那張圖的 class 要有 fill()（section zt_fills）
+//   <send target="#z-init"> 只收 gfx.*（給 z-screen）、agent.*（給 z-fix）；z-init 自己的圖只能送給 #z-… 和 #_service、#_fix、#_asker
+//   有給 zeton/msg 目錄：送到別的服務的 event 都要定義在裡面；有欄位的，那張圖的 class 要有 fill()（section zt_fills）；
+//     前綴要是這張圖的 class（nicd.up 是 z-nicd 送的）。好幾支都能送的才用共同名稱，只有 cmd、disk、term；z-taiji 轉送 service.fault 也可以
 //   提醒：什麼動作都沒綁、也沒有可執行內容的葉 state 不提醒——很多 state 本來就只是等事件
 #include <cstddef>
 #include <cstdint>
@@ -16,6 +17,7 @@
 #include <iterator>
 #include <string>
 #include <vector>
+#include "../messages/proto.h"
 #include <zeton/names.h>
 #include <zeton/scxml/chart.h>
 #include <zeton/service_abi.h>
@@ -101,7 +103,7 @@ void check_list(const scxml::XmlElement* e, const scxml::XmlElement* list, const
         if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && ev && svc::reserved(ev))
             error(std::string("<send event=\"") + ev + "\" target=\"" + target + "\">: done, error and peer are reserved for a service's own results");
         if (!std::strcmp(tag, "send") && target && !std::strcmp(target, "#z-init")) {
-            if (!ev || (std::strncmp(ev, "screen.", 7) && std::strncmp(ev, "fix.", 4))) error(std::string("<send event=\"") + (ev ? ev : "") + "\" target=\"#z-init\">: z-init only takes screen.* and fix.*");
+            if (!ev || (std::strncmp(ev, "gfx.", 4) && std::strncmp(ev, "agent.", 6))) error(std::string("<send event=\"") + (ev ? ev : "") + "\" target=\"#z-init\">: z-init only takes gfx.* and agent.*");
         } else if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && !listed(list, service, "send", target + 1))
             error(std::string("<send target=\"") + target + "\">: services.xml has no <send to=\"" + (target + 1) + "\"/> for " + service);
         if (!std::strcmp(tag, "invoke") && type && !std::strcmp(type, "zeton:service") && src && !listed(list, service, "invoke", src))
@@ -118,7 +120,7 @@ void check_init_sends(const scxml::XmlElement* e) {
         check_init_sends(c);
     }
 }
-// 跨服務的 <send>：event 要列在 messages.xml，有欄位的 class 要有 fill()
+// 跨服務的 <send>：event 要定義在 zeton/msg，前綴是這張圖的 class；有欄位的，class 要有 fill()
 bool crosses(const scxml::XmlElement* root, const char* target, bool main) {
     if (!std::strncmp(target, "#z-", 3) || !std::strcmp(target, "#_init") || !std::strcmp(target, "#_asker")) return true; // z-debugd → z-init；z-fix → 提案的那支
     if (!std::strcmp(target, "#_parent")) return main; // 子圖的 #_parent 是同一支服務的主圖
@@ -132,23 +134,21 @@ bool crosses(const scxml::XmlElement* root, const char* target, bool main) {
     };
     return remote(remote, root);
 }
-void check_messages(const Loaded& l, const scxml::XmlElement* e, const scxml::XmlElement* messages, bool main) {
+void check_messages(const Loaded& l, const scxml::XmlElement* e, const proto::File& messages, bool main) {
     for (auto* c = e->first_child; c; c = c->next_sibling) {
         const char *t = scxml::xml_attr(c, "target"), *ev = scxml::xml_attr(c, "event");
         if (!std::strcmp(scxml::xml_local(c->tag), "send") && t && ev && crosses(l.root, t, main)) {
-            const scxml::XmlElement* def = nullptr;
-            for (auto* m = messages->first_child; m; m = m->next_sibling) if (const char* n = scxml::xml_attr(m, "event"); n && !std::strcmp(n, ev)) def = m;
-            if (!def) error(l.file + ": <send event=\"" + ev + "\" target=\"" + t + "\">: messages.xml does not list it");
-            else if (def->first_child) {
+            const proto::Message* def = nullptr;
+            for (const auto& m : messages.messages) if (m.event() == ev) def = &m;
+            if (!def) error(l.file + ": <send event=\"" + ev + "\" target=\"" + t + "\">: zeton/msg/*.proto does not define it");
+            else if (const std::string& p = def->package; !p.empty() && p != "cmd" && p != "disk" && p != "term" && !names::same_module(p.c_str(), l.name.c_str()) && !(l.name == "z-taiji" && !std::strcmp(ev, "service.fault")))
+                error(l.file + ": <send event=\"" + ev + "\" target=\"" + t + "\">: the prefix must be the class of the chart that sends it");
+            else if (!def->fields.empty()) {
                 bool found = false;
                 const Section* fills = find("zt_fills");
                 for (uint64_t o = 0; fills && o < fills->size && !found; o += 24)
                     found = names::same_module(str(at<uint64_t>(fills->off + o)).c_str(), l.name.c_str()) && str(at<uint64_t>(fills->off + o + 8)) == ev;
-                if (!found) {
-                    std::string id = ev;
-                    for (char& ch : id) if (ch == '.' || ch == '-') ch = '_';
-                    error(l.file + ": <send event=\"" + ev + "\" target=\"" + t + "\">: the class needs a public void fill(msg::" + id + "& m)");
-                }
+                if (!found) error(l.file + ": <send event=\"" + ev + "\" target=\"" + t + "\">: the class needs a public void fill(msg::" + def->cpp() + "& m)");
             }
         }
         check_messages(l, c, messages, main);
@@ -183,16 +183,8 @@ void check_prefixes(const std::string& file, const scxml::XmlElement* root) {
 }
 // state 名稱就是函式名稱，所以不能是 C++ 保留字
 void check_names(const std::string& file, const scxml::Chart* chart) {
-    static const char* const words[] = {
-        "alignas", "alignof", "and", "and_eq", "asm", "auto", "bitand", "bitor", "bool", "break", "case", "catch", "char", "char16_t", "char32_t", "char8_t", "class", "co_await",
-        "co_return", "co_yield", "compl", "concept", "const", "const_cast", "consteval", "constexpr", "constinit", "continue", "decltype", "default", "delete", "do", "double",
-        "dynamic_cast", "else", "enum", "explicit", "export", "extern", "false", "float", "for", "friend", "goto", "if", "inline", "int", "long", "mutable", "namespace", "new",
-        "noexcept", "not", "not_eq", "nullptr", "operator", "or", "or_eq", "private", "protected", "public", "register", "reinterpret_cast", "requires", "return", "short",
-        "signed", "sizeof", "static", "static_assert", "static_cast", "struct", "switch", "template", "this", "thread_local", "throw", "true", "try", "typedef", "typeid",
-        "typename", "union", "unsigned", "using", "virtual", "void", "volatile", "wchar_t", "while", "xor", "xor_eq"};
     for (int i = 0; i < chart->state_count(); ++i)
-        for (const char* w : words)
-            if (chart->state_id(i) && !std::strcmp(chart->state_id(i), w)) error(file + ": state \"" + w + "\" is a C++ keyword; its action could not be written");
+        if (const char* st = chart->state_id(i); st && proto::cpp_keyword(st)) error(file + ": state \"" + st + "\" is a C++ keyword; its action could not be written");
 }
 // 執行檔裡的 "ZT_STATES:<圖> <state> …;"：每個 state 圖上都要有。不管是 ELF 還是 PE
 int check_table(int argc, char** argv) {
@@ -244,7 +236,7 @@ int main(int argc, char** argv) {
     const bool bare = argc >= 3 && !std::strcmp(argv[1], "--elf");
     const char* messages = argc == 4 ? argv[3] : nullptr;
     if (bare) { argv[1] = argv[2]; argc = 2; }
-    if (argc < 2 || argc > 4) { std::fprintf(stderr, "usage: zeton-scxml-check service.elf [services.xml [messages.xml]]\n"); return 2; }
+    if (argc < 2 || argc > 4) { std::fprintf(stderr, "usage: zeton-scxml-check service.elf [services.xml [zeton/msg 目錄]]\n"); return 2; }
     if (argc == 4) argc = 3;
     g_name = argv[1];
     std::ifstream f(argv[1], std::ios::binary);
@@ -310,16 +302,9 @@ int main(int argc, char** argv) {
         }
     }
     if (messages) {
-        std::ifstream mf(messages, std::ios::binary);
-        const std::string text{std::istreambuf_iterator<char>(mf), {}};
-        scxml::Arena arena;
-        std::vector<uint8_t> heap(1 << 20);
-        arena.capacity = heap.size();
-        arena.base = heap.data();
-        const char* why = nullptr;
-        const auto* defs = scxml::parse_xml(text.data(), text.size(), arena, &why);
-        if (!defs) error(std::string("messages.xml: ") + (why ? why : "?"));
-        else for (size_t i = 0; i < loaded.size(); ++i) check_messages(loaded[i], loaded[i].root, defs, !bare && !i);
+        const proto::File defs = proto::load(messages);
+        for (const auto& e : defs.errors) error(e);
+        if (defs.errors.empty()) for (size_t i = 0; i < loaded.size(); ++i) check_messages(loaded[i], loaded[i].root, defs, !bare && !i);
     }
     if (g_errors) return 1;
     std::printf("%s: %zu chart(s), %d action(s) ok\n", g_name, loaded.size(), n);

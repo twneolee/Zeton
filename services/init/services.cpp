@@ -61,7 +61,7 @@ int service_needing(uint8_t need) {
 int console_owner() { return g_info->console_kind ? service_needing(kNeedConsole) : -1; }
 static void debug_take_back(int id) {
     if (!(g_services[id].need & kNeedDebugd)) return;
-    if (g_services[id].need & kNeedDebug) { // 先清掉它留下的命令：不然剛放開的服務又會被舊的 debug.hold 停住，沒有人會叫它繼續
+    if (g_services[id].need & kNeedDebug) { // 先清掉它留下的命令：不然剛放開的服務又會被舊的 target.hold 停住，沒有人會叫它繼續
         svc::skip_all(from_service(id));
         life_debugd_gone(id);
         call(kSelf, Method::Delete, kDebugCopy); // 窗口
@@ -235,7 +235,7 @@ bool build(int id, uint32_t generation, bool invoked) {
         const uint32_t k = boot.peer_count;
         auto& to = boot.peer[k];
         for (int i = 0; i < 32; ++i) to.name[i] = g_services[p].name[i];
-        to.id = uint32_t(p);
+        to.id = svc::number_of_index(uint32_t(p));
         const int in = channel(p, id), out = channel(id, p); // 兩邊都要能寫：讀的人要更新自己的索引
         to.in = in >= 0;
         to.out = out >= 0;
@@ -249,7 +249,7 @@ bool build(int id, uint32_t generation, bool invoked) {
         if (!new_page(sp, svc::kStackTop - i * kPage, R | W, nullptr, 0)) return false;
     boot.magic = svc::kBootMagic;
     boot.abi = svc::kAbiVersion;
-    boot.id = uint32_t(id);
+    boot.id = svc::number_of_index(uint32_t(id));
     boot.generation = generation;
     boot.invoked = invoked;
     boot.clock_hz = g_info->clock_hz;
@@ -346,8 +346,15 @@ bool debug_page(int dbg, int id, uint64_t va, uint32_t window, bool write) {
     }
     return false;
 }
+// 服務送來的東西沒說是哪一支（0），或沒有這支：不做。每支服務一秒最多記一次
+void nobody(int from, const char* what) {
+    static uint64_t last[kMaxServices];
+    if (last[from] && now() - last[from] < g_info->clock_hz) return;
+    last[from] = now();
+    if (!g_quiet) Line().s("[z-init] ").s(g_services[from].name).s(": ").s(what).s(" does not name a service, ignored").end();
+}
 bool debug_op(int dbg, svc::DebugOp op, int id, Msg& m) {
-    if (id >= g_count || id == dbg) return false;
+    if (id == dbg) return false;
     switch (op) {
     case svc::DebugOp::Attach: {
         if (!life_in(id, "running") && !life_in(id, "held") && !life_in(id, "inspecting")) return false;
@@ -373,7 +380,9 @@ bool debug_op(int dbg, svc::DebugOp op, int id, Msg& m) {
     return false;
 }
 void on_debug(int id, Msg& m) {
-    const bool ok = g_services[id].need & kNeedDebug && debug_op(id, svc::DebugOp(m.mr[0] & 0xFF), int(m.mr[0] >> 8 & 0xFF), m);
+    const int who = svc::index_of_number(m.mr[0] >> 8 & 0xFF, uint32_t(g_count));
+    const bool ok = g_services[id].need & kNeedDebug && who >= 0 && debug_op(id, svc::DebugOp(m.mr[0] & 0xFF), who, m);
+    if (who < 0) nobody(id, "a debug call");
     Msg r;
     r.tag = uint64_t(!ok) << 32 | 1;
     r.mr[0] = m.mr[0];
@@ -403,11 +412,11 @@ bool refuse(int id, const char* ev) {
     return true;
 }
 
-// 是這幾種 event 之一：它說的是哪一支服務。-1 = 不是，或沒有這支
-template <class... M> int says(const svc::EventRing::Entry& e) {
+// 是這幾種 event 之一：它說的是哪一支服務。-1 = 不是，或沒說、沒有這支（記一行日誌，不做）
+template <class... M> int says(int from, const svc::EventRing::Entry& e) {
     int who = -1;
-    ([&] { if (eq(e.name, M::kName)) who = svc::unpack<M>(e.body).service; }(), ...);
-    return who < g_count ? who : -1;
+    ([&] { if (eq(e.name, M::kName) && (who = svc::index_of_number(svc::unpack<M>(e.body).service, uint32_t(g_count))) < 0) nobody(from, e.name); }(), ...);
+    return who;
 }
 
 void pump(int id) { // 服務送來的事件、請求
@@ -449,17 +458,17 @@ void pump(int id) { // 服務送來的事件、請求
             life_stop(id, true);
             return;
         case svc::RingOp::ToInit: {
-            static const char* const drawing[] = {"screen.want", "screen.back"}; // 只有拿到畫面的那支可以說
+            static const char* const drawing[] = {"gfx.want", "gfx.back"}; // 只有拿到畫面的那支可以說
             for (const char* k : drawing) if (eq(e.name, k) && g_services[id].need & kNeedScreen) screen_event(k);
-            const int fix = says<msg::fix_propose>(e);
+            const int fix = says<msg::agent::propose>(id, e);
             if (fix >= 0 && g_services[id].need & kNeedScene) fix_propose(id, fix);
-            const int who = says<msg::debug_hold, msg::debug_resume, msg::debug_done, msg::cmd_restart>(e);
+            const int who = says<msg::target::hold, msg::target::resume, msg::target::done, msg::cmd::restart>(id, e);
             if (who >= 0 && who != id && g_services[id].need & kNeedDebug) life_command(who, e.name);
             break;
         }
         case svc::RingOp::Broken:
             ++g_broken;
-            if (number < uint64_t(g_count) && !g_quiet) Line().s("[z-init] ").s(g_services[id].name).s(": the channel from ").s(g_services[number].name).s(" was corrupted, its events are lost").end();
+            if (const int who = svc::index_of_number(number, uint32_t(g_count)); who >= 0 && !g_quiet) Line().s("[z-init] ").s(g_services[id].name).s(": the channel from ").s(g_services[who].name).s(" was corrupted, its events are lost").end();
             break;
         default: break;
         }

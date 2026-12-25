@@ -7,7 +7,12 @@
 
 namespace zeton::svc {
 
-constexpr uint32_t kAbiVersion = 5;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last
+// 服務編號：event、Boot.id、除錯的呼叫、trace 的圖編號、面板看到的都是同一個號碼，從 1 算起；0 是「沒說」。
+// 程式裡的陣列從 0 放，只在進出的地方用這兩個換算
+constexpr uint8_t number_of_index(uint32_t index) { return uint8_t(index + 1); }
+constexpr int index_of_number(uint64_t number, uint32_t count) { return number >= 1 && number <= count ? int(number) - 1 : -1; } // -1 = 沒說，或沒有這支
+
+constexpr uint32_t kAbiVersion = 6;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last、6：服務編號從 1 算起
 constexpr uint32_t kRingVersion = 2;   // EventRing
 
 // ---- 服務的位址空間：每支都一樣。直譯器在 scxml::kSharedBase ----
@@ -57,14 +62,14 @@ constexpr uint32_t kCallReady = 1;        // MR1 = kAbiVersion、MR2 = kRingVers
 // 停住、繼續、重啟不在這裡：那些是 event，經過兩邊的圖（RingOp::ToInit）
 constexpr uint32_t kCallDebug = 2;
 enum class DebugOp : uint8_t {
-    Attach = 1,       // 把它的執行緒給我（kSlotTarget + 編號）。沒在跑、也沒停著：失敗
+    Attach = 1,       // 把它的執行緒給我（kSlotTarget + 編號 − 1）。沒在跑、也沒停著：失敗
     Page,             // MR2 = 位址、MR3 = 第幾格窗口、MR4 = 1 要能寫 → 對映在 kWindowVa
     Sync,             // MR2 = 第幾格窗口：那一頁的程式改過了
     Event,            // MR2–MR7 = 事件名稱：送給它的主圖
     Reload,           // MR2 = 幾個 byte（在 kStageVa）：換成這張狀態圖，重啟它。回覆 MR1 = 新的原文的實體位址。失敗：讀不懂、名稱不同、太大，舊的照用
 };
-// z-init → z-debugd：service.fault、service.trap、service.held、service.up、service.gone，data = 服務編號 | FaultKind << 8（只有前兩個有）
-// z-debugd → z-init（ToInit）：debug.hold、debug.resume、debug.done、cmd.restart，data = 服務編號。圖在 z-service.scxml、z-target.scxml
+// z-init → z-debugd：service.fault、service.trap、service.held、service.up、service.gone（service.proto）
+// z-debugd → z-init（ToInit）：target.hold、target.resume、target.done、cmd.restart（target.proto、cmd.proto）。圖在 z-service.scxml、z-target.scxml
 
 struct ScreenInfo {                       // kScreenVa，唯讀。fb_size = 0：這台沒有畫面給它用
     uint64_t fb_size, fb_offset;          // 第一個點在 kFbVa + fb_offset
@@ -86,7 +91,7 @@ struct Scene {
 static_assert(sizeof(Scene) <= 4096);
 struct Boot {
     uint64_t magic;                       // kBootMagic
-    uint32_t abi, id;
+    uint32_t abi, id;                     // id：服務編號，從 1 算起
     uint32_t generation;                  // 第幾次啟動
     uint32_t invoked;                     // 1 = 被別的服務用 <invoke> 叫起來的，有 #_parent
     uint64_t clock_hz, chart_size;
@@ -94,7 +99,7 @@ struct Boot {
     uint32_t peer_count, _pad;
     struct Peer {                         // 清單上和它有往來的服務
         char name[32];
-        uint32_t id;
+        uint32_t id;                      // 服務編號
         uint8_t in, out, _pad[2];         // 有沒有對方送來的、送過去的通道
     } peer[kMaxPeers];
 };
@@ -170,7 +175,7 @@ struct EventRing {
         RingOp op;
         uint8_t child;                    // ToChild：哪一個 invoke
         char name[48];                    // 最長 47
-        uint8_t body[kBodyMax];           // Event：照 messages.xml 的欄位；其他的 op：一個 uint64_t（number_of）
+        uint8_t body[kBodyMax];           // Event：照 msg/*.proto 的欄位；其他的 op：一個 uint64_t（number_of）
     } e[kEntries];
 };
 static_assert(sizeof(EventRing::Entry) == 96 && offsetof(EventRing::Entry, body) % 8 == 0 && sizeof(EventRing) <= 4096);

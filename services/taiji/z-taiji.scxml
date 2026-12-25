@@ -6,14 +6,14 @@
     <transition event="pick.none" target="waiting"/> <!-- 都不在 -->
   </state>
   <state id="yang_monitors"> <!-- 陽值班，陰訓練 -->
-    <onentry><send event="role.monitor" target="#z-yang"/><send event="role.train" target="#z-yin"/></onentry>
+    <onentry><send event="taiji.monitor" target="#z-yang"/><send event="taiji.train" target="#z-yin"/></onentry>
     <transition event="service.fault"><send event="service.fault" target="#z-yang"/></transition> <!-- 有服務當掉，交給值班的 -->
     <transition event="peer.down.z-yang" target="choosing"/> <!-- 值班的當掉，換人 -->
     <transition event="peer.up timeout" target="yang_monitors"/> <!-- 有一支剛起來，角色再說一次／每 10 秒也再說一次，免得漏掉 -->
     <transition event="swap" target="choosing"/> <!-- 要求互換 -->
   </state>
   <state id="yin_monitors"> <!-- 陰值班，陽訓練 -->
-    <onentry><send event="role.monitor" target="#z-yin"/><send event="role.train" target="#z-yang"/></onentry>
+    <onentry><send event="taiji.monitor" target="#z-yin"/><send event="taiji.train" target="#z-yang"/></onentry>
     <transition event="service.fault"><send event="service.fault" target="#z-yin"/></transition> <!-- 有服務當掉，交給值班的 -->
     <transition event="peer.down.z-yin" target="choosing"/> <!-- 值班的當掉，換人 -->
     <transition event="peer.up timeout" target="yin_monitors"/> <!-- 有一支剛起來，角色再說一次／每 10 秒也再說一次，免得漏掉 -->

@@ -47,7 +47,7 @@ void mailbox::result(trace::Ack a) {
     zt::post(events[uint32_t(a)]);
 }
 bool mailbox::known() {
-    if (id >= 0 && uint32_t(id) != zt::id()) return true;
+    if (id >= 0 && uint32_t(id) != me()) return true;
     result(id < 0 ? trace::Ack::NoModule : trace::Ack::Denied);
     return false;
 }
@@ -69,7 +69,7 @@ void mailbox::continuing() {
     result(t.watchers & kGdb ? trace::Ack::Busy : t.halted_now() ? trace::Ack::Ok : trace::Ack::Running);
 }
 void mailbox::reloading() {
-    const bool ok = id >= 0 && uint32_t(id) != zt::id() && ask(svc::DebugOp::Reload, uint32_t(id), size);
+    const bool ok = id >= 0 && uint32_t(id) != me() && ask(svc::DebugOp::Reload, uint32_t(id), size);
     if (ok) trace_chart(uint32_t(id), g_answer, size);
     answer = ok ? trace::Ack::Ok : id < 0 ? trace::Ack::NoModule : trace::Ack::LoadFailed;
     zt::post(ok ? "reload.ok" : "reload.failed");

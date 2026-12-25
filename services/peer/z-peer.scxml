@@ -2,7 +2,7 @@
      again 只有「z-demo 死掉，再回來」才到得了 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-peer" initial="here">
   <state id="here" initial="first"> <!-- z-demo 在不在 -->
-    <transition event="ball"><send event="ball.back" target="#z-demo"/></transition>
+    <transition event="ball"><send event="ball_back" target="#z-demo"/></transition>
     <transition event="number"/>    <!-- 動作在 peer.cpp -->
     <transition event="scribble"/>
     <transition event="spoof"/>

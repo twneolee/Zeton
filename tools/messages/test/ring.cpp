@@ -24,22 +24,26 @@ int main() {
     svc::EventRing::Entry e;
 
     // 照規矩送：填多少收多少；短的，沒說的欄位是 0；後面多的略過
-    CHECK(svc::push(r, svc::RingOp::Event, svc::pack(msg::disk_ready{.disk = 7, .times = 0x12345678}), "disk.ready"));
+    CHECK(svc::push(r, svc::RingOp::Event, svc::pack(msg::disk::ready{.disk = 7, .times = 0x12345678}), "disk.ready"));
     CHECK(svc::pop(r, e) == svc::Pop::Ok && e.size == 8 && !std::strcmp(e.name, "disk.ready"));
-    CHECK(svc::unpack<msg::disk_ready>(e.body).disk == 7 && svc::unpack<msg::disk_ready>(e.body).times == 0x12345678);
-    CHECK(svc::unpack<msg::disk_query>(e.body).disk == 7);
-    CHECK(svc::push(r, svc::RingOp::Event, svc::pack(msg::disk_query{.disk = 9}), "disk.ready") && svc::pop(r, e) == svc::Pop::Ok && e.size == 2);
-    CHECK(svc::unpack<msg::disk_ready>(e.body).disk == 9 && svc::unpack<msg::disk_ready>(e.body).times == 0);
+    CHECK(svc::unpack<msg::disk::ready>(e.body).disk == 7 && svc::unpack<msg::disk::ready>(e.body).times == 0x12345678);
+    CHECK(svc::unpack<msg::disk::query>(e.body).disk == 7);
+    CHECK(svc::push(r, svc::RingOp::Event, svc::pack(msg::disk::query{.disk = 9}), "disk.ready") && svc::pop(r, e) == svc::Pop::Ok && e.size == 2);
+    CHECK(svc::unpack<msg::disk::ready>(e.body).disk == 9 && svc::unpack<msg::disk::ready>(e.body).times == 0);
     CHECK(svc::push(r, svc::RingOp::Event, {}, "x"));
     r.e[(r.head - 1) % svc::EventRing::kEntries].body[4] = 0xFF; // size 說 0，後面卻有東西：當成 0
-    CHECK(svc::pop(r, e) == svc::Pop::Ok && svc::unpack<msg::disk_ready>(e.body).times == 0);
+    CHECK(svc::pop(r, e) == svc::Pop::Ok && svc::unpack<msg::disk::ready>(e.body).times == 0);
     CHECK(svc::push(r, svc::RingOp::Event, {}, "x"));
     r.e[(r.head - 1) % svc::EventRing::kEntries].size = 41;
     CHECK(svc::pop(r, e) == svc::Pop::Broken);
     char text[64];
     CHECK(svc::find_message(msg::kDefs, "disk.ready") && !svc::find_message(msg::kDefs, "disk.read") && !svc::find_message(msg::kDefs, "disk.ready2"));
-    svc::format(*svc::find_message(msg::kDefs, "disk.ready"), svc::pack(msg::disk_ready{.disk = 1, .times = 3}).b, text, sizeof text);
+    svc::format(*svc::find_message(msg::kDefs, "disk.ready"), svc::pack(msg::disk::ready{.disk = 1, .times = 3}).b, text, sizeof text);
     CHECK(!std::strcmp(text, "disk=1, times=3"));
+    svc::format(*svc::find_message(msg::kDefs, "service.fault"), svc::pack(msg::service::fault{.service = 7, .kind = msg::service::FAULT_KIND_PAGE}).b, text, sizeof text);
+    CHECK(!std::strcmp(text, "service=7, kind=PAGE"));
+    svc::format(*svc::find_message(msg::kDefs, "service.fault"), svc::pack(msg::service::fault{.service = 7, .kind = 99}).b, text, sizeof text);
+    CHECK(!std::strcmp(text, "service=7, kind=99")); // 不認得的印數字
 
     std::mt19937_64 rnd(1);
     uint64_t sum = 0, ok = 0, broken = 0;

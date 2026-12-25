@@ -1,13 +1,13 @@
 <!-- z-gfx：畫面服務（階段二 §9.1，P3）。文字放在共用的文字頁，每 100 ms 看一次、只畫有變的字，不經過圖 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-gfx" initial="claiming">
   <state id="claiming"> <!-- 要畫面：開始算 1 秒；z-init 說可以才畫，免得兩邊一起畫 -->
-    <onentry><send event="screen.want" target="#z-init"/></onentry>
+    <onentry><send event="gfx.want" target="#z-init"/></onentry>
     <transition event="screen.yours" target="showing"/> <!-- 給你畫 -->
     <transition event="screen.none" target="headless"/> <!-- 這台沒有螢幕 -->
     <transition event="timeout" target="claiming"/> <!-- 1 秒沒回答，再問一次 -->
   </state>
   <state id="showing" initial="framebuffer"> <!-- 畫面歸我：接上文字頁和畫面，開始每 100 ms 看一次 -->
-    <transition event="error.*" target="headless"><send event="screen.back" target="#z-init"/></transition> <!-- error.map：畫面接不上，還給 z-init -->
+    <transition event="error.*" target="headless"><send event="gfx.back" target="#z-init"/></transition> <!-- error.map：畫面接不上，還給 z-init -->
     <state id="framebuffer"> <!-- 基本畫面：改畫到韌體給的畫面，整個重畫一次 -->
       <transition event="display.found" target="probing"/> <!-- 找到顯示卡（之後做） -->
     </state>

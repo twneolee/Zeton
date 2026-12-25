@@ -33,8 +33,8 @@ class fix {
     void say_it(const char* what) { Line().s("[z-init] fix: ").s(g_services[target].name).s(what).end(); }
 
   public:
-    void fill(msg::fix_accepted& m) { m.service = uint8_t(target); }
-    void fill(msg::fix_rejected& m) { m.service = uint8_t(wanted); }
+    void fill(msg::fix::accepted& m) { m.service = svc::number_of_index(uint32_t(target)); }
+    void fill(msg::fix::rejected& m) { m.service = svc::number_of_index(uint32_t(wanted)); }
 
     ZT_ENTER(fix, adopt) {
         const auto step = FixStep(table().fix_step);
@@ -114,7 +114,7 @@ class fix {
         sender = from;
         wanted = id;
         if (in("idle")) { target = id; asker = from; }
-        event("fix.propose");
+        event("agent.propose");
     }
     void fault(int id) { // 別的服務當掉和這次試用無關。applying：一重啟就起不來，先排著，進 trial 才處理
         if ((in("trial") || in("applying")) && id == target) event("service.fault");

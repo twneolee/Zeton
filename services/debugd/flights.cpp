@@ -8,7 +8,7 @@ void put(uint64_t v, int bytes) { for (int i = 0; i < bytes; ++i) g_trace[trace:
 void puts(const char* s, uint32_t max) { for (uint32_t i = 0; i < max && s[i]; ++i) g_trace[trace::kDataReg] = uint8_t(s[i]); }
 void commit() { *reinterpret_cast<volatile uint32_t*>(g_trace + trace::kCommitReg) = 1; }
 
-constexpr uint8_t kFirstChart = 64; // 圖編號 = 這個 + 服務編號；前面的是核心裡的模組
+constexpr uint8_t kFirstChart = 64 + 1; // 圖編號 = 64 + 服務編號（從 1 算起）；前面的是核心裡的模組
 struct { uint64_t at; bool known; } g_seen[16];
 struct { uint64_t phys; uint32_t size; } g_live[16]; // 我們起來以後才換的圖：dir() 裡還沒有
 
@@ -90,7 +90,7 @@ bool forward(uint32_t id) { // true = 還有
         if (type == trace::Type::Transition) put(e.r.b, 2);
         if (type == trace::Type::Event || type == trace::Type::Transition || type == trace::Type::Error) puts(e.name, 56);
         const auto* def = type == trace::Type::Event && e.body.size ? svc::find_message(msg::kDefs, e.name) : nullptr;
-        if (char text[256]; def && svc::format(*def, e.body.b, text, sizeof text)) { put(0, 1); puts(text, sizeof text); } // 帶的內容，照 messages.xml 寫成文字
+        if (char text[256]; def && svc::format(*def, e.body.b, text, sizeof text)) { put(0, 1); puts(text, sizeof text); } // 帶的內容，照 zeton/msg/*.proto 寫成文字
         commit();
     }
     return true;

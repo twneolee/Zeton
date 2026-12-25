@@ -34,25 +34,25 @@ void post(const char* event);
 bool send_parent(const char* event, const zeton::svc::Body& body = {}); // 給用 <invoke> 叫起我的那一方
 void log(const char* text);
 void progress(uint64_t n);            // 告訴 z-init 做到哪裡（Status::progress）
-uint32_t id();                       // 自己是第幾支服務
+uint32_t id();                       // 自己的服務編號：從 1 算起，0 是「沒說」。event 裡的 service 也是這個號碼
 uint64_t clock_hz();                 // sys::now() 一秒走多少
 const char* event();                 // 正在處理的事件
 // 直接送給別的服務（圖上寫 <send event="…" target="#z-…"/> 也一樣），services.xml 要有 <send to="…"/>。
 // 不等對方；false = 清單上沒有這條、對方來不及收（滿了），或名稱是 done、error、peer 這類結果（只有自己和框架能送）
-//   zt::send("z-fsd", msg::disk_ready{.disk = 1, .times = 3});     有哪些 event、帶什麼：zeton/messages.xml
+//   zt::send("z-fsd", msg::disk::ready{.disk = 1, .times = 3});     有哪些 event、帶什麼：zeton/msg/*.proto
 bool send(const char* service, const char* event, const zeton::svc::Body& body);
 template <class M> bool send(const char* service, const M& m) { return send(service, M::kName, zeton::svc::pack(m)); }
 const char* from();                  // 正在處理的事件是哪支服務直接送來的（z-init 蓋的，假冒不了）；"" = 不是別人送的
 const zeton::svc::Body& body();      // 它的內容
 inline bool same(const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
-// 正在處理的事件帶的：const auto m = zt::get<msg::disk_ready>()。不是這個事件、或對方沒說的欄位，都是 0
+// 正在處理的事件帶的：const auto m = zt::get<msg::disk::ready>()。不是這個事件、或對方沒說的欄位，都是 0
 template <class M> M get() { return same(event(), M::kName) ? zeton::svc::unpack<M>(body()) : M{}; }
 // 圖上的 <send> 帶什麼，寫在 class 的 fill()（zeton/fill.h）；轉送也是：fill(msg::x& m) { m = zt::get<msg::x>(); }
 
 bool up(const char* service);         // 往來的那支服務現在在不在
 
 // ---- 一張圖同時跑好幾份（z-target 每支服務一份）。第幾份：0 是主圖，1 起是這裡開的和 <invoke> 叫起的 ----
-// key：這一份的號碼。收到的 event 有 key 欄位（messages.xml）時，交給號碼相同的那幾份，主圖不會收到；一份都沒有才給主圖。-1 = 沒有號碼
+// key：這一份的號碼。收到的 event 有 key 欄位（zeton/msg/*.proto）時，交給號碼相同的那幾份，主圖不會收到；一份都沒有才給主圖。-1 = 沒有號碼
 int open(const char* file, void* self, int64_t key); // self = 那張圖的 class 的物件。回傳 -1 = 沒有空位，或讀不懂
 template <class T> int open(const char* file, T* self, int64_t key = -1) { fills<T>(); return open(file, static_cast<void*>(self), key); }
 void close(int session);                         // 先做完 <onexit>
@@ -65,7 +65,7 @@ void on_message(bool (*fn)(const char* event, const zeton::svc::Body& body));
 // 圖上自訂的對象（<send target="#_target">）：框架不認得的交給 fn。Failed：圖會收到 error.communication
 enum class Sent : uint8_t { NotMine, Ok, Failed };
 void on_send(Sent (*fn)(int from, const char* target, const char* event, const zeton::svc::Body& body));
-// 圖上 <send target="#z-init">：screen.* 給 z-screen、fix.* 給 z-fix。只有 services.xml 有寫 <need> 的才算數
+// 圖上 <send target="#z-init">：gfx.* 給 z-screen、agent.* 給 z-fix。只有 services.xml 有寫 <need> 的才算數
 bool to_init(const char* event, const zeton::svc::Body& body); // 只有負責除錯的那支：叫 z-init 對服務做事
 template <class M> bool to_init(const M& m) { return to_init(M::kName, zeton::svc::pack(m)); }
 } // namespace zt

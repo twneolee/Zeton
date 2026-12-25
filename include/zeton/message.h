@@ -1,4 +1,4 @@
-// Zeton — 服務之間的 event 帶的資料（階段二 §4.2）。格式寫在 zeton/messages.xml，tools/messages 產生 zeton/messages.h（msg::…）
+// Zeton — 服務之間的 event 帶的資料（階段二 §4.2）。定義在 zeton/msg/*.proto，tools/messages 產生 zeton/messages.h（msg::…）
 //
 // 像 protobuf：只能在最後面加欄位。收的先整個清成 0，再抄自己認得、對方也有給的部分，所以新舊兩邊可以互送，不用一起重新 build。
 // 對方不可信：size 超過 40 整筆不收（svc::pop），數字的範圍由收的函式檢查。
@@ -31,7 +31,8 @@ template <class M> M unpack(const Body& o) { return unpack<M>(o.b); }
 
 // 同一份定義的表：給不認得型別的人用（面板印內容、框架看 key）
 enum class FieldType : uint8_t { U8, U16, U32, U64, I32, I64, Bool };
-struct FieldDef { const char* name; FieldType type; uint8_t at; };
+struct EnumName { const char* name; uint8_t value; };                                // 最後一個的 name 是 nullptr
+struct FieldDef { const char* name; FieldType type; uint8_t at; const EnumName* names; }; // names：enum 才有
 struct MessageDef { const char* event; const FieldDef* field; uint8_t count; int8_t key; }; // key：第幾個欄位（0 起）；-1 = 沒有
 inline uint64_t field_value(const FieldDef& f, const uint8_t (&b)[kBodyMax]) { // I32、I64 是補好正負號的
     static constexpr uint8_t bytes[] = {1, 2, 4, 8, 4, 8, 1};
@@ -47,7 +48,7 @@ template <size_t N> const MessageDef* find_message(const MessageDef (&all)[N], c
     }
     return nullptr;
 }
-// "disk=1, times=3"。回傳幾個字；放不下就停在放得下的地方
+// "disk=1, times=3"、"service=7, kind=PAGE"。回傳幾個字；放不下就停在放得下的地方
 inline uint32_t format(const MessageDef& m, const uint8_t (&b)[kBodyMax], char* out, uint32_t cap) {
     uint32_t n = 0;
     auto add = [&](const char* s) { for (; *s && n + 1 < cap; ++s) out[n++] = *s; };
@@ -63,7 +64,9 @@ inline uint32_t format(const MessageDef& m, const uint8_t (&b)[kBodyMax], char* 
         if (i) add(", ");
         add(m.field[i].name);
         add("=");
-        add(t + k);
+        const char* word = t + k;
+        for (const EnumName* e = m.field[i].names; e && e->name; ++e) if (e->value == field_value(m.field[i], b)) word = e->name; // 不認得的印數字
+        add(word);
     }
     if (cap) out[n] = 0;
     return n;

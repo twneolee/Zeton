@@ -54,7 +54,7 @@ add_custom_command(OUTPUT ${ZETON_SCXML_IMAGE}
   COMMENT "連結 libscxml.img（共用的直譯器）")
 add_custom_target(zeton_scxml_image DEPENDS ${ZETON_SCXML_IMAGE})
 
-# 一支服務：zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml … [VERSION 1.0] [INTERPRETER n] [SESSIONS 子圖最多同時幾份] [MESSAGES 多加欄位的.xml])
+# 一支服務：zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml … [VERSION 1.0] [INTERPRETER n] [SESSIONS 子圖最多同時幾份] [MESSAGES 放新版 .proto 的目錄])
 #   → services/z-demo.elf、services/z-demo.statemap，並用 tools/scxml-check 比對圖和程式
 set(ZETON_SERVICE_FILES "" CACHE INTERNAL "")
 set(ZETON_SERVICE_TARGETS "" CACHE INTERNAL "")
@@ -76,9 +76,10 @@ function(zeton_service name)
   if(S_MESSAGES) # 這一支用自己的 messages.h：放在最前面找
     set(_own ${CMAKE_BINARY_DIR}/generated-${name})
     file(MAKE_DIRECTORY ${_own}/zeton)
+    file(GLOB _newer CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/${S_MESSAGES}/*.proto)
     add_custom_command(OUTPUT ${_own}/zeton/messages.h
-      COMMAND $<TARGET_FILE:zeton-messages> ${ZETON_MESSAGES_XML} --extend ${CMAKE_SOURCE_DIR}/${S_MESSAGES} -o ${_own}/zeton/messages.h
-      DEPENDS zeton-messages ${ZETON_MESSAGES_XML} ${CMAKE_SOURCE_DIR}/${S_MESSAGES}
+      COMMAND $<TARGET_FILE:zeton-messages> ${ZETON_MSG_DIR} --extend ${CMAKE_SOURCE_DIR}/${S_MESSAGES} -o ${_own}/zeton/messages.h
+      DEPENDS zeton-messages ${ZETON_MSG_FILES} ${_newer}
       COMMENT "產生 ${name} 的 messages.h")
     add_custom_target(${_t}_messages_h DEPENDS ${_own}/zeton/messages.h)
     add_dependencies(${_t}_obj ${_t}_messages_h)
@@ -91,8 +92,8 @@ function(zeton_service name)
   set(_out ${CMAKE_BINARY_DIR}/services/${name})
   add_custom_command(OUTPUT ${_out}.statemap
     COMMAND $<TARGET_FILE:zeton-statemap> ${_out}.elf -o ${_out}.statemap
-    COMMAND $<TARGET_FILE:zeton-scxml-check> ${_out}.elf ${ZETON_SERVICES_XML} ${ZETON_MESSAGES_XML}
-    DEPENDS ${_out}.elf zeton-statemap zeton-scxml-check ${ZETON_SERVICES_XML} ${ZETON_MESSAGES_XML}
+    COMMAND $<TARGET_FILE:zeton-scxml-check> ${_out}.elf ${ZETON_SERVICES_XML} ${ZETON_MSG_DIR}
+    DEPENDS ${_out}.elf zeton-statemap zeton-scxml-check ${ZETON_SERVICES_XML} ${ZETON_MSG_FILES}
     COMMENT "比對 ${name} 的圖和程式")
   add_custom_target(${_t}_map DEPENDS ${_out}.statemap)
   add_dependencies(${_t}_map ${_t})

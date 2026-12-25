@@ -54,14 +54,15 @@ add_subdirectory(${ZETON_TOOLS_DIR}/elf2efi ${CMAKE_BINARY_DIR}/tools/elf2efi)  
 add_subdirectory(${ZETON_TOOLS_DIR}/states ${CMAKE_BINARY_DIR}/tools/states)    # 螢幕上的 state 清單
 add_subdirectory(${ZETON_TOOLS_DIR}/scxml-check ${CMAKE_BINARY_DIR}/tools/scxml-check) # 圖和動作對不對得上
 
-# 服務之間的 event 帶什麼（include/zeton/messages.xml）→ generated/zeton/messages.h
+# 服務之間的 event 帶什麼（include/zeton/msg/*.proto）→ generated/zeton/messages.h
 add_subdirectory(${ZETON_TOOLS_DIR}/messages ${CMAKE_BINARY_DIR}/tools/messages)
-set(ZETON_MESSAGES_XML ${CMAKE_SOURCE_DIR}/include/zeton/messages.xml)
+set(ZETON_MSG_DIR ${CMAKE_SOURCE_DIR}/include/zeton/msg)
+file(GLOB ZETON_MSG_FILES CONFIGURE_DEPENDS ${ZETON_MSG_DIR}/*.proto)
 set(ZETON_GENERATED ${CMAKE_BINARY_DIR}/generated)
 file(MAKE_DIRECTORY ${ZETON_GENERATED}/zeton)
 add_custom_command(OUTPUT ${ZETON_GENERATED}/zeton/messages.h
-  COMMAND $<TARGET_FILE:zeton-messages> ${ZETON_MESSAGES_XML} --lock ${CMAKE_SOURCE_DIR}/include/zeton/messages.lock -o ${ZETON_GENERATED}/zeton/messages.h
-  DEPENDS zeton-messages ${ZETON_MESSAGES_XML} ${CMAKE_SOURCE_DIR}/include/zeton/messages.lock
+  COMMAND $<TARGET_FILE:zeton-messages> ${ZETON_MSG_DIR} --lock ${CMAKE_SOURCE_DIR}/include/zeton/messages.lock -o ${ZETON_GENERATED}/zeton/messages.h
+  DEPENDS zeton-messages ${ZETON_MSG_FILES} ${CMAKE_SOURCE_DIR}/include/zeton/messages.lock
   COMMENT "產生 zeton/messages.h")
 add_custom_target(zeton_messages_h DEPENDS ${ZETON_GENERATED}/zeton/messages.h)
 
@@ -75,11 +76,11 @@ set(ZETON_SERVICES_XML ${CMAKE_SOURCE_DIR}/services/services.xml)
 zeton_service(z-debugd DIR services/debugd SOURCES debugd.cpp gdb.cpp target.cpp mailbox.cpp serial.cpp flights.cpp CHARTS z-debugd.scxml z-gdb.scxml z-target.scxml z-mailbox.scxml SESSIONS 8)
 zeton_service(z-gfx DIR services/gfx SOURCES gfx.cpp ../../libs/text/text.cpp CHARTS z-gfx.scxml)
 zeton_service(z-taiji DIR services/taiji SOURCES taiji.cpp CHARTS z-taiji.scxml)
-zeton_service(z-yang DIR services/watcher SOURCES watcher.cpp CHARTS z-watcher.scxml)
-zeton_service(z-yin DIR services/watcher SOURCES watcher.cpp CHARTS z-watcher.scxml)
+zeton_service(z-yang DIR services/agent SOURCES agent.cpp CHARTS z-agent.scxml)
+zeton_service(z-yin DIR services/agent SOURCES agent.cpp CHARTS z-agent.scxml)
 zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml z-demo-steps.scxml)
 zeton_service(z-echo DIR services/echo SOURCES echo.cpp CHARTS z-echo.scxml)
-zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml MESSAGES services/peer/newer.xml) # 測試用：event 的定義比別人新
+zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml MESSAGES services/peer/newer) # 測試用：event 的定義比別人新
 zeton_service(z-old DIR services/old SOURCES old.cpp CHARTS z-old.scxml INTERPRETER 999)  # 測試用：z-init 要拒絕它
 zeton_state_table()
 

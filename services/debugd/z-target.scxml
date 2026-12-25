@@ -6,11 +6,11 @@
     <transition event="watch.on" target="watched"/> <!-- 有人要看 -->
   </state>
   <state id="noting"> <!-- 抄現場：暫存器、狀態頁、飛行紀錄，500 ms 內要做完 -->
-    <transition event="done error.*" target="free"><send event="debug.done" target="#_init"/></transition> <!-- 抄完了／抄不到，照樣讓它重啟 -->
+    <transition event="done error.*" target="free"><send event="target.done" target="#_init"/></transition> <!-- 抄完了／抄不到，照樣讓它重啟 -->
   </state>
   <state id="skipping"> <!-- 放行：確定那裡已經不是中斷點 -->
-    <transition event="done" target="free"><send event="debug.hold" target="#_init"/><send event="debug.resume" target="#_init"/></transition>
-    <transition event="error.*" target="free"><send event="debug.done" target="#_init"/></transition> <!-- error.breakpoint：中斷點還留在程式裡，只能重啟 -->
+    <transition event="done" target="free"><send event="target.hold" target="#_init"/><send event="target.resume" target="#_init"/></transition>
+    <transition event="error.*" target="free"><send event="target.done" target="#_init"/></transition> <!-- error.breakpoint：中斷點還留在程式裡，只能重啟 -->
   </state>
   <state id="watched" initial="joining"> <!-- 有人在看 -->
     <transition event="watch.on"/> <!-- 又多一個人 -->
@@ -26,7 +26,7 @@
       <transition event="service.held" target="halted"/> <!-- 上次等太久，現在才停好 -->
     </state>
     <state id="holding"> <!-- 留住它：請 z-init 停著不要重啟 -->
-      <onentry><send event="debug.hold" target="#_init"/></onentry>
+      <onentry><send event="target.hold" target="#_init"/></onentry>
       <transition event="service.held" target="halted"/> <!-- z-init 說停好了 -->
       <transition event="timeout" target="running"><send event="halt.failed" target="#_watchers"/></transition> <!-- 1 秒還沒停好 -->
     </state>
@@ -38,7 +38,7 @@
       <transition event="cmd.restart"><send event="cmd.restart" target="#_init"/></transition> <!-- 重啟它 -->
     </state>
     <state id="resuming"> <!-- 準備繼續：寫回暫存器、放中斷點、設單步 -->
-      <transition event="done" target="running"><send event="debug.resume" target="#_init"/></transition>
+      <transition event="done" target="running"><send event="target.resume" target="#_init"/></transition>
       <transition event="error.*" target="halted"/> <!-- error.write：寫不進去 -->
     </state>
     <state id="gone"> <!-- 不在了：等它再起來，停點留著 -->
@@ -48,7 +48,7 @@
     </state>
   </state>
   <state id="releasing"> <!-- 收乾淨：拿掉中斷點、停點、單步 -->
-    <transition event="done" target="free"><send event="debug.resume" target="#_init"/></transition>
+    <transition event="done" target="free"><send event="target.resume" target="#_init"/></transition>
     <transition event="error.*" target="free"><send event="cmd.restart" target="#_init"/></transition> <!-- error.write：拿不掉，重啟才乾淨 -->
   </state>
 </scxml>

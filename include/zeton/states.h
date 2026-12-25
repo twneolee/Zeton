@@ -19,7 +19,7 @@ struct Header {
     uint32_t codes, bits, glyph_count, _pad;       // uint16_t[]（由小到大）、每字 kGlyphBytes
 };
 struct Chart {
-    char name[32];                                 // 服務名稱（z-watcher 一張圖給兩支服務用，所以不是圖的名稱）
+    char name[32];                                 // 服務名稱（z-agent 一張圖給兩支服務用，所以不是圖的名稱）
     uint32_t first, count;
 };
 struct State {

@@ -119,10 +119,10 @@ void check_screen() {
         ok = takes_over();
         n = entry(gfx).restarts;
         if (dbg >= 0) { // 停著給人看的不算沒在畫
-            life_event(gfx, "debug.hold");
+            life_event(gfx, "target.hold");
             say("[z-init] z-gfx is held, this line is not on the screen yet\n");
             ok = ok && life_in(gfx, "held") && !until([&] { return !screen_in("lent") || entry(gfx).restarts != n; }, 1500);
-            life_event(gfx, "debug.resume");
+            life_event(gfx, "target.resume");
             ok = ok && takes_over() && entry(gfx).restarts == n;
         }
         call(base(gfx) + kThread, Method::Suspend);
@@ -153,6 +153,23 @@ void check_ai() {
     ok = until(yin_watches, 5000);
     check("when the AI on watch dies the other one takes over", ok);
     check("the AIs swap when asked", send_event(taiji, "swap") && until(yang_watches, 3000));
+
+    // 服務編號 0 是「沒說」，99 沒有這支：都不能當成某一支。替 z-yang、z-debugd 寫進它們的通道（它們現在閒著，不會同時寫）
+    {
+        uint32_t made[kMaxServices];
+        for (int i = 0; i < g_count; ++i) made[i] = entry(i).generation;
+        const uint32_t t = status_of(yang).transitions;
+        static constexpr uint8_t unnamed[] = {0, 99};
+        ok = until([] { return in(yang, "monitoring"); }, 1000);
+        for (uint8_t who : unnamed) {
+            ok = ok && svc::push(from_service(yang), svc::RingOp::ToInit, svc::pack(msg::agent::propose{.service = who}), "agent.propose");
+            if (dbg >= 0) ok = ok && svc::push(from_service(dbg), svc::RingOp::ToInit, svc::pack(msg::cmd::restart{.service = who}), "cmd.restart") && send_event(dbg, msg::service::gone{.service = who});
+            ok = ok && send_event(yang, msg::service::fault{.service = who});
+        }
+        ok = ok && until([&] { return status_of(yang).transitions >= t + 4 && in(yang, "monitoring"); }, 3000) && !until([] { return !fix_in("idle"); }, 100);
+        for (int i = 0; i < g_count; ++i) ok = ok && entry(i).generation == made[i];
+        check("service number 0 means nobody", ok);
+    }
 
     ok = true;
     table().tried = 0;

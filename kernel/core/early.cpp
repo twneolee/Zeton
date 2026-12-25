@@ -14,7 +14,7 @@ using namespace zeton;
 extern "C" __attribute__((visibility("hidden"))) char __kernel_start[], __kernel_end[];
 
 namespace {
-constexpr int kTables = 16; // 根 1 ＋ 高位址 2 ＋ 恆等對映最多 6 處 × 2 ＋ 1
+constexpr int kTables = 18; // 根 1 ＋ 高位址 2 ＋ 恆等對映最多 7 處 × 2 ＋ 1
 alignas(4096) __attribute__((visibility("hidden"))) uint64_t g_early_tables[kTables][512];
 
 struct Builder {
@@ -57,6 +57,10 @@ extern "C" uint64_t zeton_early_map(const BootInfo* bi, uint64_t kphys, uint64_t
         b.map(a, a, Prot{true, false, false, MemKind::Device});
     }
     if (bi->magic == kBootInfoMagic && bi->version == kBootInfoVersion)
-        if (uint64_t box = find_logbox(*bi)) b.map(box, box, rwx);
+        if (uint64_t box = find_logbox(*bi)) {
+            b.map(box, box, rwx);
+            const uint64_t fb = bi->framebuffer.base & ~(kLargePage - 1); // 收日誌的開機：kmain 的 mark 要畫
+            if (fb) b.map(fb, fb, Prot{true, false, false, MemKind::WriteCombine});
+        }
     return b.ok ? reinterpret_cast<uint64_t>(g_early_tables[0]) : 0;
 }

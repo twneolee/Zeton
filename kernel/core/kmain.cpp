@@ -20,9 +20,21 @@ static void run_global_constructors() {
     for (auto* f = __init_array_start; f != __init_array_end; ++f) (*f)();
 }
 
+// 收日誌的開機才有：字還印不出來以前，每走一步在左上角畫一個白方塊。實機停住時，照片數得出停在哪
+static void mark(const BootInfo* bi, uint32_t n) {
+    const Framebuffer& f = bi->framebuffer;
+    if (!f.base || !find_logbox(*bi) || (f.base & 0x1FFFFF) + uint64_t(f.pixels_per_line) * 4 * 40 > 0x200000) return;
+    auto* p = reinterpret_cast<volatile uint32_t*>(f.base); // 暫時頁表有對映它開頭的 2 MiB
+    for (uint32_t y = 8; y < 32; ++y) for (uint32_t x = 0; x < 24; ++x) p[uint64_t(y) * f.pixels_per_line + 8 + (n - 1) * 32 + x] = 0xFFFFFF;
+    asm volatile("" ::: "memory");
+}
+
 // entry.S 呼叫：已經在高位址，用的還是暫時頁表。兩個參數都是實體位址（暫時頁表有恆等對映）
 extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
+    const bool sane = bi && bi->magic == kBootInfoMagic && bi->version == kBootInfoVersion;
+    if (sane) mark(bi, 1);   // 進了核心，暫時頁表能用
     arch::cpu_init();
+    if (sane) mark(bi, 2);   // 例外處理好了：之後當掉會印在日誌、20 秒後重開
     if (!bi || bi->magic != kBootInfoMagic || bi->version != kBootInfoVersion) {
         arch::early_console_init(nullptr);
         klog::line("boot", "invalid BootInfo, halting");
@@ -31,6 +43,7 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
     run_global_constructors();
     if (uint64_t box = find_logbox(*bi)) klog::attach(reinterpret_cast<LogBox*>(box), bi->platform.clock_hz); // 暫時頁表有對映它
     arch::early_console_init(&bi->platform);
+    mark(bi, 3);             // 序列埠看過了；接著建正式頁表
     if (const char* err = mm::init(bi, kernel_phys)) {
         klog::puts("\n[mm] FATAL: ");
         klog::puts(err);

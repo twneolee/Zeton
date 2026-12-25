@@ -22,6 +22,14 @@ inline uint8_t inb(uint16_t port) {
 }
 
 uint16_t COM1 = 0x3F8;
+bool tx_empty() { // 一個字 87 微秒；最多等約 0.2 秒（一次 inb 約 1 微秒）
+    for (uint32_t i = 0; i < 200000; ++i) {
+        const uint8_t s = inb(COM1 + 5);
+        if (s != 0xFF && s & 0x20) return true;
+        asm volatile("pause");
+    }
+    return false;
+}
 
 } // namespace
 
@@ -42,6 +50,8 @@ void early_console_init(const PlatformInfo* p) {
     outb(COM1 + 3, 0x03); // 8N1
     outb(COM1 + 2, 0xC7); // FIFO
     outb(COM1 + 4, 0x0B);
+    // 筆電的 EC 可能只接了暫存器、後面沒有東西：傳送永遠不會變空。等不到就當作沒有
+    if (!tx_empty()) COM1 = 0;
 }
 
 void step_mode(bool) {} // 單步的開關全在暫存器現場裡
@@ -49,7 +59,7 @@ bool early_console_direct() { return COM1 != 0; }
 void early_console_putc(char c) {
     if (!COM1) return;
     if (c == '\n') early_console_putc('\r');
-    while ((inb(COM1 + 5) & 0x20) == 0) cpu_relax();
+    if (!tx_empty()) { COM1 = 0; return; } // 送到一半壞掉：不要陪它卡住
     outb(COM1, uint8_t(c));
 }
 

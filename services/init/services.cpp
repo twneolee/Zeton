@@ -12,8 +12,6 @@ uint64_t g_period = 0; // 計時器，單位是時鐘
 
 Entry& entry(int id) { return table().e[id]; }
 template <class T> T& outside(int id, int page) { return *reinterpret_cast<T*>(kOutsideVa + uint64_t(id) * 0x10000 + uint64_t(page) * kPage); }
-svc::EventRing& to_service(int id) { return outside<svc::EventRing>(id, 2); }
-svc::EventRing& from_service(int id) { return outside<svc::EventRing>(id, 3); }
 
 void clear_page(void* p) { memset(p, 0, kPage); }
 void ring_bell(uint32_t slot) { Msg m; m.mr[0] = 1; ipc(Op::Send, slot, m); }
@@ -130,6 +128,10 @@ void service_teardown(int id) {
     for (uint32_t i = kOutsideCopy; i < kServiceNote; ++i) call(kSelf, Method::Delete, b + i); // 不是從它的記憶體切的：一格一格刪
     call(kSelf, Method::Revoke, b + kUt);
     memset(where_of(id), 0, kSlotsPer * sizeof(uint32_t));
+    // 記憶體收回來了，它不會再送也不會再讀：和 z-init 之間的兩條通道清空，才能告訴別人它不在了（publish）。
+    // 留著的話，會被當成下一代送的，或讓下一代收到上一代的命令
+    svc::skip_all(from_service(id));
+    svc::skip_all(to_service(id));
 }
 
 namespace {
@@ -387,6 +389,8 @@ int find_service(const char* name) {
 }
 svc::Status& status_of(int id) { return outside<svc::Status>(id, 0); }
 svc::Debug& debug_of(int id) { return outside<svc::Debug>(id, 1); }
+svc::EventRing& to_service(int id) { return outside<svc::EventRing>(id, 2); }
+svc::EventRing& from_service(int id) { return outside<svc::EventRing>(id, 3); }
 void copy_status(int id, char (&state)[64], char (&event)[48]) {
     auto grab = [](char* d, const char* s, size_t n) {
         for (size_t i = 0; i < n; ++i) { char c = static_cast<const volatile char*>(s)[i]; d[i] = c >= ' ' && c < 127 ? c : 0; }

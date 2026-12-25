@@ -90,6 +90,8 @@ struct Remote { const char* id; int8_t owner; bool used; } g_remote[8];
 // 直譯器的佇列只存指標，所以從外面來的事件名稱要留一份：佇列最多 32 個，加上正在處理的
 char g_names[48][64];
 struct Origin { uint64_t data; int8_t peer; } g_origin[48], g_now{0, -1}; // 每個事件從哪來、附帶的數字；g_now = 正在處理的
+uint64_t g_with = 0;     // 圖上的 <send> 要附帶的（zt::with）
+bool g_has_with = false;
 unsigned g_name = 0;
 const char* keep(const char* prefix, const char* s) {
     g_origin[g_name % 48] = {0, -1};
@@ -206,6 +208,7 @@ void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text)
     if (t <= Trace::Exec) fly(uint8_t(t), s, a, b, t == Trace::Enter ? id : text); // 進入的 state 也記名稱：給人看的
     switch (t) {
     case Trace::Event:
+        g_has_with = false;
         put(g_status.event, text);
         g_now = text >= g_names[0] && text < g_names[0] + sizeof g_names ? g_origin[(text - g_names[0]) / 64] : Origin{0, -1};
         ++g_status.events;
@@ -249,7 +252,8 @@ void on_send(void* ctx, int, const char* ev, const char* target) {
         for (int i = 0; i < 8 && !ok; ++i)
             if (g_remote[i].used && g_remote[i].owner == s && eq(g_remote[i].id, target + 2)) { ok = !refuse(svc::kMaxPeers, false, ev) && tell_init(RingOp::ToChild, uint64_t(i), ev); break; }
     }
-    else if (target[0] == '#') ok = tell_peer(target + 1, ev, 0); // #z-…：services.xml 有寫 <send to> 才有通道
+    else if (eq(target, "#z-init")) ok = tell_init(RingOp::ToInit, g_has_with ? g_with : g_now.data, ev); // z-init 自己看是哪張圖的、這支服務可不可以送
+    else if (target[0] == '#') ok = tell_peer(target + 1, ev, g_has_with ? g_with : g_now.data); // #z-…：services.xml 有寫 <send to> 才有通道
     if (!ok) raise_to(s, "", "error.communication");
 }
 void on_log(void*, int, const char* label, const char* expr) {
@@ -496,6 +500,7 @@ void poll(void (*fn)(), uint32_t ms) { g_poll = fn; g_poll_every = g_boot.clock_
 const char* event() { return g_status.event; }
 const char* from() { return g_now.peer >= 0 ? g_boot.peer[g_now.peer].name : ""; }
 uint64_t data() { return g_now.data; }
+void with(uint64_t v) { g_with = v; g_has_with = true; }
 bool send(const char* service, const char* ev, uint64_t data) { return tell_peer(service, ev, data); }
 
 int run(void* self) {

@@ -5,6 +5,7 @@
 // 圖和綁定都從 ELF 裡讀（section zt_charts、zt_bindings），所以檢查的就是真的會跑的那一份。
 //   錯誤：圖讀不懂；綁了圖上沒有的圖、state、事件（那個動作永遠不會執行）；<invoke type="scxml"> 的 src 沒有放進程式
 //   有給服務清單：圖上每個 <send target="#z-x">、<invoke type="zeton:service" src="z-x"> 都要在清單裡，不然執行時一定失敗
+//   <send target="#z-init"> 只收 screen.*（給 z-screen）、fix.*（給 z-fix）；z-init 自己的圖只能送給 #z-… 和 #_service、#_fix、#_asker
 //   提醒：什麼動作都沒綁、也沒有可執行內容的葉 state 不提醒——很多 state 本來就只是等事件
 #include <cstdint>
 #include <cstdio>
@@ -97,11 +98,22 @@ void check_list(const scxml::XmlElement* e, const scxml::XmlElement* list, const
         const char* ev = scxml::xml_attr(c, "event");
         if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && ev && svc::reserved(ev))
             error(std::string("<send event=\"") + ev + "\" target=\"" + target + "\">: done, error and peer are reserved for a service's own results");
-        if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && !listed(list, service, "send", target + 1))
+        if (!std::strcmp(tag, "send") && target && !std::strcmp(target, "#z-init")) {
+            if (!ev || (std::strncmp(ev, "screen.", 7) && std::strncmp(ev, "fix.", 4))) error(std::string("<send event=\"") + (ev ? ev : "") + "\" target=\"#z-init\">: z-init only takes screen.* and fix.*");
+        } else if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && !listed(list, service, "send", target + 1))
             error(std::string("<send target=\"") + target + "\">: services.xml has no <send to=\"" + (target + 1) + "\"/> for " + service);
         if (!std::strcmp(tag, "invoke") && type && !std::strcmp(type, "zeton:service") && src && !listed(list, service, "invoke", src))
             error(std::string("<invoke src=\"") + src + "\">: services.xml has no <invoke to=\"" + src + "\"/> for " + service);
         check_list(c, list, service);
+    }
+}
+// z-init 自己的圖：對象寫錯了，執行時不會有人說
+void check_init_sends(const scxml::XmlElement* e) {
+    for (auto* c = e->first_child; c; c = c->next_sibling) {
+        const char* t = scxml::xml_attr(c, "target");
+        if (!std::strcmp(scxml::xml_local(c->tag), "send") && t && std::strncmp(t, "#z-", 3) && std::strcmp(t, "#_service") && std::strcmp(t, "#_fix") && std::strcmp(t, "#_asker"))
+            error(std::string("<send target=\"") + t + "\">: unknown target");
+        check_init_sends(c);
     }
 }
 // state 名稱就是函式名稱，所以不能是 C++ 保留字
@@ -213,6 +225,7 @@ int main(int argc, char** argv) {
         else if (!ev.empty() && !has_event(l->root, st, ev)) error(l->file + ": state \"" + st + "\" has no transition for event \"" + ev + "\"; the action would never run");
     }
     for (const auto& l : loaded) check_invokes(l.root, loaded);
+    if (bare) for (const auto& l : loaded) if (!std::strcmp(l.name.c_str(), "z-init")) for (const auto& k : loaded) check_init_sends(k.root);
     if (argc == 3) {
         std::ifstream lf(argv[2], std::ios::binary);
         const std::string text{std::istreambuf_iterator<char>(lf), {}};

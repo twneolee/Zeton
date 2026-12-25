@@ -37,6 +37,7 @@ const char* event();                 // 正在處理的事件
 bool send(const char* service, const char* event, uint64_t data = 0);
 const char* from();                  // 正在處理的事件是哪支服務直接送來的（z-init 蓋的，假冒不了）；"" = 不是別人送的
 uint64_t data();                     // 它附帶的數字
+void with(uint64_t data);            // 這一步裡，圖上的 <send> 改成附帶這個；沒說就是把正在處理的事件的 data() 轉送出去
 
 // ---- 一張圖同時跑好幾份（z-target 每支服務一份）。第幾份：0 是主圖，1 起是這裡開的和 <invoke> 叫起的 ----
 int open(const char* file, void* self);          // self = 那張圖的 class 的物件。-1 = 沒有空位，或讀不懂
@@ -50,5 +51,6 @@ void on_message(bool (*fn)(const char* event, uint64_t data));
 // 圖上自訂的對象（<send target="#_target">）：框架不認得的交給 fn。Failed：圖會收到 error.communication
 enum class Sent : uint8_t { NotMine, Ok, Failed };
 void on_send(Sent (*fn)(int from, const char* target, const char* event));
+// 圖上 <send target="#z-init">：screen.* 給 z-screen、fix.* 給 z-fix。只有 services.xml 有寫 <need> 的才算數
 bool to_init(const char* event, uint64_t data);  // 只有負責除錯的那支：叫 z-init 對服務做事
 } // namespace zt

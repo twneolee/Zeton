@@ -118,8 +118,8 @@ class service {
         trap = false;
         stop_children(id);
         begin(id, Phase::Stop); // 接著的 starting 才寫「完成」：中間死掉的話，接手的人看得出做到一半
+        service_teardown(id);   // 先收回記憶體、清通道，才說它不在了：別人聽到以後就可以接手它的東西
         publish(id);
-        service_teardown(id);
         Entry& e = entry(id);
         const char* next = "done";
         if (cause == Cause::Command) e.faults = 0;
@@ -170,7 +170,7 @@ class service {
         h.ctx = this;
         h.on_enter = [](void* self, int, const char* st) { static_cast<service*>(self)->enter(st); };
         h.on_exit = [](void* self, int, const char*) { static_cast<service*>(self)->deadline = 0; };
-        h.send = [](void* self, int, const char* ev, const char* to) { // 只有 #z-debugd。它不在、或說的就是它：不用告訴誰
+        h.send = [](void* self, int, const char* ev, const char* to) { // 對方不在、或說的就是它：不用告訴誰
             if (eq(to, "#z-debugd")) tell_debugd(static_cast<service*>(self)->id, ev);
         };
         *why = "out of memory";

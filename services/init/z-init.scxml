@@ -20,6 +20,7 @@
     </state>
   </state>
   <state id="primary" initial="backup"> <!-- 當主的 -->
+    <transition event="reboot.due" target="rebooting"/> <!-- 收日誌的開機：20 秒到了 -->
     <state id="backup"> <!-- 建立備援：再叫起一隻 z-init -->
       <transition event="done" target="services"/> <!-- 備援好了 -->
       <transition event="error.*" target="alone"/> <!-- 建不出來 -->
@@ -34,5 +35,8 @@
     <state id="alone"> <!-- 沒有備援：照樣監督，10 秒後再試 -->
       <transition event="retry" target="backup"/> <!-- 10 秒到了 -->
     </state>
+  </state>
+  <state id="rebooting"> <!-- 重開機：請核心把日誌收尾再重開（K8） -->
+    <transition event="error.*" target="supervise"/> <!-- error.denied：核心不肯，照常監督 -->
   </state>
 </scxml>

@@ -6,7 +6,7 @@ ZT_CHART("z-init.scxml")
 namespace zeton::zi {
 
 namespace {
-const char* const kStates[] = {"boot", "standby", "takeover", "suspend", "check", "reclaim", "primary", "backup", "services", "supervise", "alone", nullptr};
+const char* const kStates[] = {"boot", "standby", "takeover", "suspend", "check", "reclaim", "primary", "backup", "services", "supervise", "rebooting", "alone", nullptr};
 } // namespace
 
 class init {
@@ -46,6 +46,7 @@ class init {
         life_services();
         result("done");
     }
+    ZT_ENTER(init, rebooting) { result("error.denied"); } // 核心還沒有這個呼叫（K8）；現在沒有人送 reboot.due
     ZT_ENTER(init, alone) { life_services(); }
 
     bool load(const char* text, size_t size) {

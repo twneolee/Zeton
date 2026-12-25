@@ -187,6 +187,8 @@ void table_reset();
 // ---- services.cpp ----
 svc::Status& status_of(int id);
 svc::Debug& debug_of(int id);
+svc::EventRing& to_service(int id);   // 和 z-init 之間的兩條通道
+svc::EventRing& from_service(int id);
 void copy_status(int id, char (&state)[64], char (&event)[48]); // 對方可能正在寫壞它
 bool send_event(int id, const char* ev, uint64_t data = 0);
 int find_service(const char* name); // -1 = 沒有

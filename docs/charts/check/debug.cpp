@@ -49,6 +49,7 @@ void on_send(void* ctx, int, const char* ev, const char* to) {
     Box& b = *static_cast<Box*>(ctx);
     const string t = to, e = ev;
     if (t == "#z-debugd") { to_dbg.push_back({b.id, e}); return; }
+    if (t == "#_fix" || t == "#z-taiji") return; // 新的 z-service 會送；這個流程裡沒有它們，screen_ai 才有
     if (t == "#_init") { to_init.push_back({b.id, e}); return; }
     if (t == "#_target") {
         const bool is_gdb = &b == &gdb;

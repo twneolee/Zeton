@@ -2,7 +2,7 @@
 
 > 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 2 階段：z-debugd → z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool，並把現有模組搬出核心。
 >
-> - 寫於 2026-12-23，設計完成，**P0、P1、P2 已做完**（P2 在 2026-12-25 完整測試 90 種全過），P3 進行中（P3-1 文字頁和 state 清單已做）。本階段要用的圖都已補完（2026-12-25）。階段一已全部做完，和本文有關的差異見 `Zeton-階段一-微核心原型設計.md`（以下稱「階段一」）§10.9。
+> - 寫於 2026-12-23，設計完成，**P0、P1、P2 已做完**（P2 在 2026-12-25 完整測試 90 種全過），P3 進行中（P3-1 文字頁和 state 清單、P3-2 新的 z-service 和 z-init、P3-3 z-gfx 已做）。本階段要用的圖都已補完（2026-12-25）。階段一已全部做完，和本文有關的差異見 `Zeton-階段一-微核心原型設計.md`（以下稱「階段一」）§10.9。
 > - 路徑從 Zeton 版本庫的根目錄算起。標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定（目前沒有；決定過的在 §14）。
 > - R1–R16 是 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求編號。
 
@@ -87,8 +87,8 @@ flowchart TB
 | 63／62 | 備援 z-init／主 z-init | 階段一 §10.5 |
 | 60 | z-debugd | 服務卡在迴圈裡時也要停得住它 |
 | 50 | z-blkd、z-inputd、z-nicd、z-usbd、z-usbblkd | 中斷要儘快處理 |
-| 40 | z-fsd、z-netd、z-tlsd、z-tensor-pool、z-devd | |
-| 30 | z-gfx、z-shell | |
+| 40 | z-gfx、z-fsd、z-netd、z-tlsd、z-tensor-pool、z-devd | z-gfx 原本排 30，P3-3 改成 40 |
+| 30 | z-shell | |
 | 20 | z-taiji、z-yang、z-yin | 診斷可以慢 |
 
 ## 4. 服務清單與事件通道
@@ -110,8 +110,8 @@ flowchart TB
   <service name="z-fsd" priority="40" after="z-blkd">
     <call to="z-blkd"/>
   </service>
-  <service name="z-gfx" priority="30">
-    <need framebuffer="1"/>
+  <service name="z-gfx" priority="40">
+    <need screen="1"/>                      <!-- 畫面、文字頁（唯讀）、states.tbl -->
     <send to="z-taiji"/>
   </service>
 </services>
@@ -120,7 +120,7 @@ flowchart TB
 - 名稱一律是 `z-` 開頭（階段一 §10.1），`<send target="#z-gfx">` 也用全名。
 - 沒寫的就沒有：清單是「誰能拿到什麼、誰能跟誰講話」的唯一來源。z-init 照它建立權能。
 - **用到才啟動的服務**寫 `start="invoke"`，開機時不啟動；誰可以用 `<invoke>` 叫它，寫在那一方的 `<invoke to="z-x"/>`（階段一 §8.7）。它要的權能仍寫在自己那一筆，叫它的人不會因此多拿到什麼。
-- **已經能用的**（2026-12-24）：`name`、`priority`、`start`、`after`、`<invoke>`、`<send>`。`<need>` 目前認得 `console`、`trace`、`klog`（P1），各只能給一支，`<call>` 等第一支提供呼叫的服務。寫了不支援的東西，z-init 會說看不懂並改用內建清單，不會當作沒寫。
+- **已經能用的**（2026-12-24）：`name`、`priority`、`start`、`after`、`<invoke>`、`<send>`。`<need>` 目前認得 `console`、`trace`、`klog`（P1）、`screen`（P3-3），各只能給一支；`screen.*` 也只有拿到 `screen` 的那支送的才算數，`<call>` 等第一支提供呼叫的服務。寫了不支援的東西，z-init 會說看不懂並改用內建清單，不會當作沒寫。
 - `after` 不能形成圈。
 - `after` 只決定順序。等的那支沒起來（例如機器沒有磁碟）時，後面的停在 `waiting`，不算故障。
 - 建置時由 `tools/scxml-check` 多檢查一項：圖裡每個 `<send target="#x">` 在清單裡都有對應的 `<send to="x"/>`、每個 `zeton:service` 的 `<invoke>` 也有對應（P0 已做）；之後再加 `call` 沒有形成圈。
@@ -170,8 +170,11 @@ struct EventRing {                 // 一頁；只有一個寫的人、一個讀
 
 - 為什麼：舊的一代留下的 event 會被當成新的一代送的。例如殘留的 `screen.want` 讓 z-init 把畫面交給還沒準備好的 z-gfx；殘留的 `screen.yours` 讓新的 z-gfx 以為輪到它畫，兩邊同時畫。
 - 除錯用的命令先前已經這樣做（§5.2），現在 z-init 的每條通道都照做。
+- ✅ 已做（P3-2，2026-12-25，`e91c782`）：驗收時在兩條通道裡放上一代的 event，重啟後誰都沒有收到。
 
-**`<send>` 的對象**，P3 新增四個（`scxml-check` 要認得）：
+**圖上的 `<send>` 帶什麼數字**（✅ P3-2）：預設是**正在處理的 event 的數字**，所以轉送、回答都不用寫程式。要換別的用 `zt::with()`；一張圖跑好幾份時的規則見 `Zeton-階段二-服務流程圖.md` §4。
+
+**`<send>` 的對象**，P3 新增四個（✅ `scxml-check` 都認得；`#z-init` 只收 `screen.*`、`fix.*`）：
 
 | 對象 | 誰能用 | 送到哪裡 |
 |---|---|---|
@@ -529,7 +532,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 | `z-taiji` | z-taiji | 選誰值班；值班的不在了就換另一支；要求互換時，對方也在才換 |
 | `z-watcher` | z-yang、z-yin 各一份 | 值班：找原因、提案；訓練：階段三才有內容 |
 | `z-fix` | z-init，一份 | 檢查提案、試用、退回 |
-| `z-service`、`z-init` | z-init | P3 新版在 `docs/charts/next/`，開發時換掉 `services/init/` 那兩張 |
+| `z-service`、`z-init` | z-init | ✅ 新版已換上（P3-2）；`#_fix`、`#z-taiji` 要等 AI 那幾支做好才有人收 |
 
 - **角色會重說**：z-taiji 每 10 秒、以及有服務起來時，再送一次 `role.monitor`／`role.train`。event 漏掉一次，最多 10 秒就補回來，不會一直沒人值班。
 - **z-watcher 一張圖兩支服務用**：class 是 `watcher`，兩個執行檔連同一份。框架要允許主圖的名稱和服務名稱不同。
@@ -594,7 +597,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
   - 已用 `libs/scxml` 在主機端跑過上面的圖：正常開機在進 `idle` 前收掉、`error.root` 進 `degraded` 時還在、重試成功後收掉、`panic` 時收掉。
 - idle 執行緒兩種版本都有，就是上面那條。
 - z-debugd 還沒接手 trace 的那一小段，面板暫時沒有更新；服務的飛行紀錄照記，接手後補得回來。
-- **實機收日誌後自動重開機**（`docs/實機測試.md`，現在由 `bdm` 計時 20 秒）：改由 z-init 計時，時間到（`reboot.due`）再請核心把日誌收尾、重開機（K8）；圖是 `next/z-init.scxml` 的 `rebooting`，核心拒絕就回去照常照顧服務。核心自己當掉時的自動重開機不變，仍由核心處理。z-init 兩隻都死時走下一項，同樣要先收尾日誌；這種開機在開發版也會重開，不停住。
+- **實機收日誌後自動重開機**（`docs/實機測試.md`，現在由 `bdm` 計時 20 秒）：改由 z-init 計時，時間到（`reboot.due`）再請核心把日誌收尾、重開機（K8）；圖是 `z-init.scxml` 的 `rebooting`（已換上；K8 做好以前先回 `error.denied`，也沒有人送 `reboot.due`），核心拒絕就回去照常照顧服務。核心自己當掉時的自動重開機不變，仍由核心處理。z-init 兩隻都死時走下一項，同樣要先收尾日誌；這種開機在開發版也會重開，不停住。
 - `root.lost`（兩隻 z-init 都死）改由核心直接處理，不再推動狀態圖：開發版印出兩隻 z-init 的現場後停住、保留記憶體給模擬器查；出貨版重開機。`degraded` 這個 state 只剩「開機時 z-init 起不來」一種情況。
 - 除了只在開機時用到的 `kernel.scxml`，核心不再有模組的可變資料，核心熱更新才有條件做。還留在映像裡、要另外搬的幾項，列在 `Zeton-系統熱更新設計.md` §3。
 
@@ -781,7 +784,11 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 2. z-screen 先把「借給 z-gfx」記進服務表，再停筆，最後才送 `screen.yours`。z-init 當掉換另一隻，看服務表就知道現在歸誰。
 3. z-gfx 當掉：`peer.down.z-gfx` 要在**收回它的記憶體之後**才算數，z-init 這時才畫回看板。
 4. z-gfx 還在、但字變了 1 秒都沒畫：送 `cmd.restart` 給它的 `z-service`，由它重啟。停在停點不算。
+   - 看的是它的**進度有沒有往前**（狀態頁的 `progress`，只有 z-init 看），不是有沒有跟上。字一直在變時它永遠慢一步，看「跟上」會誤判。
+   - 這種重啟**要算進「30 秒內超過 3 次」**。使用者自己下的 `restart` 才歸零（§7）。不然每次都卡住的 z-gfx 會永遠重啟下去。
 5. 沒有螢幕，或核心正在用畫面收日誌（實機測試）：回 `screen.none`，z-gfx 進 `headless`。
+
+✅ 已做（P3-3，2026-12-25，`8914393`），`probing()`、`native()` 先留空。驗收：只有 z-gfx 在畫；殺掉它時 z-init 接著畫；卡住 1 秒會重啟；放棄後由 z-init 一直畫；隨機弄死 z-init 20 次後還是剛好一邊在畫。
 
 **每個 state 都有自己的函式**，都在 `class gfx`（2026-12-25 補）：
 

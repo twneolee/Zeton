@@ -83,7 +83,7 @@ P2 的和 `trap` 已經做好，其他等寫程式：
 |---|---|---|
 | z-debugd | `z-debugd`、`z-gdb`、`z-target`、`z-mailbox`；一起改的 `z-service` | P2，說明在階段二 §5 |
 | 核心 | `trap`：`kernel.scxml` 的 `idle` 期間（規格，不由直譯器跑） | 階段一 §6.1 |
-| z-gfx | `z-gfx`，和 z-init 跑的 `z-screen` | P3，說明在階段二 §9.1 |
+| z-gfx | `z-gfx`，和 z-init 跑的 `z-screen` | ✅ P3-3 已做，說明在階段二 §9.1 |
 | z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-watcher`；z-init 跑的 `z-fix` | P3，說明在階段二 §6.1 |
 | z-shell | `z-shell`，和每個終端機一份的 `z-session`；`next/z-debugd` | P4，說明在階段二 §7 |
 | z-devd | `z-devd` | P5，說明在階段二 §8.1 |
@@ -96,7 +96,7 @@ P2 的和 `trap` 已經做好，其他等寫程式：
 | z-tlsd | `z-tlsd`；每條連線 `z-tls` | P11，§9.5 |
 | z-usbd | `z-usbd`；每個裝置 `z-usbdev` | P13，§9.5 |
 | z-usbblkd | `z-usbblkd`；每支隨身碟 `z-stick` | P13，§9.5 |
-| z-init | `next/z-init`、`next/z-service` | P3 換上 |
+| z-init | `z-init`、`z-service` | ✅ P3-2 已換上 |
 
 **`docs/charts/next/`**：已經做好的圖在 `docs/charts/` 裡是連結，指到程式旁邊的正本，直接改會動到程式的測試。所以下一步要換的新版先放 `next/`；檢查時用新版。開發換上後，把 `next/` 裡那一張刪掉。
 
@@ -113,6 +113,7 @@ P2 的和 `trap` 已經做好，其他等寫程式：
 P5 起再加：
 
 - **同一支對方有好幾份時，用號碼分**。事件通道本來就帶一個 64 位元的數字：低 32 位是號碼（第幾個孔、第幾張卡），高 32 位是「第幾次插上／接上」。框架看號碼決定交給哪一份；回答要帶著問的人給的號碼。
+  - 圖上的 `<send>` 預設帶「正在處理的 event 的數字」（P3-2），回答剛好對。但**自己這一份主動送的**（`disk.query`、`storage.found`、`disk.ready`）要帶自己的號碼：時間到、`done` 引起的那次，手上的數字不是它的。由框架替每一份設好，不要讓每個 state 自己記得換。
 - **執行中開一份、收掉一份**：插上、拔掉、開連線時由主圖的函式做。走到結束的 state（`gone`、`closed`）就收掉，記憶體還回去。
 - **主圖的函式數還剩幾份能用**：收到「少了一份」時數一數，都沒有了就送 `volumes.none`、`sources.none`、`sticks.none`、`addresses.none`、`connections.none`。
 

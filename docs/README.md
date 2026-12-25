@@ -20,4 +20,4 @@
 
 這裡就是正本，**只由「Zeton 作業系統討論」對話修改**（規則見根目錄 `CLAUDE.md`）。claude.ai 專案文件跟著這裡更新：`Zeton-*.md` 同名，`實機測試.md`、`architecture.md`、`開發回報.md` 在專案裡叫 `claude/Zeton-實機測試.md`、`claude/Zeton-程式架構摘要.md`、`claude/Zeton-開發回報.md`。
 
-**手機看**：`python3 docs/pdf.py [輸出資料夾] [檔案.md …]` 把文件轉成 PDF（A5、有目錄）。PDF 不進 git，隨時可以重做。
+**手機看**：`python3 docs/pdf.py [輸出資料夾] [檔案.md …]` 把文件轉成 PDF（A5、有目錄）。流程圖用 `python3 docs/charts/check/pdf.py [輸出.pdf]`，一張圖一頁。PDF 不進 git，隨時可以重做。

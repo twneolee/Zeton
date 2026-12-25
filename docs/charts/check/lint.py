@@ -16,7 +16,7 @@ for n,r in C.items():
         if t.get('target') and t.get('target') not in ids: print(n,'沒有這個 state',t.get('target'));bad+=1
     for s in r.iter(N+'send'):
         e,t=s.get('event'),s.get('target')[1:]
-        to=PEER[n] if t=='_peer' else {'_terminal':['z-session','z-login'],'_session':['z-session'],'_service':['z-service'],'_fix':['z-fix'],'_asker':['z-watcher'],'z-yang':['z-watcher'],'z-yin':['z-watcher'],'z-init':['z-screen','z-fix']}[t] if t in('_terminal','_session','_service','_fix','_asker','z-yang','z-yin','z-init') else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
+        to=PEER[n] if t=='_peer' else {'_terminal':['z-session','z-login'],'_session':['z-session'],'_service':['z-service'],'_fix':['z-fix'],'_asker':['z-agent'],'z-yang':['z-agent'],'z-yin':['z-agent'],'z-init':['z-screen','z-fix']}[t] if t in('_terminal','_session','_service','_fix','_asker','z-yang','z-yin','z-init') else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
         if t=='z-init': to=[x for x in to if any(match(d,e) for d in ev[x])] or to
         for x in to:
             fam=[x]+[k for k,h in HOST.items() if h==x and {n,HOST.get(n,n)}&set(PEER.get(k,[]))]
@@ -46,7 +46,7 @@ for n,r in C.items():
         p=s.get('event').rpartition('.')[0]; own=(n[2:] if n.startswith('z-') else n).replace('-','_')
         if p!=own and p not in SHARED and (n,s.get('event')) not in RELAY: print(n,'送',s.get('event'),'，前綴要是',own);bad+=1
 # 2026-12-25 起新畫的圖：每個 state 都要對到函式（列在 board.py 的 FN）。以前畫的不查
-OLD='z-taiji z-watcher z-init z-service z-debugd z-gdb z-target z-mailbox trap'.split()
+OLD='z-taiji z-agent z-init z-service z-debugd z-gdb z-target z-mailbox trap'.split()
 B=open(os.path.dirname(os.path.abspath(__file__))+'/board.py').read()
 for n,r in C.items():
     if n in OLD: continue

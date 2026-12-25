@@ -1,4 +1,4 @@
-// P3 的流程放在一起跑：z-init（z-service 每支一份、z-screen、z-fix）、z-gfx、z-taiji、z-yang、z-yin（都跑 z-watcher）、一支普通服務。
+// P3 的流程放在一起跑：z-init（z-service 每支一份、z-screen、z-fix）、z-gfx、z-taiji、z-yang、z-yin（都跑 z-agent）、一支普通服務。
 // 隨機當掉（每一支服務、z-init 換人接手）、時間到、動作失敗、GDB 停住、z-gfx 卡住。通道一對一條、先進先出，不同條之間先後隨機，偶爾會掉。
 // 每一步都檢查：不會兩邊同時在畫；換上的圖沒有試滿 30 秒，就不會被當成「留著用」（z-init 在試用中換人也一樣）。安靜下來後檢查：z-gfx 在就由它畫，不在就由 z-init 畫；有 AI 活著就剛好一支值班；提案做完。
 // 第二個參數：1 = 重建服務時不清通道（對照用，要失敗）
@@ -122,7 +122,7 @@ void peers(int id, bool up) { // 每支服務的框架看到對方在不在；z-
 void kill(int id) { if (!alive[id]) return; alive[id] = false; app[id].c = nullptr; backlog[id] = 0; peers(id, false); }
 void build(int id) {
     app[id].id = id;
-    app[id].file = id == Yang || id == Yin ? "z-watcher" : id == Demo ? "" : kNames[id];
+    app[id].file = id == Yang || id == Yin ? "z-agent" : id == Demo ? "" : kNames[id];
     alive[id] = true; ran[id] = builtin[id];
     if (id == Taiji) prefer = Yang;
     if (id != Demo) { load(app[id]); app[id].c->start(); settle(app[id]); }
@@ -146,7 +146,7 @@ const char* result(Box& b) {
     if (b.id == Gfx && in(b, "showing") && bad(60)) return "error.map";
     if (b.id == Taiji && in(b, "choosing")) { if (!alive[prefer]) prefer = Yang + Yin - prefer; return !alive[prefer] ? (prefer = Yang, "pick.none") : prefer == Yang ? "pick.yang" : "pick.yin"; }
     if (b.id == Yang || b.id == Yin) {
-        if (in(b, "diagnosing")) return rnd(3) ? "watcher.ready" : "watcher.unknown";
+        if (in(b, "diagnosing")) return rnd(3) ? "agent.ready" : "agent.unknown";
         if (in(b, "monitoring") && backlog[b.id]) return "fault.pending";
     }
     return nullptr;
@@ -159,7 +159,7 @@ void deliver(int from, int to) {
     const Msg m = q.front();
     q.pop_front();
     if (to < Count) { if (to != Demo) fire(app[to], m.ev, m.about); }
-    else if (m.ev == "watcher.propose") { if (in(fix, "idle")) { trial = Demo; asker = m.about; } fire(fix, m.ev, m.about); }
+    else if (m.ev == "agent.propose") { if (in(fix, "idle")) { trial = Demo; asker = m.about; } fire(fix, m.ev, m.about); }
     else fire(screen, m.ev, m.about);
     run_inner();
 }
@@ -240,5 +240,5 @@ int main(int argc, char** argv) {
         if (alive[Demo] && ran[Demo] != builtin[Demo]) die("跑的圖和服務表記的不一樣");
     }
     printf("畫面和 AI 流程 %d 輪，都對得上；走過 %zu 個 state\n", kRounds, seen.size());
-    for (const char* f : {"z-gfx", "z-screen", "z-taiji", "z-watcher", "z-fix"}) { Box b; b.file = f; load(b); for (int k = 1; k < b.c->state_count(); ++k) if (!seen.count(string(f) + "." + b.c->state_id(k))) printf("  沒走到 %s.%s\n", f, b.c->state_id(k)); }
+    for (const char* f : {"z-gfx", "z-screen", "z-taiji", "z-agent", "z-fix"}) { Box b; b.file = f; load(b); for (int k = 1; k < b.c->state_count(); ++k) if (!seen.count(string(f) + "." + b.c->state_id(k))) printf("  沒走到 %s.%s\n", f, b.c->state_id(k)); }
 }

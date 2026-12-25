@@ -70,7 +70,7 @@ FN={'z-logind':'waiting serving','z-login':'offline online asking checking denie
  'z-usbdev':'settling addressing retrying choosing storage keyboard hub ignored gone',
  'z-usbblkd':'waiting serving',
  'z-stick':'identifying ready rejected gone',
- 'z-shell':'waiting serving','z-session':'offline online prompt parsing confirming running working cancelling printing absent','kernel':'console memory traps framebuffer ipc statemap root degraded panic','z-gfx':'claiming showing framebuffer probing native headless','z-screen':'adopt own lent recalling none','z-taiji':'choosing yang_monitors yin_monitors','z-watcher':'monitoring diagnosing proposing','z-fix':'adopt idle checking applying trial reverting','trap':'syscall timer irq fault leaving','z-init':'suspend check reclaim backup services alone rebooting','z-service':'adopt waiting starting running inspecting held stopping retiring quarantined gave_up',
+ 'z-shell':'waiting serving','z-session':'offline online prompt parsing confirming running working cancelling printing absent','kernel':'console memory traps framebuffer ipc statemap root degraded panic','z-gfx':'claiming showing framebuffer probing native headless','z-screen':'adopt own lent recalling none','z-taiji':'choosing yang_monitors yin_monitors','z-agent':'monitoring diagnosing proposing','z-fix':'adopt idle checking applying trial reverting','trap':'syscall timer irq fault leaving','z-init':'suspend check reclaim backup services alone rebooting','z-service':'adopt waiting starting running inspecting held stopping retiring quarantined gave_up',
  'z-debugd':'attach gdb flushing','z-gdb':'halted session_on_target_gone','z-target':'noting skipping joining holding halted resuming releasing watched_on_watch_off','z-mailbox':'sending arming clearing continuing reloading answering'}
 def msgs():                                # zeton/msg/*.proto：(分組, event, 說明, [(欄位, 型別, 說明, key)])
     sys.path.insert(0,os.path.abspath(D+'check')); import messages
@@ -237,7 +237,7 @@ def chart(n,page,x0,y0,done=(),title=None,todo=()):
         add(dict(page=page,type='arrow',**{'from':ids[a]},to=ids[b],bends=['h',round(X(d,x)-mid[a])]))
         txt(X(1,x)+8 if d>0 else X(-1,x)-8-w,y0+ly,l)
     return x0+fw,round(y0+H)
-DATA={'z-logind':'終端機清單','z-login':'現在是誰（沒登入就沒有）\n打到一半的名稱、錯幾次\n字的佇列','z-userd':'帳號：編號、名稱、身分\n密碼的雜湊，不存密碼\n錯了幾次','bdm':'收到的命令','kernel':'開機資訊（loader 交來的）\\nz-init 用的東西','z-fix':'服務表：哪一支、做到哪一步\n誰提案的、什麼時候到期','z-taiji':'現在用哪一支','z-watcher':'正在看哪一支\n忙的時候記下來的','z-devd':'表、設定空間的位址\n報到第幾個','z-blkd':'裝置、佇列記憶體\n等著的請求和時間\n第幾次準備好、重設次數','z-fsd':'掛載表\n誰開了哪個檔案','z-disk':'磁碟識別碼、分區表\n第幾次準備好\n等著的讀寫','z-volume':'格式、掛載點\n能不能寫\n開著的檔案','z-inputd':'有哪些鍵盤','z-keys':'哪一種、第幾次插上\n按著的鍵、重設次數','z-nicd':'裝置、收送佇列\n第幾次接上、重設次數','z-netd':'路由、優先的那張\n開著的連線','z-link':'位址、路由、DNS\n租期、固定或 DHCP\n第幾次接上','z-tcp':'兩邊的位址和號碼\n序號、收送緩衝\n結束的原因','z-tlsd':'亂數、時間、憑證清單\n開著的連線','z-tls':'金鑰、對方的名稱\n用哪條 TCP\n結束的原因','z-tensor-pool':'帳本：誰的第幾代拿哪塊\n還沒收的、世代','z-usbd':'控制器、命令佇列\n每個孔的狀態、重設次數','z-usbdev':'位置、第幾次插上\n說明、試了幾次\n集線器：它的孔','z-usbblkd':'有哪幾支','z-stick':'大小、第幾次插上\n這個裝置的佇列\n等著的請求','z-shell':'終端機清單','z-session':'打到一半的字、按著的鍵\n這次的命令、工作編號\n輸出排隊的字','z-gfx':'文字頁（唯讀）、上次畫的字\n畫面位址、現在畫到哪裡','z-screen':'文字頁、畫面位址\nz-gfx 上次畫到第幾版'}
+DATA={'z-logind':'終端機清單','z-login':'現在是誰（沒登入就沒有）\n打到一半的名稱、錯幾次\n字的佇列','z-userd':'帳號：編號、名稱、身分\n密碼的雜湊，不存密碼\n錯了幾次','bdm':'收到的命令','kernel':'開機資訊（loader 交來的）\\nz-init 用的東西','z-fix':'服務表：哪一支、做到哪一步\n誰提案的、什麼時候到期','z-taiji':'現在用哪一支','z-agent':'正在看哪一支\n忙的時候記下來的','z-devd':'表、設定空間的位址\n報到第幾個','z-blkd':'裝置、佇列記憶體\n等著的請求和時間\n第幾次準備好、重設次數','z-fsd':'掛載表\n誰開了哪個檔案','z-disk':'磁碟識別碼、分區表\n第幾次準備好\n等著的讀寫','z-volume':'格式、掛載點\n能不能寫\n開著的檔案','z-inputd':'有哪些鍵盤','z-keys':'哪一種、第幾次插上\n按著的鍵、重設次數','z-nicd':'裝置、收送佇列\n第幾次接上、重設次數','z-netd':'路由、優先的那張\n開著的連線','z-link':'位址、路由、DNS\n租期、固定或 DHCP\n第幾次接上','z-tcp':'兩邊的位址和號碼\n序號、收送緩衝\n結束的原因','z-tlsd':'亂數、時間、憑證清單\n開著的連線','z-tls':'金鑰、對方的名稱\n用哪條 TCP\n結束的原因','z-tensor-pool':'帳本：誰的第幾代拿哪塊\n還沒收的、世代','z-usbd':'控制器、命令佇列\n每個孔的狀態、重設次數','z-usbdev':'位置、第幾次插上\n說明、試了幾次\n集線器：它的孔','z-usbblkd':'有哪幾支','z-stick':'大小、第幾次插上\n這個裝置的佇列\n等著的請求','z-shell':'終端機清單','z-session':'打到一半的字、按著的鍵\n這次的命令、工作編號\n輸出排隊的字','z-gfx':'文字頁（唯讀）、上次畫的字\n畫面位址、現在畫到哪裡','z-screen':'文字頁、畫面位址\nz-gfx 上次畫到第幾版'}
 NOTE={'z-logind':'流程畫好了。每個終端機一份 z-login：序列埠、鍵盤、網路。登入後把終端機交給那個人自己的 z-shell；斷線、鎖定、換人都要重新登入。',
 'z-userd':'流程畫好了。只有它碰得到帳號檔，密碼只存雜湊。帳號檔壞了誰都不能登入，不會當成「還沒有帳號」。',
 'z-devd':'流程補完了。一個一個回報給 z-init，每個都說清楚怎麼讓它停下來；找完就睡著。',
@@ -251,10 +251,10 @@ NOTE={'z-logind':'流程畫好了。每個終端機一份 z-login：序列埠、
 'z-usbd':'流程補完了。每個插著的裝置一份 z-usbdev，集線器也是，最多 5 層。認不出來的關掉那個孔，不影響別的。',
 'z-usbblkd':'流程補完了。每支隨身碟一份 z-stick，可以同時插好幾支。對 z-fsd 來說和 z-blkd 一樣。'}
 TODO={'z-gfx':('probing','native')}
-DONE={'z-taiji':1,'z-watcher':1,'z-fix':1,'z-gfx':1,'z-screen':1,'z-debugd':1,'z-gdb':1,'z-target':1,'z-mailbox':1}
+DONE={'z-taiji':1,'z-agent':1,'z-fix':1,'z-gfx':1,'z-screen':1,'z-debugd':1,'z-gdb':1,'z-target':1,'z-mailbox':1}
 SV=[('z-devd',['z-devd'],'P5','找裝置，回報給 z-init'),('z-blkd',['z-blkd'],'P5','磁碟驅動'),('z-fsd',['z-fsd','z-disk','z-volume'],'P5、P12','檔案系統、掛載、卸載'),('z-inputd',['z-inputd','z-keys'],'P6','鍵盤驅動'),('z-gfx',['z-gfx','z-screen'],'P3、P6','畫面'),('z-shell',['z-shell','z-session'],'P4','命令列'),('z-nicd',['z-nicd'],'P7','網路卡驅動，一張卡一份'),('z-netd',['z-netd','z-link','z-tcp'],'P7、P11','網路協定、TCP'),('z-tlsd',['z-tlsd','z-tls'],'P11','TLS 加密連線'),('z-tensor-pool',['z-tensor-pool'],'P8','共用大塊記憶體'),('z-usbd',['z-usbd','z-usbdev'],'P13','USB 控制器'),('z-usbblkd',['z-usbblkd','z-stick'],'P13','隨身碟'),('z-debugd',['z-debugd','z-gdb'],'P2','序列埠給誰用、GDB 連線'),
 ('z-target',['z-target'],'P2','被除錯的一支服務（z-debugd 的圖）'),('z-mailbox',['z-mailbox'],'P2','面板的命令（z-debugd 的圖）'),
-('AI 診斷',['z-taiji','z-watcher','z-fix'],'P3','太極、陽、陰，和 z-init 的提案檢查'),
+('AI 診斷',['z-taiji','z-agent','z-fix'],'P3','太極、陽、陰，和 z-init 的提案檢查'),
 ('z-logind',['z-logind','z-login'],'P15','登入'),('z-userd',['z-userd'],'P15','帳號和密碼')]
 def steps(page,x0,y0,title,L,loop=False,color='green'):
     # 不是狀態圖，只是一步接一步：一樣直列
@@ -279,7 +279,7 @@ if __name__=='__main__':
     add(dict(page='p12',type='text',x=1130,y=330,wrap=400,text='**畫圖時就抓到的錯**（最近的）\n- 反悔叫 drain.cancel，會被當成又一次收尾。改叫 undrain\n- 漏聽「網路線拔掉了」，會一直以為有網路。改成每 30 秒問一次\n- 驅動當掉前說的「沒有卡」留在通道裡，好了還以為沒有\n- 漏聽「拔掉了」又插上另一支，會寫錯隨身碟。改成先核對\n- 張量池收到一半又有一支當掉，緩衝收不回來。改成先記下來\n- 所有鍵盤、所有隨身碟各共用一張圖，一個壞了全部不能用。改成每個一份'))
     for k,(s,cs,p,t) in enumerate(SV):
         pg=f'p{13+k+(k>15)}'; pages[pg]=dict(at=13+k+(k>15),name=s,parent='p25' if s in('z-target','z-mailbox') else 'p12')
-        T(pg,-150,s+'：'+t,size='title'); T(pg,-76,({'z-debugd':'P2 已經做完，綠色已經在跑。term.ready、term.gone、term.none、term.query 是 P4 要加的：告訴 z-shell 序列埠能不能打字。','z-target':'P2 已經做完。綠色已經在跑。','z-mailbox':'P2 已經做完。','z-shell':'流程補完了，P4 做。每個終端機一份 z-session：序列埠一份、鍵盤一份，互相不等。走網路時，配對碼由 z-dbgnet 管。','z-gfx':'P3 已經做完，綠色已經在跑；藍色是顯示卡驅動，之後做。z-screen 由 z-init 跑，決定畫面歸誰，任何時候只有一邊在畫。','AI 診斷':'綠色已經在跑。z-init 在試用中換人，接手的會接著做完。重啟由 z-init 立刻做；AI 只找原因、提案，換不換由 z-init 決定。z-yang、z-yin 都跑 z-watcher。'}.get(s) or NOTE[s]+f'　{p} 做。'),wrap=1100)
+        T(pg,-150,s+'：'+t,size='title'); T(pg,-76,({'z-debugd':'P2 已經做完，綠色已經在跑。term.ready、term.gone、term.none、term.query 是 P4 要加的：告訴 z-shell 序列埠能不能打字。','z-target':'P2 已經做完。綠色已經在跑。','z-mailbox':'P2 已經做完。','z-shell':'流程補完了，P4 做。每個終端機一份 z-session：序列埠一份、鍵盤一份，互相不等。走網路時，配對碼由 z-dbgnet 管。','z-gfx':'P3 已經做完，綠色已經在跑；藍色是顯示卡驅動，之後做。z-screen 由 z-init 跑，決定畫面歸誰，任何時候只有一邊在畫。','AI 診斷':'綠色已經在跑。z-init 在試用中換人，接手的會接著做完。重啟由 z-init 立刻做；AI 只找原因、提案，換不換由 z-init 決定。z-yang、z-yin 都跑 z-agent。'}.get(s) or NOTE[s]+f'　{p} 做。'),wrap=1100)
         x=-24
         for c in cs: x,_=chart(c,pg,x,28,DONE.get(c,()),todo=TODO.get(c,())); x+=60
     # event 帶的資料：從 zeton/msg/*.proto 產生

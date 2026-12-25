@@ -300,7 +300,7 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
     - BOOTX64.EFI
     - BOOTAA64.EFI：D-cache 寫回、關 MMU／cache 後交接，`x0 = BootInfo*`
     - BOOTRISCV64.EFI：S-mode、`satp = 0`，`a0 = BootInfo*`
-  - BootInfo 和模組用自訂記憶體種類 0x80000057，交接後對應 `BootModules`。
+  - BootInfo 和模組用 `EfiLoaderData`，哪幾段是開機檔由 loader 自己記，交接時標成 `BootModules`（2026-12-25，`e3ecda1`）。原本用自訂種類 0x80000057：標準准用，但 Acer 的韌體拿它當陣列索引，叫 `ExitBootServices` 就當掉。
 - **開機管理程式 `\EFI\Zeton\bootmgr.efi`**（✅）：
   - 由 `bootmgr.scxml` 驅動：banner → graphics → scan → menu → start。
   - 掃所有分割區，列出 Zeton、Windows、Linux。

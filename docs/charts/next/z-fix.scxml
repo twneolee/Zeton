@@ -7,7 +7,7 @@
     <transition event="fix.undoing" target="reverting"/> <!-- 退回到一半，重做一次 -->
   </state>
   <state id="idle"> <!-- 等提案：服務表記「沒有」 -->
-    <transition event="watcher.propose" target="checking"/> <!-- 值班的 AI 提案 -->
+    <transition event="agent.propose" target="checking"/> <!-- 值班的 AI 提案 -->
   </state>
   <state id="checking"> <!-- 檢查：服務在不在清單、圖讀不讀得懂、這份是不是已經試過不行 -->
     <transition event="done" target="applying"><send event="fix.accepted" target="#_asker"/></transition>
@@ -18,7 +18,7 @@
     <transition event="done" target="trial"/>
   </state>
   <state id="trial"> <!-- 試用 30 秒：服務表記「試用中」，開始算時間 -->
-    <transition event="watcher.propose"><send event="fix.rejected" target="#_asker"/></transition> <!-- 一次只試一個 -->
+    <transition event="agent.propose"><send event="fix.rejected" target="#_asker"/></transition> <!-- 一次只試一個 -->
     <transition event="service.fault" target="reverting"/> <!-- 又當掉，這份不行 -->
     <transition event="timeout" target="idle"/> <!-- 撐過 30 秒，留著用 -->
   </state>

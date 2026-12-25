@@ -85,7 +85,7 @@ P2 的和 `trap` 已經做好，其他等寫程式：
 | z-debugd | `z-debugd`、`z-gdb`、`z-target`、`z-mailbox`；一起改的 `z-service` | P2，說明在階段二 §5 |
 | 核心 | `trap`：`kernel.scxml` 的 `idle` 期間（規格，不由直譯器跑） | 階段一 §6.1 |
 | z-gfx | `z-gfx`，和 z-init 跑的 `z-screen` | ✅ P3-3 已做，說明在階段二 §9.1 |
-| z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-watcher`；z-init 跑的 `z-fix` | ✅ P3-4、P3-6 已做，說明在階段二 §6.1 |
+| z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-agent`；z-init 跑的 `z-fix` | ✅ P3-4、P3-6 已做，說明在階段二 §6.1 |
 | z-shell | `z-shell`，和每個終端機一份的 `z-session`；`next/z-debugd` | P4，說明在階段二 §7 |
 | z-devd | `z-devd` | P5，說明在階段二 §8.1 |
 | z-blkd | `z-blkd` | P5，§8.6 |

@@ -3,7 +3,7 @@
 > 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 2 階段：z-debugd → z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool，並把現有模組搬出核心。
 >
 > - 寫於 2026-12-23，設計完成，**P0、P1、P2 已做完**（P2 在 2026-12-25 完整測試 90 種全過），**P3、P3b 也做完了**（2026-12-25，開發版 78 種、出貨版 75 種全過；P3 在 MacBook Air 上 84 項全過）。下一步是 P3c（event 定義檔換成 `.proto`），再來是 P4。本階段要用的圖都已補完（2026-12-25）。階段一已全部做完，和本文有關的差異見 `Zeton-階段一-微核心原型設計.md`（以下稱「階段一」）§10.9。
-> - 路徑從 Zeton 版本庫的根目錄算起。標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定（目前沒有；決定過的在 §14）。
+> - 路徑從 Zeton 版本庫的根目錄算起。標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定（目前一項，在 §14 最後；決定過的也在 §14）。
 > - R1–R16 是 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求編號。
 
 ## 1. 目標與範圍
@@ -240,11 +240,11 @@ void fill(msg::disk::query& m) { m.disk = number_; }          // 圖上的 <send
 - 除錯用的命令先前已經這樣做（§5.2），現在 z-init 的每條通道都照做。
 - ✅ 已做（P3-2，2026-12-25，`e91c782`）：驗收時在兩條通道裡放上一代的 event，重啟後誰都沒有收到。
 
-**`<send>` 的對象**，P3 新增四個（✅ `scxml-check` 都認得；`#z-init` 只收 `gfx.*`、`watcher.*`）：
+**`<send>` 的對象**，P3 新增四個（✅ `scxml-check` 都認得；`#z-init` 只收 `gfx.*`、`agent.*`）：
 
 | 對象 | 誰能用 | 送到哪裡 |
 |---|---|---|
-| `#z-init` | 一般服務 | z-init 裡收這個 event 的那張圖：`gfx.*` 給 z-screen、`watcher.*` 給 z-fix |
+| `#z-init` | 一般服務 | z-init 裡收這個 event 的那張圖：`gfx.*` 給 z-screen、`agent.*` 給 z-fix |
 | `#_service` | z-screen、z-fix | 某一支服務的 `z-service`：z-screen 指 z-gfx 那份，z-fix 指正在試的那支 |
 | `#_fix` | z-service | z-fix，但只在它正在試**這支**服務時才送到，其他時候不送，也不算錯 |
 | `#_asker` | z-fix | 送這次提案的那支 AI |
@@ -580,7 +580,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 |---|---|
 | `services/gfx/gfx.scxml` | `z-gfx.elf`：擁有 framebuffer（§9.1） |
 | `services/net/net.scxml` | P3 只從核心拿掉，不做成服務；`z-netd` 等 P7（圖在 `docs/charts/`） |
-| `ai/{taiji,yang,yin}/*.scxml` | `z-taiji.elf`、`z-yang.elf`、`z-yin.elf`；圖換成 `z-taiji.scxml` 和陽、陰共用的 `z-watcher.scxml` |
+| `ai/{taiji,yang,yin}/*.scxml` | `z-taiji.elf`、`z-yang.elf`、`z-yin.elf`；圖換成 `z-taiji.scxml` 和陽、陰共用的 `z-agent.scxml` |
 | `supervisor.cpp` ✅ | 拆成 z-init（重啟）和 z-yang／z-yin（診斷），見下 |
 | `module_manager.cpp` | 刪掉 |
 | `bdm`、trace、命令信箱 | 都只留在開發版，z-init 載入後失效（§6.2） |
@@ -590,7 +590,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 
 1. 服務故障，z-init **立刻**照規則重啟，不等 AI。這是階段一已有的機制。
 2. 同時送 `service.fault` 給 z-taiji，z-taiji 轉給值班的 z-yang 或 z-yin。圖裡的 `#_supervisor` 改成 `#z-taiji`。
-3. 值班的進入 `diagnosing`，看**現場頁**，提出修正（`watcher.propose`）：**換一份狀態圖**，或「沒辦法」（`watcher.unknown`）。
+3. 值班的進入 `diagnosing`，看**現場頁**，提出修正（`agent.propose`）：**換一份狀態圖**，或「沒辦法」（`agent.unknown`）。
 4. z-init 的 `z-fix` 檢查後換上去，重啟那支服務，**試用 30 秒**。30 秒內又故障就退回原本那份，並記住這份不行。一次只試一個，其他的直接回 `fix.rejected`。
 
 圖都在 `docs/charts/`（2026-12-25 補完）：
@@ -598,7 +598,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 | 圖 | 誰跑 | 做什麼 |
 |---|---|---|
 | `z-taiji` | z-taiji | 選誰值班；值班的不在了就換另一支；要求互換時，對方也在才換 |
-| `z-watcher` | z-yang、z-yin 各一份 | 值班：找原因、提案；訓練：階段三才有內容 |
+| `z-agent` | z-yang、z-yin 各一份 | 值班：找原因、提案；訓練：階段三才有內容 |
 | `z-fix` | z-init，一份 | 檢查提案、試用、退回。✅ 新版已換上（P3-6） |
 | `z-service`、`z-init` | z-init | ✅ 新版已換上（P3-2） |
 
@@ -624,11 +624,11 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 - 退回時服務會重啟兩次（它本來就在重啟途中）。結果是對的，不改。
 
 - **角色會重說**：z-taiji 每 10 秒、以及有服務起來時，再送一次 `taiji.monitor`／`taiji.train`。event 漏掉一次，最多 10 秒就補回來，不會一直沒人值班。
-- **z-watcher 一張圖兩支服務用**：class 是 `watcher`，兩個執行檔連同一份。框架要允許主圖的名稱和服務名稱不同。
+- **z-agent 一張圖兩支服務用**（2026-12-26 使用者決定改名，原本叫 `z-watcher`）：class 是 `agent`，兩個執行檔連同一份。框架要允許主圖的名稱和服務名稱不同。
 - **現場頁**：z-init 重啟服務前寫的（哪一支、停在哪個 state、第幾次、當掉的原因），z-taiji、z-yang、z-yin 只能讀。z-debugd 抄的完整現場照舊留給人看；AI 不靠它，z-debugd 不在時診斷照常。
 - 忙的時候又有服務當掉，值班的先記下來（`fault.pending`），做完手上的再看。
 
-- 本階段的診斷仍是規則：同一個 state 連續故障，就換回內建的圖；已經是內建的，就回 `watcher.unknown`。所以提案只有「換回內建的圖」一種，不必傳圖的原文。階段三把這一步換成模型，介面不變。
+- 本階段的診斷仍是規則：同一個 state 連續故障，就換回內建的圖；已經是內建的，就回 `agent.unknown`。所以提案只有「換回內建的圖」一種，不必傳圖的原文。階段三把這一步換成模型，介面不變。
 - **AI 不能直接動別的服務**：它只能提案，決定權在 z-init。AI 三支全死，系統只是少了診斷。
 - 值班的那支自己故障時，z-taiji 收到 `peer.down`，由另一支接手。原本的 `ai.fault` 不用了。
 
@@ -1172,7 +1172,7 @@ struct TensorDesc {
 | P0 ✅ 2026-12-24 | `services.xml` 的 `<send>`、`after`、服務之間直接的事件通道（`libs/service`、留在服務外面的頁 S7 已做） | 兩支測試服務用 `<send>` 互傳；殺掉一支，另一支收到 `peer.down`、`peer.up`，通道照用 |
 | P1 ✅ 2026-12-24 | z-debugd：序列埠、核心日誌、trace 轉送、K6 | 模擬器面板看得到使用者空間服務的 state；殺掉 z-debugd，系統照常 |
 | P2 ✅ 2026-12-25 | GDB、停點命令、K1、K2、K4；流程照 §5.2 的四張圖和新的 `z-service` | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state；GDB 開著一分鐘、日誌超過一個環，連線不斷、z-debugd 沒有被重啟；停著時殺掉 z-debugd，服務會重啟、不會一直停著；gdb 不說再見就關掉，回得到文字模式 |
-| P3 ✅ 2026-12-25 | 先換上 P3 的圖（`docs/charts/` 的 z-gfx、z-screen、z-taiji、z-watcher、z-fix，和 `next/` 兩張）、文字頁和文字版的 state 清單（§9.1）；5 個模組搬出去、`bdm` 改成 `kernel.scxml` 用 `<invoke>` 叫起的子圖（§6.2）、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 的子圖已經收掉；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；換人畫時只有一邊在畫、看板的字不會不見；殺值班的 AI，另一支接手；提案換上去又當掉會退回；試用中弄死 z-init，接手的會試滿 30 秒，壞的照樣退回；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
+| P3 ✅ 2026-12-25 | 先換上 P3 的圖（`docs/charts/` 的 z-gfx、z-screen、z-taiji、z-agent、z-fix，和 `next/` 兩張）、文字頁和文字版的 state 清單（§9.1）；5 個模組搬出去、`bdm` 改成 `kernel.scxml` 用 `<invoke>` 叫起的子圖（§6.2）、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 的子圖已經收掉；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；換人畫時只有一邊在畫、看板的字不會不見；殺值班的 AI，另一支接手；提案換上去又當掉會退回；試用中弄死 z-init，接手的會試滿 30 秒，壞的照樣退回；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
 | P3b ✅ 2026-12-25 | event 帶的資料先定義、再產生程式（§4.2）；通道一筆改 96 bytes；現有的服務都改用 | 現有測試全過；兩支測試服務，一支用多一個欄位的新定義、一支用舊的，互送兩個方向都對；改掉舊欄位的型別、少寫 `fill()`、送沒列出來的 event，建置都會失敗；亂寫 `size` 和內容 20 萬次不會讀寫到外面 |
 | P3c | 定義檔換成 `zeton/msg/*.proto`（§4.2）；C++ 寫成 `msg::disk::ready`；event 改名、換上 `next/` 的圖；服務編號從 1 算起 | `messages.xml` 拿掉後，產生的欄位位置和大小跟原來一樣，`messages.lock` 只有改了名的不同；官方 `protoc` 讀得過；不准用的寫法（`string`、`repeated`……）、跳號、超過 40 bytes 都建置失敗；`service=0` 一律當成沒說；兩種版本的測試全過 |
 | P4 | z-shell（序列埠）；同一張圖跑好幾份和 `#_peer`（`Zeton-階段二-服務流程圖.md` §4，原本最晚 P5）；z-init 的管理端點和工作編號 | §7 不需要裝置的指令全部能用；日誌一直印時打字不會被切斷；長的命令按 Ctrl+C 停得下來；命令做到一半殺 z-shell、z-debugd、主 z-init 各一次，都能再下命令；用 `gdb` 進出 100 次，z-shell 都會回來；沒有同意就不會執行危險的命令；測試用的一般人下管理者的命令會被拒絕 |
@@ -1183,7 +1183,7 @@ struct TensorDesc {
 | P13 | USB：`z-usbd`、`z-usbblkd`、USB 鍵盤 | QEMU 和實機都能從隨身碟讀寫、用 USB 鍵盤操作；讀寫中拔掉再插回來能恢復；同時插兩支隨身碟，拔一支另一支照常；快速換一支不會寫錯；接在集線器後面也能用；殺 z-usbd 1000 次沒有記憶體被寫壞 |
 | P14a | 前段驗收、更新文件、量核心行數和指令數 | §1「前段做完的樣子」逐項有測試，三架構都過；**實機從 USB 開機**，只用鍵盤、螢幕和隨身碟就做得完：下指令、看流程圖、讀寫檔案、拔掉隨身碟再插回來 |
 
-- **P3 做完先到實機測一次**，不等 P14a：✅ MacBook Air 2014 上 84 項全過（2026-12-25）。還沒看的是平常的看板和 z-gfx（收日誌的開機不畫看板），下次開機按 **B** 就看得到。
+- **P3 做完先到實機測一次**，不等 P14a：✅ MacBook Air 2014 和 Acer TravelMate P214-54 都是 84 項全過（2026-12-25），MacBook Air 上的看板、中文清單、存回日誌也都正常。
 - 前段的實機沒有網路，除錯靠螢幕和 loader 寫進隨身碟的日誌。
 - P12 在 P13 前面：P13 要在隨身碟上寫檔。
 - P4 和 P5 沒有互相依賴，可以平行做。
@@ -1236,7 +1236,7 @@ struct TensorDesc {
 | 11 | 階段二要不要拆？ | **拆成前段、後段**（2026-12-25），各自驗收（§13） | 剩 16 步，太久看不到一個做完的東西；前段做完就能在實機上用 |
 | 9 | 執行中能不能加入新服務？ | **本階段做**（P5b，§4.5），權限要使用者同意 | 不然第一次加入新的格式或驅動就要重開機 |
 
-目前沒有待確認的問題。
+**〔待確認〕階段三的 `z-agentd` 要不要改名？** 它是每個人的 AI 助手，和值班診斷的 `z-agent` 只差一個字母，event 前綴 `agentd.*`、`agent.*` 也很像，容易看錯。建議改成 `z-assistd`。還沒寫程式，不影響階段二。
 
 ## 15. 和其他文件不同的地方
 

@@ -1,6 +1,6 @@
-// z-watcher（z-yang、z-yin）送的
+// z-agent（z-yang、z-yin）送的
 syntax = "proto3";
-package watcher;
+package agent;
 
 import "zeton/options.proto";
 

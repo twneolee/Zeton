@@ -1,0 +1,300 @@
+// Zeton z-init — 管理端點（階段二 §7）：z-shell 的命令在這裡檢查、執行
+//
+// 是誰看 badge（哪支服務 → services.xml 的 <manage user>），不看對方說什麼。z-shell 只負責問和印，它壞了也不會多拿到權限。
+// Call 當場就回覆：要做一陣子的只記成工作（Table::job），之後 manage_tick 才做，對方用 Job 來問。
+#include "init.h"
+#include <zeton/flight.h>
+#include <zeton/words.h>
+
+namespace zeton::zi {
+
+namespace {
+using svc::ManageOp, svc::ManageResult;
+#if defined(ZETON_RELEASE)
+constexpr bool kDev = false;
+#else
+constexpr bool kDev = true;
+#endif
+struct Rule { ManageOp op; const char* name; bool admin, dev, target; }; // admin：只有管理者；dev：只有開發版；target：要指定一支服務
+constexpr Rule kRules[] = {
+    {ManageOp::Ps, "ps", false, false, false},     {ManageOp::State, "state", false, false, true}, {ManageOp::Send, "send", true, true, true},
+    {ManageOp::Kill, "kill", true, true, true},    {ManageOp::Restart, "restart", true, false, true}, {ManageOp::Gdb, "gdb", true, true, true},
+    {ManageOp::Log, "log", true, false, false},    {ManageOp::Job, "job", false, false, false},    {ManageOp::Cancel, "cancel", false, false, false},
+};
+constexpr int kInit = kMaxServices;  // kill z-init：不是服務，但測試要弄得死
+bool g_die = false;                  // 回覆以後再死
+
+struct Text {                        // 寫進對方看得到的那一頁
+    char* p;
+    uint32_t cap, n = 0;
+    Text& c(char ch) { if (n < cap) p[n++] = ch; return *this; }
+    Text& s(const char* t) { while (*t) c(*t++); return *this; }
+    Text& d(uint64_t v) { char t[21]; int i = 20; t[i] = 0; do t[--i] = char('0' + v % 10); while (v /= 10); return s(t + i); }
+    Text& typed(const char* t) {     // 使用者打的：中文照印，不成字的和控制碼換成 ?
+        words::Utf8 u;
+        for (; *t; ++t) {
+            const uint32_t code = u.take(uint8_t(*t));
+            if (code == words::Utf8::kMore) continue;
+            if (code < ' ' || code == 127 || code == words::Utf8::kBad) c('?');
+            else s(u.b);
+        }
+        return *this;
+    }
+    Text& safe(const volatile char* t, uint32_t max) { for (uint32_t i = 0; i < max && t[i]; ++i) c(t[i] >= ' ' && t[i] < 127 ? t[i] : '?'); return *this; }
+};
+struct Row {                         // 對齊欄位
+    Text& t;
+    uint32_t from;
+    explicit Row(Text& x) : t(x), from(x.n) {}
+    Row& pad(uint32_t col) { while (t.n < t.cap && t.n - from < col) t.c(' '); return *this; }
+};
+const char* user_name(uint8_t u) { return u == kAdmin ? "admin" : u == kGuest ? "guest" : "?"; }
+const char* name_of(int id) { return id == kInit ? "z-init" : g_services[id].name; }
+bool active(const Job& j) { return j.step == JobStep::Noted || j.step == JobStep::Acting; }
+bool sane(const Job& j) { return j.id && j.step <= JobStep::Failed && j.target < g_count; }
+
+void ps(Text& t, uint8_t user) {
+    t.s("服務            編號 狀況       優先  重啟  記憶體  state\n");
+    for (int id = 0; id < g_count; ++id) {
+        const Entry& e = table().e[id];
+        const bool on = e.state == State::Running || e.state == State::Held;
+        char state[64], event[48];
+        copy_status(id, state, event);
+        Row r(t);
+        t.s(g_services[id].name); r.pad(16);
+        t.d(svc::number_of_index(uint32_t(id))); r.pad(21);
+        t.s(life_state(id)); r.pad(32);
+        t.d(g_services[id].priority); r.pad(38);
+        t.d(e.restarts); r.pad(44);
+        t.d(on ? service_pages(id) * 4 : 0).s("K"); r.pad(52);
+        t.s(on ? state : "-").c('\n');
+    }
+    for (const Job& j : table().job) {
+        if (!sane(j) || !active(j)) continue;
+        if (j.user != user && user != kAdmin) t.s("（").s(g_services[j.target].name).s(" 有人在用）\n");
+        else t.s("工作 ").d(j.id).s("：正在重新啟動 ").s(g_services[j.target].name).s("（").s(user_name(j.user)).s(" 下的）\n");
+    }
+}
+void show_state(Text& t, int id) {
+    const svc::Status& st = status_of(id);
+    char state[64], event[48], last[48];
+    copy_status(id, state, event);
+    for (int i = 0; i < 48; ++i) { const char c = static_cast<const volatile char*>(st.last)[i]; last[i] = c >= ' ' && c < 127 ? c : 0; }
+    last[47] = 0;
+    t.s(g_services[id].name).s("：").s(life_state(id)).s("，在 ").s(state[0] ? state : "-").s("，上一個 event 是 ").s(last[0] ? last : "-").s(st.chart_from ? "，用換過的圖" : "，用內建的圖");
+    t.s("，第 ").d(table().e[id].generation).s(" 代\n");
+    // 最近 20 筆：event（帶的內容）、進入了哪個 state
+    for (uint32_t i = 0; i < svc::kFlightPages; ++i) if (!map(g_own, kFlight + uint32_t(id) * svc::kFlightPages + i, kFlightVa + i * kPage, R)) return;
+    const auto& f = *reinterpret_cast<const svc::Flight*>(kFlightVa);
+    static svc::FlightEntry last20[20];
+    uint32_t n = 0;
+    uint64_t at = svc::flight_back(f, 2048);
+    for (svc::FlightEntry e; svc::flight_next(f, at, e) == svc::FlightNext::Ok;) {
+        const auto type = scxml::Trace(e.r.type);
+        if (e.r.type == svc::kFlightStart || type == scxml::Trace::Event || type == scxml::Trace::Enter || type == scxml::Trace::Error) last20[n++ % 20] = e;
+    }
+    for (uint32_t i = 0; i < svc::kFlightPages; ++i) call(g_own.space, Method::Unmap, kFlight + uint32_t(id) * svc::kFlightPages + i);
+    for (uint32_t i = n > 20 ? n - 20 : 0; i < n; ++i) {
+        const auto& e = last20[i % 20];
+        const auto type = scxml::Trace(e.r.type);
+        t.s(e.r.chart ? "    " : "  ");
+        if (e.r.type == svc::kFlightStart) { t.s("（啟動）\n"); continue; }
+        t.s(type == scxml::Trace::Event ? "! " : type == scxml::Trace::Error ? "錯誤 " : "> ").safe(e.name, 56);
+        const auto* def = type == scxml::Trace::Event && e.body.size ? svc::find_message(msg::kDefs, e.name) : nullptr;
+        if (char x[200]; def && svc::format(*def, e.body.b, x, sizeof x)) t.s(" (").s(x).s(")");
+        t.c('\n');
+    }
+}
+// 從第 from 個字起；0 = 最近的一段，從一行的開頭。回傳下次從哪裡
+uint64_t log_text(Text& t, uint64_t number) {
+    const auto& k = klog();
+    const uint32_t size = k.size, count = k.count;
+    const char* text = reinterpret_cast<const char*>(kKlogTextVa);
+    if (!size || size > (abi::kKlogPages - 1) * kPage || size & (size - 1)) return number;
+    uint32_t at = uint32_t(number);
+    if (!number || count - at > size) {
+        at = count - (count < 3000 ? count : 3000);
+        while (at != count && at && text[(at - 1) % size] != '\n') ++at;
+    }
+    for (; at != count && t.n < t.cap; ++at) if (const char c = static_cast<const volatile char*>(text)[at % size]; c == '\n' || (c >= ' ' && c < 127)) t.c(c);
+    return at ? at : 1; // 0 的意思是「從最近的一段」
+}
+
+// 弄死或重啟它，正在用的終端機會斷：先問
+bool breaks_terminal(int target) {
+    if (target == kInit || g_services[target].terminal >= 0) return true;
+    for (int i = 0; i < g_count; ++i) if (g_services[i].terminal == target) return true;
+    return false;
+}
+uint64_t confirm_code(ManageOp op, int target) { // 同意的是「現在這一代」：中間換過就要重問
+    const uint32_t gen = target == kInit ? table().takeovers : table().e[target].generation;
+    return (uint64_t(op) << 40 | uint64_t(target + 1) << 32 | gen) * 0x9E3779B97F4A7C15ull | 1;
+}
+bool event_name(const char* s) {
+    uint32_t n = 0;
+    for (; s[n]; ++n) if (n >= 47 || !(s[n] == '.' || s[n] == '-' || s[n] == '_' || (s[n] >= '0' && s[n] <= '9') || (s[n] >= 'a' && s[n] <= 'z') || (s[n] >= 'A' && s[n] <= 'Z'))) return false;
+    return n && !svc::reserved(s);
+}
+
+ManageResult start_restart(Text& t, uint8_t user, int target, uint64_t& number) {
+    Job* free = nullptr;
+    for (Job& j : table().job) {
+        if (sane(j) && j.step == JobStep::Noted && j.target == target && j.user == user) { number = j.id; return ManageResult::Started; } // 剛剛那一次：回覆沒收到，重送的
+        if (sane(j) && active(j) && j.target == target) { t.s(g_services[target].name).s(" 正在被別的命令重新啟動（工作 ").d(j.id).s("），等它做完再試；打 ps 看得到"); return ManageResult::Busy; }
+        if (!sane(j) || !active(j)) if (!free || !sane(j) || (sane(*free) && j.id < free->id)) free = &j;
+    }
+    if (!free) { t.s("同時在做的工作太多了，等一下再試；打 ps 看有哪些"); return ManageResult::Busy; }
+    free->step = JobStep::Empty;
+    svc::fence();
+    const uint32_t id = table().next_job + 1;
+    table().next_job = id ? id : 1;
+    free->id = table().next_job;
+    free->user = user;
+    free->op = uint8_t(ManageOp::Restart);
+    free->target = uint8_t(target);
+    free->tries = free->why = 0;
+    svc::fence();
+    free->step = JobStep::Noted;
+    number = free->id;
+    return ManageResult::Started;
+}
+ManageResult job_result(Text& t, uint8_t user, uint64_t number, bool cancel) {
+    static const char* const why[] = {"", "一直當掉，已經放棄了", "30 秒還沒準備好", "還沒開始就取消了", "它沒有在跑，也叫不起來"};
+    for (Job& j : table().job) {
+        if (!sane(j) || j.id != number || (j.user != user && user != kAdmin)) continue; // 別人的：當作沒有
+        if (cancel && j.step == JobStep::Noted) { j.why = 3; j.step = JobStep::Failed; }
+        t.s("重新啟動 ").s(g_services[j.target].name).s("：");
+        if (j.step == JobStep::Done) { t.s("做完了，現在是第 ").d(table().e[j.target].generation).s(" 代"); return ManageResult::Done; }
+        if (j.step == JobStep::Failed) { t.s(why[j.why < 5 ? j.why : 0]); if (j.why == 1 || j.why == 2 || j.why == 4) t.s("。打 state ").s(g_services[j.target].name).s(" 看它最後做了什麼"); return ManageResult::Failed; }
+        t.s(cancel ? "已經在重新啟動，會做完" : life_state(j.target)); // 換到一半不能停：做的人自己收好
+        return ManageResult::Running;
+    }
+    t.s("查不到這個工作：可能很久以前就做完了。打 ps 看現在的樣子");
+    return ManageResult::NoJob;
+}
+
+ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256], Text& t) {
+    const uint8_t user = g_services[from].user;
+    const auto op = ManageOp(what & 0xFF);
+    const bool check = what & svc::kManageCheck;
+    const Rule* rule = nullptr;
+    for (const Rule& r : kRules) if (r.op == op) rule = &r;
+    if (!user || !rule) { t.s("這個終端機不能下命令"); return ManageResult::Denied; }
+    if (rule->admin && user != kAdmin) { t.s(rule->name).s(" 只有管理者可以用，請管理者來做"); return ManageResult::Denied; }
+    if (rule->dev && !kDev) { t.s(rule->name).s(" 只有開發版才有。").s(op == ManageOp::Kill ? "要重新啟動服務，用 restart" : "打 help 看可以用哪些"); return ManageResult::Denied; }
+    char* more = arg; // 「服務 事件」
+    while (*more && *more != ' ') ++more;
+    if (*more) *more++ = 0;
+    int target = -1;
+    if (rule->target) {
+        target = op == ManageOp::Kill && eq(arg, "z-init") ? kInit : find_service(arg);
+        if (target < 0) {
+            words::Closest like(arg);
+            for (int i = 0; i < g_count; ++i) like.look(g_services[i].name);
+            t.s("沒有叫「").typed(arg).s("」的服務");
+            if (like.best) t.s("，是不是要 ").s(like.best).s("？"); else t.s("。打 ps 看有哪些");
+            return ManageResult::Absent;
+        }
+        const bool on = target == kInit ? role_in("supervise") : life_in(target, "running") || life_in(target, "held");
+        if (!on && op != ManageOp::State && op != ManageOp::Restart) { t.s(name_of(target)).s(" 沒有在跑（").s(target == kInit ? "?" : life_state(target)).s("）。打 restart ").s(name_of(target)).s(" 讓它重新啟動"); return ManageResult::Absent; }
+        if (op == ManageOp::Restart && g_services[target].on_invoke && !table().e[target].owner) { t.s(name_of(target)).s(" 要由別的服務叫起來，不能自己啟動"); return ManageResult::Absent; }
+        if (op == ManageOp::Gdb && g_services[target].need & kNeedDebug) { t.s(name_of(target)).s(" 就是負責除錯的，看不了自己。換一支試試"); return ManageResult::BadArgs; }
+        if (op == ManageOp::Send && !event_name(more)) { t.s("「").typed(more).s("」不能當 event 送：只能用英文、數字、. - _，而且 done、error、peer 開頭的只有系統能送。例如 send ").s(name_of(target)).s(" ping"); return ManageResult::BadArgs; }
+        if ((op == ManageOp::Kill || op == ManageOp::Restart) && breaks_terminal(target)) {
+            const uint64_t code = confirm_code(op, target);
+            if (check || !number) {
+                number = code;
+                t.s(rule->name).s(" ").s(name_of(target)).s(target == kInit ? "：備援會接手，其他服務照常跑" : "：終端機會斷一下，正在做的命令會看不到結果");
+                return ManageResult::Confirm;
+            }
+            if (number != code) { t.s(name_of(target)).s(" 剛剛又重新啟動過，和你同意的時候不一樣了。請再下一次命令"); return ManageResult::Changed; }
+        }
+    }
+    if (check) return ManageResult::Ok;
+    switch (op) {
+    case ManageOp::Ps: ps(t, user); return ManageResult::Ok;
+    case ManageOp::State: show_state(t, target); return ManageResult::Ok;
+    case ManageOp::Send:
+        if (!send_event(target, more)) { t.s(name_of(target)).s(" 現在收不下 event（排隊滿了），等一下再試"); return ManageResult::Busy; }
+        t.s("送出去了");
+        return ManageResult::Ok;
+    case ManageOp::Kill:
+        if (target == kInit) g_die = true;
+        else kill_service(target);
+        t.s("弄當掉 ").s(name_of(target)).s(" 了，會照平常的方式回來");
+        return ManageResult::Ok;
+    case ManageOp::Restart: return start_restart(t, user, target, number);
+    case ManageOp::Gdb: number = svc::number_of_index(uint32_t(target)); return ManageResult::Ok;
+    case ManageOp::Log: number = log_text(t, number); return ManageResult::Ok;
+    case ManageOp::Job: return job_result(t, user, number, false);
+    case ManageOp::Cancel: return job_result(t, user, number, true);
+    }
+    return ManageResult::BadArgs;
+}
+} // namespace
+
+void kill_service(int id) {
+    const uint32_t t = base(id) + kThread;
+    call(t, Method::Suspend);
+    call(t, Method::SetRegs, 8, svc::kStackTop - 64, 0); // 空指標那一頁
+    call(t, Method::Resume);
+}
+
+void on_manage(int id, const Msg& m) {
+    Msg r;
+    if (!g_services[id].user) {
+        r.tag = uint64_t(1) << 32;
+        ipc(Op::Reply, 0, r);
+        return;
+    }
+    auto& page = *reinterpret_cast<svc::Manage*>(kManageVa + uint64_t(id) * kPage);
+    char arg[256]; // 先抄出來再檢查：對方可能還在改
+    for (uint32_t i = 0; i < sizeof arg; ++i) arg[i] = static_cast<const volatile char*>(page.arg)[i];
+    arg[255] = 0;
+    Text t{page.text, sizeof page.text};
+    uint64_t number = m.mr[1];
+    r.mr[0] = uint64_t(handle(id, m.mr[0], number, arg, t));
+    r.mr[1] = t.n;
+    r.mr[2] = number;
+    r.tag = 3;
+    ipc(Op::Reply, 0, r);
+    if (g_die) *reinterpret_cast<volatile int*>(g_info->magic - abi::kInitInfoMagic) = 1; // kill z-init
+}
+
+bool note_restart(int id) {
+    char none[1];
+    Text t{none, 0};
+    uint64_t number = 0;
+    return start_restart(t, kAdmin, id, number) == ManageResult::Started;
+}
+bool jobs_active() {
+    for (const Job& j : table().job) if (sane(j) && active(j)) return true;
+    return false;
+}
+
+// 每 100 ms。先記再動手：做到一半換人，接手的看得出來，重做一次結果也一樣
+void manage_tick() {
+    for (Job& j : table().job) {
+        if (!sane(j) || !active(j)) continue;
+        const Entry& e = table().e[j.target];
+        if (j.step == JobStep::Noted) {
+            j.generation = e.generation;
+            j.since = now();
+            j.tries = 1;
+            svc::fence();
+            j.step = JobStep::Acting;
+            restart(j.target);
+            continue;
+        }
+        if (e.generation != j.generation && e.state == State::Running) { j.step = JobStep::Done; continue; }
+        if (e.generation != j.generation && (e.state == State::Abandoned || e.state == State::Refused)) { j.why = 1; j.step = JobStep::Failed; continue; }
+        if (now() - j.since > 30 * g_info->clock_hz) { j.why = 2; j.step = JobStep::Failed; continue; }
+        if (e.generation == j.generation && now() - j.since > g_info->clock_hz * j.tries) { // 前一隻 z-init 還沒動手就死了
+            if (e.state == State::Off || j.tries >= 3) { j.why = 4; j.step = JobStep::Failed; continue; }
+            ++j.tries;
+            restart(j.target);
+        }
+    }
+}
+
+} // namespace zeton::zi

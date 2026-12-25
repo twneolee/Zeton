@@ -8,7 +8,7 @@
 namespace zeton::zi {
 
 namespace {
-enum : uint32_t { kStart = 0, kFaulted, kStuck, kPoison, kDamaged, kFixSwitch, kFixUndo, kFixTry, kStorm, kDone = 100 };
+enum : uint32_t { kStart = 0, kFaulted, kStuck, kPoison, kDamaged, kFixSwitch, kFixUndo, kFixTry, kJobTaken, kStorm, kDone = 100 };
 enum : uint32_t { kInjectFault = 1, kInjectSpin, kInjectDamage, kInjectBoth };
 
 void derail(int instance, uint64_t pc) { // 讓那隻從 pc 跑下去，不管它正在做什麼
@@ -37,12 +37,7 @@ bool crash(const char* event) {
     return send_event(demo, event) && until([&] { return entry(demo).restarts == n + 1 && in(demo, "idle"); }, 3000);
 }
 
-void kill(int id) { // 讓服務跳到空指標
-    const uint32_t t = base(id) + kThread;
-    call(t, Method::Suspend);
-    call(t, Method::SetRegs, kNowhere, svc::kStackTop - 64, 0);
-    call(t, Method::Resume);
-}
+void kill(int id) { kill_service(id); }
 
 // 和模擬器面板送的命令走同一條路：共用頁 → z-debugd 的 z-mailbox → z-target → z-init
 trace::Ack host(trace::Command cmd, int id, const char* body) {
@@ -358,6 +353,7 @@ void run_services() {
 // 主的死掉再接手：沒被動到的服務不能重啟
 void expect_takeover(uint32_t phase, uint32_t inject) {
     table().expect = entry(demo).generation;
+    table().peer_was = entry(peer).generation;
     table().mark = table().takeovers;
     table().phase = phase;
     svc::fence();
@@ -492,6 +488,14 @@ void accept() {
         table().live[peer] = 0;
         table().builtin = table().builtin & ~(1u << peer);
         restart(peer);
+        check("somebody who is not the administrator cannot give orders", until([] { return in(peer, "again") || in(peer, "together") || in(peer, "first"); }, 3000) && goes(demo, "guest", "caught") && goes(demo, "back", "idle"));
+        expect_takeover(kJobTaken, note_restart(peer) ? kInjectFault : 0); // 記下工作、還沒動手就死
+        finish_all();
+    }
+    case kJobTaken: {
+        const uint32_t gen = entry(peer).generation;
+        const bool ok = table().takeovers == table().mark + 1 && until([&] { return !jobs_active(); }, 5000) && entry(peer).generation > table().peer_was && until([&] { return entry(peer).state == State::Running; }, 3000) && gen;
+        check("the next z-init does the work the last one had promised", ok);
         table().mark = table().takeovers;
         table().phase = kStorm;
         table().storm_left = stress() ? 300 : 20;

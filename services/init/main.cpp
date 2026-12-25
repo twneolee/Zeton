@@ -63,6 +63,8 @@ bool share_table() {
     if (!map_copy(g_own, 0, kTablePage, kTableVa, R | W) || !map_copy(g_own, 0, abi::kSlotKlog, kKlogCtlVa, R | W) || !map_copy(g_own, 0, kScenePage, kSceneVa, R | W)) return false;
     for (uint32_t i = 0; i < svc::kStagePages; ++i)
         if (!map_copy(g_own, 0, kStage + i, kStageVa + i * kPage, R)) return false;
+    for (uint32_t i = 1; i < abi::kKlogPages; ++i)
+        if (!map_copy(g_own, 0, abi::kSlotKlog + i, kKlogTextVa + (i - 1) * kPage, R)) return false;
     for (uint32_t i = 0; i < kWhereCount; ++i)
         if (!map_copy(g_own, 0, kWherePages + i, kWhereVa + i * kPage, R | W)) return false;
     g_have_table = true;
@@ -72,6 +74,8 @@ bool map_outside() {
     for (uint32_t id = 0; id < uint32_t(g_count); ++id)
         for (uint32_t i = 0; i < 4; ++i)
             if (!map_copy(g_own, 0, kOutside + id * 4 + i, kOutsideVa + id * 0x10000 + i * kPage, R | W)) return false;
+    for (uint32_t id = 0; id < uint32_t(g_count); ++id)
+        if (g_services[id].user && !map_copy(g_own, 0, kManage + id, kManageVa + id * kPage, R | W)) return false;
     return true;
 }
 

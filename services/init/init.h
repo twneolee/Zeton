@@ -11,6 +11,7 @@
 //   board.cpp      螢幕看板：寫什麼
 //   screen.cpp     class screen：畫面歸誰，z-screen.scxml
 //   fix.cpp        class fix：AI 的修正提案，z-fix.scxml
+//   manage.cpp     管理端點：z-shell 的命令，權限和工作在這裡
 //   accept.cpp     驗收：開機時真的弄壞、修好一輪
 //
 // 有兩隻，主的在監督，備的在看著主的。兩隻共用同一張權能表，所以主的做出來的東西備的都拿得到；
@@ -59,12 +60,14 @@ constexpr uint32_t kDebugCopy = abi::kSlotKernel + 128, kDebugCopies = 192; // �
 constexpr uint32_t kScreenCopy = kDebugCopy + kDebugCopies, kScreenCopies = 64; // 只給 z-gfx 的對映
 constexpr uint32_t kLive = kScreenCopy + kScreenCopies, kLiveEach = 1 + svc::kStagePages; // 除錯工具換上的狀態圖，每支服務一份：一塊 Untyped、切成連續的頁
 constexpr uint32_t kStage = kLive + 16 * kLiveEach; // z-debugd 交圖過來的地方
+constexpr uint32_t kManage = kStage + svc::kStagePages; // 每支 <manage> 的服務一頁（svc::Manage）
+constexpr uint32_t kTerm = kManage + kMaxServices;      // 每支有終端機的服務一頁（svc::Term）
 constexpr uint32_t kServiceSlots = 5120, kSlotsPer = 192; // 到 8192，表的尾端
 constexpr uint32_t kSlotsPerInstance = 1024;
 constexpr uint32_t instance_slots(int me) { return 3072 - uint32_t(me) * kSlotsPerInstance; } // 第 0 隻從 3072 起：核心定的（core/init.cpp 的 kImageFirst）
 
 // 每支服務的 192 格
-constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kSceneCopy = 46, kOwn = 47;
+constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kSceneCopy = 46, kManageCopy = 47, kTermCopy = 48, kOwn = 56; // kTermCopy：每個往來對象一格
 // kServiceNote 不是從它的記憶體切的，重啟時不換：往來對象手上叫醒它的權能才會一直有效
 constexpr uint32_t base(int id) { return kServiceSlots + uint32_t(id) * kSlotsPer; }
 constexpr unsigned kServiceBits = 20;     // 每支服務 1 MB
@@ -87,6 +90,9 @@ constexpr uint64_t kKlogCtlVa = 0x2A000000;    // 核心日誌環的第一頁
 constexpr uint64_t kStageVa = 0x2A200000;
 constexpr uint64_t kBoardVa = 0x2A100000;
 constexpr uint64_t kSceneVa = 0x2A110000;
+constexpr uint64_t kKlogTextVa = 0x2A010000;   // 核心日誌環的內容
+constexpr uint64_t kManageVa = 0x2A300000;     // + 服務編號 × 0x1000
+constexpr uint64_t kFlightVa = 0x2A400000;     // 要看哪支服務的飛行紀錄才對映
 
 // 訊號
 constexpr uint64_t kSigTick = 1, kSigConsole = 2;
@@ -149,9 +155,12 @@ struct Service {                  // services.xml 的一筆
     uint16_t may_send;            // 可以直接送事件給哪些
     uint16_t after;               // 這些跑起來以後才啟動
     uint8_t need;                 // kNeed…
+    uint8_t user;                 // <manage user=…>：替誰下命令（User）；0 = 不能用管理端點
+    int8_t terminal;              // <send … as="terminal">：誰接它的終端機；-1 = 它不是終端機
     const FileInfo *elf, *statemap, *chart;
 };
 constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedScene = 32, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
+enum User : uint8_t { kNobody, kAdmin, kGuest }; // P15 起由 z-userd 決定有誰；現在固定兩個
 extern Service g_services[kMaxServices];
 extern int g_count;
 void read_services();
@@ -173,6 +182,17 @@ struct Entry {                    // 只放編號和計數，不放指標
     uint8_t _pad[2];
     uint32_t check;
 };
+// 要做一陣子的命令（manage.cpp）。記在這裡，換人接手也查得到、接得下去
+enum class JobStep : uint8_t { Empty, Noted, Acting, Done, Failed };
+struct Job {
+    uint32_t id;                  // 一直往上加；0 = 沒用過
+    JobStep step;
+    uint8_t user, op, target, tries, why; // why：Failed 的原因
+    uint8_t _pad[2];
+    uint32_t generation;          // 動手的時候那支服務是第幾代
+    uint64_t since;               // 什麼時候開始動手
+};
+constexpr uint32_t kJobs = 8;
 enum class FixStep : uint32_t { None, Switching, Trying, Undoing };
 struct Table {
     volatile uint64_t beat[2];    // 心跳
@@ -187,6 +207,8 @@ struct Table {
     volatile uint32_t fix_step, fix_target; // z-fix 做到哪一步（FixStep）、哪一支。先記再動手
     volatile uint32_t fix_generation; // 那支服務第幾代是用內建的圖啟動的
     volatile uint32_t screen;     // 畫面借給了第幾代的 z-gfx；0 = z-init 自己畫（screen.cpp）
+    volatile uint32_t next_job;
+    Job job[kJobs];
     char where[2][64];            // 兩隻各自在哪個 state
     // ---- 只給測試用 ----
     volatile uint32_t poison;     // 啟動這支（編號 + 1）就害死主 z-init
@@ -194,7 +216,7 @@ struct Table {
     volatile uint32_t inject;     // 備的要對主的做什麼（accept.cpp）
     volatile uint32_t fix_poison; // z-fix 記下這一步就害死主 z-init
     volatile uint32_t fix_ms;     // 試用多久，毫秒；0 = 30 秒
-    volatile uint32_t storm_left, seed, quarantined, expect, mark;
+    volatile uint32_t storm_left, seed, quarantined, expect, mark, peer_was;
     Entry e[kMaxServices];
 };
 Table& table();
@@ -304,6 +326,14 @@ bool fix_in(const char* state);
 void fix_propose(int from, int id);
 void fix_fault(int id);           // 這支服務當掉了
 void fix_tick();
+
+// ---- manage.cpp ----
+void on_manage(int id, const Msg& m); // <manage> 的服務送來的 Call
+void manage_tick();               // 做記下來的工作
+bool note_restart(int id);        // 測試：記一個重啟的工作，還沒做
+bool jobs_active();
+void kill_service(int id);        // 讓它跳到空指標：走正常的故障流程
+uint32_t service_pages(int id);   // 用了幾頁
 
 void self_test();
 void accept();                    // 主的第一次啟動、和接手之後都會呼叫；看 Table::phase 決定做什麼

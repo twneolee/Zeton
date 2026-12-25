@@ -147,6 +147,7 @@ struct KlogCtl {
     volatile uint32_t count;                 // 核心寫過幾個字（一直往上加）
     volatile uint32_t printed;               // 印到第幾個：誰在印誰更新
     volatile uint32_t taken;                 // 2：有人負責，但現在先不要印（序列埠正在給 GDB 用），核心也不要補印
+    volatile uint32_t drawn;   // 終端機最下面有一行還沒打完的字（z-debugd 畫的）：要印日誌的人先清掉它
 };
 constexpr uint64_t kKlogMagic = 0x474F4C4B5F54455Aull; // "ZET_KLOG"
 // 同一頁的後半：給 z-debugd 的命令，和 trace 裝置的信箱一樣。z-init 驗收用（QEMU、實機沒有那個裝置），z-debugd 做完把回答也寫在這裡

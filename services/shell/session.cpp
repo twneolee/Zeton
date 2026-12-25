@@ -1,0 +1,276 @@
+// z-shell — class session：z-session.scxml，一個終端機（階段二 §7）
+//
+// 字不經過圖：打字、退格、印字都在這裡，按了 Enter 才有 event。正在打的那一行放在共用頁，送字的那支要印別的東西時會先清掉、再畫回來。
+// 能不能做由 z-init 決定（services/init/manage.cpp），這裡只負責問和印。
+#include "shell.h"
+
+ZT_CHART("z-session.scxml")
+
+using svc::ManageOp, svc::ManageResult;
+
+// help 照要做的事分類，順序就是這裡的順序。title 不是空的 = 從這裡開始是新的一類
+struct session::Command { const char* name; ManageOp op; uint8_t args; const char *title, *usage, *what, *example, *missing; };
+const session::Command session::kCommands[] = {
+    {"ps", ManageOp::Ps, 0, "看現在怎樣", "ps", "有哪些服務、在做什麼、重啟過幾次、用了多少記憶體", "ps", ""},
+    {"state", ManageOp::State, 1, "", "state <服務>", "它現在在哪個 state、最近收到什麼 event", "state z-gfx", "要看哪一支服務"},
+    {"log", ManageOp::Log, 0, "", "log", "最近的日誌，一直印到按 Ctrl+C", "log", ""},
+    {"restart", ManageOp::Restart, 1, "出問題的時候", "restart <服務>", "重新啟動；已經放棄的也救得回來", "restart z-gfx", "要重新啟動哪一支服務"},
+    {"gdb", ManageOp::Gdb, 1, "", "gdb <服務>", "把這條序列埠借給 gdb 用（只有開發版）", "gdb z-demo", "要看哪一支服務"},
+    {"send", ManageOp::Send, 2, "測試（只有開發版）", "send <服務> <event>", "送一個 event 給它", "send z-demo ping", "要送給哪一支服務、哪個 event"},
+    {"kill", ManageOp::Kill, 1, "", "kill <服務>", "故意弄當掉，看它會不會自己回來", "kill z-demo", "要弄當掉哪一支服務"},
+};
+
+bool session::open(const zt::Terminal& t) {
+    peer = t.peer;
+    term = t.page;
+    me = zt::open("z-session.scxml", this, -1, t.peer);
+    return me >= 0;
+}
+
+// ---- 印 ----
+void session::show(const char* prompt) {
+    char now[sizeof term->line];
+    uint32_t len = 0;
+    auto add = [&](const char* s) { for (; *s && len < sizeof now; ++s) now[len++] = *s; };
+    add(prompt);
+    if (*prompt) add(typed);
+    term->line_seq = term->line_seq | 1; // 奇數 = 正在改
+    svc::fence();
+    for (uint32_t i = 0; i < len; ++i) term->line[i] = now[i];
+    term->line_len = len;
+    svc::fence();
+    term->line_seq = term->line_seq + 1;
+    zt::wake(peer);
+}
+void session::say(const char* s) {
+    sent = size = 0;
+    while (*s && size < sizeof text - 1) text[size++] = *s++;
+    if (size) text[size++] = '\n';
+}
+void session::more(const char* s) { while (*s && size < sizeof text - 1) text[size++] = *s++; }
+void session::help(const char* about) {
+    sent = size = 0;
+    for (const Command& c : kCommands) {
+        if (about) {
+            if (!zt::same(c.name, about)) continue;
+            more(c.usage); more("\n  "); more(c.what); more("\n  例如：zeton> "); more(c.example); more("\n");
+            return;
+        }
+        if (*c.title) { more(size ? "\n" : ""); more(c.title); more("\n"); }
+        more("  "); more(c.usage);
+        for (uint32_t w = words::width(c.usage); w < 22; ++w) more(" ");
+        more(c.what); more("\n");
+    }
+    more("\nhelp <命令> 有例子；Ctrl+C 停止，Ctrl+U 清掉整行\n");
+}
+void session::keep(const zt::Managed& r) {
+    sent = size = 0;
+    for (; size < r.size && size < sizeof text - 1; ++size) text[size] = r.text[size];
+    if (size && text[size - 1] != '\n') text[size++] = '\n';
+}
+void session::fail(const zt::Managed& r) {
+    keep(r);
+    switch (r.result) {
+    case ManageResult::Absent: return zt::post("error.absent");
+    case ManageResult::Busy: return zt::post("error.busy");
+    case ManageResult::NoJob: return zt::post("error.job");
+    case ManageResult::BadArgs: return zt::post("error.args");
+    case ManageResult::Changed: return zt::post("error.changed");
+    default: return zt::post("error.denied");
+    }
+}
+bool session::pump() {
+    if (sent < size) {
+        sent += svc::term_put(term->out, term->out_head, term->out_tail, text + sent, size - sent);
+        zt::wake(peer);
+    }
+    return sent == size;
+}
+
+// ---- 打字 ----
+bool session::edit(char c) {
+    if (escape) { // ESC [ … 或 ESC O 加一個字：到 @ 以後的字為止
+        if (escape == 1 && (c == '[' || c == 'O')) escape = 2;
+        else if (escape == 1 || (c >= '@' && c <= '~')) escape = 0;
+        return false;
+    }
+    const uint32_t code = coming.take(uint8_t(c));
+    if (code == words::Utf8::kMore || code == words::Utf8::kBad) return false; // 不成字的不要
+    if (code == '\r' || code == '\n') return true;
+    if (code == 27) escape = 1;
+    else if (code == 8 || code == 127) n = words::back(typed, n); // 一次一個字，中文也是
+    else if (code == 21) n = 0; // Ctrl+U：整行不要
+    else if (code >= ' ') {
+        typed[n] = 0;
+        if (n + coming.n < sizeof typed && words::width(typed) + words::width(code) <= kColumns) for (uint32_t i = 0; i < coming.n; ++i) typed[n++] = coming.b[i];
+    }
+    typed[n] = 0;
+    return false;
+}
+bool session::tick() {
+    if (me < 0 || !usable) return false;
+    const bool asking = zt::in(me, "confirming");
+    for (int c; waiting < sizeof ahead && (c = svc::term_get(term->in, term->in_head, term->in_tail)) >= 0;) {
+        if (c != 3) { ahead[waiting++] = char(c); continue; }
+        waiting = n = escape = 0; // Ctrl+C：打到一半的、先打好的都不要
+        coming.reset();
+        typed[0] = 0;
+        if (zt::in(me, "prompt")) show("zeton> ");
+        else zt::post_to(me, "key.cancel");
+        return true;
+    }
+    if (zt::in(me, "prompt") || asking) {
+        const char* prompt = asking ? "要做的話打 yes> " : "zeton> ";
+        if (!pump()) return true; // 上一個結果（「沒有做」這種）先印完
+        uint32_t used = 0;
+        bool enter = false;
+        while (used < waiting && !enter) {
+            enter = edit(ahead[used++]);
+            if (ahead[used - 1] == '\r' && used < waiting && ahead[used] == '\n') ++used; // 有些終端機 Enter 送兩個字
+        }
+        for (uint32_t i = used; i < waiting; ++i) ahead[i - used] = ahead[i];
+        waiting -= used;
+        if (enter) { // 那一行變成印出去的字，最下面空出來
+            char echo[sizeof typed + 40];
+            uint32_t k = 0;
+            for (const char* s = prompt; *s; ++s) echo[k++] = *s;
+            for (uint32_t i = 0; i < n; ++i) echo[k++] = typed[i];
+            echo[k++] = '\n';
+            svc::term_put(term->out, term->out_head, term->out_tail, echo, k);
+            for (uint32_t i = 0; i <= n; ++i) line[i] = typed[i];
+            n = 0;
+            typed[0] = 0;
+            show("");
+            zt::post_to(me, !asking ? "line.ready" : zt::same(line, "yes") ? "answer.yes" : "answer.no");
+        } else if (used) show(prompt);
+        return used != 0; // 等下一個字：z-debugd 會叫醒這裡
+    }
+    if (zt::in(me, "working") || zt::in(me, "cancelling")) { if (pump() && sys::now() >= next) ask(); }
+    else if (zt::in(me, "printing") && pump()) zt::post_to(me, "done");
+    return true;
+}
+
+// ---- 圖上的 state ----
+void session::offline() {
+    usable = false;
+    n = waiting = escape = 0;
+    coming.reset();
+    typed[0] = 0;
+    term->in_tail = term->in_head; // 斷線以前打的不算
+    show("");
+    zt::timeout(5000);
+}
+void session::prompt() {
+    show("zeton> ");
+    zt::timeout(30000);
+}
+void session::parsing() {
+    char* word[4] = {};
+    uint32_t count = 0;
+    char* p = line;
+    while (*p == ' ') ++p;
+    static char copy[sizeof line]; // 命令名稱切開，參數照原樣交給 z-init（中間只留一個空白）
+    uint32_t k = 0;
+    for (; *p && count < 4; ++count) {
+        word[count] = &copy[k];
+        while (*p && *p != ' ' && k < sizeof copy - 2) copy[k++] = *p++;
+        copy[k++] = 0;
+        while (*p == ' ') ++p;
+    }
+    if (!count) return zt::post("line.empty");
+    command = nullptr;
+    number = 0;
+    const bool helping = zt::same(word[0], "help");
+    if (helping && count == 1) { args[0] = 0; return zt::post("done"); }
+    const char* name = word[helping ? 1 : 0];
+    words::Closest like(name);
+    for (const Command& c : kCommands) { if (zt::same(c.name, name)) command = &c; like.look(c.name); }
+    if (!helping) like.look("help");
+    if (!command) { // 只提示，不替人執行
+        sent = size = 0;
+        more("沒有「"); more(name); more("」這個命令");
+        if (like.best) { more("，是不是要 "); more(like.best); more("？\n"); }
+        else more("。打 help 看有哪些\n");
+        return zt::post("error.unknown");
+    }
+    if (helping) {
+        command = nullptr;
+        for (k = 0; name[k]; ++k) args[k] = name[k];
+        args[k] = 0;
+        return zt::post("done");
+    }
+    if (count - 1 != command->args) {
+        sent = size = 0;
+        more(command->name);
+        if (count - 1 < command->args) { more(" 後面要說"); more(command->missing); }
+        else more(command->args ? " 後面的字太多了" : " 後面不用再打別的");
+        more("。例如："); more(command->example); more("\n");
+        return zt::post("error.args");
+    }
+    k = 0;
+    for (uint32_t i = 1; i < count; ++i) { if (i > 1) args[k++] = ' '; for (const char* s = word[i]; *s; ++s) args[k++] = *s; }
+    args[k] = 0;
+    const auto r = zt::manage(command->op, args, 0, true);
+    if (r.result == ManageResult::Ok) return zt::post("done");
+    if (r.result != ManageResult::Confirm) return fail(r);
+    keep(r);
+    number = r.value;
+    zt::post("command.risky");
+}
+void session::confirming() {
+    zt::timeout(30000);
+    pump(); // 先印會影響什麼
+    show("要做的話打 yes> ");
+}
+void session::running() {
+    zt::timeout(5000);
+    if (!command) { // help
+        help(*args ? args : nullptr);
+        return zt::post("done");
+    }
+    if (command->op == ManageOp::Log) { size = sent = 0; next = 0; return zt::post("job.started"); }
+    const auto r = zt::manage(command->op, args, number);
+    if (r.result == ManageResult::Started) {
+        size = sent = 0;
+        number = r.value;
+        next = 0;
+        return zt::post("job.started");
+    }
+    if (r.result != ManageResult::Ok) return fail(r);
+    if (command->op != ManageOp::Gdb) { keep(r); return zt::post("done"); }
+    if (zt::send("z-debugd", msg::cmd::gdb{.service = uint8_t(r.value)})) return; // 成功的話序列埠交出去，先收到 term.gone
+    say("z-debugd 現在不在，序列埠沒辦法借給 gdb。打 restart z-debugd 再試一次");
+    zt::post("error.absent");
+}
+void session::ask() {
+    if (command->op == ManageOp::Log) {
+        const bool first = !number;
+        const auto r = zt::manage(ManageOp::Log, "", number);
+        if (r.result != ManageResult::Ok) return fail(r);
+        number = r.value;
+        // 日誌本來就會印在這個終端機上：只補印以前的，後面的等它自己出現
+        if (first || !term->shows_log) keep(r);
+        next = sys::now() + zt::clock_hz() / 10;
+        pump();
+        return;
+    }
+    const auto r = zt::manage(stopping ? ManageOp::Cancel : ManageOp::Job, "", number);
+    next = sys::now() + zt::clock_hz() / (stopping ? 5 : 1); // 每秒問一次
+    if (r.result == ManageResult::Running) return;
+    keep(r);
+    zt::post_to(me, r.result == ManageResult::Done ? "job.done" : r.result == ManageResult::Failed ? "job.failed" : "error.job");
+}
+void session::working() { stopping = false; }
+void session::cancelling() {
+    zt::timeout(5000);
+    stopping = true;
+    next = 0;
+    if (command->op != ManageOp::Log) return;
+    size = sent = 0;
+    zt::post("job.done");
+}
+void session::printing() { if (pump()) zt::post("done"); }
+void session::absent() {
+    usable = false;
+    zt::timeout(30000);
+}

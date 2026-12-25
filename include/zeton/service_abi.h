@@ -12,7 +12,7 @@ namespace zeton::svc {
 constexpr uint8_t number_of_index(uint32_t index) { return uint8_t(index + 1); }
 constexpr int index_of_number(uint64_t number, uint32_t count) { return number >= 1 && number <= count ? int(number) - 1 : -1; } // -1 = 沒說，或沒有這支
 
-constexpr uint32_t kAbiVersion = 6;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last、6：服務編號從 1 算起
+constexpr uint32_t kAbiVersion = 7;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last、6：服務編號從 1 算起、7：終端機、管理的呼叫
 constexpr uint32_t kRingVersion = 2;   // EventRing
 
 // ---- 服務的位址空間：每支都一樣。直譯器在 scxml::kSharedBase ----
@@ -38,6 +38,8 @@ constexpr uint64_t kStageVa = 0x50200000;    // 要換上的狀態圖先放這�
 constexpr uint32_t kStagePages = 8;
 // 只有 z-gfx 有（<need screen>）：畫面、文字頁和 states.tbl，在堆疊上面
 constexpr uint64_t kSceneVa = 0x50020000; // Scene，唯讀（<need scene>）
+constexpr uint64_t kTermVa = 0x50030000;  // Term：第 k 個往來對象是終端機、或接我的終端機的（Peer::term），+ k × 0x1000
+constexpr uint64_t kManageVa = 0x50040000; // Manage（<manage>）
 constexpr uint64_t kScreenVa = 0x50000000, kTextVa = 0x50010000, kStatesVa = 0x50100000, kFbVa = 0x52000000;
 constexpr uint64_t kImageMin = 0x400000, kStackTop = 0x40000000, kStackPages = 8; // 堆疊下面那頁不對映
 
@@ -71,6 +73,51 @@ enum class DebugOp : uint8_t {
 // z-init → z-debugd：service.fault、service.trap、service.held、service.up、service.gone（service.proto）
 // z-debugd → z-init（ToInit）：target.hold、target.resume、target.done、cmd.restart（target.proto、cmd.proto）。圖在 z-service.scxml、z-target.scxml
 
+// ---- 終端機（階段二 §7）：送字的那支（z-debugd，以後還有 z-inputd）和接的那支（z-shell）共用一頁。字不經過圖 ----
+struct Term {
+    volatile uint32_t in_head, in_tail;   // 按鍵：送字的寫 head、接的寫 tail
+    volatile uint32_t out_head, out_tail; // 要印的字：接的寫 head、送字的寫 tail
+    volatile uint32_t line_seq;           // 奇數 = 正在改
+    volatile uint32_t line_len;
+    volatile uint32_t shows_log, _pad;    // 送字的寫：1 = 日誌本來就會印在這個終端機上（序列埠）
+    volatile char line[232];              // 正在打的那一行（含提示字）：送字的那支要印別的東西時，清掉、印完再畫回來
+    volatile uint8_t in[256], out[2048];
+};
+static_assert(sizeof(Term) <= 4096);
+template <uint32_t N> uint32_t term_put(volatile uint8_t (&ring)[N], volatile uint32_t& head, const volatile uint32_t& tail, const char* s, uint32_t n) { // 放進去幾個；滿了就停
+    uint32_t h = head, k = 0;
+    if (h - tail > N) h = tail; // 對方寫壞了
+    for (; k < n && h - tail < N; ++k, ++h) ring[h % N] = uint8_t(s[k]);
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    head = h;
+    return k;
+}
+template <uint32_t N> int term_get(const volatile uint8_t (&ring)[N], const volatile uint32_t& head, volatile uint32_t& tail) { // -1 = 沒有
+    const uint32_t h = head, t = tail;
+    if (h - t > N) tail = h;
+    if (h == t || h - t > N) return -1;
+    __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    const int c = ring[t % N];
+    tail = t + 1;
+    return c;
+}
+
+// ---- 管理（階段二 §7）：services.xml 有 <manage user="…"/> 的服務才能叫。是誰由 z-init 看 badge 決定，不是呼叫的人說的 ----
+// MR1 = ManageOp | kManageCheck、MR2 = 數字（工作編號、日誌位置、同意的檢查碼）；名稱寫在 Manage::arg，空白分隔。
+// 回覆 MR1 = ManageResult、MR2 = Manage::text 有幾個字、MR3 = 數字
+constexpr uint32_t kCallManage = 3;
+constexpr uint32_t kManageCheck = 0x100;  // 只檢查能不能做、要不要先問，不做
+enum class ManageOp : uint8_t { Ps = 1, State, Send, Kill, Restart, Gdb, Log, Job, Cancel };
+enum class ManageResult : uint8_t {
+    Ok,        // 做了；text 是結果
+    Confirm,   // 要先問：text 說會影響什麼，MR3 = 檢查碼，同意以後放在 MR2 再叫一次
+    Started,   // 要做一陣子：MR3 = 工作編號
+    Running, Done, Failed, // Job、Cancel：工作現在怎樣
+    Absent, Busy, Denied, BadArgs, NoJob, Changed, // text 是原因。Changed：和同意的時候不一樣了，要重問
+};
+struct Manage { char arg[256]; char text[3840]; };
+static_assert(sizeof(Manage) == 4096);
+
 struct ScreenInfo {                       // kScreenVa，唯讀。fb_size = 0：這台沒有畫面給它用
     uint64_t fb_size, fb_offset;          // 第一個點在 kFbVa + fb_offset
     uint32_t width, height, stride, format;
@@ -96,11 +143,12 @@ struct Boot {
     uint32_t invoked;                     // 1 = 被別的服務用 <invoke> 叫起來的，有 #_parent
     uint64_t clock_hz, chart_size;
     char name[32];
-    uint32_t peer_count, _pad;
+    uint32_t peer_count, manage;          // manage：1 = 可以用 kCallManage
     struct Peer {                         // 清單上和它有往來的服務
         char name[32];
         uint32_t id;                      // 服務編號
-        uint8_t in, out, _pad[2];         // 有沒有對方送來的、送過去的通道
+        uint8_t in, out;                  // 有沒有對方送來的、送過去的通道
+        uint8_t term, _pad;               // 1：它接我的終端機（圖上的 #_terminal）；2：它是一個終端機，由我接。兩邊共用 kTermVa 那一頁
     } peer[kMaxPeers];
 };
 constexpr uint64_t kBootMagic = 0x544F4F425F43565Aull; // "ZVC_BOOT"

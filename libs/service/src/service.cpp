@@ -69,8 +69,7 @@ void (*g_poll)() = nullptr;
 bool (*g_take)(const char* ev, const Body& body) = nullptr; // z-init 來的事件先給它看（zt::on_message）
 zt::Sent (*g_route)(int from, const char* target, const char* ev, const Body& body) = nullptr; // 圖上自訂的對象（zt::on_send）
 uint64_t g_poll_every = 0, g_poll_at = 0;
-uint64_t g_timeout_at = 0;                 // 0 = 沒有在等（zt::timeout）
-const char *g_timeout_state = nullptr, *g_entering = nullptr;
+const char* g_entering = nullptr;          // 正在執行哪個 state 的動作（zt::timeout）
 
 // ---- 一張圖一個 session：0 是主圖，其他是 <invoke type="scxml"> 的子圖 ----
 #ifndef ZT_SESSIONS // 除了主圖，最多同時幾份（CMakeLists.txt 的 SESSIONS）
@@ -86,6 +85,9 @@ struct Session {
     int8_t parent;
     void* self;         // 這張圖的 class 的物件（動作都是它的成員）
     int64_t key;        // 這一份的號碼（zt::open）；-1 = 沒有
+    int8_t peer;        // 這一份照顧的往來對象（#_peer）；-1 = 沒有
+    uint64_t timeout_at; // 0 = 沒有在等（zt::timeout）
+    const char* timeout_state;
 } g_s[kSessions];
 
 // 請 z-init 啟動的服務
@@ -126,10 +128,15 @@ void raise_to(int s, const char* prefix, const char* ev) {
 void post_from(int8_t peer, const Body& body, const char* prefix, const char* ev) {
     const char* n = keep(prefix, ev);
     g_origin[(g_name - 1) % 48] = {body, peer};
+    // 照顧它的那幾份；event 有 key 的再看號碼。都沒有才給主圖
+    const auto* m = *prefix ? nullptr : svc::find_message(msg::kDefs, ev);
+    const int64_t key = m && m->key >= 0 ? int64_t(svc::field_value(m->field[m->key], body.b)) : -1;
     bool taken = false;
-    if (const auto* m = *prefix ? nullptr : svc::find_message(msg::kDefs, ev); m && m->key >= 0) { // 一張圖跑好幾份：看號碼交給哪一份
-        const int64_t key = int64_t(svc::field_value(m->field[m->key], body.b));
-        for (auto& s : g_s) if (s.chart && s.key == key) { scxml::api().post(s.chart, n); taken = true; }
+    for (int i = 1; i < kSessions; ++i) {
+        const Session& s = g_s[i];
+        if (!s.chart || !(peer >= 0 && s.peer == peer ? key < 0 || s.key < 0 || s.key == key : s.peer < 0 && key >= 0 && s.key == key)) continue;
+        scxml::api().post(s.chart, n);
+        taken = true;
     }
     if (!taken && g_s[0].chart) scxml::api().post(g_s[0].chart, n);
 }
@@ -230,7 +237,7 @@ void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text)
     case Trace::Enter:
     case Trace::Exit:
         if (!s) show_state();
-        if (!s && t == Trace::Exit && id && g_timeout_state && eq(id, g_timeout_state)) g_timeout_at = 0;
+        if (t == Trace::Exit && id && g_s[s].timeout_state && eq(id, g_s[s].timeout_state)) g_s[s].timeout_at = 0;
         maybe_stop(t == Trace::Enter ? Stop::Enter : Stop::Exit, id);
         break;
     case Trace::Exec: maybe_stop(Stop::Exec, nullptr); break;
@@ -242,10 +249,12 @@ void call_bindings(int s, zt::On on, const char* state, const char* ev) {
     if (!g_s[s].self) return;
     zt::each_action(scxml::api().name(g_s[s].chart), on, state, ev, [&](const zt::Binding& b) {
         const int was = g_acting;
+        const char* before = g_entering;
         g_acting = s;
-        g_entering = !s && on == zt::On::Enter ? state : nullptr;
+        g_entering = on == zt::On::Exit ? nullptr : state;
         b.fn(g_s[s].self);
         g_acting = was;
+        g_entering = before;
     });
 }
 void on_enter(void* c, int, const char* st) { call_bindings(which(c), zt::On::Enter, st, nullptr); }
@@ -261,7 +270,9 @@ void on_send(void* ctx, int, const char* ev, const char* target) {
         else ok = zt::send_parent(ev, body);
     } else if (const zt::Sent r = g_route ? g_route(s, target, ev, body) : zt::Sent::NotMine; r != zt::Sent::NotMine) {
         ok = r == zt::Sent::Ok;
-    } else if (target[0] == '#' && target[1] == '_') {
+    } else if (eq(target, "#_peer")) ok = g_s[s].peer >= 0 && tell_peer(g_boot.peer[g_s[s].peer].name, ev, body);
+    else if (eq(target, "#_terminal")) ok = zt::terminal().page && tell_peer(zt::terminal().peer, ev, body);
+    else if (target[0] == '#' && target[1] == '_') {
         for (int i = 1; i < kSessions && !ok; ++i)
             if (g_s[i].chart && g_s[i].parent == s && *g_s[i].id && eq(g_s[i].id, target + 2)) { post_to(i, "", ev, body); ok = true; }
         for (int i = 0; i < 8 && !ok; ++i)
@@ -316,6 +327,7 @@ void on_invoke(void* ctx, int, const char* id, const char* type, const char* src
                 g_s[i].id = id;
                 g_s[i].parent = int8_t(s);
                 g_s[i].key = -1;
+                g_s[i].peer = -1;
                 if (!open(i, c->begin, size_t(c->end - c->begin), &why) || !find_self(i, &why)) { put(g_status.note, why); g_s[i].chart = nullptr; break; }
                 scxml::api().start(g_s[i].chart);
                 return;
@@ -341,6 +353,8 @@ void on_cancel(void* ctx, int, const char* id) {
 }
 
 bool open(int s, const char* text, size_t len, const char** error) {
+    g_s[s].timeout_at = 0;
+    g_s[s].timeout_state = nullptr;
     g_s[s].arena = s ? Arena{g_heap + kMainHeap + size_t(s - 1) * kSubHeap, kSubHeap, 0} : Arena{g_heap, kMainHeap, 0};
     scxml::Hooks h;
     h.ctx = reinterpret_cast<void*>(intptr_t(s));
@@ -488,7 +502,7 @@ bool in(int s, const char* state) { return s >= 0 && s < kSessions && g_s[s].cha
 bool to_init(const char* ev, const Body& body) { return tell_init(RingOp::ToInit, body, ev); }
 void on_message(bool (*fn)(const char*, const Body&)) { g_take = fn; }
 void on_send(Sent (*fn)(int, const char*, const char*, const Body&)) { g_route = fn; }
-int open(const char* file, void* self, int64_t key) {
+int open(const char* file, void* self, int64_t key, const char* peer) {
     for (const auto* c = __start_zt_charts; c < __stop_zt_charts; ++c) {
         if (!eq(c->name, file)) continue;
         for (int i = 1; i < kSessions; ++i) {
@@ -498,6 +512,8 @@ int open(const char* file, void* self, int64_t key) {
             g_s[i].parent = 0;
             g_s[i].self = self;
             g_s[i].key = key;
+            g_s[i].peer = -1;
+            for (uint32_t k = 0; peer && k < peers(); ++k) if (eq(g_boot.peer[k].name, peer)) g_s[i].peer = int8_t(k);
             if (!::open(i, c->begin, size_t(c->end - c->begin), &why)) { log(why); g_s[i].chart = nullptr; return -1; }
             scxml::api().start(g_s[i].chart);
             return i;
@@ -518,13 +534,53 @@ void log(const char* text) {
     line[n] = 0;
     sys::print(line, true);
 }
-void timeout(uint32_t ms) { g_timeout_state = g_entering; g_timeout_at = g_entering ? sys::now() + g_boot.clock_hz / 1000 * ms : 0; }
+void timeout(uint32_t ms) {
+    if (g_acting < 0) return;
+    g_s[g_acting].timeout_state = g_entering;
+    g_s[g_acting].timeout_at = g_entering ? sys::now() + g_boot.clock_hz / 1000 * ms : 0;
+}
+static svc::Term* term_page(uint32_t k) { return reinterpret_cast<svc::Term*>(svc::kTermVa + k * 0x1000); }
+Terminal terminal() {
+    for (uint32_t k = 0; k < peers(); ++k) if (g_boot.peer[k].term == 1) return {g_boot.peer[k].name, term_page(k)};
+    return {"", nullptr};
+}
+Terminal terminal(int n) {
+    for (uint32_t k = 0; k < peers(); ++k) if (g_boot.peer[k].term == 2 && !n--) return {g_boot.peer[k].name, term_page(k)};
+    return {"", nullptr};
+}
+void wake(const char* peer) {
+    for (uint32_t k = 0; k < peers(); ++k) {
+        if (!g_boot.peer[k].out || !eq(g_boot.peer[k].name, peer)) continue;
+        sys::Msg m;
+        sys::ipc(abi::Op::Send, svc::kSlotPeerNote + k, m);
+    }
+}
+Managed manage(svc::ManageOp op, const char* arg, uint64_t number, bool check_only) {
+    auto& page = *reinterpret_cast<svc::Manage*>(svc::kManageVa);
+    if (!g_boot.manage) return {svc::ManageResult::Denied, 0, "", 0};
+    for (;;) { // z-init 換人接手時會被打斷：重送。重複做也沒關係的才會改東西兩次（工作在 z-init 那邊擋）
+        put(page.arg, arg);
+        svc::fence();
+        sys::Msg m;
+        m.tag = uint64_t(svc::kCallManage) << 32 | 2;
+        m.mr[0] = uint64_t(op) | (check_only ? svc::kManageCheck : 0);
+        m.mr[1] = number;
+        const auto s = sys::ipc(abi::Op::Call, svc::kSlotInit, m);
+        if (s == abi::Status::Aborted) continue;
+        if (s != abi::Status::Ok || m.tag >> 32) return {svc::ManageResult::Denied, 0, "", 0};
+        return {svc::ManageResult(m.mr[0]), m.mr[2], page.text, uint32_t(m.mr[1] < sizeof page.text ? m.mr[1] : sizeof page.text)};
+    }
+}
 bool up(const char* service) {
     for (uint32_t k = 0; k < peers(); ++k) if (eq(g_boot.peer[k].name, service)) return g_debug.peers[k] & 1;
     return false;
 }
 void progress(uint64_t n) { g_status.progress = n; }
-void poll(void (*fn)(), uint32_t ms) { g_poll = fn; g_poll_every = g_boot.clock_hz / 1000 * ms; }
+void poll(void (*fn)(), uint32_t ms) {
+    g_poll = fn;
+    g_poll_every = g_boot.clock_hz / 1000 * ms;
+    if (g_poll_at > sys::now() + g_poll_every) g_poll_at = sys::now() + g_poll_every; // 改快：不等原來那一次
+}
 const char* event() { return g_status.event; }
 const char* from() { return g_now.peer >= 0 ? g_boot.peer[g_now.peer].name : ""; }
 const Body& body() { return g_now.body; }
@@ -532,7 +588,7 @@ bool send(const char* service, const char* ev, const Body& body) { return tell_p
 
 int run(void* self) {
     g_s[0].self = self;
-    g_s[0].key = -1;
+    g_s[0].key = g_s[0].peer = -1;
     for (;;) { // z-init 換人接手時，這個呼叫會被打斷：重送就好，做兩次也沒關係
         sys::Msg m;
         m.tag = uint64_t(svc::kCallReady) << 32 | 3;
@@ -558,12 +614,17 @@ int run(void* self) {
         drain();
         drain_peers();
         run_charts();
-        if (g_timeout_at && sys::now() >= g_timeout_at) { g_timeout_at = 0; ::post_to(0, "", "timeout"); run_charts(); }
+        for (int i = 0; i < kSessions; ++i) {
+            if (!g_s[i].chart || !g_s[i].timeout_at || sys::now() < g_s[i].timeout_at) continue;
+            g_s[i].timeout_at = 0;
+            ::post_to(i, "", "timeout");
+            run_charts();
+        }
         if (g_poll) { g_poll(); run_charts(); }
         const uint64_t t = sys::now();
         if (g_poll && t >= g_poll_at) g_poll_at = t + g_poll_every;
         uint64_t next = g_poll ? g_poll_at : 0;
-        if (g_timeout_at && (!next || g_timeout_at < next)) next = g_timeout_at;
+        for (const Session& s : g_s) if (s.chart && s.timeout_at && (!next || s.timeout_at < next)) next = s.timeout_at;
         if (next && next != armed) sys::call(svc::kSlotThread, abi::Method::SetTimer, next, svc::kBitTimer);
         armed = next;
         sys::Msg m;

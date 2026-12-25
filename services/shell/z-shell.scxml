@@ -1,0 +1,10 @@
+<!-- z-shell：命令列的主圖；每個終端機一份 z-session（階段二 §7，P4） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-shell" initial="waiting">
+  <state id="waiting"> <!-- 沒有終端機可以用：看板標「沒有終端機」；序列埠在 GDB 模式、沒有鍵盤，或都還沒好 -->
+    <transition event="terminal.ready" target="serving"/> <!-- 有一個可以用了 -->
+  </state>
+  <state id="serving"> <!-- 可以下命令：看板標出有哪幾個；每個終端機各做各的 -->
+    <transition event="terminal.lost"/> <!-- 少了一個，數一數還剩幾個 -->
+    <transition event="terminals.none" target="waiting"/> <!-- 一個都不剩 -->
+  </state>
+</scxml>

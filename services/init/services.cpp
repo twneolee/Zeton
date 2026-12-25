@@ -48,6 +48,11 @@ void tell_owner(int owner, svc::RingOp op, int handle) {
     if (owner) push_to(owner - 1, op, svc::number(uint64_t(handle)), nullptr);
 }
 
+uint32_t service_pages(int id) {
+    uint32_t n = 0;
+    for (uint32_t i = kOwn; i < kSlotsPer; ++i) n += reinterpret_cast<const uint32_t*>(kWhereVa)[uint32_t(id) * kSlotsPer + i] != 0;
+    return n;
+}
 static uint32_t* where_of(int id) { return reinterpret_cast<uint32_t*>(kWhereVa) + uint32_t(id) * kSlotsPer; }
 
 // ---- z-debugd 要的：序列埠、核心日誌、trace 裝置、大家的狀態頁和飛行紀錄 ----
@@ -189,7 +194,7 @@ void service_teardown(int id) {
     debug_take_back(id);
     call(kSelf, Method::Delete, kReply + uint32_t(id));
     for (uint32_t i = kOutsideCopy; i < kServiceNote; ++i) call(kSelf, Method::Delete, b + i); // 不是從它的記憶體切的：一格一格刪
-    call(kSelf, Method::Delete, b + kSceneCopy);
+    for (uint32_t i = kSceneCopy; i < kOwn; ++i) call(kSelf, Method::Delete, b + i);
     call(kSelf, Method::Revoke, b + kUt);
     memset(where_of(id), 0, kSlotsPer * sizeof(uint32_t));
     // 記憶體收回來了，它不會再送也不會再讀：和 z-init 之間的兩條通道清空，才能告訴別人它不在了（publish）。
@@ -239,6 +244,9 @@ bool build(int id, uint32_t generation, bool invoked) {
         const int in = channel(p, id), out = channel(id, p); // 兩邊都要能寫：讀的人要更新自己的索引
         to.in = in >= 0;
         to.out = out >= 0;
+        const int ends = s.terminal == p ? id : g_services[p].terminal == id ? p : -1; // 送字的是哪一支
+        to.term = ends == id ? 1 : ends == p ? 2 : 0;
+        if (ends >= 0 && !map_copy(sp, b + kTermCopy + k, kTerm + uint32_t(ends), svc::kTermVa + k * kPage, R | W)) return false;
         const uint64_t va = svc::kPeerVa + k * 2 * kPage;
         if (in >= 0 && !map_copy(sp, b + kPeerCopy + k * 2, kChannel + uint32_t(in), va, R | W)) return false;
         if (out >= 0 && (!map_copy(sp, b + kPeerCopy + k * 2 + 1, kChannel + uint32_t(out), va + kPage, R | W) || !give(svc::kSlotPeerNote + k, base(p) + kServiceNote, W, 2))) return false;
@@ -252,6 +260,8 @@ bool build(int id, uint32_t generation, bool invoked) {
     boot.id = svc::number_of_index(uint32_t(id));
     boot.generation = generation;
     boot.invoked = invoked;
+    boot.manage = s.user != kNobody;
+    if (s.user && !map_copy(sp, b + kManageCopy, kManage + uint32_t(id), svc::kManageVa, R | W)) return false;
     boot.clock_hz = g_info->clock_hz;
     for (int i = 0; i < 32; ++i) boot.name[i] = s.name[i];
     if (!live_install(id)) return false;
@@ -588,6 +598,8 @@ void services_init() {
     for (int i = 0; ok && i < g_count; ++i)
         for (int k = 0; ok && k < g_count; ++k)
             if (const int c = channel(i, k); c >= 0) ok = make(shared, Type::Frame, 12, kChannel + uint32_t(c));
+    for (int i = 0; ok && i < g_count; ++i)
+        ok = (!g_services[i].user || make(shared, Type::Frame, 12, kManage + uint32_t(i))) && (g_services[i].terminal < 0 || make(shared, Type::Frame, 12, kTerm + uint32_t(i)));
     if (!ok) Line().s("[z-init] cannot prepare for services: ").s(g_why).end();
 }
 
@@ -644,6 +656,7 @@ void step() {
     if (label == abi::kLabelFault) on_fault(id, m);
     else if (label == svc::kCallReady) on_ready(id, m);
     else if (label == svc::kCallDebug) on_debug(id, m);
+    else if (label == svc::kCallManage) on_manage(id, m);
     else { Msg r; r.tag = uint64_t(1) << 32; ipc(Op::Reply, 0, r); }
 }
 

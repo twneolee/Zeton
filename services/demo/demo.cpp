@@ -31,6 +31,17 @@ class demo {
             if (!zt::send("z-peer", msg::noise{})) { zt::post("right"); return; }
     }
 
+    ZT_ON(demo, idle, guest) { // 一般人（services.xml 的 <manage user="guest"/>）：看得到狀況，管理者的命令全部被拒絕
+        using zeton::svc::ManageOp, zeton::svc::ManageResult;
+        static const struct { ManageOp op; const char* arg; } no[] = {{ManageOp::Restart, "z-peer"}, {ManageOp::Kill, "z-peer"}, {ManageOp::Send, "z-peer crash"}, {ManageOp::Gdb, "z-peer"}, {ManageOp::Log, ""}};
+        bool ok = true;
+        for (const auto& n : no) ok = ok && zt::manage(n.op, n.arg).result == ManageResult::Denied && zt::manage(n.op, n.arg, 0, true).result == ManageResult::Denied;
+        ok = ok && zt::manage(ManageOp::State, "z-peer").result == ManageResult::Ok && zt::manage(ManageOp::State, "z-nobody").result == ManageResult::Absent;
+        for (uint32_t job = 1; job < 20; ++job) ok = ok && zt::manage(ManageOp::Job, "", job).result == ManageResult::NoJob && zt::manage(ManageOp::Cancel, "", job).result == ManageResult::NoJob; // 別人的工作：當作沒有
+        const auto r = zt::manage(ManageOp::Ps, "");
+        if (ok && r.result == ManageResult::Ok && r.size > 100) zt::post("right");
+    }
+
     ZT_ENTER(demo, ordering) { zt::post("done"); } // 動作的結果要比已經在排隊的 go 先處理
 };
 

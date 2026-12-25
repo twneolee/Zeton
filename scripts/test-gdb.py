@@ -20,10 +20,11 @@ class Fail(Exception):
 
 class Vm:
     def __init__(self, arch, out):
+        tree, arch = arch, arch.removeprefix('release-') # build/release-<架構>：出貨版
         self.sock_path, self.log, self.sock = f'{out}/{arch}.sock', b'', None
         esp, vars_fd = f'{out}/{arch}-esp', f'{out}/{arch}-vars.fd'
         shutil.rmtree(esp, ignore_errors=True)
-        shutil.copytree(f'{ROOT}/build/{arch}/esp', esp)
+        shutil.copytree(f'{ROOT}/build/{tree}/esp', esp)
         code, vars_ = (next((p for p in c if os.path.exists(p)), None) for c in FW[arch])
         if not code or not vars_:
             raise Fail('找不到 EDK2 韌體')
@@ -185,13 +186,13 @@ def run(arch, out, quick):
                 pass
             return Gdb(arch, vm.lend())
 
-        def back(note):  # 回到文字模式：打的字又是按鍵了
+        def back(note):  # 回到文字模式：z-shell 又收得到字了
             vm.take_back()
             at = len(vm.log)
             while vm.read(1):
                 pass
-            vm.send(b'x\r')
-            vm.wait(r'\[z-debugd\] key 120', 10, at)
+            vm.send(b'state z-demo\r')
+            vm.wait(r'z-demo：\w+，在 ', 10, at)
             print(f'  {note}')
 
         def post(event):  # 請停著的 z-demo 自己送一個事件給自己

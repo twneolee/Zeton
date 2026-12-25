@@ -16,6 +16,7 @@
 #         x86_64-usblog、x86_64-usblog-crash、x86_64-usblog-noserial   用 mkusb.sh 的映像從 USB 開機（docs/實機測試.md）：20 秒後自己重開機，
 #             loader 把日誌寫進隨身碟；-crash 是 kernel 故意讀空指標；-noserial 是沒有序列埠的 PC。最後從映像裡把日誌讀出來檢查
 #         <架構>-gdb          用真的 gdb 接上 z-debugd 除錯 z-demo（scripts/test-gdb.py）：停在某一行、單步、開著一分鐘、不說再見就關掉
+#         <架構>-shell        從序列埠用 z-shell（scripts/test-shell.py；單獨跑不加 --quick 時 gdb 進出 100 次）
 #     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PAN…；TCG 沒有 PCID，那要跑 scripts/test-bochs.sh）
 # 先建置：scripts/build.sh <架構>。需求：QEMU＋EDK2 韌體
 #   Ubuntu／Debian：apt install qemu-system-x86 qemu-system-arm qemu-system-misc ovmf qemu-efi-aarch64 qemu-efi-riscv64
@@ -32,7 +33,7 @@ BREW="$(brew --prefix 2>/dev/null || echo /usr/local)/share/qemu"
 fw() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; }
 
 KERNEL_OK='\[kern\] init complete, idle'
-CHECKS=85   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
+CHECKS=87   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
   esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$REL$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$REL$arch/esp"; return 1; }
@@ -120,14 +121,14 @@ PY
         local a b; a=$(awk '{print $14+$15}' "/proc/$pid/stat"); sleep 2; b=$(awk '{print $14+$15}' "/proc/$pid/stat"); busy=$(((b - a) / 2))
       fi
       case "$name" in *-noinit|*-bothdead) ;; *) if ! grep -aqE 'console=4' "$log"; then # SBI 主控台沒有中斷
-        # 按兩次：第一次之後中斷線要重新放開，第二次才會來。z-debugd（它不在時是 z-init）印出收到的字
+        # 按兩次：第一次之後中斷線要重新放開，第二次才會來。z-debugd 交給 z-shell，打的字出現在提示字後面
         local ch code; keys=ok
-        for ch in x:120 y:121; do
+        for ch in x:x y:xy; do
           code=${ch#*:}; printf %s "${ch%:*}" >&9
           local got=""
           for _ in 1 2 3 4 5 6 7 8 9 10; do
             sleep 0.2
-            grep -aqE "\[z-(init|debugd)\] key 0*$code\b" "$log" && { got=1; break; }
+            grep -aq "zeton> $code\$" "$log" && { got=1; break; }
           done
           [ -n "$got" ] || keys=bad
         done
@@ -136,6 +137,7 @@ PY
   esac
   local gone=""; kill -0 $pid 2>/dev/null || gone=1 # 出貨版兩隻 z-init 都死會重開機，QEMU 加了 -no-reboot 就結束
   kill $pid 2>/dev/null; wait $pid 2>/dev/null; exec 9>&-; rm -f "$OUT/$name.in"
+  [ -f "$log" ] && LC_ALL=C sed -i.raw $'s/^.*\r\x1b\\[K//' "$log" && rm -f "$log.raw" # z-debugd 要印日誌時會先清掉提示字：和螢幕上看到的一樣
   case "$name" in
     *-test_*)
       if grep -aqE 'NOT CAUGHT' "$log" || ! grep -aqE "\\[trap\\] kernel state: ${name#*-}" "$log"; then echo "失敗 $name：沒有故障或指不出 state（$log）"; tail -n 5 "$log"; return 1; fi
@@ -205,6 +207,11 @@ debug() { # 情境
   echo "通過 $1（真的 gdb，$(echo "$out" | grep -c '^  ') 段）"
 }
 
+shell() { # 情境：從序列埠用 z-shell
+  local out; out=$(python3 "$ROOT/scripts/test-shell.py" "${1%%-*}" --quick ${REL:+--release}) || { echo "失敗 $1"; echo "$out" | tail -n 40; return 1; }
+  echo "通過 $1（z-shell，$(echo "$out" | grep -c '^  ') 段）"
+}
+
 if [ $# -eq 0 ]; then
   set -- x86_64 x86_64-max aarch64 aarch64-dtb aarch64-max aarch64-gicv2 riscv64 riscv64-dtb riscv64-dtb-smp
   for a in x86_64 aarch64 riscv64; do
@@ -212,6 +219,7 @@ if [ $# -eq 0 ]; then
     for t in write_text write_rodata write_alias exec_data null guard stack illegal helper; do set -- "$@" "$a-test_$t"; done
   done
   [ -n "$REL" ] || set -- "$@" x86_64-gdb aarch64-gdb riscv64-gdb
+  set -- "$@" x86_64-shell aarch64-shell riscv64-shell
   set -- "$@" x86_64-usblog x86_64-usblog-crash x86_64-usblog-noserial
 fi
 bad=0; skip=0
@@ -221,6 +229,6 @@ if [ -n "$REL" ]; then # 編譯時就拿掉，不是用設定關掉
     if grep -aqE 'bdm\.|N5zeton5trace|N5zeton3abi8HostMail|host\.command' "$k/kernel.elf" || grep -q '<invoke' "$k/esp/Zeton/modules/kernel.scxml" || ! grep -q 'kernel' "$k/kernel.statemap.txt"; then echo "失敗 出貨版 $a：核心裡還有 bdm、trace 或命令信箱"; bad=$((bad + 1)); fi
   done
 fi
-for s in "$@"; do case "$s" in *-usblog*) usblog "$s" ;; *-gdb) debug "$s" ;; *) run "$s" ;; esac; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
+for s in "$@"; do case "$s" in *-usblog*) usblog "$s" ;; *-gdb) debug "$s" ;; *-shell) shell "$s" ;; *) run "$s" ;; esac; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
 echo "QEMU${REL:+（出貨版）}：$(($# - bad - skip)) 個通過、$bad 個失敗、$skip 個略過"
 [ $bad -eq 0 ]

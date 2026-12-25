@@ -49,6 +49,10 @@ void flush() {
         if (left > kRing) { left = kRing; at = g_count - kRing; }
         const uint32_t taken = g_ctl.taken;
         const bool mine = g_mine || !taken || (taken == 1 && left > kRing / 2);
+        if (left && mine && g_ctl.drawn) { // z-debugd 不在了，它畫的那一行還在
+            g_ctl.drawn = 0;
+            for (const char* c = "\r\x1b[K"; *c; ++c) arch::early_console_putc(*c);
+        }
         if (left && mine) {
             g_ctl.printed = at + 1;
             arch::early_console_putc(g_shared.text[at % kRing]);

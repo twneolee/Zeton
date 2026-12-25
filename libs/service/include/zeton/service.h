@@ -25,7 +25,7 @@ namespace zt {
 int run(void* self);
 template <class T> T& self() { static constinit T one{}; return one; } // 主圖的那個物件
 template <class T> int run() { fills<T>(); return run(&self<T>()); }
-// 在主圖某個 state 的進入動作裡叫：過 ms 毫秒還在這個 state，就給主圖一個 timeout。離開這個 state 就取消
+// 在某個 state 的動作裡叫：過 ms 毫秒還在這個 state，就給這張圖一個 timeout。離開這個 state 就取消。每一份圖各算各的
 void timeout(uint32_t ms);
 void poll(void (*fn)(), uint32_t ms); // 每次醒來、而且至少每 ms 毫秒叫一次 fn（不經過狀態圖）。給要一直看東西的服務；main 裡先設好再 run
 // 給自己的主圖一個事件（字串會抄走）。在它的動作裡叫：這是動作的結果，走內部佇列，比外面送來、還在排隊的先處理。
@@ -53,12 +53,22 @@ bool up(const char* service);         // 往來的那支服務現在在不在
 
 // ---- 一張圖同時跑好幾份（z-target 每支服務一份）。第幾份：0 是主圖，1 起是這裡開的和 <invoke> 叫起的 ----
 // key：這一份的號碼。收到的 event 有 key 欄位（zeton/msg/*.proto）時，交給號碼相同的那幾份，主圖不會收到；一份都沒有才給主圖。-1 = 沒有號碼
-int open(const char* file, void* self, int64_t key); // self = 那張圖的 class 的物件。回傳 -1 = 沒有空位，或讀不懂
-template <class T> int open(const char* file, T* self, int64_t key = -1) { fills<T>(); return open(file, static_cast<void*>(self), key); }
+// peer：這一份照顧的那支服務（圖上的 #_peer）。它送來的 event、它的 peer.up／peer.down 只給這一份，主圖不會收到
+int open(const char* file, void* self, int64_t key, const char* peer); // self = 那張圖的 class 的物件。回傳 -1 = 沒有空位，或讀不懂
+template <class T> int open(const char* file, T* self, int64_t key = -1, const char* peer = nullptr) { fills<T>(); return open(file, static_cast<void*>(self), key, peer); }
 void close(int session);                         // 先做完 <onexit>
 void post_to(int session, const char* event);    // 外部事件
 bool in(int session, const char* state);
 int acting();                                    // 正在執行第幾份的動作；-1 = 不在動作裡
+
+// ---- 終端機：services.xml 寫 <send to="z-shell" as="terminal"/> 的是送字的那支，圖上的 #_terminal 就是 z-shell ----
+struct Terminal { const char* peer; zeton::svc::Term* page; }; // page = nullptr：沒有
+Terminal terminal();                             // 接我的終端機的那支
+Terminal terminal(int n);                        // 由我接的第 n 個終端機
+void wake(const char* peer);                     // 叫醒它（共用頁裡放了東西）
+// ---- 請 z-init 做（<manage>）。結果的字在 text，下一次呼叫就會蓋掉 ----
+struct Managed { zeton::svc::ManageResult result; uint64_t value; const char* text; uint32_t size; };
+Managed manage(zeton::svc::ManageOp op, const char* arg, uint64_t number = 0, bool check_only = false);
 
 // z-init 送來的事件先給 fn 看，回 true 就不給主圖了
 void on_message(bool (*fn)(const char* event, const zeton::svc::Body& body));

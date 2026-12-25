@@ -96,6 +96,12 @@ bool listed(const scxml::XmlElement* list, const std::string& service, const cha
     }
     return false;
 }
+bool has_terminal(const scxml::XmlElement* list, const std::string& service) {
+    for (auto* s = list->first_child; s; s = s->next_sibling)
+        if (const char* n = scxml::xml_attr(s, "name"); n && service == n)
+            for (auto* c = s->first_child; c; c = c->next_sibling) if (const char* as = scxml::xml_attr(c, "as"); as && !std::strcmp(as, "terminal")) return true;
+    return false;
+}
 void check_list(const scxml::XmlElement* e, const scxml::XmlElement* list, const std::string& service) {
     for (auto* c = e->first_child; c; c = c->next_sibling) {
         const char *tag = scxml::xml_local(c->tag), *target = scxml::xml_attr(c, "target"), *type = scxml::xml_attr(c, "type"), *src = scxml::xml_attr(c, "src");
@@ -104,6 +110,8 @@ void check_list(const scxml::XmlElement* e, const scxml::XmlElement* list, const
             error(std::string("<send event=\"") + ev + "\" target=\"" + target + "\">: done, error and peer are reserved for a service's own results");
         if (!std::strcmp(tag, "send") && target && !std::strcmp(target, "#z-init")) {
             if (!ev || (std::strncmp(ev, "gfx.", 4) && std::strncmp(ev, "agent.", 6))) error(std::string("<send event=\"") + (ev ? ev : "") + "\" target=\"#z-init\">: z-init only takes gfx.* and agent.*");
+        } else if (!std::strcmp(tag, "send") && target && !std::strcmp(target, "#_terminal")) {
+            if (!has_terminal(list, service)) error("<send target=\"#_terminal\">: services.xml has no <send … as=\"terminal\"/> for " + service);
         } else if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && !listed(list, service, "send", target + 1))
             error(std::string("<send target=\"") + target + "\">: services.xml has no <send to=\"" + (target + 1) + "\"/> for " + service);
         if (!std::strcmp(tag, "invoke") && type && !std::strcmp(type, "zeton:service") && src && !listed(list, service, "invoke", src))
@@ -122,7 +130,7 @@ void check_init_sends(const scxml::XmlElement* e) {
 }
 // 跨服務的 <send>：event 要定義在 zeton/msg，前綴是這張圖的 class；有欄位的，class 要有 fill()
 bool crosses(const scxml::XmlElement* root, const char* target, bool main) {
-    if (!std::strncmp(target, "#z-", 3) || !std::strcmp(target, "#_init") || !std::strcmp(target, "#_asker")) return true; // z-debugd → z-init；z-fix → 提案的那支
+    if (!std::strncmp(target, "#z-", 3) || !std::strcmp(target, "#_init") || !std::strcmp(target, "#_peer") || !std::strcmp(target, "#_terminal") || !std::strcmp(target, "#_asker")) return true; // z-debugd → z-init；z-fix → 提案的那支
     if (!std::strcmp(target, "#_parent")) return main; // 子圖的 #_parent 是同一支服務的主圖
     auto remote = [&](auto& self, const scxml::XmlElement* e) -> bool {
         for (auto* c = e->first_child; c; c = c->next_sibling) {

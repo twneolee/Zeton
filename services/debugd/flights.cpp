@@ -1,5 +1,6 @@
 // z-debugd 的工具：各服務的飛行紀錄，轉進 trace 裝置（模擬器的 SCXML 面板），故障時印出最後幾筆
 #include "debugd.h"
+#include <zeton/flight.h>
 
 namespace {
 // ---- trace 裝置：格式見 zeton/trace.h。核心開機時也寫它，但插不進來：它的那一方是最低優先權；開到 idle 就不寫了 ----
@@ -43,30 +44,9 @@ void resync(uint32_t id, const svc::Flight& f) {
     }
 }
 const svc::Flight& flight(uint32_t id) { return *reinterpret_cast<const svc::Flight*>(svc::kAllFlightVa + id * 0x4000); }
-struct Rec { svc::FlightRec r; char name[64]; svc::Body body; };
-enum class Next : uint8_t { End, Ok, Lost };
-Next next(uint32_t id, uint64_t& at, Rec& e) { // 從 at 讀一筆，往前走。服務自己寫的，可能寫壞：全部檢查
-    const svc::Flight& f = flight(id);
-    constexpr uint32_t N = svc::Flight::kBytes;
-    const uint64_t head = f.head;
-    if (at == head) return Next::End;
-    if (head < at || head - at > N) return Next::Lost;
-    svc::fence();
-    auto copy = [&](uint8_t* d, uint64_t from, uint32_t len) { for (uint32_t i = 0; i < len; ++i) d[i] = static_cast<const volatile uint8_t*>(f.data)[(from + i) % N]; };
-    copy(reinterpret_cast<uint8_t*>(&e.r), at, sizeof e.r);
-    const uint64_t more = sizeof e.r + (e.r.len + 7u) / 8 * 8, size = more + (e.r.size + 7u) / 8 * 8;
-    const bool good = e.r.type >= svc::kFlightStart && e.r.type <= uint8_t(trace::Type::Exec) && e.r.len <= 56 && e.r.size <= svc::kBodyMax && size <= head - at;
-    e.body = {};
-    if (good) {
-        copy(reinterpret_cast<uint8_t*>(e.name), at + sizeof e.r, e.r.len);
-        copy(e.body.b, at + more, e.body.size = e.r.size);
-    }
-    svc::fence();
-    if (!good || f.reserve - at > N) return Next::Lost; // 寫壞了，或讀到一半被蓋掉
-    e.name[e.r.len] = 0;
-    at += size;
-    return Next::Ok;
-}
+using Rec = svc::FlightEntry;
+using Next = svc::FlightNext;
+Next next(uint32_t id, uint64_t& at, Rec& e) { return svc::flight_next(flight(id), at, e); }
 
 } // namespace
 

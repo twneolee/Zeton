@@ -2,13 +2,20 @@
      放在 ESP 的 \Zeton\services.xml；讀不懂時 z-init 用內建的這一份。
      after="z-a z-b"：那幾支跑起來以後才啟動（只決定順序，之後它們當掉不影響）。
      <need>：要哪些核心或硬體的東西；console（序列埠）、trace、klog、debug（停住、檢查別的服務）、screen（畫面和看板的文字頁）各只能給一支；scene（現場頁：別的服務上次怎麼當掉的，唯讀）給 AI，有它才能提修正。
+     <send … as="terminal"/>：它是一個終端機，由那支接（圖上的 #_terminal）。
+     <manage user="admin 或 guest"/>：可以用 z-init 的管理端點，替誰下命令。
      start="invoke"：開機時不啟動，用到才載入 -->
 <services version="1">
   <service name="z-debugd" priority="60"> <!-- 沒有它系統照樣能跑，所以別的服務不用 after 它 -->
     <need console="1" trace="1" klog="1" debug="1"/>
+    <send to="z-shell" as="terminal"/> <!-- 序列埠：打的字給 z-shell -->
   </service>
   <service name="z-gfx" priority="40"> <!-- 沒有它，看板由 z-init 自己畫 -->
     <need screen="1"/>
+  </service>
+  <service name="z-shell" priority="30"> <!-- 命令列。沒有它系統照常，z-debugd 自己還認得 gdb 命令 -->
+    <manage user="admin"/>
+    <send to="z-debugd"/>
   </service>
   <service name="z-taiji" priority="10"> <!-- 太極：決定誰值班。AI 三支全死，系統照常，只是沒有診斷 -->
     <need scene="1"/>
@@ -22,6 +29,7 @@
     <need scene="1"/>
   </service>
   <service name="z-demo" priority="20">
+    <manage user="guest"/> <!-- 測試用：一般人，管理者的命令要被拒絕 -->
     <invoke to="z-echo"/>
     <invoke to="z-old"/>
     <send to="z-peer"/>

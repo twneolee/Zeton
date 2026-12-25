@@ -20,14 +20,21 @@ class debugd {
     static char logged(uint32_t at) { return reinterpret_cast<const volatile char*>(svc::kKlogVa + 4096)[at % ctl().size]; }
 
     bool console = false;      // 序列埠歸我
-    char line[48] = {};        // 正在打的那一行
+    char line[48] = {};        // 沒有 z-shell 時，正在打的那一行
     uint32_t typed = 0;
+    uint64_t left = 0;         // 什麼時候離開 GDB 模式
+    // 終端機：z-shell 正在打的那一行（含提示字），現在畫在畫面最下面的樣子
+    char shown[sizeof(svc::Term::line) + 1] = {};
+    bool fresh = true;                // fresh：游標在一行的開頭
+    uint8_t held = 0;                 // 日誌最後半行等了幾次
+    words::Utf8 saying;               // z-shell 送來要印的字，收到一半的
 
-    static void type(const char* s) { for (; *s; ++s) { if (*s == '\n') tx('\r'); tx(*s); } }
-    void print_log() {
+    void put(char c) { if (c == '\n') tx('\r'); tx(c); fresh = c == '\n'; }
+    void type(const char* s) { for (; *s; ++s) put(*s); }
+    void wipe() { if (ctl().drawn) { tx('\r'); tx('\x1b'); tx('['); tx('K'); ctl().drawn = 0; fresh = true; } }
+    void print_log(uint32_t end) {
         while (ctl().taken) {
             uint32_t at = ctl().printed;
-            const uint32_t end = ctl().count;
             if (at == end) return;
             if (end - at > ctl().size) at = end - ctl().size; // 落後太多：平常是核心補印過了
             const char c = logged(at);
@@ -35,9 +42,49 @@ class debugd {
             tx_ready();             // 先等到可以送，再記、馬上送：中間被停掉才不會少一個字
             ctl().printed = at + 1; // 先記再印：核心等不及時會從這裡接下去
             tx(c);
+            fresh = c == '\n';
         }
     }
-    void command() { // z-shell（P4）做好以前，只認得這一個
+    void print_log() { print_log(ctl().count); }
+    static bool shell() { return zt::terminal().page && zt::up(zt::terminal().peer); }
+    // 日誌、z-shell 印的字、正在打的那一行共用一條線：要印東西就先把那一行清掉，印完再畫回來
+    void paint() {
+        svc::Term* t = shell() ? zt::terminal().page : nullptr;
+        char now[sizeof shown] = {};
+        if (t) {
+            const uint32_t seq = t->line_seq;
+            svc::fence();
+            words::Utf8 u;
+            for (uint32_t i = 0, k = 0, n = t->line_len; i < n && i < sizeof t->line; ++i) {
+                const uint32_t c = u.take(uint8_t(t->line[i]));
+                if (c == words::Utf8::kMore) continue;
+                if (c < ' ' || c == 127 || c == words::Utf8::kBad) now[k++] = '?';
+                else for (uint32_t b = 0; b < u.n && k < sizeof now - 1; ++b) now[k++] = u.b[b];
+            }
+            svc::fence();
+            if (seq & 1 || seq != t->line_seq) for (uint32_t i = 0; i < sizeof now; ++i) now[i] = shown[i]; // 正在改：下次再看
+        }
+        // 有一行要留在最下面時，日誌只印到整行；半行最多等 5 次，免得一直卡著
+        uint32_t end = ctl().count;
+        if (now[0] && end != ctl().printed && logged(end - 1) != '\n' && ++held < 5) while (end != ctl().printed && logged(end - 1) != '\n') --end;
+        else held = 0;
+        const bool talk = t && t->out_head != t->out_tail;
+        if (talk || end != ctl().printed || !eq(now, shown)) wipe();
+        print_log(end);
+        if (t) for (int c, n = 0; n < int(sizeof t->out) && (c = svc::term_get(t->out, t->out_head, t->out_tail)) >= 0; ++n) { // 控制碼不照送：畫面不能被別人弄亂
+            const uint32_t code = saying.take(uint8_t(c));
+            if (code == '\n' || (code >= ' ' && code != 127 && code < 0x110000)) for (uint32_t b = 0; b < saying.n; ++b) put(saying.b[b]);
+            else if (code == words::Utf8::kBad) put('?');
+        }
+        if (ctl().drawn || (t && t->out_head != t->out_tail)) return;
+        for (uint32_t i = 0; i < sizeof now; ++i) shown[i] = now[i];
+        if (!now[0]) return;
+        if (!fresh) put('\n');
+        ctl().drawn = 1; // 先記再畫：畫到一半被停掉，別人才知道要清
+        for (const char* s = now; *s; ++s) tx(*s);
+        fresh = false;
+    }
+    void command() { // z-shell 不在的時候只認得這一個，不然它壞了就不能除錯
         const uint32_t n = typed;
         typed = 0;
         if (n < 5 || n >= sizeof line || line[0] != 'g' || line[1] != 'd' || line[2] != 'b' || line[3] != ' ') return;
@@ -48,12 +95,15 @@ class debugd {
         zt::post("cmd.gdb");
     }
     void read_keys() {
+        bool any = false;
         for (int k; (k = rx()) >= 0;) {
             const char c = char(k);
+            if (c == '+' && sys::now() - left < zt::clock_hz() / 2) continue; // gdb 最後那個「收到」，不是人打的
+            if (shell()) { any |= svc::term_put(zt::terminal().page->in, zt::terminal().page->in_head, zt::terminal().page->in_tail, &c, 1) != 0; typed = 0; continue; }
             if (c == '\r' || c == '\n') { command(); continue; }
             if (typed < sizeof line) line[typed++] = c;
-            zt::log(Text().s("key ").s(uint8_t(c) < 100 ? "0" : "").s(uint8_t(c) < 10 ? "0" : "").d(uint8_t(c)).b);
         }
+        if (any) zt::wake(zt::terminal().peer);
     }
     void serial() {
         if (!zt::in(0, "gdb")) return read_keys();
@@ -71,12 +121,25 @@ class debugd {
         console = dir().magic == svc::kDirMagic && dir().console_kind && ctl().magic == abi::kKlogMagic;
         zt::post(console ? "console.ok" : "console.none");
     }
-    ZT_ENTER(debugd, text) { ctl().taken = 1; }
+    ZT_ENTER(debugd, text) {
+        ctl().taken = 1;
+        if (zt::terminal().page) zt::terminal().page->shows_log = 1;
+    }
+    ZT_ON(debugd, text, cmd_gdb) { // z-shell 送來的帶著哪一支；自己認得的那個命令已經選好了
+        if (!*zt::from()) return;
+        g_gdb.begin(uint32_t(svc::index_of_number(zt::get<msg::cmd::gdb>().service, services()))); // 沒說是哪一支：-1，下面 #_target 會回 halt.failed
+        zt::log("gdb: connect now; the log waits until gdb detaches");
+    }
     ZT_ENTER(debugd, gdb) {
+        wipe();
+        shown[0] = 0;
         print_log();       // 還沒印的先印完
         ctl().taken = 2;   // 之後的先存著，核心也不要插進來
     }
-    ZT_EXIT(debugd, gdb) { g_gdb.session = -1; }
+    ZT_EXIT(debugd, gdb) {
+        g_gdb.session = -1;
+        left = sys::now();
+    }
     ZT_ENTER(debugd, flushing) {
         type("\r\n");
         const uint32_t behind = ctl().count - ctl().printed;
@@ -94,7 +157,7 @@ class debugd {
             serial();
             sys::call(svc::kSlotConsoleIrq, abi::Method::IrqAck);
             serial(); // 遮著的時候才到的字，上緣觸發的線不會再通知一次
-            if (ctl().taken == 1) print_log();
+            if (ctl().taken == 1) paint();
         }
         g_mailbox.tick();
         for (uint32_t id = 0; id < services(); ++id) {
@@ -134,6 +197,7 @@ static zt::Sent on_send(int from, const char* to, const char* ev, const svc::Bod
     if (panel && g_mailbox.id < 0) return zt::Sent::Failed;
     target& t = target::of(panel ? uint32_t(g_mailbox.id) : g_gdb.id);
     const uint8_t who = panel ? kPanel : kGdb;
+    if (!panel && (g_gdb.id >= services() || g_gdb.id == me())) { zt::post_to(from, "halt.failed"); return zt::Sent::Ok; } // 沒有這支，或是我自己
     if (eq(ev, "watch.on")) {
         if (t.watchers & who) return zt::Sent::Ok;
         if (!t.open()) { if (!panel) zt::post_to(from, "halt.failed"); return zt::Sent::Ok; }

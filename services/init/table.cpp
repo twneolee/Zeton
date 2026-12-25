@@ -35,6 +35,7 @@ bool parse(const char* text, size_t len, const char** why) {
         if (g_count == kMaxServices) return false;
         Service& s = g_services[g_count];
         s = Service{};
+        s.terminal = -1;
         const char *name = a.xml_attr(e, "name"), *prio = a.xml_attr(e, "priority"), *start = a.xml_attr(e, "start");
         *why = "a service needs a z- name shorter than 32 and a priority from 1 to 60";
         size_t n = 0;
@@ -65,8 +66,15 @@ bool parse(const char* text, size_t len, const char** why) {
                 }
                 continue;
             }
+            if (eq(a.xml_local(c->tag), "manage")) {
+                *why = "<manage user=…> is \"admin\" or \"guest\"";
+                const char* u = a.xml_attr(c, "user");
+                g_services[id].user = u && eq(u, "admin") ? kAdmin : u && eq(u, "guest") ? kGuest : kNobody;
+                if (!g_services[id].user) return false;
+                continue;
+            }
             const bool send = eq(a.xml_local(c->tag), "send");
-            *why = "only <need>, <invoke> and <send> are supported inside <service>"; // 看不懂就說，不要當作沒寫
+            *why = "only <need>, <invoke>, <send> and <manage> are supported inside <service>"; // 看不懂就說，不要當作沒寫
             if (!send && !eq(a.xml_local(c->tag), "invoke")) return false;
             const char* to = a.xml_attr(c, "to");
             const int t = to ? find(to) : -1;
@@ -74,6 +82,11 @@ bool parse(const char* text, size_t len, const char** why) {
                 *why = "<send to=…> must name another service";
                 if (t < 0 || t == id) return false;
                 g_services[id].may_send |= uint16_t(1u << t);
+                if (const char* as = a.xml_attr(c, "as")) {
+                    *why = "<send as=…> knows \"terminal\", once for one service";
+                    if (!eq(as, "terminal") || g_services[id].terminal >= 0) return false;
+                    g_services[id].terminal = int8_t(t);
+                }
                 continue;
             }
             *why = "<invoke to=…> must name a service with start=\"invoke\"";

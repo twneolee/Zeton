@@ -6,6 +6,7 @@
 //   mailbox.cpp   class mailbox  z-mailbox.scxml：主機（模擬器面板）送來的命令
 //   serial.cpp、flights.cpp      工具：序列埠；飛行紀錄和 trace 裝置
 #pragma once
+#include <zeton/words.h>
 #include <zeton/boot_info.h>
 #include <zeton/service.h>
 #include <zeton/service_abi.h>

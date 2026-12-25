@@ -341,6 +341,7 @@ void life_tick() {
     check_printer();
     check_debugd();
     fix_tick();
+    manage_tick();
     for (int id = 0; id < g_count; ++id) g_life[id].tick();
 }
 

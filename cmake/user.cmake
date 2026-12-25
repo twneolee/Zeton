@@ -57,6 +57,7 @@ add_custom_target(zeton_scxml_image DEPENDS ${ZETON_SCXML_IMAGE})
 #   → services/z-demo.elf、services/z-demo.statemap，並用 tools/scxml-check 比對圖和程式
 set(ZETON_SERVICE_FILES "" CACHE INTERNAL "")
 set(ZETON_SERVICE_TARGETS "" CACHE INTERNAL "")
+set(ZETON_STATE_CHARTS "" CACHE INTERNAL "")
 function(zeton_service name)
   cmake_parse_arguments(S "" "DIR;VERSION;INTERPRETER;SESSIONS" "SOURCES;CHARTS" ${ARGN})
   if(NOT S_VERSION)
@@ -85,4 +86,19 @@ function(zeton_service name)
   add_dependencies(${_t}_map ${_t})
   set(ZETON_SERVICE_FILES ${ZETON_SERVICE_FILES} ${_out}.elf ${_out}.statemap CACHE INTERNAL "")
   set(ZETON_SERVICE_TARGETS ${ZETON_SERVICE_TARGETS} ${_t}_map CACHE INTERNAL "")
+  list(GET S_CHARTS 0 _main) # 第一張是主圖
+  set(ZETON_STATE_CHARTS ${ZETON_STATE_CHARTS} ${name}=${_main} CACHE INTERNAL "")
+endfunction()
+
+# 每支服務主圖的 state 和說明 → services/states.tbl。放在所有 zeton_service 之後
+function(zeton_state_table)
+  set(_out ${CMAKE_BINARY_DIR}/services/states.tbl)
+  list(TRANSFORM ZETON_STATE_CHARTS REPLACE "^[^=]*=" "" OUTPUT_VARIABLE _files)
+  add_custom_command(OUTPUT ${_out}
+    COMMAND $<TARGET_FILE:zeton-states> ${ZETON_TOOLS_DIR}/states/cjk18.bin -o ${_out} ${ZETON_STATE_CHARTS}
+    DEPENDS zeton-states ${ZETON_TOOLS_DIR}/states/cjk18.bin ${_files}
+    COMMENT "產生 services/states.tbl")
+  add_custom_target(zeton_states DEPENDS ${_out})
+  set(ZETON_SERVICE_FILES ${ZETON_SERVICE_FILES} ${_out} CACHE INTERNAL "")
+  set(ZETON_SERVICE_TARGETS ${ZETON_SERVICE_TARGETS} zeton_states CACHE INTERNAL "")
 endfunction()

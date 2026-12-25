@@ -5,7 +5,7 @@
 
 namespace zeton::svc {
 
-constexpr uint32_t kAbiVersion = 4;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫
+constexpr uint32_t kAbiVersion = 5;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last
 constexpr uint32_t kRingVersion = 1;   // EventRing
 
 // ---- 服務的位址空間：每支都一樣。直譯器在 scxml::kSharedBase ----
@@ -87,6 +87,7 @@ struct Status {
     char state[64];                       // 目前最內層的 state 名稱
     char event[48];                       // 正在處理的事件；空的 = 沒有
     char note[96];                        // 給人看的一句話，例如為什麼退回內建的圖
+    char last[48];                        // 最後一個處理完的事件
 };
 constexpr uint64_t kStatusMagic = 0x544154535F43565Aull; // "ZVC_STAT"
 

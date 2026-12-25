@@ -52,6 +52,7 @@ bool carve() {
     for (int i = 0; ok && i < kMaxServices; ++i) ok = make(s, Type::Untyped, kServiceBits, base(i) + kUt);
     const Space shared{0, kSharedUt, 0, 0};
     for (uint32_t i = 0; ok && i < kWhereCount; ++i) ok = make(shared, Type::Frame, 12, kWherePages + i);
+    for (uint32_t i = 0; ok && i < kBoardPages; ++i) ok = make(shared, Type::Frame, 12, kBoard + i);
     static_assert(kMaxServices * kSlotsPer * 4 <= kWhereCount * kPage);
     return ok && make(shared, Type::Thread, 0, kInstance[1].thread) && make(shared, Type::Thread, 0, kSpareThread) && make(shared, Type::Frame, 12, kTablePage);
 }
@@ -61,7 +62,7 @@ bool share_table() {
     for (uint32_t i = 0; i < kWhereCount; ++i)
         if (!map_copy(g_own, 0, kWherePages + i, kWhereVa + i * kPage, R | W)) return false;
     g_have_table = true;
-    return true;
+    return board_map();
 }
 bool map_outside() {
     for (uint32_t id = 0; id < uint32_t(g_count); ++id)
@@ -73,7 +74,7 @@ bool map_outside() {
 [[noreturn]] void supervise() {
     accept();
     set_tick(100000);
-    board_draw(true);
+    board_draw();
     for (;;) step();
 }
 

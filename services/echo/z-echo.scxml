@@ -1,11 +1,11 @@
 <!-- z-echo：給別人用 <invoke> 叫起來的測試服務 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-echo" initial="ready">
-  <state id="ready">
+  <state id="ready"> <!-- 準備好：對方說什麼就回什麼 -->
     <onentry><send event="echo.ready" target="#_parent"/></onentry>
     <transition event="hello"><send event="echo.reply" target="#_parent"/></transition>
     <transition event="finish" target="end"/>
     <transition event="crash" target="crash"/>
   </state>
-  <state id="crash"/>
-  <final id="end"/>
+  <state id="crash"/> <!-- 當掉：讀空指標 -->
+  <final id="end"/> <!-- 結束 -->
 </scxml>

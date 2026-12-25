@@ -1,6 +1,6 @@
 <!-- z-demo：驗收用的測試服務。每個 state 示範、也測試一件事（services/init/accept.cpp 送事件給它） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-demo" initial="idle">
-  <state id="idle">
+  <state id="idle"> <!-- 待命：等 accept 送測試的事件 -->
     <transition event="work" target="work"/>
     <transition event="crash" target="crash"/>
     <transition event="poke" target="poke"/>
@@ -19,46 +19,46 @@
     <transition event="order" target="ordering"><send event="go"/></transition>
     <transition event="guard" target="guarded"/>
   </state>
-  <state id="work"><transition event="back" target="idle"/></state>
-  <state id="caught"><transition event="back" target="idle"/></state>
+  <state id="work"> <!-- 工作中：等 back 回去 --> <transition event="back" target="idle"/></state>
+  <state id="caught"> <!-- 收到了：這一項做對了 --> <transition event="back" target="idle"/></state>
   <state id="watching"> <!-- 往來的服務死掉、回來 -->
     <transition event="back" target="idle"/>
     <transition event="peer.down.z-peer" target="lost"/>
   </state>
-  <state id="lost"><transition event="peer.up.z-peer" target="found"/></state>
-  <state id="found"><transition event="back" target="idle"/></state>
+  <state id="lost"> <!-- 對方不在了 --> <transition event="peer.up.z-peer" target="found"/></state>
+  <state id="found"> <!-- 對方回來了 --> <transition event="back" target="idle"/></state>
   <!-- go 先排隊，ordering 的動作才送 done；ordering 不收 go，所以 done 沒有先處理的話 go 就不見了 -->
-  <state id="ordering"><transition event="done" target="ordered"/><transition event="back" target="idle"/></state>
-  <state id="ordered"><transition event="go" target="caught"/><transition event="back" target="idle"/></state>
+  <state id="ordering"> <!-- 先後順序：go 先排隊，結果要先處理 --> <transition event="done" target="ordered"/><transition event="back" target="idle"/></state>
+  <state id="ordered"> <!-- 順序對了：等排隊中的 go --> <transition event="go" target="caught"/><transition event="back" target="idle"/></state>
   <!-- z-peer 假冒的結果一個都不能收到，名稱只是像的要收到 -->
-  <state id="guarded" initial="guarded_first">
+  <state id="guarded" initial="guarded_first"> <!-- 防假冒：z-peer 假冒的結果不能收到 -->
     <transition event="done error peer" target="fooled"/>
     <transition event="back" target="idle"/>
-    <state id="guarded_first"><transition event="done2" target="guarded_second"/></state>
-    <state id="guarded_second"><transition event="errors" target="caught"/></state>
+    <state id="guarded_first"> <!-- 等 done2：只是名稱像 --> <transition event="done2" target="guarded_second"/></state>
+    <state id="guarded_second"> <!-- 等 errors：只是名稱像 --> <transition event="errors" target="caught"/></state>
   </state>
-  <state id="fooled"><transition event="back" target="idle"/></state>
+  <state id="fooled"> <!-- 被騙了：測試失敗 --> <transition event="back" target="idle"/></state>
   <state id="crash"/> <!-- 讀空指標 -->
   <state id="poke"/>  <!-- 寫大家共用的直譯器 -->
   <!-- 進來才叫起 z-echo，離開就收掉。online 在裡面，不然一連上就離開了 -->
-  <state id="calling" initial="waiting">
+  <state id="calling" initial="waiting"> <!-- 叫起 z-echo：離開就收掉 -->
     <invoke id="echo" type="zeton:service" src="z-echo"/>
     <transition event="back" target="idle"/>
     <transition event="error.invoke.echo" target="refused"/>
-    <state id="waiting"><transition event="echo.ready" target="online"/></state>
-    <state id="online">
+    <state id="waiting"> <!-- 等 z-echo 準備好 --> <transition event="echo.ready" target="online"/></state>
+    <state id="online"> <!-- 連上了：可以說話 -->
       <transition event="talk"><send event="hello" target="#_echo"/></transition>
       <transition event="echo.reply" target="answered"/>
       <transition event="finish"><send event="finish" target="#_echo"/></transition>
     </state>
-    <state id="answered"><transition event="talk" target="online"><send event="hello" target="#_echo"/></transition></state>
+    <state id="answered"> <!-- z-echo 回答了 --> <transition event="talk" target="online"><send event="hello" target="#_echo"/></transition></state>
     <transition event="done.invoke.echo" target="work"/>
   </state>
   <state id="bad"> <!-- 介面版本不合的服務：z-init 不會啟動它 -->
     <invoke id="old" type="zeton:service" src="z-old"/>
     <transition event="error.invoke.old" target="refused"/>
   </state>
-  <state id="refused"><transition event="back" target="idle"/></state>
+  <state id="refused"> <!-- 被拒絕：叫不起來 --> <transition event="back" target="idle"/></state>
   <state id="sub"> <!-- 同一支程式裡的子圖 -->
     <invoke id="steps" src="z-demo-steps.scxml"/>
     <transition event="step"><send event="next" target="#_steps"/></transition>

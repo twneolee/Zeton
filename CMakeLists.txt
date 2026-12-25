@@ -45,6 +45,7 @@ set(ZETON_OS_INCLUDE_DIR ${CMAKE_SOURCE_DIR}/include)
 add_subdirectory(${ZETON_TOOLS_DIR}/statemap ${CMAKE_BINARY_DIR}/tools/statemap)
 add_subdirectory(${ZETON_TOOLS_DIR}/elf2efi ${CMAKE_BINARY_DIR}/tools/elf2efi)  # riscv64 loader：ELF → PE32+
 
+add_subdirectory(${ZETON_TOOLS_DIR}/states ${CMAKE_BINARY_DIR}/tools/states)    # 螢幕上的 state 清單
 add_subdirectory(${ZETON_TOOLS_DIR}/scxml-check ${CMAKE_BINARY_DIR}/tools/scxml-check) # 圖和動作對不對得上
 
 add_subdirectory(boot/uefi)   # BOOTX64.EFI / BOOTAA64.EFI / BOOTRISCV64.EFI
@@ -59,6 +60,7 @@ zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml z-de
 zeton_service(z-echo DIR services/echo SOURCES echo.cpp CHARTS z-echo.scxml)
 zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml)
 zeton_service(z-old DIR services/old SOURCES old.cpp CHARTS z-old.scxml INTERPRETER 999)  # 測試用：z-init 要拒絕它
+zeton_state_table()
 
 set(ZETON_SCXML_MODULES
   ${CMAKE_SOURCE_DIR}/kernel/kernel.scxml

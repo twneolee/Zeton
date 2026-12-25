@@ -1,45 +1,26 @@
-// Zeton z-init — 螢幕看板（設計 §10.4）：每支服務一行，最下面是最近幾行日誌。資料直接讀狀態頁，不打擾服務
-// 沒有畫面（或核心在用畫面收日誌）時，狀態改變就印一行到序列埠。階段二有了 z-gfx，這裡就變成它的用戶端。
+// Zeton z-init — 螢幕看板（設計 §10.4、階段二 §9.1）：每支服務一行；中間輪流列出一支服務所有的 state；最下面是最近幾行日誌
+//
+// 資料直接讀狀態頁，不打擾服務。這裡只決定「寫什麼」：字寫進共用的文字頁（libs/text），畫上去的程式 z-init 和 z-gfx 共用。
+// 沒有畫面（或核心在用畫面收日誌）時，狀態改變就印一行到序列埠。
 #include "init.h"
-#include "../../boot/uefi/font.h"
+#include "../../libs/text/text.h"
 
 namespace zeton::zi {
 
 namespace {
-using uefi::font::kCellW, uefi::font::kCellH;
-constexpr int kCols = 100, kLogRows = 8, kRows = 4 + kMaxServices + 2 + kLogRows;
-constexpr uint32_t kBg = 0x101418, kText = 0xC8D0D8, kDim = 0x788088, kGood = 0x7FD48A, kWarn = 0xFFD27F, kBad = 0xFF8080;
+using namespace text;
+constexpr uint32_t kLogRows = 8, kLineMax = kCols + 1, kLogShown = kLogRows - 1, kLogLeast = 3;
 
-volatile uint32_t* g_fb = nullptr;
-uint32_t g_cols = 0, g_rows = 0;
-char g_shown[kRows][kCols + 1];
-uint32_t g_color[kRows];
-char g_log[kLogRows][kCols + 1];
-uint32_t g_lines = 0, g_col = 0;
-
-void draw_row(uint32_t row, const char* s, uint32_t color) {
-    if (row >= g_rows) return;
-    char(&old)[kCols + 1] = g_shown[row];
-    const bool recolor = g_color[row] != color;
-    bool ended = false;
-    for (uint32_t c = 0; c < g_cols; ++c) {
-        if (!s[c]) ended = true;
-        const char ch = ended ? ' ' : s[c];
-        if (old[c] == ch && !(recolor && ch != ' ')) continue; // 只重畫有變的字
-        old[c] = ch;
-        const uint8_t* a = &uefi::font::kAscii[(ch >= ' ' && ch < 127 ? ch - ' ' : 0) * kCellW * kCellH];
-        for (int y = 0; y < kCellH; ++y) {
-            volatile uint32_t* p = g_fb + (8 + row * uint32_t(kCellH) + uint32_t(y)) * g_info->fb_stride + 8 + c * uint32_t(kCellW);
-            for (int x = 0; x < kCellW; ++x) {
-                const uint32_t v = *a++;
-                uint32_t rgb = 0;
-                for (int sh = 0; sh < 24; sh += 8) rgb |= (((kBg >> sh & 255) * (255 - v) + (color >> sh & 255) * v) / 255) << sh;
-                p[x] = g_info->fb_format == 1 ? rgb : (rgb & 0xFF00) | rgb >> 16 | (rgb & 0xFF) << 16;
-            }
-        }
-    }
-    g_color[row] = color;
-}
+struct Board {               // 兩隻 z-init 共用：換人接手，字和日誌都還在
+    Page page;
+    char log[kLogRows][kLineMax];
+    volatile uint32_t lines, col;
+};
+static_assert(sizeof(Board) <= kPages * kPage && kPages == kBoardPages);
+Board& board() { return *reinterpret_cast<Board*>(kBoardVa); }
+bool g_ready = false;        // 對映好了
+Screen g_screen;             // 自己畫的時候才用
+States g_states;
 
 // 從裝置的 Untyped 一路對半切，切出蓋住 [lo, hi) 的 2 MB 頁框
 bool cover(uint32_t slot, uint64_t at, unsigned bits, uint64_t lo, uint64_t hi, uint32_t& next, uint32_t& frames) {
@@ -52,9 +33,85 @@ bool cover(uint32_t slot, uint64_t at, unsigned bits, uint64_t lo, uint64_t hi, 
     if (call(slot, Method::Retype, Type::Untyped, bits - 1, kSelf, half, 2) != Status::Ok) return false;
     return cover(half, at, bits - 1, lo, hi, next, frames) && cover(half + 1, at + (1ull << (bits - 1)), bits - 1, lo, hi, next, frames);
 }
+
+// 寫一行。每秒 10 次，大多沒變：和上次一樣就不用再拆成字、逐格比
+void put(uint32_t row, const char* s, Color color) {
+    static uint64_t was[kRows];
+    uint64_t h = 0xCBF29CE484222325ull ^ uint64_t(color);
+    for (const char* p = s; *p; ++p) h = (h ^ uint8_t(*p)) * 0x100000001B3ull;
+    if (row >= kRows || was[row] == h) return;
+    was[row] = h;
+    text::put(board().page, row, s, color);
+}
+struct Row : Line {
+    void put(uint32_t row, Color c) { b[n] = 0; zi::put(row, b, c); }
+};
+bool alive(const Entry& e) { return e.state == State::Running || e.state == State::Held; }
+void copy_last(int id, char (&out)[48]) {
+    const volatile char* s = status_of(id).last;
+    for (size_t i = 0; i < 48; ++i) { const char c = s[i]; out[i] = c >= ' ' && c < 127 ? c : 0; }
+    out[47] = 0;
+}
+
+// 現在列出哪一支：每支 3 秒，剛當掉的優先。沒啟動的不列
+int choose() {
+    static int shown = -1;
+    static uint64_t since = 0;
+    static uint32_t restarts[kMaxServices];
+    int next = -1;
+    auto listed = [&](int id) { return table().e[id].state != State::Off && g_states.chart(g_services[id].name); };
+    for (int id = 0; id < g_count; ++id) {
+        if (table().e[id].restarts == restarts[id]) continue;
+        restarts[id] = table().e[id].restarts;
+        if (listed(id)) next = id;
+    }
+    if (next < 0 && shown >= 0 && listed(shown) && now() - since < 3 * g_info->clock_hz) return shown;
+    for (int i = 1; next < 0 && i <= g_count; ++i)
+        if (const int id = (shown + i) % g_count; listed(id)) next = id;
+    since = now();
+    return shown = next;
+}
+// 一支服務所有的 state，縮排是包在哪一個裡面，> 是現在在的。放不下就以現在的 state 為中心
+void draw_states(uint32_t row, uint32_t rows) {
+    uint32_t at = 0;
+    if (const int id = choose(); id >= 0) {
+        const states::Chart* c = g_states.chart(g_services[id].name);
+        char state[64], event[48], last[48];
+        copy_status(id, state, event);
+        copy_last(id, last);
+        if (!alive(table().e[id])) state[0] = 0;
+        uint32_t current = c->count;
+        for (uint32_t i = 0; i < c->count; ++i) if (eq(g_states.state(c, i)->id, state)) current = i;
+        const uint32_t n = rows - 1 < c->count ? rows - 1 : c->count;
+        uint32_t first = current < c->count && current > n / 2 ? current - n / 2 : 0;
+        if (first > c->count - n) first = c->count - n;
+        Row t;
+        t.s(g_services[id].name).s(": ").s(state[0] ? state : life_state(id)).s(", last event ").s(event[0] ? event : last[0] ? last : "-");
+        if (n < c->count) t.s(" (states ").d(first + 1).s("-").d(first + n).s(" of ").d(c->count).s(")");
+        t.put(row + at++, kText);
+        uint32_t inside = current < c->count ? g_states.state(c, current)->depth : 0; // 包著它的那幾層也算在裡面
+        bool parent[128] = {};
+        for (uint32_t i = current; current < c->count && i-- > 0;)
+            if (const uint32_t d = g_states.state(c, i)->depth; d < inside) { inside = d; if (i < 128) parent[i] = true; }
+        for (uint32_t i = first; i < first + n; ++i) {
+            const states::State* s = g_states.state(c, i);
+            Row l;
+            l.s(i == current ? "> " : "  ").pad(2 + 2 * (s->depth < 8 ? s->depth : 8)).s(s->id).pad(26).s(g_states.note(s));
+            l.put(row + at++, i == current ? kGood : i < 128 && parent[i] ? kText : kDim);
+        }
+    }
+    while (at < rows) put(row + at++, "", kText);
+}
 } // namespace
 
+bool board_map() {
+    for (uint32_t i = 0; i < kBoardPages; ++i)
+        if (!map_copy(g_own, 0, kBoard + i, kBoardVa + i * kPage, R | W)) return false;
+    return g_ready = true;
+}
+
 void board_init() {
+    if (const FileInfo* f = find_file("services/states.tbl"); f && !g_states.open(file_data(f), f->size)) say("[z-init] services/states.tbl: damaged, no state list\n");
     if (!g_info->fb_base || !g_info->fb_size || g_info->fb_format > 1) return;
     const uint64_t lo = g_info->fb_base & ~0x1FFFFFull, bytes = uint64_t(g_info->fb_stride) * g_info->fb_height * 4, hi = g_info->fb_base + bytes;
     const uint32_t frames = uint32_t((hi - lo + 0x1FFFFF) >> 21);
@@ -69,69 +126,86 @@ void board_init() {
     }
     for (uint32_t i = 0; i < frames; ++i)
         if (!map_copy(g_own, 0, kFb + i, kFbVa + (uint64_t(i) << 21), R | W, 1)) return;
-    g_fb = reinterpret_cast<volatile uint32_t*>(kFbVa + (g_info->fb_base - lo));
-    g_cols = (g_info->fb_width - 16) / uint32_t(kCellW);
-    if (g_cols > uint32_t(kCols)) g_cols = kCols;
-    g_rows = (g_info->fb_height - 16) / uint32_t(kCellH);
-    if (g_rows > uint32_t(kRows)) g_rows = kRows;
-    for (uint64_t i = 0; i < bytes / 4; ++i) const_cast<uint32_t*>(g_fb)[i] = kBg;
-    for (auto& r : g_shown) for (char& c : r) c = ' ';
-    board_draw(true);
+    Page& p = board().page;
+    p.cols = Screen::fit_cols(g_info->fb_width);
+    p.rows = Screen::fit_rows(g_info->fb_height);
+    p.magic = Page::kMagic;
+    g_screen.open(reinterpret_cast<volatile uint32_t*>(kFbVa + (g_info->fb_base - lo)), g_info->fb_width, g_info->fb_height, g_info->fb_stride, g_info->fb_format);
+    board_draw();
 }
 
 void board_log(const char* s) {
+    if (!g_ready) return;
+    Board& b = board();
     for (; *s; ++s) {
-        char(&row)[kCols + 1] = g_log[g_lines % kLogRows];
-        if (*s == '\n') { row[g_col] = 0; ++g_lines; g_col = 0; g_log[g_lines % kLogRows][0] = 0; }
-        else if (g_col < uint32_t(kCols)) { row[g_col++] = *s; row[g_col] = 0; }
+        const uint32_t n = b.lines % kLogRows, c = b.col < kCols ? b.col : kCols;
+        if (*s == '\n') { b.log[n][c] = 0; b.log[(n + 1) % kLogRows][0] = 0; b.lines = b.lines + 1; b.col = 0; }
+        else if (c < kCols) { b.log[n][c] = *s; b.log[n][c + 1] = 0; b.col = c + 1; }
     }
 }
 
-void board_draw(bool all) {
-    (void)all;
-    static uint64_t shown[kMaxServices]; // 沒有畫面時：上次印的是哪個 state
-    uint32_t row = 0;
-    if (g_fb) {
-        draw_row(row++, "Zeton", kText);
-        Line t;
-        t.s("z-init #").d(uint64_t(g_me)).s(" primary, #").d(uint64_t(1 - g_me)).s(" standby, ").d(table().takeovers).s(" takeover(s)");
-        t.b[t.n] = 0;
-        draw_row(row++, t.b, kDim);
-        ++row;
-        draw_row(row++, "service         status      state                   events  restarts", kDim);
-    }
+// 沒有畫面：狀態改變就印一行
+static void draw_serial() {
+    static uint64_t shown[kMaxServices]; // 上次印的是哪個 state
     for (int id = 0; id < g_count; ++id) {
         const Entry& e = table().e[id];
         char state[64], event[48];
         copy_status(id, state, event);
-        const uint32_t st = uint32_t(e.state) < 7 ? uint32_t(e.state) : 0;
-        const bool alive = e.state == State::Running || e.state == State::Held;
-        if (!g_fb) {
-            uint64_t h = st * 1000003ull + uint64_t(reinterpret_cast<uintptr_t>(life_state(id)));
-            for (const char* p = alive ? state : ""; *p; ++p) h = h * 131 + uint8_t(*p);
-            if (h != shown[id] && !g_quiet && table().phase >= 100) {
-                Line l;
-                l.s("[z-init] ").s(g_services[id].name).s(": ").s(life_state(id));
-                if (alive) l.s(", state ").s(state);
-                l.end();
-            }
-            shown[id] = h;
-            continue;
+        uint64_t h = uint64_t(e.state) * 1000003ull + uint64_t(reinterpret_cast<uintptr_t>(life_state(id)));
+        for (const char* p = alive(e) ? state : ""; *p; ++p) h = h * 131 + uint8_t(*p);
+        if (h != shown[id] && !g_quiet && table().phase >= 100) {
+            Line l;
+            l.s("[z-init] ").s(g_services[id].name).s(": ").s(life_state(id));
+            if (alive(e)) l.s(", state ").s(state);
+            l.end();
         }
-        Line l;
-        auto pad = [&](size_t col) { while (l.n < col) l.b[l.n++] = ' '; };
-        state[23] = 0; // 每欄固定寬度，共 68 個字：640 寬的畫面放得下 69 個
-        l.s(g_services[id].name); pad(16);
-        l.s(life_state(id)); pad(28); // 它那份 z-service 圖目前的 state
-        l.s(alive ? state : "-"); pad(52);
-        l.d(status_of(id).events); pad(60);
-        l.d(e.restarts);
-        l.b[l.n] = 0;
-        draw_row(row++, l.b, alive ? kGood : e.state == State::Off ? kDim : e.state == State::Starting ? kWarn : kBad);
+        shown[id] = h;
     }
-    if (!g_fb) return;
-    ++row;
-    for (uint32_t i = g_lines > kLogRows - 1 ? g_lines - (kLogRows - 1) : 0; i < g_lines; ++i) draw_row(row++, g_log[i % kLogRows], kText);
+}
+
+void board_draw() {
+    if (!g_screen) return draw_serial();
+    Page& p = board().page;
+    uint32_t row = 0;
+    put(row++, "Zeton", kText);
+    Row t;
+    t.s("z-init #").d(uint64_t(g_me)).s(" primary, #").d(uint64_t(1 - g_me)).s(" standby, ").d(table().takeovers).s(" takeover(s)");
+    t.put(row++, kDim);
+    put(row++, "", kText);
+    put(row++, "service         status      state                   events  restarts", kDim);
+    for (int id = 0; id < g_count; ++id) {
+        const Entry& e = table().e[id];
+        char state[64], event[48];
+        copy_status(id, state, event);
+        Row l;
+        state[23] = 0; // 每欄固定寬度，共 68 個字：640 寬的畫面放得下 69 個
+        l.s(g_services[id].name).pad(16).s(life_state(id)).pad(28); // life_state：它那份 z-service 圖目前的 state
+        l.s(alive(e) ? state : "-").pad(52).d(status_of(id).events);
+        l.pad(60).d(e.restarts);
+        l.put(row++, alive(e) ? kGood : e.state == State::Off ? kDim : e.state == State::Starting ? kWarn : kBad);
+    }
+    put(row++, "", kText);
+
+    // state 清單的高度固定（最多放得下最長的那一張），日誌才不會跟著上下跳；畫面小就少留幾行日誌
+    uint32_t longest = 0;
+    for (int id = 0; id < g_count; ++id) if (auto* c = g_states.chart(g_services[id].name); c && c->count > longest) longest = c->count;
+    uint32_t logs = kLogShown, room = p.rows > row + logs + 1 ? p.rows - row - logs - 1 : 0;
+    if (room < 8) { logs = kLogLeast; room = p.rows > row + logs + 1 ? p.rows - row - logs - 1 : 0; }
+    if (room > longest + 1) room = longest + 1;
+    if (longest && room >= 4) {
+        draw_states(row, room);
+        row += room;
+        put(row++, "", kText);
+    } else logs = kLogShown;
+    Board& b = board();
+    const uint32_t lines = b.lines;
+    for (uint32_t i = lines > logs ? lines - logs : 0; i < lines; ++i) {
+        char(&s)[kLineMax] = b.log[i % kLogRows];
+        s[kCols] = 0;
+        put(row++, s, kText);
+    }
+    while (row < p.rows) put(row++, "", kText);
+    g_screen.draw(p, g_states);
 }
 
 } // namespace zeton::zi

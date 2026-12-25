@@ -269,7 +269,7 @@ void run_storm() { // 一直做事，做到一半隨時會死
     table().phase = kDone;
     say(failures() ? "[z-init] FAILED\n" : "[z-init] all ok\n");
     set_tick(100000);
-    board_draw(true);
+    board_draw();
     for (;;) step();
 }
 } // namespace

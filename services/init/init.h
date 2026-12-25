@@ -44,6 +44,7 @@ constexpr uint32_t kTablePage = 806;      // 服務表
 constexpr uint32_t kWherePages = abi::kSlotKernel + 32, kWhereCount = 3; // 每支服務的頁框各對映在哪裡
 constexpr uint32_t kSpareThread = 807;    // 第 0 隻以後用的執行緒物件（見 instance.cpp）
 constexpr uint32_t kLib = 808, kLibPages = 8;    // 共用的直譯器
+constexpr uint32_t kBoard = 816, kBoardPages = 3;    // 看板的文字頁和日誌（board.cpp）
 constexpr uint32_t kFb = 830, kFbFrames = 16;    // 畫面，2 MB 一格
 constexpr uint32_t kSplit = 846, kSplitEnd = 900;
 constexpr uint32_t kReply = 900;          // 停在停點的服務，它的回覆先存著
@@ -76,6 +77,7 @@ constexpr uint64_t kOutsideVa = 0x22000000;    // + 服務編號 × 0x10000
 constexpr uint64_t kFilesVa = 0x24000000;
 constexpr uint64_t kFbVa = 0x28000000;
 constexpr uint64_t kKlogCtlVa = 0x2A000000;    // 核心日誌環的第一頁
+constexpr uint64_t kBoardVa = 0x2A100000;
 
 // 訊號
 constexpr uint64_t kSigTick = 1, kSigConsole = 2;
@@ -99,6 +101,7 @@ struct Line {                     // 一行一次印完
     Line& s(const char* t) { while (t && *t && n < sizeof b - 2) b[n++] = *t++; return *this; }
     Line& d(uint64_t v);
     Line& h(uint64_t v);
+    Line& pad(size_t col) { while (n < col && n < sizeof b - 2) b[n++] = ' '; return *this; } // 對齊欄位
     void end() { b[n++] = '\n'; b[n] = 0; say(b); }
 };
 void check(const char* name, bool good);
@@ -250,8 +253,9 @@ Where show_where(const char* name, const char* state); // 正在替哪支服務�
 extern "C" [[noreturn]] void zi_spin(uint64_t); // 測試「卡住」用
 
 // ---- board.cpp ----
+bool board_map();                 // 文字頁。之後 say 的字才會留在看板上
 void board_init();
-void board_draw(bool all = false);
+void board_draw();
 void board_log(const char* s);
 
 void self_test();

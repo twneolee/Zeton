@@ -395,6 +395,7 @@ void run_charts() { // 一張圖會送事件給另一張，所以跑到都沒事
         for (int i = 1; i < kSessions; ++i) if (g_s[i].chart && g_s[i].parent == 0) close(i);
         tell_init(RingOp::Done, 0, nullptr);
     }
+    if (g_status.event[0]) put(g_status.last, g_status.event);
     g_status.event[0] = 0;
     g_now = {0, -1};
 }

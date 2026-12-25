@@ -1,9 +1,6 @@
-// 網路
+// z-netd 送的
 syntax = "proto3";
-package net;
-
-// 問網路通了沒
-message query {}
+package netd;
 
 // 網路通了
 message up {}

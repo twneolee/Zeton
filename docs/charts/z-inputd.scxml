@@ -1,7 +1,7 @@
 <!-- z-inputd：鍵盤的主圖；每個鍵盤一份 z-keys（階段二 §8.6，P6） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-inputd" initial="waiting">
   <state id="waiting"> <!-- 等鍵盤：問 z-usbd 有沒有 USB 鍵盤 -->
-    <onentry><send event="usb.query" target="#z-usbd"/></onentry>
+    <onentry><send event="inputd.query" target="#z-usbd"/></onentry>
     <transition event="source.ready" target="ready"/> <!-- 有一個可以用了 -->
     <transition event="sources.none" target="absent"/> <!-- 每一個都沒有，或都壞了 -->
   </state>
@@ -9,7 +9,7 @@
     <onentry><send event="term.ready" target="#_terminal"/></onentry>
     <onexit><send event="term.gone" target="#_terminal"/></onexit>
     <transition event="term.query"><send event="term.ready" target="#_terminal"/></transition> <!-- 那支問能不能用 -->
-    <transition event="peer.up.z-usbd timeout"><send event="usb.query" target="#z-usbd"/></transition> <!-- z-usbd 起來了／每 30 秒，再問一次 -->
+    <transition event="peer.up.z-usbd timeout"><send event="inputd.query" target="#z-usbd"/></transition> <!-- z-usbd 起來了／每 30 秒，再問一次 -->
     <transition event="source.lost source.none"/> <!-- 少了一個，數一數還剩幾個／有一個沒有鍵盤 -->
     <transition event="sources.lost" target="waiting"/> <!-- 都不能用，但有的還在重設 -->
     <transition event="sources.none" target="absent"/> <!-- 一個都不剩 -->
@@ -18,6 +18,6 @@
     <onentry><send event="term.none" target="#_terminal"/></onentry>
     <transition event="term.query"><send event="term.none" target="#_terminal"/></transition> <!-- 那支問能不能用 -->
     <transition event="source.ready" target="ready"/> <!-- 插上鍵盤了 -->
-    <transition event="peer.up.z-usbd timeout"><send event="usb.query" target="#z-usbd"/></transition> <!-- z-usbd 起來了／每 30 秒，再問一次 -->
+    <transition event="peer.up.z-usbd timeout"><send event="inputd.query" target="#z-usbd"/></transition> <!-- z-usbd 起來了／每 30 秒，再問一次 -->
   </state>
 </scxml>

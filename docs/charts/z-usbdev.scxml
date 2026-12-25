@@ -22,15 +22,15 @@
     <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
   </state>
   <state id="storage"> <!-- 隨身碟：只給 z-usbblkd 這一個裝置的佇列 -->
-    <onentry><send event="storage.found" target="#z-usbblkd"/></onentry>
-    <onexit><send event="storage.gone" target="#z-usbblkd"/></onexit>
-    <transition event="say.again"><send event="storage.found" target="#z-usbblkd"/></transition> <!-- 對方剛起來 -->
+    <onentry><send event="usbdev.found" target="#z-usbblkd"/></onentry>
+    <onexit><send event="usbdev.gone" target="#z-usbblkd"/></onexit>
+    <transition event="say.again"><send event="usbdev.found" target="#z-usbblkd"/></transition> <!-- 對方剛起來 -->
     <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
   </state>
   <state id="keyboard"> <!-- 鍵盤：開始收按鍵，送給 z-inputd，不經過圖 -->
-    <onentry><send event="keyboard.found" target="#z-inputd"/></onentry>
-    <onexit><send event="keyboard.gone" target="#z-inputd"/></onexit>
-    <transition event="say.again"><send event="keyboard.found" target="#z-inputd"/></transition> <!-- 對方剛起來 -->
+    <onentry><send event="usbdev.found" target="#z-inputd"/></onentry>
+    <onexit><send event="usbdev.gone" target="#z-inputd"/></onexit>
+    <transition event="say.again"><send event="usbdev.found" target="#z-inputd"/></transition> <!-- 對方剛起來 -->
     <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
   </state>
   <state id="hub"> <!-- 集線器：它的每個孔也當成一個孔來看，最多 5 層 -->

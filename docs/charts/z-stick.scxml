@@ -4,23 +4,23 @@
     <transition event="done" target="ready"/>
     <transition event="error.absent" target="gone"/> <!-- 佇列已經被收走：拔掉了，只是沒聽到 -->
     <transition event="error.* timeout" target="rejected"/> <!-- error.size：一塊的大小不支援；error.media：讀卡機裡沒有卡／5 秒沒回答 -->
-    <transition event="storage.gone peer.down" target="gone"/> <!-- 拔掉了／z-usbd 當掉 -->
+    <transition event="usbdev.gone peer.down" target="gone"/> <!-- 拔掉了／z-usbd 當掉 -->
   </state>
   <state id="ready"> <!-- 可以讀寫：記下這次是第幾次插上，每個請求都要對 -->
     <onentry><send event="disk.ready" target="#z-fsd"/><send event="stick.ready" target="#_parent"/></onentry>
     <onexit><send event="stick.lost" target="#_parent"/></onexit>
     <transition event="say.again"><send event="disk.ready" target="#z-fsd"/></transition> <!-- z-fsd 剛起來 -->
-    <transition event="storage.found"/> <!-- 看是不是同一次插上的；不是就當成換了一支 -->
-    <transition event="storage.replaced" target="identifying"><send event="disk.gone" target="#z-fsd"/></transition> <!-- 換了一支，中間沒聽到拔掉 -->
-    <transition event="storage.gone" target="gone"><send event="disk.gone" target="#z-fsd"/></transition> <!-- 拔掉了 -->
+    <transition event="usbdev.found"/> <!-- 看是不是同一次插上的；不是就當成換了一支 -->
+    <transition event="stick.replaced" target="identifying"><send event="disk.gone" target="#z-fsd"/></transition> <!-- 換了一支，中間沒聽到拔掉 -->
+    <transition event="usbdev.gone" target="gone"><send event="disk.gone" target="#z-fsd"/></transition> <!-- 拔掉了 -->
     <transition event="error.absent" target="gone"><send event="disk.gone" target="#z-fsd"/></transition> <!-- 佇列已經被收走：拔掉了，只是沒聽到 -->
     <transition event="peer.down" target="gone"><send event="disk.lost" target="#z-fsd"/></transition> <!-- z-usbd 當掉，隨身碟還插著 -->
     <transition event="error.*" target="identifying"><send event="disk.lost" target="#z-fsd"/></transition> <!-- error.device：讀寫失敗，從頭認 -->
   </state>
   <state id="rejected"> <!-- 不支援：寫進日誌，等它被拔掉 -->
-    <transition event="storage.found" target="identifying"/> <!-- 又說一次，再試試看 -->
+    <transition event="usbdev.found" target="identifying"/> <!-- 又說一次，再試試看 -->
     <transition event="error.absent" target="gone"/> <!-- 佇列已經被收走 -->
-    <transition event="storage.gone peer.down" target="gone"/> <!-- 拔掉了／z-usbd 當掉 -->
+    <transition event="usbdev.gone peer.down" target="gone"/> <!-- 拔掉了／z-usbd 當掉 -->
   </state>
   <state id="gone"/> <!-- 不在了：沒做完的請求回錯誤，收掉這一份 -->
 </scxml>

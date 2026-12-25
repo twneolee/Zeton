@@ -2,15 +2,15 @@
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-link" initial="waiting">
   <state id="waiting"> <!-- 等網路線：先問一次，可能早就接上了 -->
     <onentry><send event="link.query" target="#_peer"/></onentry>
-    <transition event="link.up link.on" target="address"/> <!-- 線剛接上／本來就接著 -->
-    <transition event="link.none" target="absent"/> <!-- 沒有這張卡，或壞了 -->
+    <transition event="nicd.up nicd.on" target="address"/> <!-- 線剛接上／本來就接著 -->
+    <transition event="nicd.none" target="absent"/> <!-- 沒有這張卡，或壞了 -->
     <transition event="peer.up timeout" target="waiting"/> <!-- 驅動起來了／5 秒沒回答，再問一次 -->
   </state>
   <state id="address" initial="choosing"> <!-- 要位址：這段時間只收送找位址的封包 -->
-    <transition event="link.down peer.down" target="waiting"/> <!-- 線拔掉了／驅動當掉 -->
-    <transition event="link.none" target="absent"/> <!-- 驅動放棄了 -->
-    <transition event="link.on"/> <!-- 本來就接著：看是不是同一次接上的，不是就送 link.changed -->
-    <transition event="link.up link.changed" target="address"/> <!-- 線剛才斷過又接上，從頭要／漏聽了，不是同一次 -->
+    <transition event="nicd.down peer.down" target="waiting"/> <!-- 線拔掉了／驅動當掉 -->
+    <transition event="nicd.none" target="absent"/> <!-- 驅動放棄了 -->
+    <transition event="nicd.on"/> <!-- 本來就接著：看是不是同一次接上的，不是就送 link.changed -->
+    <transition event="nicd.up link.changed" target="address"/> <!-- 線剛才斷過又接上，從頭要／漏聽了，不是同一次 -->
     <state id="choosing"> <!-- 看設定：固定位址還是 DHCP -->
       <transition event="use.dhcp" target="discover"/> <!-- 沒有特別設定 -->
       <transition event="use.static" target="probing"/> <!-- 設定裡寫了固定位址 -->
@@ -35,10 +35,10 @@
   <state id="up" initial="leased"> <!-- 可以用：設好位址、路由、DNS；封包不經過圖 -->
     <onentry><send event="address.ready" target="#_parent"/></onentry>
     <onexit><send event="address.lost" target="#_parent"/></onexit>
-    <transition event="link.down peer.down" target="waiting"/> <!-- 線拔掉了／驅動當掉 -->
-    <transition event="link.none" target="absent"/> <!-- 驅動放棄了 -->
-    <transition event="link.on"/> <!-- 本來就接著：看是不是同一次接上的，不是就送 link.changed -->
-    <transition event="link.up link.changed" target="address"/> <!-- 線剛才斷過又接上，可能換了網路／漏聽了，不是同一次 -->
+    <transition event="nicd.down peer.down" target="waiting"/> <!-- 線拔掉了／驅動當掉 -->
+    <transition event="nicd.none" target="absent"/> <!-- 驅動放棄了 -->
+    <transition event="nicd.on"/> <!-- 本來就接著：看是不是同一次接上的，不是就送 link.changed -->
+    <transition event="nicd.up link.changed" target="address"/> <!-- 線剛才斷過又接上，可能換了網路／漏聽了，不是同一次 -->
     <transition event="timeout"><send event="link.query" target="#_peer"/></transition> <!-- 每 30 秒再問一次，免得漏掉「拔掉了」 -->
     <transition event="address.taken" target="conflicted"/> <!-- 用到一半發現有人用同一個 -->
     <state id="leased"> <!-- 有位址：DHCP 的開始算租期，固定的不用 -->
@@ -51,8 +51,8 @@
   </state>
   <state id="absent"> <!-- 沒有這張卡：改成每 30 秒問一次 -->
     <transition event="timeout"><send event="link.query" target="#_peer"/></transition> <!-- 30 秒到了 -->
-    <transition event="link.down" target="waiting"/> <!-- 有卡，只是線沒接：剛才那個「沒有」是舊的 -->
+    <transition event="nicd.down" target="waiting"/> <!-- 有卡，只是線沒接：剛才那個「沒有」是舊的 -->
     <transition event="peer.up" target="waiting"/> <!-- 驅動重啟了，再問一次 -->
-    <transition event="link.up link.on" target="address"/> <!-- 線接上了／本來就接著 -->
+    <transition event="nicd.up nicd.on" target="address"/> <!-- 線接上了／本來就接著 -->
   </state>
 </scxml>

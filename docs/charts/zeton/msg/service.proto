@@ -1,4 +1,4 @@
-// 服務的狀況
+// z-service 送的：一支服務的狀況。service.fault 由 z-taiji 轉給值班的
 syntax = "proto3";
 package service;
 

@@ -80,13 +80,13 @@ Box* make(const string& host, const string& chart, const string& peer, int num, 
     if (chart == "z-usbdev") plug = port[num].plug;
     b.plug = plug;
     string& s = texts[chart];
-    if (s.empty()) { std::ifstream f(dir + "/" + chart + ".scxml"); std::stringstream q; q << f.rdbuf(); s = q.str(); }
+    if (s.empty()) { std::ifstream f(dir + "/next/" + chart + ".scxml"); if (!f) f.open(dir + "/" + chart + ".scxml"); std::stringstream q; q << f.rdbuf(); s = q.str(); }
     b.mem.reset(new uint64_t[1 << 12]());
     b.arena = Arena{reinterpret_cast<uint8_t*>(b.mem.get()), size_t(8) << 12, 0};
     b.c = Chart::create(b.arena);
     Hooks h; h.ctx = &b; h.send = on_send;
     h.on_enter = [](void* p, int, const char* s) { Box& b = *static_cast<Box*>(p); b.fresh = 1; seen.insert(b.chart + "." + s); };
-    h.on_transition = [](void* p, int, const char*, const char* e) { Box& b = *static_cast<Box*>(p); if (b.chart == "z-tensor-pool" && e && !strncmp(e, "peer.down.", 10)) b.pending.insert(e[16] - '0'); if (b.chart == "z-link" && e && !strcmp(e, "link.on")) b.limit = 1; }; // 圖收了才記得
+    h.on_transition = [](void* p, int, const char*, const char* e) { Box& b = *static_cast<Box*>(p); if (b.chart == "z-tensor-pool" && e && !strncmp(e, "peer.down.", 10)) b.pending.insert(e[16] - '0'); if (b.chart == "z-link" && e && !strcmp(e, "nicd.on")) b.limit = 1; }; // 圖收了才記得
     const char* err = nullptr;
     if (!b.c->load(s.data(), s.size(), b.arena, 0, h, &err)) printf("%s 讀不懂：%s\n", chart.c_str(), err), exit(1);
     for (int k = 1; k < b.c->state_count(); ++k) if (b.c->state_id(k)) expected.insert(chart + "." + b.c->state_id(k));
@@ -202,7 +202,7 @@ void after(Box& b, const string& ev) { // 主圖的函式要做的事：數一�
     if (b.chart == "z-usbd") {
         if (ev == "port.change" || in(b, "ready")) ports(b);
         if (!in(b, "ready")) for (auto& d : hosts[h].boxes) if (d->chart == "z-usbdev" && !d->dead) raise(*d, "port.gone");
-        if (ev == "usb.query") for (auto& d : hosts[h].boxes) if (d->chart == "z-usbdev" && !d->dead) raise(*d, "say.again");
+        if (ev == "inputd.query" || ev == "usbblkd.query") for (auto& d : hosts[h].boxes) if (d->chart == "z-usbdev" && !d->dead) raise(*d, "say.again");
     }
     if (b.chart == "z-disk") for (auto& v : hosts[h].boxes) if (v->chart == "z-volume" && v->peer == b.peer && v->num / 10 == b.num) {
         const bool on = in(b, "attached");
@@ -259,18 +259,18 @@ void deliver(const string& from, const string& to) {
     const Msg m = q.front(); q.pop_front();
     Box* b = nullptr; Box& top = main_of(to);
     if (to == "z-fsd") { b = find(to, "z-disk", from, m.num); if (m.ev == "disk.ready") b->plug = m.tag; } // 請求帶著最近一次 disk.ready 說的「第幾次插上」
-    else if (to == "z-inputd" && m.ev.rfind("keyboard", 0) == 0) {
+    else if (to == "z-inputd" && m.ev.rfind("usbdev.", 0) == 0) {
         b = find(to, "z-keys", from, m.num);
-        const bool other = b->plug && b->plug != m.tag && m.ev == "keyboard.found";
-        b->plug = m.ev == "keyboard.found" ? m.tag : 0;
+        const bool other = b->plug && b->plug != m.tag && m.ev == "usbdev.found";
+        b->plug = m.ev == "usbdev.found" ? m.tag : 0;
         fire(*b, m.ev);
-        if (other) fire(*b, "keyboard.replaced");
+        if (other) fire(*b, "keys.replaced");
         sweep(); return;
     }
     else if (to == "z-netd" && from != "z-tlsd") {
         b = find(to, "z-link", from, from.back() - '0');
         const bool same = b->plug == m.tag; // 第幾次接上線
-        if (m.ev == "link.up" || m.ev == "link.on") b->plug = m.tag;
+        if (m.ev == "nicd.up" || m.ev == "nicd.on") b->plug = m.tag;
         b->limit = 0;
         fire(*b, m.ev);
         if (b->limit && !same) fire(*b, "link.changed");
@@ -278,7 +278,7 @@ void deliver(const string& from, const string& to) {
     }
     else if (to == "z-usbblkd" && from == "z-usbd") {
         b = find(to, "z-stick", from, m.num);
-        if (m.ev == "storage.found") { if (!b) { make(to, "z-stick", from, m.num, m.tag); sweep(); return; } fire(*b, m.ev); if (b->plug != m.tag) { b->plug = m.tag; fire(*b, "storage.replaced"); } sweep(); return; }
+        if (m.ev == "usbdev.found") { if (!b) { make(to, "z-stick", from, m.num, m.tag); sweep(); return; } fire(*b, m.ev); if (b->plug != m.tag) { b->plug = m.tag; fire(*b, "stick.replaced"); } sweep(); return; }
         if (!b) return;
     } else if (to == "z-usbblkd" && m.ev == "disk.query") {
         top.num = m.num; // 回答帶著問的人給的號碼
@@ -376,7 +376,7 @@ int main(int, char** argv) {
             if (!hosts[h].alive) start(h);
         }
         for (auto& b : hosts["z-usbd"].boxes) if (in(*b, "ignored")) raise(*b, "port.gone"); // 不支援或試不出來的：重插一次
-        for (auto& b : hosts["z-inputd"].boxes) if (b->chart == "z-keys" && in(*b, "broken") && b->peer.empty()) { raise(*b, "peer.down"); raise(*b, "keyboard.found"); } else if (b->chart == "z-keys" && in(*b, "broken") && port[b->num].plug == b->plug) ++port[b->num].plug; // 壞的鍵盤：重插一次
+        for (auto& b : hosts["z-inputd"].boxes) if (b->chart == "z-keys" && in(*b, "broken") && b->peer.empty()) { raise(*b, "peer.down"); raise(*b, "usbdev.found"); } else if (b->chart == "z-keys" && in(*b, "broken") && port[b->num].plug == b->plug) ++port[b->num].plug; // 壞的鍵盤：重插一次
         for (auto& b : hosts["z-fsd"].boxes) if (in(*b, "unusable")) raise(*b, "disk.ready"); 
         run(); sweep();
         fire(main_of("z-tlsd"), "undrain"); sweep();
@@ -386,7 +386,7 @@ int main(int, char** argv) {
             for (int pass = 0; pass < 2; ++pass) for (auto& h : kHosts) { std::vector<Box*> all; for (auto& b : hosts[h].boxes) all.push_back(b.get()); for (Box* b : all) { bool still = false; for (auto& x : hosts[h].boxes) still |= x.get() == b; if (still) { pass ? time_passes(*b) : poll(*b); } } }
             for (auto& b : hosts["z-tlsd"].boxes) if (b->chart == "z-tls") raise(*b, "cmd.close");
             for (auto& b : hosts["z-fsd"].boxes) if (b->chart == "z-volume" && (in(*b, "rejected") || in(*b, "unmounted"))) raise(*b, "cmd.mount");
-            for (auto& b : hosts["z-usbblkd"].boxes) if (in(*b, "rejected")) raise(*b, "storage.found");
+            for (auto& b : hosts["z-usbblkd"].boxes) if (in(*b, "rejected")) raise(*b, "usbdev.found");
             run(); sweep();
         }
         auto ok = [](bool x, const string& why) { if (!x) die(why); };

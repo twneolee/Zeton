@@ -1,16 +1,16 @@
-// 鍵盤
+// z-usbdev 送的：插著什麼。隨身碟送給 z-usbblkd，鍵盤送給 z-inputd
 syntax = "proto3";
-package keyboard;
+package usbdev;
 
 import "zeton/options.proto";
 
-// 插著一個鍵盤
+// 插著一個隨身碟或鍵盤
 message found {
-  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個孔
+  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個孔；重啟後不變
   uint32 times = 2;  // 第幾次插上
 }
 
-// 鍵盤拔掉了
+// 拔掉了
 message gone {
   uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個孔
   uint32 times = 2;  // 第幾次插上的那個

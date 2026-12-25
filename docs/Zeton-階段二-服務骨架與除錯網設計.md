@@ -179,8 +179,12 @@ message ready {
 ```
 
 - **`package disk` 裡的 `message ready`，全名就是 event 名稱 `disk.ready`〔定〕**（使用者決定），不用另外寫一次。
-- **package 和圖的 class 同名〔定〕**（使用者決定）：`z-disk.scxml`、`class disk`、`disk.proto`、`disk.*` 是同一件事。event 在說哪張圖的事，就用那張圖的 class 當 package。C++ 寫 `msg::disk::ready`，不放進 class 裡：state 的函式可能同名（`screen` 有 `none()`，也有 `screen.none`）。
-  - 現在同名的有 `disk`、`link`、`fix`、`screen`、`service`、`session`、`echo`。`keyboard`、`storage`、`usb`、`net`、`role`、`debug`、`cmd`、`term` 還沒有。
+- **前綴是送出它的那張圖的 class〔定〕**（使用者決定）：`nicd.up` 是 `z-nicd` 送的，寫在 `nicd.proto`。別張圖用到時，一看就知道從哪裡來。
+  - **不加 `z-`**：寫 `disk.query`，不寫 `z-disk.query`。`z-` 只用在服務、執行檔和圖的檔名；class、package、event 都不加，而且 proto 的名稱不能有 `-`。圖名中間的 `-` 寫成 `_`（`tensor_pool`）。
+  - **共同名稱只有三個**：`disk`（磁碟驅動不只一種，說的話都一樣）、`term`（鍵盤、序列埠、登入都會送）、`cmd`（好幾支都能下的命令）。照送的那支取名的話，每多一種驅動就要改收的圖。
+  - 轉送的不改名：z-taiji 把 `service.fault` 轉給值班的，還是 `service.fault`。
+  - `lint.py` 會查，前綴寫錯就不過。
+  - C++ 寫 `msg::nicd::up`，不放進 class 裡：state 的函式可能同名（`screen` 有 `none()`，也有 `screen.none`）。
 - **一個名稱不能同時是 event 又是 package**：有 `number` 就不能有 `number.back`，`protoc` 會擋。這和「圖上寫 `number` 也會收到 `number.back`」是同一條規則。測試用的 `number.back`、`ball.back` 改叫 `number_back`、`ball_back`。
 - **只換定義檔，傳送的格式不變**：內容照舊放在通道裡固定的位置，不用 protobuf 的編碼（原因見下）。
 - 官方的 `protoc` 讀得懂同一份檔案，網頁面板、Python 工具、AI 層要用時直接產生。但它編出來的 bytes 和通道裡的不同，要送到 Zeton 外面時得轉一次。
@@ -229,15 +233,15 @@ void fill(msg::disk::query& m) { m.disk = number_; }          // 圖上的 <send
 
 **服務結束後，先清它和 z-init 之間的通道，再告訴別人〔定〕**（2026-12-25，P3）：兩個方向都清。順序是收回記憶體 → 清兩個方向的通道 → 寫 `peer.down` → 才啟動新的一代。
 
-- 為什麼：舊的一代留下的 event 會被當成新的一代送的。例如殘留的 `screen.want` 讓 z-init 把畫面交給還沒準備好的 z-gfx；殘留的 `screen.yours` 讓新的 z-gfx 以為輪到它畫，兩邊同時畫。
+- 為什麼：舊的一代留下的 event 會被當成新的一代送的。例如殘留的 `gfx.want` 讓 z-init 把畫面交給還沒準備好的 z-gfx；殘留的 `screen.yours` 讓新的 z-gfx 以為輪到它畫，兩邊同時畫。
 - 除錯用的命令先前已經這樣做（§5.2），現在 z-init 的每條通道都照做。
 - ✅ 已做（P3-2，2026-12-25，`e91c782`）：驗收時在兩條通道裡放上一代的 event，重啟後誰都沒有收到。
 
-**`<send>` 的對象**，P3 新增四個（✅ `scxml-check` 都認得；`#z-init` 只收 `screen.*`、`fix.*`）：
+**`<send>` 的對象**，P3 新增四個（✅ `scxml-check` 都認得；`#z-init` 只收 `gfx.*`、`watcher.*`）：
 
 | 對象 | 誰能用 | 送到哪裡 |
 |---|---|---|
-| `#z-init` | 一般服務 | z-init 裡收這個 event 的那張圖：`screen.*` 給 z-screen、`fix.*` 給 z-fix |
+| `#z-init` | 一般服務 | z-init 裡收這個 event 的那張圖：`gfx.*` 給 z-screen、`watcher.*` 給 z-fix |
 | `#_service` | z-screen、z-fix | 某一支服務的 `z-service`：z-screen 指 z-gfx 那份，z-fix 指正在試的那支 |
 | `#_fix` | z-service | z-fix，但只在它正在試**這支**服務時才送到，其他時候不送，也不算錯 |
 | `#_asker` | z-fix | 送這次提案的那支 AI |
@@ -427,10 +431,10 @@ z-init 和 z-target 之間的 event：
 |---|---|---|
 | z-init → | `service.fault`、`service.trap` | 當掉了；停在停點、中斷點、走完一步 |
 | z-init → | `service.held`、`service.up`、`service.gone` | 停好了；在跑了；被重啟或收掉 |
-| → z-init | `debug.hold`、`debug.resume`、`debug.done`、`cmd.restart` | 停著別重啟；繼續；抄完了，照常重啟；重啟它 |
+| → z-init | `target.hold`、`target.resume`、`target.done`、`cmd.restart` | 停著別重啟；繼續；抄完了，照常重啟；重啟它 |
 
 - **停著還是在跑，以最後收到的 `service.held` 或 `service.up` 為準**。兩邊隔著通道，自己猜會猜錯。
-- **z-debugd 當掉**：z-init 先清掉它留在通道裡的命令，再送 `debug.gone`；停著的服務直接重啟。順序反過來，留下的 `debug.hold` 會讓服務永遠停著。
+- **z-debugd 當掉**：z-init 先清掉它留在通道裡的命令，再送 `target.gone`；停著的服務直接重啟。順序反過來，留下的 `target.hold` 會讓服務永遠停著。
 - **z-debugd 重啟後先清掉所有停點**，不然服務一直停在沒有人知道的停點。
 - **Ctrl+C 停住正在等訊息的服務**：用 `Suspend`，它等的那次呼叫會回 `Aborted`，框架本來就會重送（和 z-init 換人接手時相同）。
 - z-init 和 z-debugd 自己不能停，`error.denied`。
@@ -451,10 +455,10 @@ sequenceDiagram
   I->>D: 事件 service.fault（編號）
   D->>D: 抄暫存器、狀態頁、飛行紀錄
   alt 有人在用 GDB 看這支服務
-    D->>I: 事件 debug.hold
+    D->>I: 事件 target.hold
     Note over D,I: 停著，等 GDB 說繼續
   else 沒有
-    D->>I: 事件 debug.done
+    D->>I: 事件 target.done
   end
   I->>S: 重啟（或照 GDB 的指示繼續）
 ```
@@ -583,7 +587,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 
 1. 服務故障，z-init **立刻**照規則重啟，不等 AI。這是階段一已有的機制。
 2. 同時送 `service.fault` 給 z-taiji，z-taiji 轉給值班的 z-yang 或 z-yin。圖裡的 `#_supervisor` 改成 `#z-taiji`。
-3. 值班的進入 `diagnosing`，看**現場頁**，提出修正（`fix.propose`）：**換一份狀態圖**，或「沒辦法」（`fix.unknown`）。
+3. 值班的進入 `diagnosing`，看**現場頁**，提出修正（`watcher.propose`）：**換一份狀態圖**，或「沒辦法」（`watcher.unknown`）。
 4. z-init 的 `z-fix` 檢查後換上去，重啟那支服務，**試用 30 秒**。30 秒內又故障就退回原本那份，並記住這份不行。一次只試一個，其他的直接回 `fix.rejected`。
 
 圖都在 `docs/charts/`（2026-12-25 補完）：
@@ -616,12 +620,12 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 - z-init 換人的那一瞬間剛好當掉的那一次不算進試用；圖真的壞，下一次就會退回。
 - 退回時服務會重啟兩次（它本來就在重啟途中）。結果是對的，不改。
 
-- **角色會重說**：z-taiji 每 10 秒、以及有服務起來時，再送一次 `role.monitor`／`role.train`。event 漏掉一次，最多 10 秒就補回來，不會一直沒人值班。
+- **角色會重說**：z-taiji 每 10 秒、以及有服務起來時，再送一次 `taiji.monitor`／`taiji.train`。event 漏掉一次，最多 10 秒就補回來，不會一直沒人值班。
 - **z-watcher 一張圖兩支服務用**：class 是 `watcher`，兩個執行檔連同一份。框架要允許主圖的名稱和服務名稱不同。
 - **現場頁**：z-init 重啟服務前寫的（哪一支、停在哪個 state、第幾次、當掉的原因），z-taiji、z-yang、z-yin 只能讀。z-debugd 抄的完整現場照舊留給人看；AI 不靠它，z-debugd 不在時診斷照常。
 - 忙的時候又有服務當掉，值班的先記下來（`fault.pending`），做完手上的再看。
 
-- 本階段的診斷仍是規則：同一個 state 連續故障，就換回內建的圖；已經是內建的，就回 `fix.unknown`。所以提案只有「換回內建的圖」一種，不必傳圖的原文。階段三把這一步換成模型，介面不變。
+- 本階段的診斷仍是規則：同一個 state 連續故障，就換回內建的圖；已經是內建的，就回 `watcher.unknown`。所以提案只有「換回內建的圖」一種，不必傳圖的原文。階段三把這一步換成模型，介面不變。
 - **AI 不能直接動別的服務**：它只能提案，決定權在 z-init。AI 三支全死，系統只是少了診斷。
 - 值班的那支自己故障時，z-taiji 收到 `peer.down`，由另一支接手。原本的 `ai.fault` 不用了。
 
@@ -832,7 +836,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 |---|---|---|
 | z-blkd | `Call`：讀、寫、排空；資料放共享頁。寫入本階段只給測試用 | 還沒回的請求回 `Aborted`；讀可以重送，寫由上層決定 |
 | z-inputd | 事件：`key`，附帶按鍵碼和按下／放開 | 送一次「全部放開」，免得有鍵卡住 |
-| z-nicd | 收、送各一條封包佇列，共享記憶體 | 掉的封包不補；送 `link.down`、`link.up` 給 z-netd |
+| z-nicd | 收、送各一條封包佇列，共享記憶體 | 掉的封包不補；送 `nicd.down`、`nicd.up` 給 z-netd |
 
 - x86 實機另外做 PS/2 鍵盤（R13）：放在 z-inputd，用 IoPort 權能，沒有 DMA。
 - 序列埠輸入一直可用，所以沒有鍵盤驅動也能操作。
@@ -855,8 +859,8 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 **z-nicd**（`class nicd`，每張卡一份）
 
 - 開發版的 `netlog`（§5.6）可能正在用這張卡。`taking()` 先請 z-init 讓核心停用它，確定停了才碰裝置。出貨版沒有 `netlog`，直接過。
-- 只要線不通或在重設就說 `link.down`。z-netd 來問時一定回答：接著是 `link.on`，沒接是 `link.down`，沒有卡是 `link.none`。
-- `link.up`、`link.on` 都帶著「第幾次接上」。z-netd 發現次數變了，就知道中間斷過、可能換了網路。
+- 只要線不通或在重設就說 `nicd.down`。z-netd 來問時一定回答：接著是 `nicd.on`，沒接是 `nicd.down`，沒有卡是 `nicd.none`。
+- `nicd.up`、`nicd.on` 都帶著「第幾次接上」。z-netd 發現次數變了，就知道中間斷過、可能換了網路。
 
 ## 9. 上層服務
 
@@ -876,7 +880,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 
 **誰在畫，由 z-init 的 `z-screen` 決定〔定〕**：任何時候只有一邊在畫。
 
-1. z-gfx 一進 `claiming` 就送 `screen.want`，1 秒沒回答再問。
+1. z-gfx 一進 `claiming` 就送 `gfx.want`，1 秒沒回答再問。
 2. z-screen 先把「借給 z-gfx」記進服務表，再停筆，最後才送 `screen.yours`。z-init 當掉換另一隻，看服務表就知道現在歸誰。
 3. z-gfx 當掉：`peer.down.z-gfx` 要在**收回它的記憶體之後**才算數，z-init 這時才畫回看板。
 4. z-gfx 還在、但字變了 1 秒都沒畫：送 `cmd.restart` 給它的 `z-service`，由它重啟。停在停點不算。
@@ -1080,7 +1084,7 @@ struct TensorDesc {
   - 認裝置分成：等插穩 100 ms → 給位址 → 看是哪一種。失敗就重設那個孔再試，第 3 次還不行就關掉那個孔的電，不影響別的孔。
   - **集線器**也是一個裝置，它的每個孔照樣各開一份，最多 5 層。拔掉集線器，接在後面的一起收掉。
   - **號碼照孔的位置**（哪個孔、集線器第幾孔），z-usbd 重啟後不變。另外帶一個「第幾次插上」。
-  - 換了一支隨身碟：先說 `storage.gone` 再說 `storage.found`。前一句漏聽時，次數不同也看得出來（`storage.replaced`）。
+  - 換了一支隨身碟：先說 `usbdev.gone` 再說 `usbdev.found`。前一句漏聽時，次數不同也看得出來（`stick.replaced`）。
   - **可以同時插好幾支**，一支不支援或被拔掉，別的照常。
   - 只把那一個裝置的佇列給 z-usbblkd、z-inputd；拔掉時收走。所以就算漏聽「拔掉了」，下一次用就會失敗，發現它不在。
   - z-usbblkd、z-inputd 每 30 秒問一次有沒有新插的，漏聽最多慢 30 秒。
@@ -1167,7 +1171,7 @@ struct TensorDesc {
 | P2 ✅ 2026-12-25 | GDB、停點命令、K1、K2、K4；流程照 §5.2 的四張圖和新的 `z-service` | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state；GDB 開著一分鐘、日誌超過一個環，連線不斷、z-debugd 沒有被重啟；停著時殺掉 z-debugd，服務會重啟、不會一直停著；gdb 不說再見就關掉，回得到文字模式 |
 | P3 ✅ 2026-12-25 | 先換上 P3 的圖（`docs/charts/` 的 z-gfx、z-screen、z-taiji、z-watcher、z-fix，和 `next/` 兩張）、文字頁和文字版的 state 清單（§9.1）；5 個模組搬出去、`bdm` 改成 `kernel.scxml` 用 `<invoke>` 叫起的子圖（§6.2）、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 的子圖已經收掉；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；換人畫時只有一邊在畫、看板的字不會不見；殺值班的 AI，另一支接手；提案換上去又當掉會退回；試用中弄死 z-init，接手的會試滿 30 秒，壞的照樣退回；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
 | P3b ✅ 2026-12-25 | event 帶的資料先定義、再產生程式（§4.2）；通道一筆改 96 bytes；現有的服務都改用 | 現有測試全過；兩支測試服務，一支用多一個欄位的新定義、一支用舊的，互送兩個方向都對；改掉舊欄位的型別、少寫 `fill()`、送沒列出來的 event，建置都會失敗；亂寫 `size` 和內容 20 萬次不會讀寫到外面 |
-| P3c | 定義檔換成 `zeton/msg/*.proto`（§4.2）；C++ 寫成 `msg::disk::ready`；服務編號從 1 算起 | `messages.xml` 拿掉後，產生的欄位位置和大小跟原來一樣，`messages.lock` 只有改了名的兩個不同；官方 `protoc` 讀得過；不准用的寫法（`string`、`repeated`……）、跳號、超過 40 bytes 都建置失敗；`service=0` 一律當成沒說；兩種版本的測試全過 |
+| P3c | 定義檔換成 `zeton/msg/*.proto`（§4.2）；C++ 寫成 `msg::disk::ready`；event 改名、換上 `next/` 的圖；服務編號從 1 算起 | `messages.xml` 拿掉後，產生的欄位位置和大小跟原來一樣，`messages.lock` 只有改了名的不同；官方 `protoc` 讀得過；不准用的寫法（`string`、`repeated`……）、跳號、超過 40 bytes 都建置失敗；`service=0` 一律當成沒說；兩種版本的測試全過 |
 | P4 | z-shell（序列埠）；同一張圖跑好幾份和 `#_peer`（`Zeton-階段二-服務流程圖.md` §4，原本最晚 P5）；z-init 的管理端點和工作編號 | §7 不需要裝置的指令全部能用；日誌一直印時打字不會被切斷；長的命令按 Ctrl+C 停得下來；命令做到一半殺 z-shell、z-debugd、主 z-init 各一次，都能再下命令；用 `gdb` 進出 100 次，z-shell 都會回來；沒有同意就不會執行危險的命令；測試用的一般人下管理者的命令會被拒絕 |
 | P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5；服務換版（§4.4） | 讀寫中重設磁碟，開著的檔案不斷；磁碟換成另一顆時不會寫到新的那顆；`reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確；`update z-gfx` 換成會當的版本，自動退回，別的服務重啟次數是 0 |
 | P5b | 執行中加入、移除服務（§4.5） | 執行中加入一支清單裡沒有的測試服務，和現有服務互傳；不同意就什麼都沒變；會當的自動移除；加入、移除 1000 次用量不變；別的服務重啟次數是 0 |
@@ -1224,6 +1228,7 @@ struct TensorDesc {
 | 8 | 其他檔案系統格式怎麼加？ | z-fsd 用 `<invoke>` 載入格式服務（§9.2） | 用到才載入，壞了不牽連別的分區 |
 | 10 | 幾個人用？ | **多人**（2026-12-25）：輪流用、同時從網路用、共用 AI 都要。P4 留位置，P15、P16 做 | 現在 z-shell 和檔案都還沒寫，之後再改要重寫 |
 | 12 | KPTI 放在哪裡？ | **提前到 P16 之前**（P15b，2026-12-25；原本在階段五） | P16 會讓別人連進來，有漏洞的 CPU 上程式可能偷看得到核心記憶體 |
+| 14 | event 怎麼取名？ | **前綴是送出它的那張圖的 class**，不加 `z-`（2026-12-25，P3c） | 別張圖用到時，一看就知道從哪裡來 |
 | 13 | event 的定義檔用什麼格式？ | **proto3 的 `.proto`**（2026-12-25，P3c）；傳送的格式不變 | 大家都認識，官方工具讀得懂；現在用到的服務還少，換最省事 |
 | 11 | 階段二要不要拆？ | **拆成前段、後段**（2026-12-25），各自驗收（§13） | 剩 16 步，太久看不到一個做完的東西；前段做完就能在實機上用 |
 | 9 | 執行中能不能加入新服務？ | **本階段做**（P5b，§4.5），權限要使用者同意 | 不然第一次加入新的格式或驅動就要重開機 |

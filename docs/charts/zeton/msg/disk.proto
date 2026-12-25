@@ -1,4 +1,4 @@
-// 磁碟和隨身碟
+// z-disk 和驅動之間。驅動不只一種（z-blkd、z-usbblkd），說的話都一樣，所以不照送的那支取名
 syntax = "proto3";
 package disk;
 

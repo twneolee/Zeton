@@ -1,0 +1,10 @@
+// z-watcher（z-yang、z-yin）送的
+syntax = "proto3";
+package watcher;
+
+import "zeton/options.proto";
+
+// 提案：換回內建的圖
+message propose {
+  uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
+}

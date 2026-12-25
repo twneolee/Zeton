@@ -62,7 +62,7 @@ void on_send(void* x, int, const char* ev, const char* to) {
 void load(Box& b, const char* f, int id) {
     b.file = f; b.id = id; b.who = b.typed = -1; b.right = false;
     string& s = texts[f];
-    if (s.empty()) { std::ifstream i(dir + "/" + f + ".scxml"); std::stringstream q; q << i.rdbuf(); s = q.str(); }
+    if (s.empty()) { std::ifstream i(dir + "/next/" + f + ".scxml"); if (!i) i.open(dir + "/" + f + ".scxml"); std::stringstream q; q << i.rdbuf(); s = q.str(); }
     if (!b.mem) b.mem.reset(new uint64_t[1 << 13]);
     std::fill(b.mem.get(), b.mem.get() + (1 << 13), 0);
     b.arena = Arena{reinterpret_cast<uint8_t*>(b.mem.get()), size_t(8) << 13, 0};

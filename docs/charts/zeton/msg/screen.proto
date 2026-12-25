@@ -1,15 +1,9 @@
-// 畫面歸誰畫
+// z-screen 送的：畫面歸誰畫
 syntax = "proto3";
 package screen;
 
-// z-gfx 要畫
-message want {}
-
 // 給 z-gfx 畫
 message yours {}
-
-// z-gfx 還回來
-message back {}
 
 // 這台沒有螢幕
 message none {}

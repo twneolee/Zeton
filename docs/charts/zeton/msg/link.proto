@@ -1,22 +1,6 @@
-// 網路線。哪張卡看是誰送的，不用帶
+// z-link 送的
 syntax = "proto3";
 package link;
 
 // 問線接上了沒
 message query {}
-
-// 線剛接上
-message up {
-  uint32 times = 1;  // 第幾次接上
-}
-
-// 線本來就接著
-message on {
-  uint32 times = 1;  // 第幾次接上；變了就是中間斷過
-}
-
-// 線沒接，或在重設
-message down {}
-
-// 沒有這張卡，或放棄了
-message none {}

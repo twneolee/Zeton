@@ -1,6 +1,6 @@
-// USB
+// z-inputd 送的
 syntax = "proto3";
-package usb;
+package inputd;
 
 // 叫 z-usbd 把插著的再說一次
 message query {}

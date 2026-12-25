@@ -11,7 +11,7 @@
   </state>
   <state id="ready"> <!-- 可以用：看每個孔，插著的各開一份 z-usbdev；資料不經過圖 -->
     <transition event="port.change"/> <!-- 有東西插上或拔掉：看每個孔，多的開、少的收 -->
-    <transition event="usb.query"/> <!-- 別的服務剛起來：叫每一份再說一次 -->
+    <transition event="inputd.query usbblkd.query"/> <!-- z-inputd 問插著什麼：叫每一份再說一次／z-usbblkd 問，同上 -->
     <transition event="device.error" target="resetting"/> <!-- 控制器出錯 -->
   </state>
   <state id="resetting"> <!-- 重設控制器：裝置都當成拔掉，算次數 -->

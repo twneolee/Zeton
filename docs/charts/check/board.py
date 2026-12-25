@@ -284,7 +284,7 @@ if __name__=='__main__':
         for c in cs: x,_=chart(c,pg,x,28,DONE.get(c,()),todo=TODO.get(c,())); x+=60
     # event 帶的資料：從 zeton/msg/*.proto 產生
     pages['p29']=dict(at=29,name='event 帶的資料',parent='p12')
-    T('p29',-150,'event 帶的資料',size='title'); T('p29',-76,'正本是 zeton/msg/ 底下的 .proto（proto3），一組一個檔：package disk 裡的 message ready，就是 disk.ready。送的和收的都用它產生的程式。只能在最後面加新欄位，舊的不能改；0 是「沒說」，編號和次數都從 1 算起。一個 event 最多 40 bytes，大的資料放共用記憶體。',wrap=1100)
+    T('p29',-150,'event 帶的資料',size='title'); T('p29',-76,'正本是 zeton/msg/ 底下的 .proto（proto3），一組一個檔：package disk 裡的 message ready，就是 disk.ready。前綴是送出它的那張圖的 class，一看就知道從哪裡來；cmd、disk、term 好幾支都能送，是共同名稱。送的和收的都用它產生的程式。只能在最後面加新欄位，舊的不能改；0 是「沒說」，編號和次數都從 1 算起。一個 event 最多 40 bytes，大的資料放共用記憶體。',wrap=1100)
     L=msgs(); G=[]
     for g,*_ in L:
         if g not in G: G.append(g)

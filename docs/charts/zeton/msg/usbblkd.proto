@@ -1,0 +1,6 @@
+// z-usbblkd 送的
+syntax = "proto3";
+package usbblkd;
+
+// 叫 z-usbd 把插著的再說一次
+message query {}

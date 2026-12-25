@@ -1,4 +1,4 @@
-// 登入的人在用的畫面
+// z-session 送的
 syntax = "proto3";
 package session;
 

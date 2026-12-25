@@ -146,7 +146,7 @@ const char* result(Box& b) {
     if (b.id == Gfx && in(b, "showing") && bad(60)) return "error.map";
     if (b.id == Taiji && in(b, "choosing")) { if (!alive[prefer]) prefer = Yang + Yin - prefer; return !alive[prefer] ? (prefer = Yang, "pick.none") : prefer == Yang ? "pick.yang" : "pick.yin"; }
     if (b.id == Yang || b.id == Yin) {
-        if (in(b, "diagnosing")) return rnd(3) ? "fix.ready" : "fix.unknown";
+        if (in(b, "diagnosing")) return rnd(3) ? "watcher.ready" : "watcher.unknown";
         if (in(b, "monitoring") && backlog[b.id]) return "fault.pending";
     }
     return nullptr;
@@ -159,7 +159,7 @@ void deliver(int from, int to) {
     const Msg m = q.front();
     q.pop_front();
     if (to < Count) { if (to != Demo) fire(app[to], m.ev, m.about); }
-    else if (m.ev == "fix.propose") { if (in(fix, "idle")) { trial = Demo; asker = m.about; } fire(fix, m.ev, m.about); }
+    else if (m.ev == "watcher.propose") { if (in(fix, "idle")) { trial = Demo; asker = m.about; } fire(fix, m.ev, m.about); }
     else fire(screen, m.ev, m.about);
     run_inner();
 }
@@ -188,8 +188,8 @@ void step() {
     case 0: case 1: case 2: case 3: deliver(rnd(Count + 1), rnd(Count + 1)); break;
     case 4: case 5: ready(id); break;
     case 6: if (in(life[id], "running")) { story.push_back("當掉" + n); fire(life[id], "fault"); run_inner(); } break;
-    case 7: if (in(life[id], "inspecting")) { fire(life[id], rnd(2) ? "debug.done" : "timeout"); run_inner(); } break;
-    case 8: if (in(life[id], "running") && !rnd(3)) { story.push_back("GDB 停住" + n); fire(life[id], "debug.hold"); } else if (in(life[id], "held")) { fire(life[id], rnd(4) ? "debug.resume" : "debug.gone"); run_inner(); } break;
+    case 7: if (in(life[id], "inspecting")) { fire(life[id], rnd(2) ? "target.done" : "timeout"); run_inner(); } break;
+    case 8: if (in(life[id], "running") && !rnd(3)) { story.push_back("GDB 停住" + n); fire(life[id], "target.hold"); } else if (in(life[id], "held")) { fire(life[id], rnd(4) ? "target.resume" : "target.gone"); run_inner(); } break;
     case 9: if (in(screen, "lent") && in(life[Gfx], "running") && !rnd(3)) { story.push_back("z-gfx 卡住"); fire(screen, "screen.stalled"); run_inner(); } break;
     case 10: if (alive[Gfx]) timers(app[Gfx], "claiming"); break;
     case 11: if (in(fix, "trial") && !rnd(12)) { story.push_back("試用滿 30 秒"); if (alive[trial] && !ran[trial]) die("試的不是新的圖"); passed[trial] = true; timers(fix, "trial"); } if (rnd(4)) break; for (int w : {Yang, Yin}) if (alive[w]) timers(app[w], "proposing"); break;
@@ -216,7 +216,7 @@ int main(int argc, char** argv) {
         for (int k = 0; k < 10; ++k) {
             for (int i = 0; i < Count; ++i) {
                 if (in(life[i], "inspecting")) { fire(life[i], "timeout"); run_inner(); }
-                if (in(life[i], "held")) { fire(life[i], "debug.resume"); run_inner(); }
+                if (in(life[i], "held")) { fire(life[i], "target.resume"); run_inner(); }
                 ready(i);
             }
             flush();

@@ -1,6 +1,6 @@
-// AI 誰值班
+// z-taiji 送的：誰值班
 syntax = "proto3";
-package role;
+package taiji;
 
 // 你值班
 message monitor {}

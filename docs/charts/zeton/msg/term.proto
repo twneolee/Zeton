@@ -1,4 +1,4 @@
-// 終端機
+// 終端機。鍵盤、序列埠、登入都會送（z-inputd、z-debugd、z-login），所以不照送的那支取名
 syntax = "proto3";
 package term;
 

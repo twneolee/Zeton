@@ -49,7 +49,7 @@ void on_send(void* ctx, int, const char* ev, const char* to) {
     Box& b = *static_cast<Box*>(ctx);
     const string t = to, e = ev;
     if (t == "#z-debugd") { to_dbg.push_back({b.id, e}); return; }
-    if (t == "#_fix" || t == "#z-taiji") return; // 新的 z-service 會送；這個流程裡沒有它們，screen_ai 才有
+    if (t == "#_fix" || t == "#z-taiji" || t == "#_terminal") return; // 新的 z-service 會送；這個流程裡沒有它們，screen_ai 才有
     if (t == "#_init") { to_init.push_back({b.id, e}); return; }
     if (t == "#_target") {
         const bool is_gdb = &b == &gdb;
@@ -64,7 +64,7 @@ void on_send(void* ctx, int, const char* ev, const char* to) {
     printf("不認得的對象 %s\n", to), exit(1);
 }
 void load(Box& b) {
-    if (b.src.empty()) { std::ifstream f(dir + "/" + b.file + ".scxml"); std::stringstream s; s << f.rdbuf(); b.src = s.str(); }
+    if (b.src.empty()) { std::ifstream f(dir + "/next/" + b.file + ".scxml"); if (!f) f.open(dir + "/" + b.file + ".scxml"); std::stringstream s; s << f.rdbuf(); b.src = s.str(); }
     b.mem.reset(new uint64_t[1 << 15]());
     b.arena = Arena{reinterpret_cast<uint8_t*>(b.mem.get()), size_t(8) << 15, 0};
     b.c = new (b.arena.alloc(sizeof(Chart), 16)) Chart();
@@ -143,7 +143,7 @@ void start_debugd() {
 void crash_debugd() {
     to_dbg.clear();
     if (!keep_ring) to_init.clear(); // z-init 先清掉它留下的命令，再告訴每支服務
-    for (auto& s : service) { fire(s, "debug.gone"); }
+    for (auto& s : service) { fire(s, "target.gone"); }
     to_dbg.clear();
     start_debugd();
 }

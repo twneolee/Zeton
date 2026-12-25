@@ -1,0 +1,9 @@
+// z-gfx 送的
+syntax = "proto3";
+package gfx;
+
+// z-gfx 要畫
+message want {}
+
+// z-gfx 還回來
+message back {}

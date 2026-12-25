@@ -1,0 +1,26 @@
+<!-- z-screen：畫面現在歸誰，由 z-init 跑一份（階段二 §9.1，P3）。看板的字一直寫在文字頁，換人畫時內容不會不見 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-screen" initial="adopt">
+  <state id="adopt"> <!-- 看服務表：第一次開機還是接手來的 -->
+    <transition event="screen.free" target="own"/> <!-- 沒有借出去，或借的那支已經不在 -->
+    <transition event="screen.busy" target="lent"/> <!-- 借給 z-gfx 了，它還在 -->
+    <transition event="error.*" target="none"/> <!-- error.absent：沒有螢幕，或核心在用畫面收日誌 -->
+  </state>
+  <state id="own"> <!-- 自己畫：先整個重畫一次 -->
+    <transition event="gfx.want" target="lent"/> <!-- z-gfx 要畫 -->
+  </state>
+  <state id="lent"> <!-- 借給 z-gfx：先記下來、停筆，再告訴它；每秒看它有沒有在畫 -->
+    <onentry><send event="screen.yours" target="#z-gfx"/></onentry>
+    <transition event="gfx.want"><send event="screen.yours" target="#z-gfx"/></transition> <!-- 它沒聽到，再說一次 -->
+    <transition event="gfx.back" target="own"/> <!-- 它說畫不了 -->
+    <transition event="peer.down.z-gfx" target="own"/> <!-- 它不在了，記憶體也收回來了 -->
+    <transition event="screen.stalled" target="recalling"/> <!-- 字變了，1 秒都沒畫（停在停點不算） -->
+  </state>
+  <state id="recalling"> <!-- 要回來：請 z-service 重啟它 -->
+    <onentry><send event="cmd.restart" target="#_service"/></onentry>
+    <transition event="gfx.back" target="own"/> <!-- 它剛好自己還了 -->
+    <transition event="peer.down.z-gfx" target="own"/> <!-- 它不在了 -->
+  </state>
+  <state id="none"> <!-- 沒有螢幕：狀態改變時印一行到序列埠 -->
+    <transition event="gfx.want"><send event="screen.none" target="#z-gfx"/></transition> <!-- z-gfx 要畫 -->
+  </state>
+</scxml>

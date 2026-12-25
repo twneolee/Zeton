@@ -5,15 +5,15 @@
     <transition event="error.*" target="refusing"/> <!-- error.random：沒有亂數；error.clock：不知道時間；error.certs：沒有憑證 -->
   </state>
   <state id="offline"> <!-- 沒有網路：先問一次，可能早就通了 -->
-    <onentry><send event="net.query" target="#z-netd"/></onentry>
-    <transition event="net.up" target="serving"/> <!-- 網路通了 -->
+    <onentry><send event="tlsd.query" target="#z-netd"/></onentry>
+    <transition event="netd.up" target="serving"/> <!-- 網路通了 -->
     <transition event="peer.up.z-netd timeout" target="offline"/> <!-- 網路服務起來了／5 秒了，再問一次 -->
     <transition event="connection.closed"/> <!-- 少了一條連線，數一數還剩幾條 -->
     <transition event="drain" target="draining"/> <!-- 新版接手了 -->
   </state>
   <state id="serving"> <!-- 服務中：可以開新的連線；資料不經過圖 -->
-    <transition event="net.down peer.down.z-netd" target="offline"/> <!-- 網路斷了／網路服務當掉 -->
-    <transition event="timeout"><send event="net.query" target="#z-netd"/></transition> <!-- 每 30 秒再問一次，免得漏掉「斷了」 -->
+    <transition event="netd.down peer.down.z-netd" target="offline"/> <!-- 網路斷了／網路服務當掉 -->
+    <transition event="timeout"><send event="tlsd.query" target="#z-netd"/></transition> <!-- 每 30 秒再問一次，免得漏掉「斷了」 -->
     <transition event="connection.closed"/> <!-- 少了一條連線 -->
     <transition event="drain" target="draining"/> <!-- 新版接手了 -->
   </state>

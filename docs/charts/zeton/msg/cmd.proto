@@ -1,4 +1,4 @@
-// z-shell 下的命令
+// 命令：好幾支都能下（z-shell、gdb、z-fix……），所以不照送的那支取名
 syntax = "proto3";
 package cmd;
 

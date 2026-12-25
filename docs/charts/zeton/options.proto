@@ -5,6 +5,9 @@
 // 格式是 proto3，官方的 protoc 讀得懂。但服務之間不用 protobuf 的編碼：內容放在通道裡固定的位置，照順序、照自己的大小對齊。
 //
 // 規則：
+//   - package 是送出它的那張圖的 class：nicd.up 是 z-nicd 送的，別張圖用到時一看就知道從哪裡來。
+//     好幾支都能送同一種的才用共同名稱，只有 cmd、disk、term。
+//     不加 z-：寫 disk，不寫 z-disk。
 //   - 檔名就是 package 的名稱。名稱只有一段的 event 放在沒有 package 的 test.proto，只有測試服務用。
 //   - 名稱不能同時是 event 又是 package：有 number，就不能有 number.back（圖上寫 number 也會收到它）。protoc 會擋。
 //   - 只能在最後面加新欄位。已經有的，編號、型別、順序都不能改，也不能刪。真的要改就取新的 event 名稱。

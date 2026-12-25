@@ -1,0 +1,62 @@
+<!-- z-init 照顧的每支服務各跑一份：一支服務的一生（設計：階段一 §10.8）。動作在 service.cpp 的 class service。
+     圖的位置不是事實，服務表才是：接手的 z-init 從 adopt 開始，照服務表重新判斷 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-service" initial="adopt">
+  <state id="adopt"> <!-- 從哪裡開始：看服務表，第一次開機還是接手來的 -->
+    <transition event="table.new" target="waiting"/> <!-- 第一次開機 -->
+    <transition event="table.running" target="running"/> <!-- 接手，服務正常 -->
+    <transition event="table.suspect" target="quarantined"/> <!-- 接手，紀錄可疑 -->
+    <transition event="table.gave_up" target="gave_up"/> <!-- 之前就放棄了 -->
+    <transition event="table.off" target="off"/> <!-- 沒有啟動過 -->
+  </state>
+  <state id="off"> <!-- 不啟動：沒人叫它（invoke 才啟動的） -->
+    <transition event="cmd.start" target="waiting"/> <!-- 有人叫它 -->
+  </state>
+  <state id="waiting"> <!-- 等待：等 after 寫的那幾支 -->
+    <transition event="deps.ready" target="starting"/> <!-- 前面的好了 -->
+    <transition event="cmd.stop" target="off"/> <!-- 不用了 -->
+  </state>
+  <state id="starting"> <!-- 啟動：從原檔建立，5 秒內要 ready -->
+    <transition event="ready" target="running"/> <!-- 服務說準備好了 -->
+    <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
+    <transition event="error.* timeout" target="stopping"><send event="service.fault" target="#_fix"/></transition> <!-- 建不起來／5 秒沒好 -->
+    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
+    <transition event="cmd.restart" target="stopping"/> <!-- 要求重啟 -->
+  </state>
+  <state id="running"> <!-- 執行中 -->
+    <onentry><send event="service.up" target="#z-debugd"/></onentry>
+    <transition event="fault" target="inspecting"/> <!-- 當掉了 -->
+    <transition event="cmd.restart" target="stopping"/> <!-- 要求重啟 -->
+    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
+    <transition event="target.hold" target="held"/> <!-- 有人要它停住 -->
+  </state>
+  <state id="inspecting"> <!-- 查看故障：記下停在哪個 state；有 z-debugd 就等它抄現場 -->
+    <transition event="target.hold" target="held"/> <!-- 有人在看 -->
+    <transition event="target.done timeout" target="stopping"><send event="service.fault" target="#_fix"/><send event="service.fault" target="#z-taiji"/></transition> <!-- 抄完現場／等太久 -->
+    <transition event="cmd.restart" target="stopping"/> <!-- 要求重啟，不等現場了 -->
+    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
+  </state>
+  <state id="held"> <!-- 停給 GDB 看：也可以直接重啟 -->
+    <onentry><send event="service.held" target="#z-debugd"/></onentry>
+    <transition event="target.resume" target="running"/> <!-- 繼續執行 -->
+    <transition event="target.done cmd.restart" target="stopping"/> <!-- 看完了／要求重啟 -->
+    <transition event="cmd.stop" target="retiring"/> <!-- 不用了 -->
+    <transition event="target.gone" target="stopping"/> <!-- z-debugd 當掉，沒有人會叫它繼續 -->
+  </state>
+  <state id="stopping"> <!-- 回收：驅動先停裝置，再回收記憶體，算次數 -->
+    <onentry><send event="service.gone" target="#z-debugd"/></onentry>
+    <transition event="done" target="starting"/> <!-- 收好了 -->
+    <transition event="limit error.*" target="gave_up"/> <!-- 30 秒內超過 3 次／收不回來 -->
+  </state>
+  <state id="retiring"> <!-- 收掉：不再啟動 -->
+    <onentry><send event="service.gone" target="#z-debugd"/></onentry>
+    <transition event="done" target="off"/> <!-- 收好了 -->
+    <transition event="error.*" target="gave_up"/> <!-- 收不回來 -->
+  </state>
+  <state id="quarantined"> <!-- 隔離：接手時可疑的，先停住，有了新備援才重建 -->
+    <onentry><send event="service.gone" target="#z-debugd"/></onentry>
+    <transition event="backup.ready" target="stopping"/> <!-- 有新備援了 -->
+  </state>
+  <state id="gave_up"> <!-- 放棄：30 秒內超過 3 次，等人處理 -->
+    <transition event="cmd.restart" target="stopping"/> <!-- 手動救回 -->
+  </state>
+</scxml>

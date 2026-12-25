@@ -1,0 +1,6 @@
+// z-tlsd 送的
+syntax = "proto3";
+package tlsd;
+
+// 問網路通了沒
+message query {}

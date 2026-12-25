@@ -1,6 +1,6 @@
-// 除錯
+// z-target 送的：除錯時要服務停住、繼續
 syntax = "proto3";
-package debug;
+package target;
 
 import "zeton/options.proto";
 

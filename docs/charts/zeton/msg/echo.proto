@@ -1,4 +1,4 @@
-// 測試服務 z-echo
+// 測試服務 z-echo 送的
 syntax = "proto3";
 package echo;
 

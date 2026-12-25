@@ -17,18 +17,18 @@ const std::vector<Case> cases = {
     {"核心：計時器中斷", "trap", {}, {"timer", "done", "done"}},
     {"不收的 event（丟掉）", "trap", {}, {"nothing.here"}},
     {"z-target：停一次再繼續", "z-target", {"watch.on", "done"}, {"service.trap", "service.held", "cmd.continue", "done"}},
-    {"z-service：當掉到重啟好", "z-service", {"table.new", "deps.ready", "ready"}, {"fault", "debug.done", "done", "ready"}},
+    {"z-service：當掉到重啟好", "z-service", {"table.new", "deps.ready", "ready"}, {"fault", "target.done", "done", "ready"}},
     {"z-mailbox：一個命令", "z-mailbox", {}, {"host.event", "done", "done"}},
     {"z-shell：一行命令", "z-session", {"term.ready"}, {"line.ready", "done", "done", "done"}},
     {"z-nicd：拔線再插上", "z-nicd", {"done", "done", "done"}, {"wire.up", "wire.down"}},
-    {"z-link：續租", "z-link", {"link.up", "use.dhcp", "dhcp.offer", "dhcp.ack", "done"}, {"lease.renew", "dhcp.ack"}},
+    {"z-link：續租", "z-link", {"nicd.up", "use.dhcp", "dhcp.offer", "dhcp.ack", "done"}, {"lease.renew", "dhcp.ack"}},
 };
 int main(int argc, char** argv) {
     const std::string dir = argv[1];
     if (argc < 3) { for (size_t i = 0; i < cases.size(); ++i) printf("%zu\t%zu\t%s\n", i, cases[i].loop.size(), cases[i].name); return 0; }
     const Case& k = cases[atoi(argv[2])];
     const int rounds = atoi(argv[3]);
-    std::ifstream f(dir + "/" + k.chart + ".scxml");
+    std::ifstream f(dir + "/next/" + k.chart + ".scxml"); if (!f) f.open(dir + "/" + k.chart + ".scxml");
     std::stringstream b; b << f.rdbuf();
     const std::string text = b.str();
     static uint64_t mem[1 << 15];

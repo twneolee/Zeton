@@ -2,12 +2,12 @@
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-netd" initial="offline">
   <state id="offline"> <!-- 沒有網路：一張卡都沒拿到位址，新的連線回錯誤 -->
     <transition event="address.ready" target="online"/> <!-- 有一張卡拿到位址了 -->
-    <transition event="net.query"><send event="net.down" target="#z-tlsd"/></transition> <!-- z-tlsd 問通了沒 -->
+    <transition event="tlsd.query"><send event="netd.down" target="#z-tlsd"/></transition> <!-- z-tlsd 問通了沒 -->
   </state>
   <state id="online"> <!-- 有網路：挑優先的那張卡；封包不經過圖 -->
-    <onentry><send event="net.up" target="#z-tlsd"/></onentry>
-    <onexit><send event="net.down" target="#z-tlsd"/></onexit>
-    <transition event="net.query"><send event="net.up" target="#z-tlsd"/></transition> <!-- z-tlsd 問通了沒 -->
+    <onentry><send event="netd.up" target="#z-tlsd"/></onentry>
+    <onexit><send event="netd.down" target="#z-tlsd"/></onexit>
+    <transition event="tlsd.query"><send event="netd.up" target="#z-tlsd"/></transition> <!-- z-tlsd 問通了沒 -->
     <transition event="address.ready"/> <!-- 又多一張，重挑優先的 -->
     <transition event="address.lost"/> <!-- 少了一張：那張上的連線都斷掉，重挑優先的 -->
     <transition event="addresses.none" target="offline"/> <!-- 一張都不剩 -->

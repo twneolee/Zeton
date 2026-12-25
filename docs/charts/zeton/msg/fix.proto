@@ -1,13 +1,8 @@
-// AI 的提案
+// z-fix 送的：提案的結果
 syntax = "proto3";
 package fix;
 
 import "zeton/options.proto";
-
-// 提案：換回內建的圖
-message propose {
-  uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
-}
 
 // 提案撐過試用
 message accepted {

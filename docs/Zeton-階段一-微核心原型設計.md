@@ -727,7 +727,7 @@ z-init 和其他程式一樣，流程畫在圖上，程式只補每個 state 的
 | `z-init`：`class init` | `suspend`、`check`、`reclaim`、`backup`、`services`、`alone` | `boot`、`standby`、`supervise` |
 | `z-service`：`class service`，一支服務一個物件 | `adopt`、`waiting`、`starting`、`running`、`inspecting`、`held`、`stopping`、`retiring`、`quarantined`、`gave_up` | `off` |
 
-`z-service` 在 P2 多了和 z-debugd 之間的 event（階段二 §5.2）：`running` 收到 `debug.hold` 會停住；`held` 收到 `debug.gone` 會重啟；進到 `running`、`held`、收掉時各通知 z-debugd 一次。
+`z-service` 在 P2 多了和 z-debugd 之間的 event（階段二 §5.2）：`running` 收到 `target.hold` 會停住；`held` 收到 `target.gone` 會重啟；進到 `running`、`held`、收掉時各通知 z-debugd 一次。
 
 - **動作送事件、圖決定去向**，和 `kernel.scxml` 相同。例如 `stopping` 的動作回收記憶體、算次數，30 秒內超過 3 次就送 `limit`，否則送 `done`。
 - **事件從哪裡來**：故障 IPC、心跳檢查、計時器、服務說「好了」、z-debugd、z-shell 和 `<invoke>` 的請求，都先變成事件再推動圖。

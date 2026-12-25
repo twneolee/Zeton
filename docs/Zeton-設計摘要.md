@@ -77,7 +77,7 @@ flowchart TB
     subgraph SRV ["使用者空間：核心服務（最小特權沙盒，各有 SCXML 狀態圖）"]
         direction LR
         S1["z-init（Root Task）"] --- S2["z-debugd"] --- S3["z-tensor-pool"]
-        S4["z-hald"] --- S5["z-npud"] --- S6["z-agentd"] --- S7["z-actd"] --- S8["z-netd"]
+        S4["z-hald"] --- S5["z-npud"] --- S6["z-assistd"] --- S7["z-actd"] --- S8["z-netd"]
         AI["太極／陽／陰<br/>AI supervisor"]
     end
     subgraph K ["核心空間（EL1 / S-mode / Ring 0）：Zeton 微核心"]
@@ -107,7 +107,7 @@ flowchart TB
 | 4 | z-actd | 即時安全致動（PWM、CAN bus），檢查物理安全邊界 | 只有致動器 MMIO；最高即時優先權 | **比 AI 早啟動**；心跳逾時就進入安全停機（Fail-safe） |
 | 5 | z-hald | 感測器與 DMA 驅動（攝影機、IMU、LiDAR…） | 只有感測器 MMIO 與 IRQ | 由 z-init 在毫秒內熱重啟，不中斷推論與控制 |
 | 6 | z-npud | NPU 推論排程，模型權重直讀（XIP／映射） | 只有 NPU MMIO、輸入張量唯讀；不能上網 | 單獨重置 NPU 再重啟 |
-| 7 | z-agentd | AI 決策大腦：規劃、情境記憶、工具呼叫 | **完全沒有硬體權**，只能透過 IPC 與 Neural Translator | 失控或幻覺就隔離重啟，不會波及硬體 |
+| 7 | z-assistd | AI 決策大腦：規劃、情境記憶、工具呼叫 | **完全沒有硬體權**，只能透過 IPC 與 Neural Translator | 失控或幻覺就隔離重啟，不會波及硬體 |
 | 8 | z-netd | 網路、遙測、下載更新包（可選；更新由 z-init 主導，見 `Zeton-系統熱更新設計.md` §7） | 只有網卡 MMIO，與控制迴路隔離 | 斷網或被攻擊時，裝置仍能本地自主運作 |
 
 - 一般用途的服務（z-gfx、z-netd、z-fsd、z-shell）、裝置探測（z-devd）和驅動（z-blkd、z-inputd、z-nicd、顯示卡）也是這一層的微服務，見階段二設計。
@@ -127,7 +127,7 @@ flowchart TB
 感測器 ─(1 DMA 直寫)→ z-tensor-pool 共享記憶體
    │(2 IRQ)                     │(4 零拷貝讀)
    ▼                            ▼
-微核心 ─(3 Notification)→ z-hald ─(5 Fastpath IPC)→ z-npud ─(6 結果)→ z-agentd ─(7 指令)→ z-actd ─(8 MMIO)→ 致動器
+微核心 ─(3 Notification)→ z-hald ─(5 Fastpath IPC)→ z-npud ─(6 結果)→ z-assistd ─(7 指令)→ z-actd ─(8 MMIO)→ 致動器
 ```
 
 ## 4. 核心機制
@@ -255,7 +255,7 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 - **訓練只在需要時做**（節省能源），分兩個時機：
   1. 缺少需要的能力時自我訓練。
   2. 外部有強烈需求時訓練。
-- **推論服務**：z-npud（NPU 排程）、z-agentd（決策沙盒）、Neural Translator（§3.3）。
+- **推論服務**：z-npud（NPU 排程）、z-assistd（決策沙盒）、Neural Translator（§3.3）。
 - **分層模型**（依 2026 年的開放模型規模）：
 
 | 層 | 模型規模 | 例子 | 放哪裡 |
@@ -326,7 +326,7 @@ BIOS 機器：BIOS → boot0（MBR，自寫）→ boot1f32（ESP 開機磁區，
 | T3 總管 | z-init | 接管記憶體、建各服務的位址空間 |
 | T4-A | z-debugd → z-tensor-pool | **除錯網最先就位**：後面任何服務初始化時當掉都接得住 |
 | T4-B | z-actd → z-hald | 安全致動先進入鎖定待命，再初始化感測器 |
-| T4-C | z-npud → z-agentd、相容層；z-netd（低優先權） | AI 與外部通訊最後 |
+| T4-C | z-npud → z-assistd、相容層；z-netd（低優先權） | AI 與外部通訊最後 |
 
 ### 8.3 開機時的兩種畫面（2026-12-24 使用者決定）
 
@@ -443,7 +443,7 @@ J.A.R.V.I.S/
 
 1. **微核心原型**：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（z-init）。每一步先做 x86_64，再 ARM64、RISC-V 64，三個都過才進下一步。含服務自帶 SCXML、當機報出 state、螢幕看板、主／備 z-init。**詳細設計與步驟（S0–S9）見階段一設計文件。**
 2. **服務骨架與除錯網**：z-init → z-debugd（GDB RSP、飛行紀錄器、接上 statemap 與 SCXML）→ z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool（零拷貝佇列）；現有模組搬出核心（`kernel.scxml` 留著跑開機），之後做開發版的 A/B 保底和核心熱更新（步驟 H0–H8 見 `Zeton-系統熱更新設計.md`）。AI 層要用的基礎也在這一階段（2026-12-23 定案）：多核、浮點／SIMD、TCP／TLS、可寫的資料分區、USB。多人使用的登入和從網路進來也在這一階段（P15、P16）。**分兩段做**（2026-12-25 使用者決定）：前段 P0–P6、P12、P13，在實機上用鍵盤、螢幕、隨身碟操作，先驗收（P14a）；後段是網路、多核、浮點、換版不中斷、多人、KPTI（P7–P11、P15、P15b、P16、P16b、P14）。**詳細設計與步驟見階段二設計文件 §13。**
-3. **AI 層**：z-npud、z-agentd、Neural Translator 命名空間；太極／陽／陰換成真正的模型；自我修復閉環。網頁版 x86 的 virtio 也在這一階段。**步驟（A0–A8）見階段三設計文件（大綱）。**
+3. **AI 層**：z-npud、z-assistd、Neural Translator 命名空間；太極／陽／陰換成真正的模型；自我修復閉環。網頁版 x86 的 virtio 也在這一階段。**步驟（A0–A8）見階段三設計文件（大綱）。**
 4. **安全閉環與相容層**：z-actd 心跳熔斷、Deadline 排程；Linux shim → Windows 相容 → Mac 相容 → 跨指令集轉譯。Linux、Windows、Mac 的程式都要能跑（2026-12-26 使用者決定），當掉時 AI 用 coredump 找原因（階段三設計 §5）。
 5. **出貨準備**（2026-12-23 新增，最後才做）：出貨版把更新存進隨身碟、更新包簽章（熱更新 H8）；公開發佈前的安全項目（KASLR、評估 IOMMU；KPTI 提前到階段二 P15b）。
 
@@ -455,7 +455,7 @@ J.A.R.V.I.S/
 | 語言 | Rust（no_std） | **C++20**，定案（2026-12-23 再比較過：核心維持 C++；使用者空間服務各自是獨立 ELF，階段二可以逐支考慮 Rust） |
 | 平台 | ARM64＋RISC-V 優先 | **三架構**，順序 x86_64 → ARM64 → RISC-V 64，完成度保持一致，定案 |
 | 模組在哪裡跑 | 全部是使用者空間服務 | 使用者模式已經有了（S4），原有的 5 個模組也搬到使用者空間了（P3-4），核心只留 `kernel.scxml` 跑開機，SCXML 直譯器只由 z-init 帶一份，各服務共用程式碼、各自跑自己的圖（2026-12-23 定案，階段一設計 §10.7） |
-| 服務名稱前綴 | `z-`（Zero） | **沿用 `z-`**，定案（2026-12-23，取代同一天稍早的「不加前綴」）：`z-npud`、`z-agentd`、`z-debugd`…，放在 `\Zeton\services\`。init 改成 `z-init`；還在核心裡的 gfx、net、taiji、yang、yin 也現在就改成 `z-gfx`、`z-netd`、`z-taiji`、`z-yang`、`z-yin`。程式已經改好（2026-12-23，`bdce590`），範圍見`docs/Zeton-交接-程式改名-z前綴.md` |
+| 服務名稱前綴 | `z-`（Zero） | **沿用 `z-`**，定案（2026-12-23，取代同一天稍早的「不加前綴」）：`z-npud`、`z-assistd`、`z-debugd`…，放在 `\Zeton\services\`。init 改成 `z-init`；還在核心裡的 gfx、net、taiji、yang、yin 也現在就改成 `z-gfx`、`z-netd`、`z-taiji`、`z-yang`、`z-yin`。程式已經改好（2026-12-23，`bdce590`），範圍見`docs/Zeton-交接-程式改名-z前綴.md` |
 | x86_64 的 IPC 暫存器 | 沒討論 | 階段一設計 §8.1 |
 | 核心規模 | ~1.5 萬行 | 目標相同 |
 

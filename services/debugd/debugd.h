@@ -112,6 +112,11 @@ class target {
     bool open();                      // 沒開的話開一份。false = 開不了
     void tick();
 
+    void fill(msg::debug_hold& m) { m.service = uint8_t(id); }
+    void fill(msg::debug_resume& m) { m.service = uint8_t(id); }
+    void fill(msg::debug_done& m) { m.service = uint8_t(id); }
+    void fill(msg::cmd_restart& m) { m.service = uint8_t(id); }
+
     // ---- 圖上的 state ----
     ZT_ENTER(target, noting) { // 抄不到也沒關係：z-init 照樣重啟它
         say_last(id);

@@ -11,7 +11,7 @@
 
 using namespace zeton;
 using scxml::Arena, scxml::Chart, scxml::Trace;
-using svc::RingOp, svc::Stop;
+using svc::Body, svc::RingOp, svc::Stop;
 
 extern "C" const zt::ChartText __start_zt_charts[], __stop_zt_charts[];
 extern "C" [[gnu::weak]] const zt::Object __start_zt_objects[], __stop_zt_objects[];
@@ -65,8 +65,8 @@ void fly(uint8_t type, int chart, uint16_t a, uint16_t b, const char* text) {
 }
 
 void (*g_poll)() = nullptr;
-bool (*g_take)(const char* ev, uint64_t data) = nullptr; // z-init 來的事件先給它看（zt::on_message）
-zt::Sent (*g_route)(int from, const char* target, const char* ev) = nullptr; // 圖上自訂的對象（zt::on_send）
+bool (*g_take)(const char* ev, const Body& body) = nullptr; // z-init 來的事件先給它看（zt::on_message）
+zt::Sent (*g_route)(int from, const char* target, const char* ev, const Body& body) = nullptr; // 圖上自訂的對象（zt::on_send）
 uint64_t g_poll_every = 0, g_poll_at = 0;
 uint64_t g_timeout_at = 0;                 // 0 = 沒有在等（zt::timeout）
 const char *g_timeout_state = nullptr, *g_entering = nullptr;
@@ -84,6 +84,7 @@ struct Session {
     const char* id;     // 父圖裡 <invoke> 的 id
     int8_t parent;
     void* self;         // 這張圖的 class 的物件（動作都是它的成員）
+    int64_t key;        // 這一份的號碼（zt::open）；-1 = 沒有
 } g_s[kSessions];
 
 // 請 z-init 啟動的服務
@@ -91,12 +92,10 @@ struct Remote { const char* id; int8_t owner; bool used; } g_remote[8];
 
 // 直譯器的佇列只存指標，所以從外面來的事件名稱要留一份：佇列最多 32 個，加上正在處理的
 char g_names[48][64];
-struct Origin { uint64_t data; int8_t peer; } g_origin[48], g_now{0, -1}; // 每個事件從哪來、附帶的數字；g_now = 正在處理的
-uint64_t g_with = 0;     // 圖上的 <send> 要附帶的（zt::with）
-bool g_has_with = false;
+struct Origin { Body body; int8_t peer = -1; } g_origin[48], g_now; // 每個事件從哪來、帶的內容；g_now = 正在處理的
 unsigned g_name = 0;
 const char* keep(const char* prefix, const char* s) {
-    g_origin[g_name % 48] = {0, -1};
+    g_origin[g_name % 48] = {};
     char(&d)[64] = g_names[g_name++ % 48];
     size_t n = 0;
     for (; *prefix && n < 63; ++prefix) d[n++] = *prefix;
@@ -104,7 +103,12 @@ const char* keep(const char* prefix, const char* s) {
     d[n] = 0;
     return d;
 }
-void post_to(int s, const char* prefix, const char* ev) { if (g_s[s].chart) scxml::api().post(g_s[s].chart, keep(prefix, ev)); }
+void post_to(int s, const char* prefix, const char* ev, const Body& body = {}) {
+    if (!g_s[s].chart) return;
+    const char* n = keep(prefix, ev);
+    g_origin[(g_name - 1) % 48].body = body;
+    scxml::api().post(g_s[s].chart, n);
+}
 // 動作的結果、框架在走圖的途中發現的錯誤：內部佇列，比排隊中的外部事件先處理。
 // 名稱另外放：在這裡繞圈的時候，前面 g_names 裡可能還有排隊中的
 char g_results[kSessions][34][64];
@@ -118,10 +122,15 @@ void raise_to(int s, const char* prefix, const char* ev) {
     d[n] = 0;
     if (g_s[s].chart) scxml::api().raise(g_s[s].chart, d);
 }
-void post_from(int8_t peer, uint64_t data, const char* prefix, const char* ev) {
+void post_from(int8_t peer, const Body& body, const char* prefix, const char* ev) {
     const char* n = keep(prefix, ev);
-    g_origin[(g_name - 1) % 48] = {data, peer};
-    if (g_s[0].chart) scxml::api().post(g_s[0].chart, n);
+    g_origin[(g_name - 1) % 48] = {body, peer};
+    bool taken = false;
+    if (const auto* m = *prefix ? nullptr : svc::find_message(msg::kDefs, ev); m && m->key >= 0) { // 一張圖跑好幾份：看號碼交給哪一份
+        const int64_t key = int64_t(svc::field_value(m->field[m->key], body.b));
+        for (auto& s : g_s) if (s.chart && s.key == key) { scxml::api().post(s.chart, n); taken = true; }
+    }
+    if (!taken && g_s[0].chart) scxml::api().post(g_s[0].chart, n);
 }
 
 // 結果類的名稱不能送給別人，別人送來的也不收。同一條通道一秒最多記一次。way：0–7 是往來對象，8 是經過 z-init 的
@@ -144,17 +153,18 @@ bool refuse(uint32_t way, bool in, const char* ev) {
     return true;
 }
 
-bool tell_init(RingOp op, uint64_t data, const char* name) {
-    if (!svc::push(g_out, op, data, name)) return false;
+bool tell_init(RingOp op, const Body& body, const char* name, uint8_t child = 0) {
+    if (!svc::push(g_out, op, body, name, child)) return false;
     sys::Msg m;
     sys::ipc(abi::Op::Send, svc::kSlotInitNote, m);
     return true;
 }
+bool tell_init(RingOp op, uint64_t number, const char* name) { return tell_init(op, svc::number(number), name); }
 
-bool tell_peer(const char* name, const char* ev, uint64_t data) {
+bool tell_peer(const char* name, const char* ev, const Body& body) {
     for (uint32_t k = 0; k < peers(); ++k) {
         if (!g_boot.peer[k].out || !eq(g_boot.peer[k].name, name)) continue;
-        if (refuse(k, false, ev) || !svc::push(to_peer(k), RingOp::Event, data, ev)) return false; // 滿了：不等
+        if (refuse(k, false, ev) || !svc::push(to_peer(k), RingOp::Event, body, ev)) return false; // 滿了：不等
         sys::Msg m;
         sys::ipc(abi::Op::Send, svc::kSlotPeerNote + k, m);
         return true;
@@ -207,12 +217,11 @@ int which(void* ctx) { return int(reinterpret_cast<intptr_t>(ctx)); }
 void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text) {
     const int s = which(ctx);
     const char* id = t == Trace::Event || t == Trace::Error ? nullptr : scxml::api().state_id(g_s[s].chart, a);
+    if (t == Trace::Event) g_now = text >= g_names[0] && text < g_names[0] + sizeof g_names ? g_origin[(text - g_names[0]) / 64] : Origin{};
     if (t <= Trace::Exec) fly(uint8_t(t), s, a, b, t == Trace::Enter ? id : text); // 進入的 state 也記名稱：給人看的
     switch (t) {
     case Trace::Event:
-        g_has_with = false;
         put(g_status.event, text);
-        g_now = text >= g_names[0] && text < g_names[0] + sizeof g_names ? g_origin[(text - g_names[0]) / 64] : Origin{0, -1};
         ++g_status.events;
         maybe_stop(Stop::Event, text);
         break;
@@ -244,20 +253,21 @@ void on_transition(void* c, int, const char* st, const char* ev) { call_bindings
 
 void on_send(void* ctx, int, const char* ev, const char* target) {
     const int s = which(ctx);
+    const Body body = zt::fill(scxml::api().name(g_s[s].chart), g_s[s].self, ev); // 送的是這一份圖自己的
     bool ok = false;
     if (eq(target, "#_parent")) {
-        if (s) { post_to(g_s[s].parent, "", ev); ok = true; }
-        else ok = zt::send_parent(ev);
-    } else if (const zt::Sent r = g_route ? g_route(s, target, ev) : zt::Sent::NotMine; r != zt::Sent::NotMine) {
+        if (s) { post_to(g_s[s].parent, "", ev, body); ok = true; }
+        else ok = zt::send_parent(ev, body);
+    } else if (const zt::Sent r = g_route ? g_route(s, target, ev, body) : zt::Sent::NotMine; r != zt::Sent::NotMine) {
         ok = r == zt::Sent::Ok;
     } else if (target[0] == '#' && target[1] == '_') {
         for (int i = 1; i < kSessions && !ok; ++i)
-            if (g_s[i].chart && g_s[i].parent == s && *g_s[i].id && eq(g_s[i].id, target + 2)) { post_to(i, "", ev); ok = true; }
+            if (g_s[i].chart && g_s[i].parent == s && *g_s[i].id && eq(g_s[i].id, target + 2)) { post_to(i, "", ev, body); ok = true; }
         for (int i = 0; i < 8 && !ok; ++i)
-            if (g_remote[i].used && g_remote[i].owner == s && eq(g_remote[i].id, target + 2)) { ok = !refuse(svc::kMaxPeers, false, ev) && tell_init(RingOp::ToChild, uint64_t(i), ev); break; }
+            if (g_remote[i].used && g_remote[i].owner == s && eq(g_remote[i].id, target + 2)) { ok = !refuse(svc::kMaxPeers, false, ev) && tell_init(RingOp::ToChild, body, ev, uint8_t(i)); break; }
     }
-    else if (eq(target, "#z-init")) ok = tell_init(RingOp::ToInit, g_has_with ? g_with : g_now.data, ev); // z-init 自己看是哪張圖的、這支服務可不可以送
-    else if (target[0] == '#') ok = tell_peer(target + 1, ev, g_has_with ? g_with : g_now.data); // #z-…：services.xml 有寫 <send to> 才有通道
+    else if (eq(target, "#z-init")) ok = tell_init(RingOp::ToInit, body, ev); // z-init 自己看是哪張圖的、這支服務可不可以送
+    else if (target[0] == '#') ok = tell_peer(target + 1, ev, body); // #z-…：services.xml 有寫 <send to> 才有通道
     if (!ok) raise_to(s, "", "error.communication");
 }
 void on_log(void*, int, const char* label, const char* expr) {
@@ -304,6 +314,7 @@ void on_invoke(void* ctx, int, const char* id, const char* type, const char* src
                 const char* why = nullptr;
                 g_s[i].id = id;
                 g_s[i].parent = int8_t(s);
+                g_s[i].key = -1;
                 if (!open(i, c->begin, size_t(c->end - c->begin), &why) || !find_self(i, &why)) { put(g_status.note, why); g_s[i].chart = nullptr; break; }
                 scxml::api().start(g_s[i].chart);
                 return;
@@ -405,11 +416,11 @@ void run_charts() { // 一張圖會送事件給另一張，所以跑到都沒事
     if (!g_status.finished && !a.running(g_s[0].chart)) {
         g_status.finished = 1;
         for (int i = 1; i < kSessions; ++i) if (g_s[i].chart && g_s[i].parent == 0) close(i);
-        tell_init(RingOp::Done, 0, nullptr);
+        tell_init(RingOp::Done, Body{}, nullptr);
     }
     if (g_status.event[0]) put(g_status.last, g_status.event);
     g_status.event[0] = 0;
-    g_now = {0, -1};
+    g_now = {};
 }
 
 // 往來對象有沒有變：中間錯過幾次都沒關係，只看上次和現在
@@ -418,8 +429,8 @@ void look_at_peers() {
         const uint32_t now = g_debug.peers[k], before = g_seen[k];
         if (now == before) continue;
         g_seen[k] = now;
-        if (before & 1) { post_from(int8_t(k), 0, "peer.down.", g_boot.peer[k].name); run_charts(); }
-        if (now & 1) { post_from(int8_t(k), 0, "peer.up.", g_boot.peer[k].name); run_charts(); }
+        if (before & 1) { post_from(int8_t(k), {}, "peer.down.", g_boot.peer[k].name); run_charts(); }
+        if (now & 1) { post_from(int8_t(k), {}, "peer.up.", g_boot.peer[k].name); run_charts(); }
     }
 }
 
@@ -435,12 +446,12 @@ void drain_peers() {
             if (r == svc::Pop::Broken) { // 對方亂寫。丟掉就好，不必陪它一起重啟
                 svc::skip_all(from_peer(k));
                 put(g_status.note, "corrupted event channel");
-                tell_init(RingOp::Broken, g_boot.peer[k].id, nullptr);
+                tell_init(RingOp::Broken, uint64_t(g_boot.peer[k].id), nullptr);
                 continue;
             }
             again = true;
             if (e.op != RingOp::Event || refuse(k, true, e.name)) continue;
-            post_from(int8_t(k), e.data, "", e.name);
+            post_from(int8_t(k), svc::body_of(e), "", e.name);
             run_charts();
         }
         if (again) { look_at_peers(); drain(); } // 一直有人送時，z-init 的事也不能等
@@ -455,10 +466,11 @@ void drain() {
         case svc::Pop::Broken: return; // z-init 寫壞的？它重啟我們時會整頁清掉
         case svc::Pop::Ok: break;
         }
-        if (e.op == RingOp::Event) { if (!g_take || !g_take(e.name, e.data)) post_from(-1, e.data, "", e.name); }
-        else if ((e.op == RingOp::InvokeDone || e.op == RingOp::InvokeError) && e.data < 8 && g_remote[e.data].used) {
-            g_remote[e.data].used = false;
-            post_to(g_remote[e.data].owner, e.op == RingOp::InvokeDone ? "done.invoke." : "error.invoke.", g_remote[e.data].id);
+        const uint64_t n8 = svc::number_of(e);
+        if (e.op == RingOp::Event) { if (const Body b = svc::body_of(e); !g_take || !g_take(e.name, b)) post_from(-1, b, "", e.name); }
+        else if ((e.op == RingOp::InvokeDone || e.op == RingOp::InvokeError) && n8 < 8 && g_remote[n8].used) {
+            g_remote[n8].used = false;
+            post_to(g_remote[n8].owner, e.op == RingOp::InvokeDone ? "done.invoke." : "error.invoke.", g_remote[n8].id);
         }
         run_charts(); // 一次一個：直譯器的佇列比通道短
     }
@@ -472,10 +484,10 @@ int acting() { return g_acting; }
 uint32_t id() { return g_boot.id; }
 uint64_t clock_hz() { return g_boot.clock_hz; }
 bool in(int s, const char* state) { return s >= 0 && s < kSessions && g_s[s].chart && scxml::api().is(g_s[s].chart, state); }
-bool to_init(const char* ev, uint64_t data) { return tell_init(RingOp::ToInit, data, ev); }
-void on_message(bool (*fn)(const char*, uint64_t)) { g_take = fn; }
-void on_send(Sent (*fn)(int, const char*, const char*)) { g_route = fn; }
-int open(const char* file, void* self) {
+bool to_init(const char* ev, const Body& body) { return tell_init(RingOp::ToInit, body, ev); }
+void on_message(bool (*fn)(const char*, const Body&)) { g_take = fn; }
+void on_send(Sent (*fn)(int, const char*, const char*, const Body&)) { g_route = fn; }
+int open(const char* file, void* self, int64_t key) {
     for (const auto* c = __start_zt_charts; c < __stop_zt_charts; ++c) {
         if (!eq(c->name, file)) continue;
         for (int i = 1; i < kSessions; ++i) {
@@ -484,6 +496,7 @@ int open(const char* file, void* self) {
             g_s[i].id = "";
             g_s[i].parent = 0;
             g_s[i].self = self;
+            g_s[i].key = key;
             if (!::open(i, c->begin, size_t(c->end - c->begin), &why)) { log(why); g_s[i].chart = nullptr; return -1; }
             scxml::api().start(g_s[i].chart);
             return i;
@@ -492,7 +505,7 @@ int open(const char* file, void* self) {
     return -1;
 }
 void close(int s) { if (s > 0 && s < kSessions && g_s[s].chart) ::close(s); }
-bool send_parent(const char* ev) { return g_boot.invoked && !refuse(svc::kMaxPeers, false, ev) && tell_init(RingOp::ToParent, 0, ev); }
+bool send_parent(const char* ev, const Body& body) { return g_boot.invoked && !refuse(svc::kMaxPeers, false, ev) && tell_init(RingOp::ToParent, body, ev); }
 void log(const char* text) {
     char line[160] = "[";
     size_t n = 1;
@@ -513,12 +526,12 @@ void progress(uint64_t n) { g_status.progress = n; }
 void poll(void (*fn)(), uint32_t ms) { g_poll = fn; g_poll_every = g_boot.clock_hz / 1000 * ms; }
 const char* event() { return g_status.event; }
 const char* from() { return g_now.peer >= 0 ? g_boot.peer[g_now.peer].name : ""; }
-uint64_t data() { return g_now.data; }
-void with(uint64_t v) { g_with = v; g_has_with = true; }
-bool send(const char* service, const char* ev, uint64_t data) { return tell_peer(service, ev, data); }
+const Body& body() { return g_now.body; }
+bool send(const char* service, const char* ev, const Body& body) { return tell_peer(service, ev, body); }
 
 int run(void* self) {
     g_s[0].self = self;
+    g_s[0].key = -1;
     for (;;) { // z-init 換人接手時，這個呼叫會被打斷：重送就好，做兩次也沒關係
         sys::Msg m;
         m.tag = uint64_t(svc::kCallReady) << 32 | 3;

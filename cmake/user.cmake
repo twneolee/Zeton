@@ -10,11 +10,12 @@ else()
   set(ZETON_USER_FLAGS -march=rv64im -mabi=lp64 -mcmodel=medany -mno-relax)
   set(ZETON_USER_ASM_FLAGS -march=rv64im -mabi=lp64 -mno-relax)
 endif()
-set(ZETON_USER_INCLUDES ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/libs/sys/include ${CMAKE_SOURCE_DIR}/libs/scxml/include ${CMAKE_SOURCE_DIR}/libs/service/include)
+set(ZETON_USER_INCLUDES ${CMAKE_SOURCE_DIR}/include ${CMAKE_SOURCE_DIR}/libs/sys/include ${CMAKE_SOURCE_DIR}/libs/scxml/include ${CMAKE_SOURCE_DIR}/libs/service/include ${CMAKE_BINARY_DIR}/generated)
 
 function(zeton_user_objects target)
   add_library(${target} OBJECT ${ARGN})
   target_include_directories(${target} PRIVATE ${ZETON_USER_INCLUDES})
+  add_dependencies(${target} zeton_messages_h)
   target_compile_options(${target} PRIVATE
     --target=${ZETON_ARCH}-unknown-elf
     $<$<COMPILE_LANGUAGE:ASM>:${ZETON_USER_ASM_FLAGS}>
@@ -53,13 +54,13 @@ add_custom_command(OUTPUT ${ZETON_SCXML_IMAGE}
   COMMENT "連結 libscxml.img（共用的直譯器）")
 add_custom_target(zeton_scxml_image DEPENDS ${ZETON_SCXML_IMAGE})
 
-# 一支服務：zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml … [VERSION 1.0] [INTERPRETER n] [SESSIONS 子圖最多同時幾份])
+# 一支服務：zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml … [VERSION 1.0] [INTERPRETER n] [SESSIONS 子圖最多同時幾份] [MESSAGES 多加欄位的.xml])
 #   → services/z-demo.elf、services/z-demo.statemap，並用 tools/scxml-check 比對圖和程式
 set(ZETON_SERVICE_FILES "" CACHE INTERNAL "")
 set(ZETON_SERVICE_TARGETS "" CACHE INTERNAL "")
 set(ZETON_STATE_CHARTS "" CACHE INTERNAL "")
 function(zeton_service name)
-  cmake_parse_arguments(S "" "DIR;VERSION;INTERPRETER;SESSIONS" "SOURCES;CHARTS" ${ARGN})
+  cmake_parse_arguments(S "" "DIR;VERSION;INTERPRETER;SESSIONS;MESSAGES" "SOURCES;CHARTS" ${ARGN})
   if(NOT S_VERSION)
     set(S_VERSION ${PROJECT_VERSION})
   endif()
@@ -72,6 +73,17 @@ function(zeton_service name)
   if(S_SESSIONS)
     target_compile_definitions(${_t}_obj PRIVATE ZT_SESSIONS=${S_SESSIONS})
   endif()
+  if(S_MESSAGES) # 這一支用自己的 messages.h：放在最前面找
+    set(_own ${CMAKE_BINARY_DIR}/generated-${name})
+    file(MAKE_DIRECTORY ${_own}/zeton)
+    add_custom_command(OUTPUT ${_own}/zeton/messages.h
+      COMMAND $<TARGET_FILE:zeton-messages> ${ZETON_MESSAGES_XML} --extend ${CMAKE_SOURCE_DIR}/${S_MESSAGES} -o ${_own}/zeton/messages.h
+      DEPENDS zeton-messages ${ZETON_MESSAGES_XML} ${CMAKE_SOURCE_DIR}/${S_MESSAGES}
+      COMMENT "產生 ${name} 的 messages.h")
+    add_custom_target(${_t}_messages_h DEPENDS ${_own}/zeton/messages.h)
+    add_dependencies(${_t}_obj ${_t}_messages_h)
+    target_include_directories(${_t}_obj BEFORE PRIVATE ${_own})
+  endif()
   if(S_INTERPRETER)
     target_compile_definitions(${_t}_obj PRIVATE ZT_INTERPRETER=${S_INTERPRETER})
   endif()
@@ -79,8 +91,8 @@ function(zeton_service name)
   set(_out ${CMAKE_BINARY_DIR}/services/${name})
   add_custom_command(OUTPUT ${_out}.statemap
     COMMAND $<TARGET_FILE:zeton-statemap> ${_out}.elf -o ${_out}.statemap
-    COMMAND $<TARGET_FILE:zeton-scxml-check> ${_out}.elf ${ZETON_SERVICES_XML}
-    DEPENDS ${_out}.elf zeton-statemap zeton-scxml-check ${ZETON_SERVICES_XML}
+    COMMAND $<TARGET_FILE:zeton-scxml-check> ${_out}.elf ${ZETON_SERVICES_XML} ${ZETON_MESSAGES_XML}
+    DEPENDS ${_out}.elf zeton-statemap zeton-scxml-check ${ZETON_SERVICES_XML} ${ZETON_MESSAGES_XML}
     COMMENT "比對 ${name} 的圖和程式")
   add_custom_target(${_t}_map DEPENDS ${_out}.statemap)
   add_dependencies(${_t}_map ${_t})

@@ -54,6 +54,17 @@ add_subdirectory(${ZETON_TOOLS_DIR}/elf2efi ${CMAKE_BINARY_DIR}/tools/elf2efi)  
 add_subdirectory(${ZETON_TOOLS_DIR}/states ${CMAKE_BINARY_DIR}/tools/states)    # 螢幕上的 state 清單
 add_subdirectory(${ZETON_TOOLS_DIR}/scxml-check ${CMAKE_BINARY_DIR}/tools/scxml-check) # 圖和動作對不對得上
 
+# 服務之間的 event 帶什麼（include/zeton/messages.xml）→ generated/zeton/messages.h
+add_subdirectory(${ZETON_TOOLS_DIR}/messages ${CMAKE_BINARY_DIR}/tools/messages)
+set(ZETON_MESSAGES_XML ${CMAKE_SOURCE_DIR}/include/zeton/messages.xml)
+set(ZETON_GENERATED ${CMAKE_BINARY_DIR}/generated)
+file(MAKE_DIRECTORY ${ZETON_GENERATED}/zeton)
+add_custom_command(OUTPUT ${ZETON_GENERATED}/zeton/messages.h
+  COMMAND $<TARGET_FILE:zeton-messages> ${ZETON_MESSAGES_XML} --lock ${CMAKE_SOURCE_DIR}/include/zeton/messages.lock -o ${ZETON_GENERATED}/zeton/messages.h
+  DEPENDS zeton-messages ${ZETON_MESSAGES_XML} ${CMAKE_SOURCE_DIR}/include/zeton/messages.lock
+  COMMENT "產生 zeton/messages.h")
+add_custom_target(zeton_messages_h DEPENDS ${ZETON_GENERATED}/zeton/messages.h)
+
 add_subdirectory(boot/uefi)   # BOOTX64.EFI / BOOTAA64.EFI / BOOTRISCV64.EFI
 add_subdirectory(kernel)
 
@@ -68,7 +79,7 @@ zeton_service(z-yang DIR services/watcher SOURCES watcher.cpp CHARTS z-watcher.s
 zeton_service(z-yin DIR services/watcher SOURCES watcher.cpp CHARTS z-watcher.scxml)
 zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml z-demo-steps.scxml)
 zeton_service(z-echo DIR services/echo SOURCES echo.cpp CHARTS z-echo.scxml)
-zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml)
+zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml MESSAGES services/peer/newer.xml) # 測試用：event 的定義比別人新
 zeton_service(z-old DIR services/old SOURCES old.cpp CHARTS z-old.scxml INTERPRETER 999)  # 測試用：z-init 要拒絕它
 zeton_state_table()
 

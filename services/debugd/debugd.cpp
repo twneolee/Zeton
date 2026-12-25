@@ -107,27 +107,21 @@ class debugd {
 
 // ---- 圖和圖之間、和 z-init 之間 ----
 // z-init 說某一支服務怎麼了
-static bool on_message(const char* ev, uint64_t data) {
-    const uint32_t id = uint32_t(data & 0xFF);
-    const char head[] = "service.";
-    for (uint32_t i = 0; head[i]; ++i) if (ev[i] != head[i]) return false;
-    if (id >= services()) return true;
-    target& t = target::of(id);
-    const bool fault = eq(ev, "service.fault"), trap = eq(ev, "service.trap");
-    if (fault || trap) {
-        t.kind = abi::FaultKind(data >> 8);
-        if (!t.open()) zt::to_init("debug.done", id); // 沒有位置了：不看，讓它照常重啟
+static bool on_message(const char* ev, const svc::Body& body) { // 開著的那一份圖由框架照 key 交給它；這裡先補圖以外的
+    const auto fault = svc::unpack<msg::service_fault>(body);     // service.* 開頭都一樣
+    if (!eq(ev, "service.fault") && !eq(ev, "service.trap")) {
+        if (eq(ev, "service.gone") && fault.service < services() && target::of(fault.service).session < 0) target::of(fault.service).gone();
+        return false;
     }
-    if (t.session < 0) { if (eq(ev, "service.gone")) t.gone(); return true; }
-    zt::post_to(t.session, ev);
+    if (fault.service >= services()) return true;
+    target& t = target::of(fault.service);
+    t.kind = abi::FaultKind(fault.kind);
+    if (t.open()) return false;
+    zt::to_init(msg::debug_done{.service = fault.service}); // 沒有位置了：不看，讓它照常重啟
     return true;
 }
-static zt::Sent on_send(int from, const char* to, const char* ev) {
-    if (eq(to, "#_init")) {
-        target* t = target::by_session(from);
-        for (uint32_t id = 0; t && id < services(); ++id) if (&target::of(id) == t) return zt::to_init(ev, id) ? zt::Sent::Ok : zt::Sent::Failed;
-        return zt::Sent::Failed;
-    }
+static zt::Sent on_send(int from, const char* to, const char* ev, const svc::Body& body) {
+    if (eq(to, "#_init")) return zt::to_init(ev, body) ? zt::Sent::Ok : zt::Sent::Failed;
     if (eq(to, "#_watchers")) {
         target* t = target::by_session(from);
         if (t && t->watchers & kGdb && g_gdb.session > 0 && &target::of(g_gdb.id) == t) zt::post_to(g_gdb.session, ev);

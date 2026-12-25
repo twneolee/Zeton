@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 測試用：z-peer 用比別人新的定義（number、number.back 多一個欄位），z-demo 用原來的，兩邊互送都要對 -->
+<messages version="1">
+  <message event="number"><field id="2" name="twice" type="u64"/></message>
+  <message event="number.back"><field id="2" name="twice" type="u64"/></message>
+</messages>

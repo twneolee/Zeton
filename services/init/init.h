@@ -17,6 +17,7 @@
 // 位址空間各自獨立。因此**誰用哪一格是固定的**，不靠任何記在記憶體裡的東西（那可能已經被寫壞）。
 #pragma once
 #include <stddef.h>
+#include <zeton/fill.h>
 #include <zeton/scxml/api.h>
 #include <zeton/service_abi.h>
 #include <zeton/state_action.h>
@@ -208,7 +209,8 @@ svc::Debug& debug_of(int id);
 svc::EventRing& to_service(int id);   // 和 z-init 之間的兩條通道
 svc::EventRing& from_service(int id);
 void copy_status(int id, char (&state)[64], char (&event)[48]); // 對方可能正在寫壞它
-bool send_event(int id, const char* ev, uint64_t data = 0);
+bool send_event(int id, const char* ev, const svc::Body& body = {});
+template <class M> requires requires { M::kName; } bool send_event(int id, const M& m) { return send_event(id, M::kName, svc::pack(m)); }
 int find_service(const char* name); // -1 = 沒有
 struct LastFault {
     int id;
@@ -229,7 +231,7 @@ extern uint32_t g_broken;         // 有幾次服務回報通道被寫壞
 void service_pump(int id);        // 處理它送來的事件、請求
 void tell_owner(int owner, svc::RingOp op, int handle);
 bool service_wake(int id);        // 停著給人看的，從現在的 PC 繼續
-bool tell_debugd(int id, const char* ev, uint64_t kind = 0); // 告訴 z-debugd 這支服務怎麼了。false = 它不在
+bool tell_debugd(int id, const char* ev, const svc::Body& body); // service.*。false = 它不在，或說的就是它自己
 void services_init();             // 端點、訊號、每支服務的記憶體。只做一次
 void console_init();
 void take_console();              // 接手以後

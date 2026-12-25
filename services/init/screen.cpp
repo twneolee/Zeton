@@ -45,14 +45,15 @@ class screen {
     ZT_ENTER(screen, none) {}
 
     bool load() {
+        zt::fills<screen>();
         scxml::Hooks h;
         h.ctx = this;
         h.on_enter = [](void* self, int, const char* st) { zt::each_action("screen", zt::On::Enter, st, nullptr, [&](const zt::Binding& b) { b.fn(self); }); };
-        h.send = [](void*, int, const char* ev, const char* to) {
+        h.send = [](void* self, int, const char* ev, const char* to) {
             const int id = service_needing(kNeedScreen);
             if (id < 0) return;
             if (eq(to, "#_service")) return life_stalled(id);
-            if (eq(to + 1, g_services[id].name)) send_event(id, ev);
+            if (eq(to + 1, g_services[id].name)) send_event(id, ev, zt::fill("screen", self, ev));
         };
         const zt::ChartText& c = builtin_chart("z-screen.scxml");
         arena = scxml::Arena{heap, sizeof heap, 0};

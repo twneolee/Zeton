@@ -1,6 +1,6 @@
 // z-taiji — class taiji：z-taiji.scxml（太極，階段二 §6.1）的程式：決定陽和陰誰值班、誰訓練
 //
-// 故障由 z-init 送來，圖上的 <send> 直接轉給值班的，附帶的數字（哪支服務）框架會一起帶過去。
+// 故障由 z-init 送來，圖上的 <send> 轉給值班的，內容照抄（fill）。
 #include <zeton/service.h>
 
 ZT_CHART("z-taiji.scxml")
@@ -14,6 +14,8 @@ class taiji {
     }
 
   public:
+    void fill(msg::service_fault& m) { m = zt::get<msg::service_fault>(); }
+
     ZT_ENTER(taiji, choosing) {
         if (zt::same(zt::event(), "swap")) yin = !yin;
         if (!zt::up(yin ? "z-yin" : "z-yang")) yin = !yin;

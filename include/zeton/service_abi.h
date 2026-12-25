@@ -1,12 +1,14 @@
 // Zeton — z-init 和它啟動的服務之間的約定（設計：階段一 §10.2、§10.3、§10.7，階段二 §4.2）
 // 兩邊都把對方當成可能壞掉：讀共享頁時先抄出來再檢查。改了格式要加版本，版本不合的服務不會啟動。
 #pragma once
+#include <stddef.h>
 #include <stdint.h>
+#include <zeton/message.h>
 
 namespace zeton::svc {
 
 constexpr uint32_t kAbiVersion = 5;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last
-constexpr uint32_t kRingVersion = 1;   // EventRing
+constexpr uint32_t kRingVersion = 2;   // EventRing
 
 // ---- 服務的位址空間：每支都一樣。直譯器在 scxml::kSharedBase ----
 constexpr uint64_t kBootVa = 0x100000;    // Boot，唯讀
@@ -134,15 +136,15 @@ struct Debug {
 // ---- 事件通道：一頁，一個寫的人、一個讀的人 ----
 enum class RingOp : uint8_t {
     Event = 0,        // z-init → 服務：外部事件
-    InvokeDone,       // z-init → 服務：data = 哪一個 invoke
+    InvokeDone,       // z-init → 服務：數字 = 哪一個 invoke
     InvokeError,
     ToParent,         // 服務 → z-init：<send target="#_parent">
-    ToChild,          // <send target="#_<id>">，data = 哪一個 invoke
-    Invoke,           // 請啟動 name 這支服務，data = 自己取的編號
-    Cancel,           // data = 編號
+    ToChild,          // <send target="#_<id>">，child = 哪一個 invoke
+    Invoke,           // 請啟動 name 這支服務，數字 = 自己取的編號
+    Cancel,           // 數字 = 編號
     Done,             // 主圖結束了
-    Broken,           // 服務 → z-init：往來對象（data = 服務編號）那條通道被寫壞，已經丟掉裡面的東西
-    ToInit,           // z-debugd → z-init：<send target="#_init">，data = 哪一支服務
+    Broken,           // 服務 → z-init：往來對象（數字 = 服務編號）那條通道被寫壞，已經丟掉裡面的東西
+    ToInit,           // <send target="#z-init">、z-debugd 的 <send target="#_init">
 };
 // 結果類的名稱只有自己和框架能送：別的服務送來的一律丟掉，不然可以假冒「對方死了」「這一步做完了」。
 // peer、error、done，和它們後面加點的（peer.down、error.x）；done2、errors 這種不算
@@ -163,20 +165,39 @@ struct EventRing {
     volatile uint32_t tail;               // 讀的人更新
     uint8_t _p1[60];
     struct Entry {
-        uint64_t data;
         uint32_t seq;
-        uint8_t len;
+        uint8_t len, size;                // 名稱多長、內容幾 bytes
         RingOp op;
-        uint8_t _pad[2];
+        uint8_t child;                    // ToChild：哪一個 invoke
         char name[48];                    // 最長 47
+        uint8_t body[kBodyMax];           // Event：照 messages.xml 的欄位；其他的 op：一個 uint64_t（number_of）
     } e[kEntries];
 };
-static_assert(sizeof(EventRing::Entry) == 64 && sizeof(EventRing) <= 4096);
+static_assert(sizeof(EventRing::Entry) == 96 && offsetof(EventRing::Entry, body) % 8 == 0 && sizeof(EventRing) <= 4096);
 
 inline void fence() { __atomic_thread_fence(__ATOMIC_SEQ_CST); }
 
+// Event 以外的 op 只帶一個數字
+inline Body number(uint64_t v) {
+    Body o;
+    o.size = 8;
+    for (uint32_t i = 0; i < 8; ++i) o.b[i] = uint8_t(v >> (8 * i));
+    return o;
+}
+inline uint64_t number_of(const EventRing::Entry& e) {
+    uint64_t v = 0;
+    for (uint32_t i = 0; i < 8; ++i) v |= uint64_t(e.body[i]) << (8 * i);
+    return v;
+}
+inline Body body_of(const EventRing::Entry& e) { // pop 檢查過的
+    Body o;
+    o.size = e.size;
+    for (uint32_t i = 0; i < e.size; ++i) o.b[i] = e.body[i];
+    return o;
+}
+
 // 滿了就丟，不等。false = 沒放進去
-inline bool push(EventRing& r, RingOp op, uint64_t data, const char* name) {
+inline bool push(EventRing& r, RingOp op, const Body& body, const char* name, uint8_t child = 0) {
     const uint32_t h = r.head;
     if (h - r.tail >= EventRing::kEntries) { r.dropped = r.dropped + 1; return false; }
     fence();
@@ -185,9 +206,11 @@ inline bool push(EventRing& r, RingOp op, uint64_t data, const char* name) {
     for (; name && name[n] && n < sizeof(e.name) - 1; ++n) e.name[n] = name[n];
     for (uint32_t i = n; i < sizeof(e.name); ++i) e.name[i] = 0;
     if (name && name[n]) return false; // 太長：不送半截的
-    e.data = data;
+    for (uint32_t i = 0; i < kBodyMax; ++i) e.body[i] = i < body.size ? body.b[i] : 0;
+    e.size = body.size;
     e.seq = h;
     e.op = op;
+    e.child = child;
     e.len = uint8_t(n);
     fence();
     r.head = h + 1;
@@ -205,7 +228,8 @@ inline Pop pop(EventRing& r, EventRing::Entry& out) {
     for (uint32_t i = 0; i < sizeof out; ++i) d[i] = s[i];
     fence();
     r.tail = t + 1; // 先取走再處理：會讓收的人當掉的事件，重啟後不會再收到一次
-    if (out.seq != t || out.len >= sizeof(out.name) || out.name[out.len]) return Pop::Broken;
+    if (out.seq != t || out.len >= sizeof(out.name) || out.name[out.len] || out.size > kBodyMax) return Pop::Broken;
+    for (uint32_t i = out.size; i < kBodyMax; ++i) out.body[i] = 0; // 對方沒說的欄位是 0
     return Pop::Ok;
 }
 

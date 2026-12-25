@@ -1,0 +1,140 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- 服務之間的 event 帶什麼資料（階段二 §4.2）。建置時由它產生 C++，送的和收的用同一份。
+     規則和 protobuf 一樣：只能在最後面加新欄位；已經有的，編號、型別、順序都不能改，也不能刪。真的要改就取新的 event 名稱。
+     型別：u8 u16 u32 u64 i32 i64 bool。一個 event 最多 40 bytes；大的資料放共用記憶體，這裡只說在哪裡。沒填的欄位是 0。
+     key="1"：同一張圖跑好幾份時，框架看這一欄決定交給哪一份。 -->
+<messages version="1">
+
+  <!-- 磁碟和隨身碟 -->
+  <message event="disk.query"> <!-- 問磁碟好了沒 -->
+    <field id="1" name="disk" type="u16" key="1"/> <!-- 第幾顆 -->
+  </message>
+  <message event="disk.ready"> <!-- 磁碟好了 -->
+    <field id="1" name="disk" type="u16" key="1"/> <!-- 第幾顆 -->
+    <field id="2" name="times" type="u32"/> <!-- 第幾次準備好；之後每個讀寫都要帶著它 -->
+  </message>
+  <message event="disk.lost"> <!-- 磁碟在重設，等一下可能回來 -->
+    <field id="1" name="disk" type="u16" key="1"/> <!-- 第幾顆 -->
+    <field id="2" name="times" type="u32"/> <!-- 第幾次準備好的那次不能用了 -->
+  </message>
+  <message event="disk.gone"> <!-- 隨身碟被拔掉 -->
+    <field id="1" name="disk" type="u16" key="1"/> <!-- 第幾顆 -->
+    <field id="2" name="times" type="u32"/> <!-- 哪一次的那支 -->
+  </message>
+  <message event="disk.none"> <!-- 沒有這顆磁碟，或放棄了 -->
+    <field id="1" name="disk" type="u16" key="1"/> <!-- 第幾顆 -->
+  </message>
+
+  <!-- USB -->
+  <message event="usb.query"/> <!-- 叫 z-usbd 把插著的再說一次 -->
+  <message event="storage.found"> <!-- 插著一支隨身碟 -->
+    <field id="1" name="port" type="u16" key="1"/> <!-- 哪個孔；重啟後不變 -->
+    <field id="2" name="times" type="u32"/> <!-- 第幾次插上 -->
+  </message>
+  <message event="storage.gone"> <!-- 隨身碟拔掉了 -->
+    <field id="1" name="port" type="u16" key="1"/> <!-- 哪個孔 -->
+    <field id="2" name="times" type="u32"/> <!-- 第幾次插上的那支 -->
+  </message>
+  <message event="keyboard.found"> <!-- 插著一個鍵盤 -->
+    <field id="1" name="port" type="u16" key="1"/> <!-- 哪個孔 -->
+    <field id="2" name="times" type="u32"/> <!-- 第幾次插上 -->
+  </message>
+  <message event="keyboard.gone"> <!-- 鍵盤拔掉了 -->
+    <field id="1" name="port" type="u16" key="1"/> <!-- 哪個孔 -->
+    <field id="2" name="times" type="u32"/> <!-- 第幾次插上的那個 -->
+  </message>
+
+  <!-- 網路：哪張卡看是誰送的，不用帶 -->
+  <message event="link.query"/> <!-- 問線接上了沒 -->
+  <message event="link.up"> <!-- 線剛接上 -->
+    <field id="1" name="times" type="u32"/> <!-- 第幾次接上 -->
+  </message>
+  <message event="link.on"> <!-- 線本來就接著 -->
+    <field id="1" name="times" type="u32"/> <!-- 第幾次接上；變了就是中間斷過 -->
+  </message>
+  <message event="link.down"/> <!-- 線沒接，或在重設 -->
+  <message event="link.none"/> <!-- 沒有這張卡，或放棄了 -->
+  <message event="net.query"/> <!-- 問網路通了沒 -->
+  <message event="net.up"/> <!-- 網路通了 -->
+  <message event="net.down"/> <!-- 網路斷了 -->
+
+  <!-- 終端機 -->
+  <message event="term.query"/> <!-- 問終端機能不能用 -->
+  <message event="term.ready"/> <!-- 可以打字 -->
+  <message event="term.gone"/> <!-- 暫時不行 -->
+  <message event="term.none"/> <!-- 這台沒有 -->
+  <message event="session.lock"> <!-- 鎖定，或換人用 -->
+    <field id="1" name="terminal" type="u8" key="1"/> <!-- 哪個終端機 -->
+  </message>
+  <message event="cmd.gdb"> <!-- 用 gdb 看一支服務 -->
+    <field id="1" name="service" type="u8"/> <!-- 哪一支服務 -->
+  </message>
+
+  <!-- 畫面 -->
+  <message event="screen.want"/> <!-- z-gfx 要畫 -->
+  <message event="screen.yours"/> <!-- 給 z-gfx 畫 -->
+  <message event="screen.back"/> <!-- z-gfx 還回來 -->
+  <message event="screen.none"/> <!-- 這台沒有螢幕 -->
+
+  <!-- AI 診斷 -->
+  <message event="role.monitor"/> <!-- 你值班 -->
+  <message event="role.train"/> <!-- 你去訓練 -->
+  <message event="fix.propose"> <!-- 提案：換回內建的圖 -->
+    <field id="1" name="service" type="u8"/> <!-- 哪一支服務 -->
+  </message>
+  <message event="fix.accepted"> <!-- 提案撐過試用 -->
+    <field id="1" name="service" type="u8"/> <!-- 哪一支服務 -->
+  </message>
+  <message event="fix.rejected"> <!-- 提案不行 -->
+    <field id="1" name="service" type="u8"/> <!-- 哪一支服務 -->
+  </message>
+
+  <!-- 服務的狀況和除錯 -->
+  <message event="service.fault"> <!-- 有服務當掉 -->
+    <field id="1" name="service" type="u8" key="1"/> <!-- 哪一支服務 -->
+    <field id="2" name="kind" type="u8"/> <!-- 為什麼停下來：核心的 FaultKind（zeton/abi.h）；0 = 不是故障訊息來的，例如卡住 -->
+  </message>
+  <message event="service.trap"> <!-- 停在停點、中斷點 -->
+    <field id="1" name="service" type="u8" key="1"/> <!-- 哪一支服務 -->
+    <field id="2" name="kind" type="u8"/> <!-- 為什麼停下來：核心的 FaultKind -->
+  </message>
+  <message event="service.held"> <!-- 停好了 -->
+    <field id="1" name="service" type="u8" key="1"/> <!-- 哪一支服務 -->
+  </message>
+  <message event="service.up"> <!-- 在跑了 -->
+    <field id="1" name="service" type="u8" key="1"/> <!-- 哪一支服務 -->
+  </message>
+  <message event="service.gone"> <!-- 被重啟或收掉 -->
+    <field id="1" name="service" type="u8" key="1"/> <!-- 哪一支服務 -->
+  </message>
+  <message event="debug.hold"> <!-- 停著，先別重啟 -->
+    <field id="1" name="service" type="u8" key="1"/> <!-- 哪一支服務 -->
+  </message>
+  <message event="debug.resume"> <!-- 讓它繼續 -->
+    <field id="1" name="service" type="u8" key="1"/> <!-- 哪一支服務 -->
+  </message>
+  <message event="debug.done"> <!-- 現場抄完了 -->
+    <field id="1" name="service" type="u8" key="1"/> <!-- 哪一支服務 -->
+  </message>
+  <message event="cmd.restart"> <!-- 重啟它 -->
+    <field id="1" name="service" type="u8" key="1"/> <!-- 哪一支服務 -->
+  </message>
+
+  <!-- 測試服務（z-demo、z-peer、z-echo） -->
+  <message event="number"> <!-- z-demo 給一個數字。z-peer 用多一個欄位的定義（services/peer/newer.xml） -->
+    <field id="1" name="value" type="u64"/> <!-- 多少 -->
+  </message>
+  <message event="number.back"> <!-- z-peer 加一還回來 -->
+    <field id="1" name="value" type="u64"/> <!-- 多少 -->
+  </message>
+  <message event="ball"/> <!-- 圖上直接送的 -->
+  <message event="ball.back"/> <!-- 還回來 -->
+  <message event="noise"/> <!-- 一直送到滿 -->
+  <message event="nothing"/> <!-- z-demo 不收的 -->
+  <message event="done2"/> <!-- 名稱只是像結果，要收得到 -->
+  <message event="errors"/> <!-- 同上 -->
+  <message event="hello"/> <!-- 給用 invoke 叫起來的 z-echo -->
+  <message event="finish"/> <!-- 叫 z-echo 結束 -->
+  <message event="echo.ready"/> <!-- z-echo 好了 -->
+  <message event="echo.reply"/> <!-- z-echo 回答 -->
+</messages>

@@ -16,13 +16,17 @@ class watcher {
 
     static const svc::Scene& scene() { return *reinterpret_cast<const svc::Scene*>(svc::kSceneVa); }
 
+    static uint32_t faulted() { return zt::get<msg::service_fault>().service & 15; }
+
   public:
+    void fill(msg::fix_propose& m) { m.service = uint8_t(looking); } // 只有「哪一支」：目前的辦法只有換回內建的圖
+
     ZT_ENTER(watcher, standby) {}
     ZT_ENTER(watcher, monitoring) { if (pending) zt::post("fault.pending"); }
-    ZT_ON(watcher, monitoring, service_fault) { pending |= 1u << (zt::data() & 15); }
-    ZT_ON(watcher, proposing, service_fault) { pending |= 1u << (zt::data() & 15); }
+    ZT_ON(watcher, monitoring, service_fault) { pending |= 1u << faulted(); }
+    ZT_ON(watcher, proposing, service_fault) { pending |= 1u << faulted(); }
     ZT_ENTER(watcher, diagnosing) {
-        looking = zt::same(zt::event(), "service.fault") ? uint32_t(zt::data() & 15) : uint32_t(__builtin_ctz(pending | 1u << 15));
+        looking = zt::same(zt::event(), "service.fault") ? faulted() : uint32_t(__builtin_ctz(pending | 1u << 15));
         pending &= ~(1u << looking);
         const volatile auto& e = scene().e[looking];
         const uint32_t times = e.same_state;
@@ -40,10 +44,7 @@ class watcher {
         zt::log(line);
         zt::post(fix ? "fix.ready" : "fix.unknown");
     }
-    ZT_ENTER(watcher, proposing) {
-        zt::with(looking);                  // 提案的內容只有「哪一支」：目前的辦法只有換回內建的圖
-        zt::timeout(5000);
-    }
+    ZT_ENTER(watcher, proposing) { zt::timeout(5000); }
     ZT_ENTER(watcher, training) { pending = 0; } // 不值班：記下來的已經不歸我看
 };
 

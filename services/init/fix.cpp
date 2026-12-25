@@ -18,7 +18,7 @@ class fix {
     scxml::Chart* chart;
     bool busy;
     int target, asker;               // 正在處理哪一支、誰提的
-    int sender;                      // 現在這個 event 是誰送的
+    int sender, wanted;              // 現在這個提案是誰送的、要換哪一支
     uint64_t deadline;
 
     void note(FixStep step) {        // 記下來。測試：記完、還沒動手時害死自己
@@ -33,6 +33,9 @@ class fix {
     void say_it(const char* what) { Line().s("[z-init] fix: ").s(g_services[target].name).s(what).end(); }
 
   public:
+    void fill(msg::fix_accepted& m) { m.service = uint8_t(target); }
+    void fill(msg::fix_rejected& m) { m.service = uint8_t(wanted); }
+
     ZT_ENTER(fix, adopt) {
         const auto step = FixStep(table().fix_step);
         const uint32_t id = table().fix_target;
@@ -73,6 +76,7 @@ class fix {
     }
 
     bool load() {
+        zt::fills<fix>();
         scxml::Hooks h;
         h.ctx = this;
         h.on_enter = [](void* self, int, const char* st) { zt::each_action("fix", zt::On::Enter, st, nullptr, [&](const zt::Binding& b) { b.fn(self); }); };
@@ -80,11 +84,11 @@ class fix {
             fix& self = *static_cast<fix*>(p);
             if (eq(to, "#_service")) return restart(self.target);
             const int who = scxml::api().is(self.chart, "trial") && eq(ev, "fix.rejected") ? self.sender : self.asker; // 試用中又有人提案：回給那一位
-            if (eq(to, "#_asker") && who >= 0) send_event(who, ev, uint64_t(self.target));
+            if (eq(to, "#_asker") && who >= 0) send_event(who, ev, zt::fill("fix", p, ev));
         };
         const zt::ChartText& c = builtin_chart("z-fix.scxml");
         arena = scxml::Arena{heap, sizeof heap, 0};
-        target = asker = sender = -1;
+        target = asker = sender = wanted = -1;
         g_why = "out of memory";
         chart = scxml::api().create(&arena);
         return chart && scxml::api().load(chart, c.begin, size_t(c.end - c.begin), &arena, 0, &h, &g_why) && has_states(chart, kStates, &g_why);
@@ -108,6 +112,7 @@ class fix {
 
     void propose(int from, int id) {
         sender = from;
+        wanted = id;
         if (in("idle")) { target = id; asker = from; }
         event("fix.propose");
     }

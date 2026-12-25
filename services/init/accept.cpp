@@ -254,7 +254,7 @@ void run_services() {
     restart(demo); // 叫它起來的那一方沒了
     check("an invoked service does not outlive its owner", ok && entry(echo).state == State::Off && idle());
     { // 上一代留在通道裡的：不能當成下一代送的，下一代也收不到
-        ok = svc::push(from_service(demo), svc::RingOp::Invoke, 5, "z-echo") && svc::push(to_service(demo), svc::RingOp::Event, 0, "work");
+        ok = svc::push(from_service(demo), svc::RingOp::Invoke, svc::number(5), "z-echo") && svc::push(to_service(demo), svc::RingOp::Event, {}, "work");
         life_stop(demo, false);
         ok = ok && life_in(demo, "off") && from_service(demo).tail == from_service(demo).head && to_service(demo).tail == to_service(demo).head;
         life_start(demo, 0, 0);

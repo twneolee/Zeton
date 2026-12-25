@@ -50,7 +50,16 @@ class service {
 
     void result(const char* ev) { scxml::api().raise(chart, ev); } // 動作的結果：比排隊中的外部事件先處理
 
+    template <class M> bool tell(M m) { fill(m); return tell_debugd(id, M::kName, svc::pack(m)); }
+
   public:
+    // 圖上送出去的都說是哪一支
+    void fill(msg::service_fault& m) { m = {.service = uint8_t(id), .kind = uint8_t(g_last.id == id ? uint32_t(g_last.kind) : 0)}; }
+    void fill(msg::service_trap& m) { m = {.service = uint8_t(id), .kind = uint8_t(g_last.kind)}; }
+    void fill(msg::service_up& m) { m.service = uint8_t(id); }
+    void fill(msg::service_held& m) { m.service = uint8_t(id); }
+    void fill(msg::service_gone& m) { m.service = uint8_t(id); }
+
     ZT_ENTER(service, adopt) {
         const Entry& e = entry(id);
         switch (e.state) {
@@ -100,7 +109,7 @@ class service {
         if (!trap && !g_quiet) report_fault(id);
         cause = Cause::Fault;
         if (!trap) write_scene(id);
-        if (g_last.id == id && g_last.kept && tell_debugd(id, trap ? "service.trap" : "service.fault", g_last.kind)) {
+        if (g_last.id == id && g_last.kept && (trap ? tell(msg::service_trap{}) : tell(msg::service_fault{}))) {
             deadline = now() + g_info->clock_hz / 2;
             return;
         }
@@ -166,6 +175,7 @@ class service {
         state = "-";
     }
     bool load(const char* text, size_t size, const char** why) {
+        zt::fills<service>();
         arena.used = 0;
         scxml::Hooks h;
         h.ctx = this;
@@ -173,9 +183,10 @@ class service {
         h.on_exit = [](void* self, int, const char*) { static_cast<service*>(self)->deadline = 0; };
         h.send = [](void* self, int, const char* ev, const char* to) { // 對方不在、或說的就是它：不用告訴誰
             const int id = static_cast<service*>(self)->id;
-            if (eq(to, "#z-debugd")) tell_debugd(id, ev);
+            const svc::Body body = zt::fill("service", self, ev);
+            if (eq(to, "#z-debugd")) tell_debugd(id, ev, body);
             else if (eq(to, "#_fix")) fix_fault(id);
-            else if (const int ai = find_service(to + 1); ai >= 0 && ai != id && life_in(ai, "running")) send_event(ai, ev, uint64_t(id)); // #z-taiji
+            else if (const int ai = find_service(to + 1); ai >= 0 && ai != id && life_in(ai, "running")) send_event(ai, ev, body); // #z-taiji
         };
         *why = "out of memory";
         chart = scxml::api().create(&arena);

@@ -16,8 +16,8 @@ template <class T> T& outside(int id, int page) { return *reinterpret_cast<T*>(k
 void clear_page(void* p) { memset(p, 0, kPage); }
 void ring_bell(uint32_t slot) { Msg m; m.mr[0] = 1; ipc(Op::Send, slot, m); }
 
-bool push_to(int id, svc::RingOp op, uint64_t data, const char* name) {
-    if (!svc::push(to_service(id), op, data, name)) return false;
+bool push_to(int id, svc::RingOp op, const svc::Body& body, const char* name) {
+    if (!svc::push(to_service(id), op, body, name)) return false;
     ring_bell(base(id) + kServiceNote);
     return true;
 }
@@ -45,7 +45,7 @@ void publish(int id) {
     }
 }
 void tell_owner(int owner, svc::RingOp op, int handle) {
-    if (owner) push_to(owner - 1, op, uint64_t(handle), nullptr);
+    if (owner) push_to(owner - 1, op, svc::number(uint64_t(handle)), nullptr);
 }
 
 static uint32_t* where_of(int id) { return reinterpret_cast<uint32_t*>(kWhereVa) + uint32_t(id) * kSlotsPer; }
@@ -402,6 +402,13 @@ bool refuse(int id, const char* ev) {
     return true;
 }
 
+// 是這幾種 event 之一：它說的是哪一支服務。-1 = 不是，或沒有這支
+template <class... M> int says(const svc::EventRing::Entry& e) {
+    int who = -1;
+    ([&] { if (eq(e.name, M::kName)) who = svc::unpack<M>(e.body).service; }(), ...);
+    return who < g_count ? who : -1;
+}
+
 void pump(int id) { // 服務送來的事件、請求
     svc::EventRing::Entry e;
     for (int n = 0; n < 64; ++n) {
@@ -415,25 +422,26 @@ void pump(int id) { // 服務送來的事件、請求
         case svc::Pop::Ok: break;
         }
         const int owner = entry(id).owner;
+        const uint64_t number = svc::number_of(e); // Event 類以外的
         switch (e.op) {
         case svc::RingOp::ToParent:
-            if (owner && !refuse(id, e.name)) push_to(owner - 1, svc::RingOp::Event, 0, e.name);
+            if (owner && !refuse(id, e.name)) push_to(owner - 1, svc::RingOp::Event, svc::body_of(e), e.name);
             break;
         case svc::RingOp::ToChild:
-            if (int c = child_of(id, e.data); c >= 0 && !refuse(id, e.name)) push_to(c, svc::RingOp::Event, 0, e.name);
+            if (int c = child_of(id, e.child); c >= 0 && !refuse(id, e.name)) push_to(c, svc::RingOp::Event, svc::body_of(e), e.name);
             break;
         case svc::RingOp::Invoke: {
             const int c = find_service(e.name);
             const char* why = nullptr;
-            if (e.data >= 8 || c < 0 || !(g_services[id].may_invoke >> c & 1)) why = "not allowed by services.xml";
+            if (number >= 8 || c < 0 || !(g_services[id].may_invoke >> c & 1)) why = "not allowed by services.xml";
             else if (!life_in(c, "off")) why = life_in(c, "gave_up") ? "given up" : "already running";
-            else { life_start(c, id + 1, int(e.data)); break; } // 起不來的話，它的圖會通知叫它的人
+            else { life_start(c, id + 1, int(number)); break; } // 起不來的話，它的圖會通知叫它的人
             if (!g_quiet) Line().s("[z-init] ").s(g_services[id].name).s(" invokes ").s(e.name).s(": ").s(why).end();
-            push_to(id, svc::RingOp::InvokeError, e.data, nullptr);
+            push_to(id, svc::RingOp::InvokeError, svc::number(number), nullptr);
             break;
         }
         case svc::RingOp::Cancel:
-            if (int c = child_of(id, e.data); c >= 0) life_stop(c, false);
+            if (int c = child_of(id, number); c >= 0) life_stop(c, false);
             break;
         case svc::RingOp::Done:
             if (!owner) break; // 開機就啟動的：留著，看板上看得到它結束了
@@ -442,16 +450,15 @@ void pump(int id) { // 服務送來的事件、請求
         case svc::RingOp::ToInit: {
             static const char* const drawing[] = {"screen.want", "screen.back"}; // 只有拿到畫面的那支可以說
             for (const char* k : drawing) if (eq(e.name, k) && g_services[id].need & kNeedScreen) screen_event(k);
-            if (eq(e.name, "fix.propose") && g_services[id].need & kNeedScene && e.data < uint64_t(g_count)) fix_propose(id, int(e.data));
-            static const char* const known[] = {"debug.hold", "debug.resume", "debug.done", "cmd.restart"};
-            bool ok = false;
-            for (const char* k : known) ok |= eq(e.name, k);
-            if (ok && g_services[id].need & kNeedDebug && e.data < uint64_t(g_count) && e.data != uint64_t(id)) life_command(int(e.data), e.name);
+            const int fix = says<msg::fix_propose>(e);
+            if (fix >= 0 && g_services[id].need & kNeedScene) fix_propose(id, fix);
+            const int who = says<msg::debug_hold, msg::debug_resume, msg::debug_done, msg::cmd_restart>(e);
+            if (who >= 0 && who != id && g_services[id].need & kNeedDebug) life_command(who, e.name);
             break;
         }
         case svc::RingOp::Broken:
             ++g_broken;
-            if (e.data < uint64_t(g_count) && !g_quiet) Line().s("[z-init] ").s(g_services[id].name).s(": the channel from ").s(g_services[e.data].name).s(" was corrupted, its events are lost").end();
+            if (number < uint64_t(g_count) && !g_quiet) Line().s("[z-init] ").s(g_services[id].name).s(": the channel from ").s(g_services[number].name).s(" was corrupted, its events are lost").end();
             break;
         default: break;
         }
@@ -488,7 +495,7 @@ void copy_status(int id, char (&state)[64], char (&event)[48]) {
     grab(state, status_of(id).state, 64);
     grab(event, status_of(id).event, 48);
 }
-bool send_event(int id, const char* ev, uint64_t data) { return push_to(id, svc::RingOp::Event, data, ev); }
+bool send_event(int id, const char* ev, const svc::Body& body) { return push_to(id, svc::RingOp::Event, body, ev); }
 
 bool service_build(int id, bool* refused) {
     Entry& e = entry(id);
@@ -556,9 +563,9 @@ bool service_wake(int id) {
     m.mr[0] = r.mr[0];
     return ipc(Op::Reply, kReply + uint32_t(id), m) == Status::Ok;
 }
-bool tell_debugd(int id, const char* ev, uint64_t kind) {
+bool tell_debugd(int id, const char* ev, const svc::Body& body) {
     const int dbg = service_needing(kNeedDebug);
-    return dbg >= 0 && dbg != id && life_in(dbg, "running") && send_event(dbg, ev, uint64_t(id) | kind << 8);
+    return dbg >= 0 && dbg != id && life_in(dbg, "running") && send_event(dbg, ev, body);
 }
 
 // ---- 只做一次的準備 ----

@@ -117,6 +117,33 @@ void check_init_sends(const scxml::XmlElement* e) {
         check_init_sends(c);
     }
 }
+// event 名稱照點分段比對：寫 drain 的轉移也會收到 drain.cancel。同一張圖上兩個都有，多半是取錯名稱。
+// 故意接一整類的（error.*、peer.up 接 peer.up.z-x、done）不算
+void check_prefixes(const std::string& file, const scxml::XmlElement* root) {
+    std::vector<std::string> all;
+    auto collect = [&](auto& self, const scxml::XmlElement* e) -> void {
+        for (auto* c = e->first_child; c; c = c->next_sibling) {
+            if (const char* ev = scxml::xml_attr(c, "event"); ev && !std::strcmp(scxml::xml_local(c->tag), "transition")) {
+                const std::string s = ev;
+                for (size_t i = 0; (i = s.find_first_not_of(" \t\r\n", i)) != std::string::npos;) {
+                    const size_t n = s.find_first_of(" \t\r\n", i);
+                    const std::string one = s.substr(i, n == std::string::npos ? n : n - i);
+                    i = n == std::string::npos ? s.size() : n;
+                    if (one.find('*') == std::string::npos && !svc::reserved(one.c_str())) all.push_back(one);
+                }
+            }
+            self(self, c);
+        }
+    };
+    collect(collect, root);
+    std::string told;
+    for (const auto& a : all)
+        for (const auto& b : all)
+            if (b.size() > a.size() && !b.compare(0, a.size() + 1, a + ".") && told.find(" " + b + ">" + a + " ") == std::string::npos) {
+                told += " " + b + ">" + a + " ";
+                error(file + ": a transition for \"" + a + "\" also takes \"" + b + "\"; rename one of them");
+            }
+}
 // state 名稱就是函式名稱，所以不能是 C++ 保留字
 void check_names(const std::string& file, const scxml::Chart* chart) {
     static const char* const words[] = {
@@ -210,6 +237,7 @@ int main(int argc, char** argv) {
         l.name = l.chart->name();
         if (l.name + ".scxml" != l.file) error(l.file + ": name=\"" + l.name + "\" does not match the file name");
         check_names(l.file, l.chart);
+        check_prefixes(l.file, l.root);
         loaded.push_back(l);
     }
     if (g_errors) return 1;

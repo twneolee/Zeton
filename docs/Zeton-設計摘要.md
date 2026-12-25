@@ -241,7 +241,7 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 
 - **太極／陽／陰（supervisor 層）**：
   - 陽（群組 1）、陰（群組 2）同時運作，負責監控與訓練。
-  - 太極平衡兩者；陰陽必要時互換角色。taiji 的狀態是 `yang_monitors`／`yin_monitors`，事件是 `taiji.role.monitor`／`taiji.role.train`。
+  - 太極平衡兩者；陰陽必要時互換角色。taiji 的狀態是 `yang_monitors`／`yin_monitors`，事件是 `role.monitor`／`role.train`（P3 起，原本是 `taiji.role.*`）。
 - AI 模組可以熱抽換：故障時在執行期換上新的。
 - **自我修復**流程：
   1. 偵測模組在哪裡、為什麼失敗（statemap＋z-debugd）

@@ -2,7 +2,7 @@
 
 > 對應 `Zeton-設計摘要.md` §12.2 路線圖的第 2 階段：z-debugd → z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool，並把現有模組搬出核心。
 >
-> - 寫於 2026-12-23，設計完成，**P0、P1、P2 已做完**（P2 在 2026-12-25 完整測試 90 種全過），下一步是 P3，要先補完 z-gfx 的圖。階段一已全部做完，和本文有關的差異見 `Zeton-階段一-微核心原型設計.md`（以下稱「階段一」）§10.9。
+> - 寫於 2026-12-23，設計完成，**P0、P1、P2 已做完**（P2 在 2026-12-25 完整測試 90 種全過），下一步是 P3，要用的圖都已補完（§6.1、§9.1）。階段一已全部做完，和本文有關的差異見 `Zeton-階段一-微核心原型設計.md`（以下稱「階段一」）§10.9。
 > - 路徑從 Zeton 版本庫的根目錄算起。標 **〔定〕** 的是這份設計做的決定；標 **〔待確認〕** 的要使用者決定（目前沒有；決定過的在 §14）。
 > - R1–R16 是 `Zeton-設計推演-2-Z-OS對話整理.md` 的需求編號。
 
@@ -165,6 +165,20 @@ struct EventRing {                 // 一頁；只有一個寫的人、一個讀
 - 動作結束以後才發生的事（中斷、時間到、別人回覆）照舊走外部。
 - 核心和 loader 不用改：它們一次只送一個結果，處理完才送下一個，前面不會有別的在排。
 - 圖不用改。內部的 event 會一直處理到沒有為止，所以圖上只靠結果就能繞的圈一定要有次數上限，不然外面的 event 永遠輪不到。現有的一個是 `z-service` 的 `starting`（`error.*`）→ `stopping`（`done`）→ `starting`，由 `limit` 擋住。
+
+**服務結束後，先清它和 z-init 之間的通道，再告訴別人〔定〕**（2026-12-25，P3）：兩個方向都清。順序是收回記憶體 → 清兩個方向的通道 → 寫 `peer.down` → 才啟動新的一代。
+
+- 為什麼：舊的一代留下的 event 會被當成新的一代送的。例如殘留的 `screen.want` 讓 z-init 把畫面交給還沒準備好的 z-gfx；殘留的 `screen.yours` 讓新的 z-gfx 以為輪到它畫，兩邊同時畫。
+- 除錯用的命令先前已經這樣做（§5.2），現在 z-init 的每條通道都照做。
+
+**`<send>` 的對象**，P3 新增四個（`scxml-check` 要認得）：
+
+| 對象 | 誰能用 | 送到哪裡 |
+|---|---|---|
+| `#z-init` | 一般服務 | z-init 裡收這個 event 的那張圖：`screen.*` 給 z-screen、`fix.*` 給 z-fix |
+| `#_service` | z-screen、z-fix | 某一支服務的 `z-service`：z-screen 指 z-gfx 那份，z-fix 指正在試的那支 |
+| `#_fix` | z-service | z-fix，但只在它正在試**這支**服務時才送到，其他時候不送，也不算錯 |
+| `#_asker` | z-fix | 送這次提案的那支 AI |
 
 **對方在不在**：清單裡有往來的服務會收到 `peer.up.<名稱>`、`peer.down.<名稱>`（圖上寫 `peer.down` 就全部都收）。做法（2026-12-24 定案，P0）：
 
@@ -494,8 +508,8 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 | 現在 | 之後 |
 |---|---|
 | `services/gfx/gfx.scxml` | `z-gfx.elf`：擁有 framebuffer（§9.1） |
-| `services/net/net.scxml` | `z-netd.elf`：圖保留，`nic.attached` 由 z-nicd 送 |
-| `ai/{taiji,yang,yin}/*.scxml` | `z-taiji.elf`、`z-yang.elf`、`z-yin.elf` |
+| `services/net/net.scxml` | P3 只從核心拿掉，不做成服務；`z-netd` 等 P7（圖在 `docs/charts/`） |
+| `ai/{taiji,yang,yin}/*.scxml` | `z-taiji.elf`、`z-yang.elf`、`z-yin.elf`；圖換成 `z-taiji.scxml` 和陽、陰共用的 `z-watcher.scxml` |
 | `supervisor.cpp` | 拆成 z-init（重啟）和 z-yang／z-yin（診斷），見下 |
 | `module_manager.cpp` | 刪掉 |
 | `bdm`、trace、命令信箱 | 都只留在開發版，z-init 載入後失效（§6.2） |
@@ -504,13 +518,27 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 ### 6.1 重啟歸 z-init，診斷歸 AI〔定〕
 
 1. 服務故障，z-init **立刻**照規則重啟，不等 AI。這是階段一已有的機制。
-2. 同時送 `service.fault` 給 z-taiji，z-taiji 依目前角色轉給值班的 z-yang 或 z-yin。圖裡的 `#_supervisor` 改成 `#z-taiji`。
-3. 值班的進入 `diagnosing`，看 z-debugd 抄下來的現場，提出修正：**換一份狀態圖**，或「沒辦法」。
-4. 修正交給 z-init。z-init 自己檢查（解析得過、必要的 state 都在），換上去；再故障就退回原本那份，並記住這份不行。
+2. 同時送 `service.fault` 給 z-taiji，z-taiji 轉給值班的 z-yang 或 z-yin。圖裡的 `#_supervisor` 改成 `#z-taiji`。
+3. 值班的進入 `diagnosing`，看**現場頁**，提出修正（`fix.propose`）：**換一份狀態圖**，或「沒辦法」（`fix.unknown`）。
+4. z-init 的 `z-fix` 檢查後換上去，重啟那支服務，**試用 30 秒**。30 秒內又故障就退回原本那份，並記住這份不行。一次只試一個，其他的直接回 `fix.rejected`。
 
-- 本階段的診斷仍是規則：同一個 state 連續故障，就換回內建的圖；已經是內建的，就回 `fix.unknown`。階段三把這一步換成模型，介面不變。
+圖都在 `docs/charts/`（2026-12-25 補完）：
+
+| 圖 | 誰跑 | 做什麼 |
+|---|---|---|
+| `z-taiji` | z-taiji | 選誰值班；值班的不在了就換另一支；要求互換時，對方也在才換 |
+| `z-watcher` | z-yang、z-yin 各一份 | 值班：找原因、提案；訓練：階段三才有內容 |
+| `z-fix` | z-init，一份 | 檢查提案、試用、退回 |
+| `z-service`、`z-init` | z-init | P3 新版在 `docs/charts/next/`，開發時換掉 `services/init/` 那兩張 |
+
+- **角色會重說**：z-taiji 每 10 秒、以及有服務起來時，再送一次 `role.monitor`／`role.train`。event 漏掉一次，最多 10 秒就補回來，不會一直沒人值班。
+- **z-watcher 一張圖兩支服務用**：class 是 `watcher`，兩個執行檔連同一份。框架要允許主圖的名稱和服務名稱不同。
+- **現場頁**：z-init 重啟服務前寫的（哪一支、停在哪個 state、第幾次、當掉的原因），z-taiji、z-yang、z-yin 只能讀。z-debugd 抄的完整現場照舊留給人看；AI 不靠它，z-debugd 不在時診斷照常。
+- 忙的時候又有服務當掉，值班的先記下來（`fault.pending`），做完手上的再看。
+
+- 本階段的診斷仍是規則：同一個 state 連續故障，就換回內建的圖；已經是內建的，就回 `fix.unknown`。所以提案只有「換回內建的圖」一種，不必傳圖的原文。階段三把這一步換成模型，介面不變。
 - **AI 不能直接動別的服務**：它只能提案，決定權在 z-init。AI 三支全死，系統只是少了診斷。
-- `z-taiji.scxml` 的 `ai.fault`：值班的那支自己故障時，z-init 送給 z-taiji，由另一支接手值班。
+- 值班的那支自己故障時，z-taiji 收到 `peer.down`，由另一支接手。原本的 `ai.fault` 不用了。
 
 ### 6.2 `bdm`：只留在開發版，z-init 載入後失效〔定〕（2026-12-23 使用者決定）
 
@@ -566,7 +594,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
   - 已用 `libs/scxml` 在主機端跑過上面的圖：正常開機在進 `idle` 前收掉、`error.root` 進 `degraded` 時還在、重試成功後收掉、`panic` 時收掉。
 - idle 執行緒兩種版本都有，就是上面那條。
 - z-debugd 還沒接手 trace 的那一小段，面板暫時沒有更新；服務的飛行紀錄照記，接手後補得回來。
-- **實機收日誌後自動重開機**（`docs/實機測試.md`，現在由 `bdm` 計時 20 秒）：改由 z-init 計時，時間到再請核心把日誌收尾、重開機（K8）。核心自己當掉時的自動重開機不變，仍由核心處理。z-init 兩隻都死時走下一項，同樣要先收尾日誌；這種開機在開發版也會重開，不停住。
+- **實機收日誌後自動重開機**（`docs/實機測試.md`，現在由 `bdm` 計時 20 秒）：改由 z-init 計時，時間到（`reboot.due`）再請核心把日誌收尾、重開機（K8）；圖是 `next/z-init.scxml` 的 `rebooting`，核心拒絕就回去照常照顧服務。核心自己當掉時的自動重開機不變，仍由核心處理。z-init 兩隻都死時走下一項，同樣要先收尾日誌；這種開機在開發版也會重開，不停住。
 - `root.lost`（兩隻 z-init 都死）改由核心直接處理，不再推動狀態圖：開發版印出兩隻 z-init 的現場後停住、保留記憶體給模擬器查；出貨版重開機。`degraded` 這個 state 只剩「開機時 z-init 起不來」一種情況。
 - 除了只在開機時用到的 `kernel.scxml`，核心不再有模組的可變資料，核心熱更新才有條件做。還留在映像裡、要另外搬的幾項，列在 `Zeton-系統熱更新設計.md` §3。
 
@@ -657,9 +685,36 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 ### 9.1 z-gfx
 
 - 擁有 framebuffer。提供「文字區塊」：上半部服務看板（z-init 的資料）、下半部 z-shell。
-- 沒有視窗、沒有圖形 API；那是之後的事。
-- z-init 留著 framebuffer 的權能。z-gfx 一死，z-init 馬上把看板畫回來，等 z-gfx 回來再交出去。
-- 圖裡的 `pci.display.found` → 載入驅動這條路保留，virtio-gpu 之後再接。
+- 沒有視窗；圖形只有 P6 的方塊、線、字（下面「在螢幕上看 state」）。
+- 圖裡的 `display.found` → `probing` → `native`（顯示卡驅動）保留，virtio-gpu 之後再接。
+
+**文字頁〔定〕**（2026-12-25，P3）：看板的字放在一塊共用記憶體，z-init 寫、z-gfx 只能讀。
+
+- z-gfx 每 100 ms 看一次，只畫有變的字。這件事不進圖。
+- z-gfx 不在時，z-init 自己從同一頁畫。所以換人畫時內容不會不見，畫面的樣子也一樣；看板的程式只有一份。
+- z-shell 之後有自己的文字頁，z-shell 寫、z-gfx 讀。
+- 停在停點時字還在，畫面只是不動。
+
+**誰在畫，由 z-init 的 `z-screen` 決定〔定〕**：任何時候只有一邊在畫。
+
+1. z-gfx 一進 `claiming` 就送 `screen.want`，1 秒沒回答再問。
+2. z-screen 先把「借給 z-gfx」記進服務表，再停筆，最後才送 `screen.yours`。z-init 當掉換另一隻，看服務表就知道現在歸誰。
+3. z-gfx 當掉：`peer.down.z-gfx` 要在**收回它的記憶體之後**才算數，z-init 這時才畫回看板。
+4. z-gfx 還在、但字變了 1 秒都沒畫：送 `cmd.restart` 給它的 `z-service`，由它重啟。停在停點不算。
+5. 沒有螢幕，或核心正在用畫面收日誌（實機測試）：回 `screen.none`，z-gfx 進 `headless`。
+
+**在螢幕上看 state**（2026-12-25 使用者提出）：分兩步。
+
+| | 樣子 | 什麼時候 | 誰畫 |
+|---|---|---|---|
+| 文字版 | 選一支服務，列出它所有的 state，標出現在在哪一個；旁邊是中文說明和最後一個 event | P3，和文字頁一起做 | z-gfx；它不在時是 z-init |
+| 流程圖 | 方塊、箭頭，現在的 state 亮起來，和 J.A.R.V.I.S 面板差不多 | P6 | 只有 z-gfx |
+
+- 文字版：state 的名稱和順序取自內建的圖，現在的 state 取自服務的狀態頁。縮排表示 state 包在哪一個裡面。鍵盤還沒做好以前，自動輪流顯示每支服務，每支 3 秒，剛當掉的優先；P4 起由 z-shell 的命令選。
+- 說明在 `.scxml` 的註解裡，執行檔裡的圖可能沒有帶註解，所以由建置工具另外抽成一張表。
+- 流程圖：z-gfx 加三種圖形——方塊、線、字。位置由建置工具先算好（和白板同一套排法），執行時不排版，只換顏色。
+- 流程圖由另一支服務畫，用 `start="invoke"` 需要時才載入，關掉就收掉；它只讀圖和狀態頁，不能動別的服務。`z-gfx.scxml` 不用為它改。
+- 兩種都只是看。要停、要單步，走 z-debugd（§5）。
 
 ### 9.2 z-fsd
 
@@ -862,11 +917,11 @@ struct TensorDesc {
 | P0 ✅ 2026-12-24 | `services.xml` 的 `<send>`、`after`、服務之間直接的事件通道（`libs/service`、留在服務外面的頁 S7 已做） | 兩支測試服務用 `<send>` 互傳；殺掉一支，另一支收到 `peer.down`、`peer.up`，通道照用 |
 | P1 ✅ 2026-12-24 | z-debugd：序列埠、核心日誌、trace 轉送、K6 | 模擬器面板看得到使用者空間服務的 state；殺掉 z-debugd，系統照常 |
 | P2 ✅ 2026-12-25 | GDB、停點命令、K1、K2、K4；流程照 §5.2 的四張圖和新的 `z-service` | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state；GDB 開著一分鐘、日誌超過一個環，連線不斷、z-debugd 沒有被重啟；停著時殺掉 z-debugd，服務會重啟、不會一直停著；gdb 不說再見就關掉，回得到文字模式 |
-| P3 | 5 個模組搬出去、`bdm` 改成 `kernel.scxml` 用 `<invoke>` 叫起的子圖（§6.2）、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 的子圖已經收掉；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
+| P3 | 先換上 P3 的圖（`docs/charts/` 的 z-gfx、z-screen、z-taiji、z-watcher、z-fix，和 `next/` 兩張）、文字頁和文字版的 state 清單（§9.1）；5 個模組搬出去、`bdm` 改成 `kernel.scxml` 用 `<invoke>` 叫起的子圖（§6.2）、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 的子圖已經收掉；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；換人畫時只有一邊在畫、看板的字不會不見；殺值班的 AI，另一支接手；提案換上去又當掉會退回；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
 | P4 | z-shell（序列埠） | §7 不需要裝置的指令全部能用 |
 | P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5；服務換版（§4.4） | `reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確；`update z-gfx` 換成會當的版本，自動退回，別的服務重啟次數是 0 |
 | P5b | 執行中加入、移除服務（§4.5） | 執行中加入一支清單裡沒有的測試服務，和現有服務互傳；不同意就什麼都沒變；會當的自動移除；加入、移除 1000 次用量不變；別的服務重啟次數是 0 |
-| P6 | z-inputd、z-shell 上螢幕 | 不接序列埠也能操作 |
+| P6 | z-inputd、z-shell 上螢幕；在螢幕上看流程圖（§9.1） | 不接序列埠也能操作；選一支服務，現在的 state 會亮，服務換 state 時跟著變 |
 | P7 | z-nicd（每張卡一份）、z-netd、z-debugd 走網路（§5.6）、介面用 `<invoke>` 選（§5.7）；z-nicd 另外做實機那張網路卡 | 拔掉網路線會自動換回序列埠；DHCP 拿到位址、ping 得到、日誌送得出去；殺 z-nicd 1000 次沒有記憶體被寫壞；兩張卡時拔掉一張，新的連線改走另一張 |
 | P7b | 用共用記憶體交接（§4.4）：z-blkd、z-nicd、z-netd、z-gfx、z-fsd | 每支換成同一版 1000 次：讀寫中的檔案內容正確、封包不多不少、畫面不閃、裝置沒有被重設；停頓時間有量測；交接的每一步各殺新版、舊版、主 z-init 一次 |
 | P8 | z-tensor-pool | 測試服務連續傳 100 萬筆，內容正確、傳遞時沒有拷貝；殺任一方都收得回緩衝 |

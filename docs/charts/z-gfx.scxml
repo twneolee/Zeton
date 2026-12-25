@@ -1,18 +1,23 @@
-<!-- z-gfx：畫面：上半部看板，下半部 z-shell（階段二 §9.1）。骨架，取代 services/gfx 現在那張 -->
+<!-- z-gfx：畫面服務（階段二 §9.1，P3）。文字放在共用的文字頁，每 100 ms 看一次、只畫有變的字，不經過圖 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-gfx" initial="claiming">
-  <state id="claiming"> <!-- 接手畫面：向 z-init 拿 framebuffer -->
-    <transition event="done" target="framebuffer"/>
-    <transition event="error.*" target="headless"/> <!-- error.absent：沒有螢幕 -->
+  <state id="claiming"> <!-- 要畫面：z-init 說可以才畫，免得兩邊一起畫 -->
+    <onentry><send event="screen.want" target="#z-init"/></onentry>
+    <transition event="screen.yours" target="showing"/> <!-- 給你畫 -->
+    <transition event="screen.none" target="headless"/> <!-- 這台沒有螢幕 -->
+    <transition event="timeout" target="claiming"/> <!-- 1 秒沒回答，再問一次 -->
   </state>
-  <state id="framebuffer"> <!-- 基本畫面：直接畫在韌體給的畫面上 -->
-    <transition event="display.found" target="probing"/> <!-- 找到顯示卡（之後做） -->
+  <state id="showing" initial="framebuffer"> <!-- 畫面歸我：先整個重畫一次 -->
+    <transition event="error.*" target="headless"><send event="screen.back" target="#z-init"/></transition> <!-- error.map：畫面接不上，還給 z-init -->
+    <state id="framebuffer"> <!-- 基本畫面：直接畫在韌體給的畫面上 -->
+      <transition event="display.found" target="probing"/> <!-- 找到顯示卡（之後做） -->
+    </state>
+    <state id="probing"> <!-- 試顯示卡驅動：試的時候照舊用基本畫面（之後做） -->
+      <transition event="driver.ready" target="native"/> <!-- 驅動可以用 -->
+      <transition event="driver.lost timeout" target="framebuffer"/> <!-- 驅動不能用／5 秒沒好 -->
+    </state>
+    <state id="native"> <!-- 用顯示卡畫（之後做） -->
+      <transition event="driver.lost" target="framebuffer"/> <!-- 驅動當掉，退回基本畫面 -->
+    </state>
   </state>
-  <state id="probing"> <!-- 試顯示卡驅動：試的時候照舊用基本畫面（之後做） -->
-    <transition event="driver.ready" target="native"/> <!-- 驅動可以用 -->
-    <transition event="driver.lost timeout" target="framebuffer"/> <!-- 驅動不能用／5 秒沒好 -->
-  </state>
-  <state id="native"> <!-- 用顯示卡畫（之後做） -->
-    <transition event="driver.lost" target="framebuffer"/> <!-- 驅動當掉，退回基本畫面 -->
-  </state>
-  <state id="headless"/> <!-- 沒有螢幕：只走序列埠 -->
+  <state id="headless"/> <!-- 不畫：沒有螢幕，或畫面接不上；序列埠照常 -->
 </scxml>

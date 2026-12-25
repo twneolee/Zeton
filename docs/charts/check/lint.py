@@ -2,9 +2,10 @@
 import sys,glob,re,os
 import xml.etree.ElementTree as ET
 N='{http://www.w3.org/2005/07/scxml}'; C={}
-for f in sorted(glob.glob(sys.argv[1]+'/*.scxml')):
-    r=ET.parse(f).getroot(); n=r.get('name'); assert n==os.path.basename(f)[:-6]; C[n]=r
-HOST={'z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd'}; PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd']}
+F={}
+for f in sorted(glob.glob(sys.argv[1]+'/*.scxml'))+sorted(glob.glob(sys.argv[1]+'/next/*.scxml')): # next/ 是下一步要換上的新版，有就用它
+    r=ET.parse(f).getroot(); n=r.get('name'); assert n==os.path.basename(f)[:-6]; C[n]=r; F[n]=f
+HOST={'z-screen':'z-init','z-fix':'z-init','z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd'}; PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd']}
 match=lambda d,e: any(p=='*' or e==p.removesuffix('.*') or e.startswith(p.removesuffix('.*')+'.') for p in d.split())
 ev={n:[t.get('event') for t in r.iter(N+'transition')] for n,r in C.items()}
 bad=0
@@ -14,11 +15,12 @@ for n,r in C.items():
         if t.get('target') and t.get('target') not in ids: print(n,'沒有這個 state',t.get('target'));bad+=1
     for s in r.iter(N+'send'):
         e,t=s.get('event'),s.get('target')[1:]
-        to=PEER[n] if t=='_peer' else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
+        to=PEER[n] if t=='_peer' else {'_service':['z-service'],'_fix':['z-fix'],'_asker':['z-watcher'],'z-yang':['z-watcher'],'z-yin':['z-watcher'],'z-init':['z-screen','z-fix']}[t] if t in('_service','_fix','_asker','z-yang','z-yin','z-init') else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
+        if t=='z-init': to=[x for x in to if any(match(d,e) for d in ev[x])] or to
         for x in to:
             fam=[x]+[k for k,h in HOST.items() if h==x and n in PEER.get(k,[])]
             if not any(match(d,e) for y in fam for d in ev[y]): print(f'{n} 送 {e} 給 {x}，但沒人收');bad+=1
-    for l in open(f'{sys.argv[1]}/{n}.scxml'):
+    for l in open(F[n]):
         if '<state id' in l and '<!--' not in l or ('<transition' in l and 'event="done"' not in l and '<!--' not in l): print(n,'少註解',l.strip());bad+=1
         m=re.search(r'event="([^"]+)".*<!-- (.*) -->',l)
         if m and '<transition' in l and len(m[1].split())!=len(re.split('／',m[2])): print(n,'註解數不對',l.strip());bad+=1

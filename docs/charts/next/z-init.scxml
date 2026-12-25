@@ -1,0 +1,41 @@
+<!-- z-init：自己的角色，主、備、接手（階段一 §10.8）。P3 的新版：收日誌的開機改由它計時重開。取代 services/init 現在那張 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-init" initial="boot">
+  <state id="boot"> <!-- 開機：讀 InitInfo、服務清單 -->
+    <transition event="role.primary" target="primary"/> <!-- 當主的 -->
+    <transition event="role.standby" target="standby"/> <!-- 當備援 -->
+  </state>
+  <state id="standby"> <!-- 待命：每 100 ms 看主的心跳 -->
+    <transition event="peer.fault peer.stalled peer.handover" target="takeover"/> <!-- 主的當掉／卡住／交棒 -->
+  </state>
+  <state id="takeover" initial="suspend"> <!-- 接手 -->
+    <state id="suspend"> <!-- 停住舊的：不會有兩隻同時作主 -->
+      <transition event="done" target="check"/> <!-- 停住了 -->
+    </state>
+    <state id="check"> <!-- 核對服務表：可疑的先隔離 -->
+      <transition event="done" target="reclaim"/> <!-- 核對完 -->
+    </state>
+    <state id="reclaim"> <!-- 回收舊的：收回它的記憶體 -->
+      <transition event="done" target="primary"/> <!-- 接手完成，變成主的 -->
+    </state>
+  </state>
+  <state id="primary" initial="backup"> <!-- 當主的 -->
+    <transition event="reboot.due" target="rebooting"/> <!-- 收日誌的開機：20 秒到了 -->
+    <state id="backup"> <!-- 建立備援：再叫起一隻 z-init -->
+      <transition event="done" target="services"/> <!-- 備援好了 -->
+      <transition event="error.*" target="alone"/> <!-- 建不出來 -->
+    </state>
+    <state id="services"> <!-- 啟動服務：啟動還沒跑的、重建被隔離的 -->
+      <transition event="done" target="supervise"/> <!-- 都啟動了 -->
+      <transition event="peer.fault peer.stalled" target="backup"/> <!-- 備援當掉／卡住 -->
+    </state>
+    <state id="supervise"> <!-- 監督：平常都停在這裡 -->
+      <transition event="peer.fault peer.stalled" target="backup"/> <!-- 備援當掉／卡住 -->
+    </state>
+    <state id="alone"> <!-- 沒有備援：照樣監督，10 秒後再試 -->
+      <transition event="retry" target="backup"/> <!-- 10 秒到了 -->
+    </state>
+  </state>
+  <state id="rebooting"> <!-- 重開機：請核心把日誌收尾再重開（K8） -->
+    <transition event="error.*" target="supervise"/> <!-- error.denied：核心不肯，照常監督 -->
+  </state>
+</scxml>

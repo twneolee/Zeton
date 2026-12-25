@@ -46,6 +46,7 @@ template <class... A> bool ask(svc::DebugOp op, uint32_t id, A... args) {
 
 // ---- serial.cpp ----
 void tx(char c);                       // 不改換行
+void tx_ready();                       // 等到可以再送一個字
 int rx();                              // 沒有字是 -1
 
 // ---- flights.cpp ----

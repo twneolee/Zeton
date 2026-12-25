@@ -30,9 +30,11 @@ class debugd {
             const uint32_t end = ctl().count;
             if (at == end) return;
             if (end - at > ctl().size) at = end - ctl().size; // 落後太多：平常是核心補印過了
-            const char s[] = {logged(at), 0};
+            const char c = logged(at);
+            if (c == '\n') tx('\r');
+            tx_ready();             // 先等到可以送，再記、馬上送：中間被停掉才不會少一個字
             ctl().printed = at + 1; // 先記再印：核心等不及時會從這裡接下去
-            type(s);
+            tx(c);
         }
     }
     void command() { // z-shell（P4）做好以前，只認得這一個

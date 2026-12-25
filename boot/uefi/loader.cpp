@@ -460,6 +460,21 @@ class loader {
         log().dec(C.bi->boot_module_count).s(" boot module(s) loaded").end();
     }
 
+#if defined(__x86_64__)
+    static void caps_lock_led() { // 鍵盤控制器：0xED 設燈，4 = Caps Lock。沒有就算了
+        auto in = [](uint16_t p) { uint8_t v; asm volatile("inb %1, %0" : "=a"(v) : "Nd"(p)); return v; };
+        auto out = [&](uint8_t v) {
+            for (int i = 0; i < 100000 && in(0x64) & 2; ++i) {}
+            asm volatile("outb %0, %1" ::"a"(v), "Nd"(uint16_t(0x60)));
+            for (int i = 0; i < 100000 && !(in(0x64) & 1); ++i) {}
+            in(0x60); // 0xFA
+        };
+        if (in(0x64) == 0xFF) return;
+        out(0xED);
+        out(4);
+    }
+#endif
+
     ZT_ENTER(loader, exit_boot_services) {
         if (++C.ebs_attempts > 4) return fail("error.exit", "ExitBootServices keeps failing");
         if (C.ebs_attempts == 1) {
@@ -472,20 +487,35 @@ class loader {
                 dir->Close(dir);
             }
         }
-        splash::status("reading the memory map");
-        UINTN map_size = 0, map_key = 0, desc_size = 0;
+        // 記憶體地圖的緩衝區和檔案都先準備好：從拿地圖到交出控制權，中間不叫韌體做別的事；失敗過一次以後，韌體只剩一部分能用
+        UINTN map_key = 0, desc_size = 0;
         uint32_t desc_ver = 0;
-        C.bs->GetMemoryMap(&map_size, nullptr, &map_key, &desc_size, &desc_ver);
-        map_size += 8 * desc_size; // AllocatePool 本身會讓地圖變大
-        EFI_MEMORY_DESCRIPTOR* map = nullptr;
-        EFI_STATUS st = C.bs->AllocatePool(EfiLoaderData, map_size, reinterpret_cast<void**>(&map));
-        if (EFI_ERROR(st)) return fail("error.exit", "AllocatePool(memory map)", st);
-        st = C.bs->GetMemoryMap(&map_size, map, &map_key, &desc_size, &desc_ver);
-        if (EFI_ERROR(st)) {
-            C.bs->FreePool(map);
-            return report("error.mapkey");
+        static UINTN room = 0;
+        static EFI_MEMORY_DESCRIPTOR* map = nullptr;
+        if (!map) {
+            splash::status("reading the memory map");
+            if (C.root) { C.root->Close(C.root); C.root = nullptr; }
+            C.bs->GetMemoryMap(&room, nullptr, &map_key, &desc_size, &desc_ver);
+            room += 64 * desc_size; // 配置本身會讓地圖變大；重試時也可能再多幾筆
+            const EFI_STATUS got = C.bs->AllocatePool(EfiLoaderData, room, reinterpret_cast<void**>(&map));
+            if (EFI_ERROR(got)) return fail("error.exit", "AllocatePool(memory map)", got);
         }
-        // 先轉換好（ExitBootServices 之前不能再配置記憶體，之後不能再呼叫任何 boot service）；相鄰同種類合併
+        set_node(F.active_node, splash::Node::Done); // 最後一次畫：接著就是 kernel 的畫面
+        Line l;
+        l.s("leaving firmware, starting kernel (try ").dec(uint64_t(C.ebs_attempts)).s(")");
+        splash::status(l.text());
+        UINTN map_size = room;
+        EFI_STATUS st = C.bs->GetMemoryMap(&map_size, map, &map_key, &desc_size, &desc_ver);
+        if (!EFI_ERROR(st)) st = C.bs->ExitBootServices(C.image, map_key);
+        if (EFI_ERROR(st)) return report("error.mapkey"); // map key 失效：地圖在中間變了，狀態圖決定要不要重試
+        C.exited = true;
+        // 從這裡起不碰畫面：頁表還是韌體的，新筆電的 framebuffer 在 4 GB 以上（Acer TMP214-54：256 GB），交出控制權後不保證還對映著
+        splash::off();
+        log_boot_services_exited();
+#if defined(__x86_64__)
+        if (C.box) caps_lock_led(); // 收日誌的開機：燈亮 = 韌體交出控制權了（還沒有字可以看）
+#endif
+        // 相鄰同種類合併
         uint32_t count = 0;
         for (UINTN off = 0; off < map_size; off += desc_size) {
             auto* d = reinterpret_cast<EFI_MEMORY_DESCRIPTOR*>(reinterpret_cast<uint8_t*>(map) + off);
@@ -496,21 +526,12 @@ class loader {
                 continue;
             }
             if (count == kMaxMemoryRegions) {
-                C.bi->flags |= kBootFlagMemoryMapTruncated; // 還沒 ExitBootServices 也不能印（會改記憶體地圖）：kernel 印
+                C.bi->flags |= kBootFlagMemoryMapTruncated; // kernel 印
                 break;
             }
             C.bi->memory[count++] = {d->PhysicalStart, d->NumberOfPages, t, 0};
         }
         C.bi->memory_region_count = count;
-
-        set_node(F.active_node, splash::Node::Done); // 最後一次畫：接著就是 kernel 的畫面
-        splash::status("leaving firmware, starting kernel"); // 只寫 framebuffer，不會動到記憶體地圖
-        st = C.bs->ExitBootServices(C.image, map_key);
-        if (EFI_ERROR(st)) return report("error.mapkey"); // map key 失效：地圖在中間變了，狀態圖決定要不要重試
-        C.exited = true;
-        // 從這裡起不碰畫面：頁表還是韌體的，新筆電的 framebuffer 在 4 GB 以上（Acer TMP214-54：256 GB），交出控制權後不保證還對映著
-        splash::off();
-        log_boot_services_exited();
     }
 
     // ---------- 狀態圖 ----------

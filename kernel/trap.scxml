@@ -5,8 +5,8 @@
     <transition event="syscall" target="syscall"/> <!-- 程式要求做事 -->
     <transition event="timer" target="timer"/> <!-- 時間到了 -->
     <transition event="irq" target="irq"/> <!-- 鍵盤、網卡有事 -->
-    <transition event="spurious" target="leaving"/> <!-- 假中斷：進來了卻沒有事 -->
     <transition event="fault" target="fault"/> <!-- 程式出錯，例如讀空指標 -->
+    <transition event="spurious" target="leaving"/> <!-- 假中斷：進來了卻沒有事 -->
   </state>
   <state id="syscall"> <!-- 系統呼叫：檢查權能，照要求做 -->
     <transition event="fast" target="user"/> <!-- 快的 IPC：直接換到對方，不經排程 -->

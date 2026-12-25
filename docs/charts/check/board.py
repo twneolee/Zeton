@@ -140,13 +140,13 @@ if __name__=='__main__':
     pages={'p12':dict(at=12,name='基本服務（流程骨架）',parent=None)}
     T=lambda pg,y,t,**k: add(dict(page=pg,type='text',x=-24,y=y,text=t,**k))
     T('p12',-166,'基本服務：先畫流程，再寫程式',size='title')
-    T('p12',-88,'13 支服務、19 張圖，每支一個子頁，一支一支補。圖從 .scxml 自動產生，畫法照 UML 狀態圖。都用直譯器放在一起跑過，隨機當機、裝置出錯後能回到正常；驗的是流程，不是程式。z-debugd 已經補完整，可以開始寫。',wrap=1000)
+    T('p12',-88,'14 組、23 張圖，每組一個子頁，一支一支補。圖從 .scxml 自動產生，畫法照 UML 狀態圖。都用直譯器放在一起跑過，隨機當機、裝置出錯後能回到正常；驗的是流程，不是程式。z-debugd 做完了；P3 要用的 z-gfx 和 AI 診斷補完了，可以開始寫。下一支補 z-shell。',wrap=1000)
     rows={'r0':dict(at=0,a='服務',b='做什麼',c='圖（一張圖一個 class）',d='哪一步做',e='進度')}
     ds=[x for x in SV if x[0] not in('z-target','z-mailbox')]
     for k,(s,cs,p,t) in enumerate(ds,1): rows[f'r{k}']=dict(at=k,a=s,b='序列埠、日誌、GDB、停點' if s=='z-debugd' else t,c='z-debugd、z-gdb、z-target、z-mailbox' if s=='z-debugd' else '、'.join(cs),d=p,e={'z-debugd':'做完了（P2）','z-gfx':'流程補完了','AI 診斷':'流程補完了'}.get(s,'骨架'))
     add(dict(page='p12',type='table',x=-24,y=20,cols={'a':dict(at=1,w=150),'b':dict(at=2,w=280),'c':dict(at=3,w=330),'d':dict(at=4,w=110),'e':dict(at=5,w=240)},rows=rows))
     add(dict(page='p12',type='text',x=1130,y=20,wrap=400,text='**怎麼看圖**\n- 黑點：從這裡開始\n- 圓角方塊：state，第二行是中文說明\n- entry / 進來時執行；exit / 離開時執行\n- 事件 / 動作：不換 state，只做這件事\n- 箭頭：收到這個 event 就走過去，括號是說明\n- 大框裡面還有 state：在裡面任何一格都適用\n- 灰色：終點，不再自己動作\n- 灰色方框：這張圖的 class'))
-    add(dict(page='p12',type='text',x=1130,y=330,wrap=400,text='**畫圖時就抓到的錯**\n- z-usbd 正在認裝置時，z-usbblkd 重啟後來問會被漏掉，永遠等不到隨身碟\n- 兩顆磁碟共用一張圖：拔隨身碟會連累硬碟。改成每顆磁碟一份 z-disk\n- 兩張網路卡一樣，改成每張一份 z-link\n- z-inputd 送了沒有人收的 event，拿掉'))
+    add(dict(page='p12',type='text',x=1130,y=330,wrap=400,text='**畫圖時就抓到的錯**\n- z-usbd 正在認裝置時，z-usbblkd 重啟後來問會被漏掉，永遠等不到隨身碟\n- 兩顆磁碟共用一張圖：拔隨身碟會連累硬碟。改成每顆磁碟一份 z-disk\n- 兩張網路卡一樣，改成每張一份 z-link\n- z-inputd 送了沒有人收的 event，拿掉\n- 太極互換時不看對方在不在，會沒有人值班\n- 服務重啟時通道還留著舊的 event，兩邊會同時畫。改成先清通道'))
     for k,(s,cs,p,t) in enumerate(SV):
         pg=f'p{13+k}'; pages[pg]=dict(at=13+k,name=s,parent='p25' if s in('z-target','z-mailbox') else 'p12')
         T(pg,-150,s+'：'+t,size='title'); T(pg,-76,({'z-debugd':'P2 已經做完。綠色已經在跑，灰色是終點。','z-target':'P2 已經做完。綠色已經在跑。','z-mailbox':'P2 已經做完。','z-gfx':'流程補完了，P3 做。z-screen 由 z-init 跑，決定畫面歸誰，任何時候只有一邊在畫。','AI 診斷':'流程補完了，P3 做。重啟由 z-init 立刻做；AI 只找原因、提案，換不換由 z-init 決定。z-yang、z-yin 都跑 z-watcher。'}.get(s) or f'骨架，{p} 做。藍色是還沒做的，灰色是終點。之後補完整流程時先改 .scxml，再更新這一頁。'),wrap=1100)

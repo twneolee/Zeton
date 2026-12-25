@@ -35,7 +35,6 @@ class init {
         set_tick(100000);
         if (g_info->console_irq && console_owner() < 0) take_console();
         screen_start();
-        fix_start();
         result("done");
     }
     ZT_ENTER(init, backup) {
@@ -45,6 +44,7 @@ class init {
     }
     ZT_ENTER(init, services) {
         life_services();
+        fix_start();
         result("done");
     }
     ZT_ENTER(init, rebooting) { 
@@ -52,7 +52,10 @@ class init {
         call(abi::kSlotPower, Method::Reboot);
         result("error.denied"); // 會回來就是沒辦法重開
     }
-    ZT_ENTER(init, alone) { life_services(); }
+    ZT_ENTER(init, alone) {
+        life_services();
+        fix_start();
+    }
 
     bool load(const char* text, size_t size) {
         scxml::Hooks h;

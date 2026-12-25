@@ -106,7 +106,6 @@ bool map_outside() {
     set_tick(100000);
     console_init();
     screen_start();
-    fix_start();
     role("role.primary"); // → backup → services → supervise
     supervise();
 }

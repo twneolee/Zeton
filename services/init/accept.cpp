@@ -8,7 +8,7 @@
 namespace zeton::zi {
 
 namespace {
-enum : uint32_t { kStart = 0, kFaulted, kStuck, kPoison, kDamaged, kStorm, kDone = 100 };
+enum : uint32_t { kStart = 0, kFaulted, kStuck, kPoison, kDamaged, kFixSwitch, kFixUndo, kFixTry, kStorm, kDone = 100 };
 enum : uint32_t { kInjectFault = 1, kInjectSpin, kInjectDamage, kInjectBoth };
 
 void derail(int instance, uint64_t pc) { // 讓那隻從 pc 跑下去，不管它正在做什麼
@@ -353,6 +353,19 @@ bool undisturbed() {
            (gfx < 0 || (table().screen == (board_open() ? entry(gfx).generation : 0) && !board_drawing())) && in(demo, "idle") && goes(demo, "work", "work") && goes(demo, "back", "idle");
 }
 
+// z-fix 做到一半主的死掉：下一隻要接著做完。用 z-peer，先給它一張「換過的圖」（其實和內建的一樣）
+bool peer_runs(uint32_t from) { return (in(peer, "together") || in(peer, "again")) && status_of(peer).chart_from == from; }
+bool give_chart() {
+    uint64_t at = 0, len = 0;
+    const Service& s = g_services[peer];
+    return main_chart({file_data(s.elf), s.elf->size}, &at, &len) && reload_chart(peer, reinterpret_cast<const char*>(file_data(s.elf)) + at, uint32_t(len), nullptr) && until([] { return peer_runs(1); }, 3000);
+}
+void expect_fix_death(uint32_t phase, FixStep step) {
+    table().mark = table().takeovers;
+    table().phase = phase;
+    table().fix_poison = uint32_t(step);
+}
+
 void run_storm() { // 一直做事，做到一半隨時會死
     g_quiet = true;
     set_tick(1000);
@@ -428,10 +441,44 @@ void accept() {
     }
     case kDamaged:
         check("a damaged table entry isolates only that service", table().takeovers == table().mark + 1 && table().quarantined == 1 && idle() && goes(demo, "use", "online") && goes(demo, "back", "idle"));
+        check("z-peer gets another chart", give_chart());
+        expect_fix_death(kFixSwitch, FixStep::Switching);
+        fix_propose(-1, peer);
+        check("z-init dies while switching the chart", false);
+        finish_all();
+    case kFixSwitch: { // 換圖中：重做一次。新的圖是壞的，要退回——退到一半又死
+        const bool ok = table().takeovers == table().mark + 1 && until([] { return fix_in("trial") && peer_runs(0); }, 3000);
+        check("the next z-init finishes switching the chart", ok);
+        expect_fix_death(kFixUndo, FixStep::Undoing);
+        send_event(peer, "crash");
+        until([] { return false; }, 5000);
+        check("z-init dies while taking the chart back", false);
+        finish_all();
+    }
+    case kFixUndo: { // 退回中：重做一次，記住這份不行
+        const bool ok = table().takeovers == table().mark + 1 && until([] { return fix_in("idle") && peer_runs(1); }, 3000) && table().tried >> peer & 1 && !(table().builtin >> peer & 1);
+        check("the next z-init finishes taking the chart back", ok);
+        table().tried = table().tried & ~(1u << peer);
+        table().fix_ms = stress() ? 0 : 1500;
+        expect_fix_death(kFixTry, FixStep::Trying);
+        fix_propose(-1, peer);
+        check("z-init dies during the trial", false);
+        finish_all();
+    }
+    case kFixTry: { // 試用中：不再重啟它，時間從頭算；好的圖試滿才留著
+        const uint32_t gen = table().fix_generation;
+        bool ok = table().takeovers == table().mark + 1 && fix_in("trial") && until([] { return peer_runs(0); }, 3000) && entry(peer).generation == gen;
+        ok = ok && !until([] { return !fix_in("trial"); }, stress() ? 25000 : 1000) && until([] { return fix_in("idle"); }, stress() ? 10000 : 2000) && table().builtin >> peer & 1 && entry(peer).generation == gen;
+        check("the next z-init goes on with the trial and keeps a good chart", ok);
+        table().fix_ms = 0;
+        table().live[peer] = 0;
+        table().builtin = table().builtin & ~(1u << peer);
+        restart(peer);
         table().mark = table().takeovers;
         table().phase = kStorm;
         table().storm_left = stress() ? 300 : 20;
         [[fallthrough]];
+    }
     case kStorm: {
         run_storm();
         restart(demo);

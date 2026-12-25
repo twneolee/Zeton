@@ -171,6 +171,7 @@ struct Entry {                    // 只放編號和計數，不放指標
     uint8_t _pad[2];
     uint32_t check;
 };
+enum class FixStep : uint32_t { None, Switching, Trying, Undoing };
 struct Table {
     volatile uint64_t beat[2];    // 心跳
     volatile uint32_t takeovers;  // 接手過幾次
@@ -181,12 +182,16 @@ struct Table {
     volatile uint32_t live[kMaxServices]; // 除錯工具換上的狀態圖有多大；0 = 沒有
     volatile uint32_t builtin;    // 這些服務（位元 = 編號）不用開機檔換過的圖，改用內建的（fix.cpp）
     volatile uint32_t tried;      // 這些試過內建的圖，還是會當掉：不再試
+    volatile uint32_t fix_step, fix_target; // z-fix 做到哪一步（FixStep）、哪一支。先記再動手
+    volatile uint32_t fix_generation; // 那支服務第幾代是用內建的圖啟動的
     volatile uint32_t screen;     // 畫面借給了第幾代的 z-gfx；0 = z-init 自己畫（screen.cpp）
     char where[2][64];            // 兩隻各自在哪個 state
     // ---- 只給測試用 ----
     volatile uint32_t poison;     // 啟動這支（編號 + 1）就害死主 z-init
     volatile uint32_t unbuildable; // 這支（編號 + 1）一直啟動失敗
     volatile uint32_t inject;     // 備的要對主的做什麼（accept.cpp）
+    volatile uint32_t fix_poison; // z-fix 記下這一步就害死主 z-init
+    volatile uint32_t fix_ms;     // 試用多久，毫秒；0 = 30 秒
     volatile uint32_t storm_left, seed, quarantined, expect, mark;
     Entry e[kMaxServices];
 };
@@ -291,7 +296,7 @@ void screen_tick(uint32_t changes); // 每 100 ms：文字頁變到第幾次了
 
 // ---- fix.cpp：class fix，AI 的修正提案 z-fix.scxml ----
 bool fix_init();
-void fix_start();
+void fix_start();                 // 服務都認回來以後；已經在跑就不做事
 bool fix_in(const char* state);
 void fix_propose(int from, int id);
 void fix_fault(int id);           // 這支服務當掉了

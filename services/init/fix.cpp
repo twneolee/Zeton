@@ -1,7 +1,7 @@
 // Zeton z-init — class fix：z-fix.scxml（AI 的修正提案，階段二 §6.1）的程式全部在這裡
 //
-// 提案只有一種：把某支服務換回內建的圖。用哪張圖記在服務表（Table::builtin），換人接手也還在；
-// 正在試用的那一次不記：接手的 z-init 從 idle 開始，換上去的留著用。
+// 提案只有一種：把某支服務換回內建的圖。用哪張圖記在服務表（Table::builtin）。
+// 做到哪一步也記在服務表（Table::fix_step），**先記再動手**：做到一半當掉，接手的 z-init 重做一次，做兩次結果也一樣。
 #include "init.h"
 
 ZT_CHART("z-fix.scxml")
@@ -9,7 +9,7 @@ ZT_CHART("z-fix.scxml")
 namespace zeton::zi {
 
 namespace {
-const char* const kStates[] = {"idle", "checking", "trial", "reverting", nullptr};
+const char* const kStates[] = {"adopt", "idle", "checking", "applying", "trial", "reverting", nullptr};
 }
 
 class fix {
@@ -21,11 +21,31 @@ class fix {
     int sender;                      // 現在這個 event 是誰送的
     uint64_t deadline;
 
+    void note(FixStep step) {        // 記下來。測試：記完、還沒動手時害死自己
+        table().fix_target = uint32_t(target);
+        table().fix_step = uint32_t(step);
+        svc::fence();
+        if (table().fix_poison != uint32_t(step) || step == FixStep::None) return;
+        table().fix_poison = 0;
+        *reinterpret_cast<volatile int*>(g_info->magic - abi::kInitInfoMagic) = 1;
+    }
     void result(const char* ev) { scxml::api().raise(chart, ev); }
     void say_it(const char* what) { Line().s("[z-init] fix: ").s(g_services[target].name).s(what).end(); }
 
   public:
-    ZT_ENTER(fix, idle) { deadline = 0; }
+    ZT_ENTER(fix, adopt) {
+        const auto step = FixStep(table().fix_step);
+        const uint32_t id = table().fix_target;
+        if (step == FixStep::None || step > FixStep::Undoing || id >= uint32_t(g_count)) return result("fix.none");
+        target = int(id);
+        if (step == FixStep::Undoing) return result("fix.undoing");
+        // 記著「試用中」，但現在這一代不是用新的圖啟動的：不然試的是舊圖
+        result(step == FixStep::Trying && table().fix_generation == table().e[id].generation ? "fix.trying" : "fix.switching");
+    }
+    ZT_ENTER(fix, idle) {
+        deadline = 0;
+        note(FixStep::None);
+    }
     ZT_ENTER(fix, checking) {
         const uint32_t bit = 1u << target;
         if (table().e[target].state == State::Off) return result("error.off");
@@ -33,15 +53,21 @@ class fix {
         if (table().tried & bit) return result("error.tried");
         result("done");
     }
-    ZT_ENTER(fix, trial) {           // 先換好，圖才會送 cmd.restart
+    ZT_ENTER(fix, applying) {        // 先換好，圖才會送 cmd.restart
+        note(FixStep::Switching);
         table().builtin = table().builtin | 1u << target;
-        deadline = now() + 30 * g_info->clock_hz;
         say_it(": trying the built-in chart for 30 s");
+        result("done");
+    }
+    ZT_ENTER(fix, trial) {
+        note(FixStep::Trying);
+        deadline = now() + (table().fix_ms ? table().fix_ms * ms() : 30 * g_info->clock_hz);
     }
     ZT_ENTER(fix, reverting) {
+        deadline = 0;
+        note(FixStep::Undoing);
         table().tried = table().tried | 1u << target;
         table().builtin = table().builtin & ~(1u << target);
-        deadline = 0;
         say_it(": it faulted again, back to the chart it had");
         result("done");
     }
@@ -71,7 +97,13 @@ class fix {
         scxml::api().process(chart);
         busy = false;
     }
-    void start() { scxml::api().start(chart); }
+    void start() {
+        if (scxml::api().running(chart)) return;
+        busy = true;
+        scxml::api().start(chart);
+        scxml::api().process(chart);
+        busy = false;
+    }
     bool in(const char* st) const { return chart && scxml::api().is(chart, st); }
 
     void propose(int from, int id) {
@@ -79,7 +111,9 @@ class fix {
         if (in("idle")) { target = id; asker = from; }
         event("fix.propose");
     }
-    void fault(int id) { if (in("trial") && id == target) event("service.fault"); } // 別的服務當掉和這次試用無關
+    void fault(int id) { // 別的服務當掉和這次試用無關。applying：一重啟就起不來，先排著，進 trial 才處理
+        if ((in("trial") || in("applying")) && id == target) event("service.fault");
+    }
     void tick() {
         if (!deadline || now() < deadline) return;
         deadline = 0;

@@ -254,6 +254,7 @@ bool build(int id, uint32_t generation, bool invoked) {
     boot.clock_hz = g_info->clock_hz;
     for (int i = 0; i < 32; ++i) boot.name[i] = s.name[i];
     if (!live_install(id)) return false;
+    if (table().builtin >> id & 1 && table().fix_target == uint32_t(id)) table().fix_generation = generation;
     if (const uint32_t live = table().builtin >> id & 1 ? 0 : table().live[id]) {
         boot.chart_size = live;
         static_assert(svc::kStagePages <= kPeerCopy - kChartCopy);

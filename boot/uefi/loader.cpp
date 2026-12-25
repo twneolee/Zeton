@@ -34,9 +34,6 @@ namespace uefi {
 
 namespace {
 
-// OS loader 自訂的記憶體種類（UEFI 保留 0x80000000 以上給 OS loader）：在記憶體地圖上分得出 kernel 還要用的資料
-constexpr uint32_t kEfiZetonBootData = 0x80000057; // 'W'：BootInfo、開機模組 → MemoryType::BootModules
-
 // 每次開機都找同樣的位址，才找得到上次留下的。128 MiB 以上：韌體和 kernel 多半用不到；低的留給 RAM 很少的機器
 constexpr uint64_t kRamBase = kArchId == 0 ? 0 : kArchId == 1 ? 0x40000000 : 0x80000000;
 constexpr uint64_t kLogBoxAt[] = {0x10000000, 0x14000000, 0x18000000, 0x0C000000, 0x08000000, 0x06000000};
@@ -75,7 +72,6 @@ MemoryType map_type(uint32_t t) {
     case EfiACPIMemoryNVS: return MemoryType::AcpiNvs;
     case EfiMemoryMappedIO:
     case EfiMemoryMappedIOPortSpace: return MemoryType::Mmio;
-    case kEfiZetonBootData: return MemoryType::BootModules;
     default: return MemoryType::Reserved;
     }
 }
@@ -378,7 +374,7 @@ class loader {
         LogBox seen{}; // 沒找到時，第一個位址現在的開頭：看得出 RAM 是被清掉還是被改掉
         for (uint64_t off : kLogBoxAt) {
             EFI_PHYSICAL_ADDRESS a = kRamBase + off;
-            if (EFI_ERROR(C.bs->AllocatePages(AllocateAddress, EFI_MEMORY_TYPE(kEfiZetonBootData), kLogBoxBytes / 0x1000, &a))) continue; // 配置得到 = 真的是空閒的 RAM，才可以讀
+            if (EFI_ERROR(C.bs->AllocatePages(AllocateAddress, EfiLoaderData, kLogBoxBytes / 0x1000, &a))) continue; // 配置得到 = 真的是空閒的 RAM，才可以讀
             auto* b = reinterpret_cast<LogBox*>(a);
             if (!box) { seen.magic = b->magic; seen.version = b->version; seen.state = b->state; seen.written = b->written; seen.check = b->check; }
             if (logbox_valid(b)) {
@@ -433,7 +429,7 @@ class loader {
                 continue;
             }
             uint64_t base = 0, size = 0;
-            EFI_STATUS st = read_file(dir, wname, kEfiZetonBootData, base, size);
+            EFI_STATUS st = read_file(dir, wname, EfiLoaderData, base, size);
             if (EFI_ERROR(st)) {
                 log().s("module ").w(wname).s(": read failed ").hex(st).end();
                 continue;
@@ -457,7 +453,7 @@ class loader {
         };
         for (auto& f : files) {
             uint64_t base = 0, size = 0;
-            if (C.bi->boot_module_count >= kMaxBootModules || EFI_ERROR(read_file(C.root, f.path, kEfiZetonBootData, base, size))) continue;
+            if (C.bi->boot_module_count >= kMaxBootModules || EFI_ERROR(read_file(C.root, f.path, EfiLoaderData, base, size))) continue;
             add_module(f.name, base, size);
             log().s("file: ").s(f.name).s(" (").bytes(size).c(')').end();
         }
@@ -536,19 +532,29 @@ class loader {
 #endif
         // 相鄰同種類合併
         uint32_t count = 0;
+        auto put = [&](uint64_t base, uint64_t end, MemoryType t) {
+            if (count && C.bi->memory[count - 1].type == t && C.bi->memory[count - 1].base + C.bi->memory[count - 1].pages * 0x1000 == base) {
+                C.bi->memory[count - 1].pages += (end - base) / 0x1000;
+                return;
+            }
+            if (count == kMaxMemoryRegions) { C.bi->flags |= kBootFlagMemoryMapTruncated; return; } // kernel 印
+            C.bi->memory[count++] = {base, (end - base) / 0x1000, t, 0};
+        };
         for (UINTN off = 0; off < map_size; off += desc_size) {
             auto* d = reinterpret_cast<EFI_MEMORY_DESCRIPTOR*>(reinterpret_cast<uint8_t*>(map) + off);
-            MemoryType t = map_type(d->Type);
-            if (count && C.bi->memory[count - 1].type == t &&
-                C.bi->memory[count - 1].base + C.bi->memory[count - 1].pages * 0x1000 == d->PhysicalStart) {
-                C.bi->memory[count - 1].pages += d->NumberOfPages;
-                continue;
+            const MemoryType t = map_type(d->Type);
+            const uint64_t end = d->PhysicalStart + d->NumberOfPages * 0x1000;
+            for (uint64_t at = d->PhysicalStart; at < end;) { // loader 的資料裡，kernel 要留著的（BootInfo、開機檔）切出來
+                uint64_t stop = end;
+                bool keep = false;
+                for (uint32_t i = 0; i < C.nranges && d->Type == EfiLoaderData; ++i) {
+                    const uint64_t from = C.ranges[i].base & ~0xFFFull, to = align_up(C.ranges[i].base + C.ranges[i].size, 0x1000);
+                    if (from <= at && at < to) { keep = true; stop = to < end ? to : end; break; }
+                    if (from > at && from < stop) stop = from;
+                }
+                put(at, stop, keep ? MemoryType::BootModules : t);
+                at = stop;
             }
-            if (count == kMaxMemoryRegions) {
-                C.bi->flags |= kBootFlagMemoryMapTruncated; // kernel 印
-                break;
-            }
-            C.bi->memory[count++] = {d->PhysicalStart, d->NumberOfPages, t, 0};
         }
         C.bi->memory_region_count = count;
     }
@@ -640,10 +646,11 @@ class loader {
         log_init(st);
         st->ConOut->ClearScreen(st->ConOut);
 
-        // BootInfo 放在自訂的記憶體種類：kernel 會一直用它，記憶體地圖上要標成 BootModules
+        // kernel 會一直用 BootInfo 和開機檔：記在 C.ranges，交給 kernel 的地圖上標成 BootModules。
+        // 不用自訂的記憶體種類（0x80000000 以上）：標準准用，但有的韌體拿它當陣列索引，叫 ExitBootServices 就當掉（Acer TMP214-54，INSYDE）
         EFI_PHYSICAL_ADDRESS bi_addr = 0;
         UINTN bi_pages = (sizeof(BootInfo) + 0xFFF) / 0x1000;
-        EFI_STATUS s = C.bs->AllocatePages(AllocateAnyPages, EFI_MEMORY_TYPE(kEfiZetonBootData), bi_pages, &bi_addr);
+        EFI_STATUS s = C.bs->AllocatePages(AllocateAnyPages, EfiLoaderData, bi_pages, &bi_addr);
         if (EFI_ERROR(s)) halt_early("AllocatePages(BootInfo)", s);
         C.bi = reinterpret_cast<BootInfo*>(bi_addr);
         for (size_t i = 0; i < sizeof(BootInfo); ++i) reinterpret_cast<uint8_t*>(C.bi)[i] = 0;

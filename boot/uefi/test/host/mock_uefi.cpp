@@ -78,6 +78,7 @@ bool g_occupied = false; // --occupy：kernel 的載入位址已經有人用
 
 EFI_STATUS EFIAPI AllocatePages(EFI_ALLOCATE_TYPE t, EFI_MEMORY_TYPE type, UINTN pages, EFI_PHYSICAL_ADDRESS* addr) {
     need_bs("AllocatePages");
+    if (type > EfiPersistentMemory) die("自訂的記憶體種類 0x%x：有的韌體會在 ExitBootServices 當掉", unsigned(type));
     void* want = t == AllocateAddress ? reinterpret_cast<void*>(*addr) : nullptr;
     int flags = MAP_PRIVATE | MAP_ANONYMOUS | (want ? MAP_FIXED_NOREPLACE : 0);
     void* p = mmap(want, pages * 4096, PROT_READ | PROT_WRITE | PROT_EXEC, flags, -1, 0);

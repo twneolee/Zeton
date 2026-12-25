@@ -128,34 +128,6 @@ zeton_syscall_entry:
     pushq   $256
     jmp     isr_common
 
-// int zeton_guarded_call(void (*fn)(), JumpBuf*)
-    .global zeton_guarded_call
-zeton_guarded_call:
-    mov     %rbx, 0(%rsi)
-    mov     %rbp, 8(%rsi)
-    mov     %r12, 16(%rsi)
-    mov     %r13, 24(%rsi)
-    mov     %r14, 32(%rsi)
-    mov     %r15, 40(%rsi)
-    mov     %rsp, 48(%rsi)
-    sub     $8, %rsp
-    call    *%rdi
-    add     $8, %rsp
-    xor     %eax, %eax
-    ret
-// 故障後 iretq 到這裡，rdi = JumpBuf*：當作 zeton_guarded_call 回傳 1
-    .global zeton_guard_fail
-zeton_guard_fail:
-    mov     0(%rdi), %rbx
-    mov     8(%rdi), %rbp
-    mov     16(%rdi), %r12
-    mov     24(%rdi), %r13
-    mov     32(%rdi), %r14
-    mov     40(%rdi), %r15
-    mov     48(%rdi), %rsp
-    mov     $1, %eax
-    ret
-
     .data
     .balign 16
 user_rsp:

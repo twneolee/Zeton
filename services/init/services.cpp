@@ -126,6 +126,7 @@ void service_teardown(int id) {
     debug_take_back(id);
     call(kSelf, Method::Delete, kReply + uint32_t(id));
     for (uint32_t i = kOutsideCopy; i < kServiceNote; ++i) call(kSelf, Method::Delete, b + i); // 不是從它的記憶體切的：一格一格刪
+    call(kSelf, Method::Delete, b + kSceneCopy);
     call(kSelf, Method::Revoke, b + kUt);
     memset(where_of(id), 0, kSlotsPer * sizeof(uint32_t));
     // 記憶體收回來了，它不會再送也不會再讀：和 z-init 之間的兩條通道清空，才能告訴別人它不在了（publish）。
@@ -190,7 +191,7 @@ bool build(int id, uint32_t generation, bool invoked) {
     boot.invoked = invoked;
     boot.clock_hz = g_info->clock_hz;
     for (int i = 0; i < 32; ++i) boot.name[i] = s.name[i];
-    if (s.chart && s.chart->size <= svc::kChartMax && s.chart->pages <= kPeerCopy - kChartCopy) {
+    if (s.chart && !(table().builtin >> id & 1) && s.chart->size <= svc::kChartMax && s.chart->pages <= kPeerCopy - kChartCopy) {
         boot.chart_size = s.chart->size;
         for (uint32_t i = 0; i < s.chart->pages; ++i)
             if (!map_copy(sp, b + kChartCopy + i, s.chart->slot + i, svc::kChartVa + i * kPage, R)) return false;
@@ -202,6 +203,7 @@ bool build(int id, uint32_t generation, bool invoked) {
     for (uint32_t i = 0; i < svc::kFlightPages; ++i)
         if (!map_copy(sp, b + kFlightCopy + i, kFlight + uint32_t(id) * svc::kFlightPages + i, svc::kFlightVa + i * kPage, R | W)) return false;
     if (!debug_give(id, sp) || !board_give(id, sp)) return false;
+    if (s.need & kNeedScene && !map_copy(sp, b + kSceneCopy, kScenePage, svc::kSceneVa, R)) return false;
     if (!map_lib(sp, b + kLibCopy)) return false;
     uint64_t top = svc::kStackTop;
 #if defined(__x86_64__)
@@ -364,6 +366,7 @@ void pump(int id) { // 服務送來的事件、請求
         case svc::RingOp::ToInit: {
             static const char* const drawing[] = {"screen.want", "screen.back"}; // 只有拿到畫面的那支可以說
             for (const char* k : drawing) if (eq(e.name, k) && g_services[id].need & kNeedScreen) screen_event(k);
+            if (eq(e.name, "fix.propose") && g_services[id].need & kNeedScene && e.data < uint64_t(g_count)) fix_propose(id, int(e.data));
             static const char* const known[] = {"debug.hold", "debug.resume", "debug.done", "cmd.restart"};
             bool ok = false;
             for (const char* k : known) ok |= eq(e.name, k);
@@ -426,6 +429,30 @@ bool service_build(int id, bool* refused) {
     if (build(id, e.generation, e.owner != 0)) return true;
     service_teardown(id);
     return false;
+}
+
+void write_scene(int id) {
+    auto& e = scene().e[id];
+    const LastFault& f = g_last;
+    auto put = [](volatile char* d, size_t cap, const char* s) { size_t n = 0; for (; n + 1 < cap && s[n]; ++n) d[n] = s[n]; for (; n < cap; ++n) d[n] = 0; };
+    char state[64], event[48];
+    copy_status(id, state, event);
+    const bool known = f.id == id && f.state[0]; // 卡住、通道壞了：沒有故障訊息，看狀態頁
+    const char* now_in = known ? f.state : state;
+    bool same = e.faults;
+    for (size_t i = 0; same && i < 64; ++i) { if (e.state[i] != now_in[i]) same = false; if (!now_in[i]) break; }
+    e.same_state = same ? e.same_state + 1 : 1;
+    e.faults = e.faults + 1;
+    e.generation = entry(id).generation;
+    e.kind = f.id == id ? uint32_t(f.kind) : 0;
+    e.chart_from = status_of(id).chart_from;
+    e.pc = f.id == id ? f.pc : 0;
+    e.addr = f.id == id ? f.addr : 0;
+    put(e.name, sizeof e.name, g_services[id].name);
+    put(e.state, sizeof e.state, now_in);
+    put(e.event, sizeof e.event, known ? f.event : event);
+    put(e.where, sizeof e.where, f.id == id ? f.where : "");
+    svc::fence();
 }
 
 void report_fault(int id) {

@@ -1,20 +1,14 @@
 // aarch64 的暫存器現場（順序和 entry.S 的 zeton_vector_common 相同）
 #pragma once
 #include <stdint.h>
-extern "C" void zeton_guard_fail();
 namespace zeton::arch {
 struct alignas(16) Context {
     uint64_t x[31];
     uint64_t sp, elr, spsr; // sp = SP_EL0（bdm 和使用者程式都用它；SP_EL1 只給例外處理）
 };
-struct JumpBuf { uint64_t r[13]; }; // x19–x30 sp
 inline uint64_t ctx_pc(const Context& c) { return c.elr; }
 inline void ctx_set_pc(Context& c, uint64_t pc) { c.elr = pc; }
 inline bool ctx_irqs_on(const Context& c) { return !(c.spsr & 1 << 7); }
-inline void ctx_unwind(Context& c, JumpBuf* jb) {
-    c.elr = reinterpret_cast<uint64_t>(&zeton_guard_fail);
-    c.x[0] = reinterpret_cast<uint64_t>(jb);
-}
 inline bool ctx_is_user(const Context& c) { return (c.spsr & 0xF) == 0 && c.elr; } // EL0t；全 0 = 還沒設定過
 inline uint64_t ctx_sp(const Context& c) { return c.sp; }
 inline void ctx_init_user(Context& c, uint64_t pc, uint64_t sp, uint64_t arg) {

@@ -2,7 +2,7 @@
 #pragma once
 #include <stdint.h>
 #include <zeton/boot_info.h>
-#include <zeton/arch_context.h> // Context（暫存器現場）、JumpBuf、ctx_pc、ctx_set_pc、ctx_irqs_on、ctx_unwind、
+#include <zeton/arch_context.h> // Context（暫存器現場）、ctx_pc、ctx_set_pc、ctx_irqs_on、ctx_unwind、
                                  // ctx_is_user、ctx_init_user、ctx_d、ctx_mr（i = 0 是 tag）
 
 namespace zeton::arch {
@@ -59,6 +59,4 @@ void port_out(uint16_t port, unsigned width, uint32_t v);
 // entry.S：換核心頁表。delta = 執行位址 − 實體位址
 extern "C" void zeton_arch_switch_root(uint64_t root_pa, uint64_t delta);
 
-// entry.S：呼叫 fn()，回傳 0；中途故障時 ctx_unwind 讓它改成回傳 1
-extern "C" int zeton_guarded_call(void (*fn)(), zeton::arch::JumpBuf* jb);
 extern "C" void zeton_guard_fail();

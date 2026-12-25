@@ -184,7 +184,7 @@ class kernel {
     }
 
     ZT_ENTER(kernel, degraded) {
-        klog::line("kern", "DEGRADED: z-init is not running, modules and host commands still work");
+        klog::line("kern", "DEGRADED: z-init is not running, host commands still work");
     }
 
     ZT_ENTER(kernel, statemap) {
@@ -212,6 +212,17 @@ class kernel {
         (void)*reinterpret_cast<volatile uint32_t*>(zero);
         selftest::survived();
     }
+    ZT_ENTER(kernel, test_illegal) {
+#if defined(__x86_64__)
+        asm volatile("ud2");
+#elif defined(__aarch64__)
+        asm volatile("udf #0");
+#else
+        asm volatile(".word 0");
+#endif
+        selftest::survived();
+    }
+    ZT_ENTER(kernel, test_helper) { klog::puts(reinterpret_cast<const char*>(uint64_t(16))); selftest::survived(); } // 錯在共用函式裡：指得出 state，指不出位址
     ZT_ENTER(kernel, test_guard) { selftest::poke(reinterpret_cast<uint64_t>(kernel_stack_guard) + 4092); selftest::survived(); }
     ZT_ENTER(kernel, test_stack) { klog::dec(selftest::eat_stack(100000)); selftest::survived(); }
     ZT_ENTER(kernel, test_caps) {
@@ -222,7 +233,7 @@ class kernel {
 
     [[noreturn]] void run(const BootInfo& bi) {
         boot = &bi;
-        module::load_all(bi); // 解析所有 *.scxml（含 kernel.scxml），還不輸出日誌
+        module::load_all(bi); // 還不輸出日誌
         scxml::Chart* k = module::chart("kernel");
         if (!k) { // 內建的也讀不懂：建置時 scxml-check 就該擋下來
             klog::line("kern", "FATAL: no usable kernel.scxml");

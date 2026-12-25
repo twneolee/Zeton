@@ -53,12 +53,13 @@ bool carve() {
     const Space shared{0, kSharedUt, 0, 0};
     for (uint32_t i = 0; ok && i < kWhereCount; ++i) ok = make(shared, Type::Frame, 12, kWherePages + i);
     for (uint32_t i = 0; ok && i < kBoardPages; ++i) ok = make(shared, Type::Frame, 12, kBoard + i);
+    ok = ok && make(shared, Type::Frame, 12, kScenePage);
     static_assert(kMaxServices * kSlotsPer * 4 <= kWhereCount * kPage);
     return ok && make(shared, Type::Thread, 0, kInstance[1].thread) && make(shared, Type::Thread, 0, kSpareThread) && make(shared, Type::Frame, 12, kTablePage);
 }
 
 bool share_table() {
-    if (!map_copy(g_own, 0, kTablePage, kTableVa, R | W) || !map_copy(g_own, 0, abi::kSlotKlog, kKlogCtlVa, R | W)) return false;
+    if (!map_copy(g_own, 0, kTablePage, kTableVa, R | W) || !map_copy(g_own, 0, abi::kSlotKlog, kKlogCtlVa, R | W) || !map_copy(g_own, 0, kScenePage, kSceneVa, R | W)) return false;
     for (uint32_t i = 0; i < kWhereCount; ++i)
         if (!map_copy(g_own, 0, kWherePages + i, kWhereVa + i * kPage, R | W)) return false;
     g_have_table = true;
@@ -94,10 +95,11 @@ bool map_outside() {
     read_services();
     services_init();
     if (!map_outside() || call(kInstance[g_me].thread, Method::BindNotification, kNote) != Status::Ok) give_up("cannot start");
-    if (!role_init(true) || !life_init(true) || !screen_init()) give_up("built-in statechart");
+    if (!role_init(true) || !life_init(true) || !screen_init() || !fix_init()) give_up("built-in statechart");
     set_tick(100000);
     console_init();
     screen_start();
+    fix_start();
     role("role.primary"); // → backup → services → supervise
     supervise();
 }
@@ -161,7 +163,7 @@ void watch() {
     g_have_told = true;
     read_services();
     // 接手以後要用的現在就準備好：真的要接手時，能失敗的事越少越好
-    if (!map_outside() || !role_init(false) || !life_init(false) || !screen_init()) give_up("standby cannot start");
+    if (!map_outside() || !role_init(false) || !life_init(false) || !screen_init() || !fix_init()) give_up("standby cannot start");
     role("role.standby");
     watch(); // 回來時已經走完 takeover → primary
     supervise();

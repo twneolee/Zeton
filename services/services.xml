@@ -1,7 +1,7 @@
 <!-- 服務清單：誰會啟動、優先權多少、誰可以用 <invoke> 叫起誰、誰可以直接送事件給誰（<send>，單向）。順序就是服務編號。沒寫的就沒有。
      放在 ESP 的 \Zeton\services.xml；讀不懂時 z-init 用內建的這一份。
      after="z-a z-b"：那幾支跑起來以後才啟動（只決定順序，之後它們當掉不影響）。
-     <need>：要哪些核心或硬體的東西；console（序列埠）、trace、klog、debug（停住、檢查別的服務）、screen（畫面和看板的文字頁）各只能給一支。
+     <need>：要哪些核心或硬體的東西；console（序列埠）、trace、klog、debug（停住、檢查別的服務）、screen（畫面和看板的文字頁）各只能給一支；scene（現場頁：別的服務上次怎麼當掉的，唯讀）給 AI，有它才能提修正。
      start="invoke"：開機時不啟動，用到才載入 -->
 <services version="1">
   <service name="z-debugd" priority="60"> <!-- 沒有它系統照樣能跑，所以別的服務不用 after 它 -->
@@ -9,6 +9,17 @@
   </service>
   <service name="z-gfx" priority="40"> <!-- 沒有它，看板由 z-init 自己畫 -->
     <need screen="1"/>
+  </service>
+  <service name="z-taiji" priority="10"> <!-- 太極：決定誰值班。AI 三支全死，系統照常，只是沒有診斷 -->
+    <need scene="1"/>
+    <send to="z-yang"/>
+    <send to="z-yin"/>
+  </service>
+  <service name="z-yang" priority="10">
+    <need scene="1"/>
+  </service>
+  <service name="z-yin" priority="10">
+    <need scene="1"/>
   </service>
   <service name="z-demo" priority="20">
     <invoke to="z-echo"/>

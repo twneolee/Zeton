@@ -48,8 +48,6 @@ class trap {
 
     // ---- 工具 ----
     static void init(const PlatformInfo& p);   // 記下主控台的中斷號
-    // 執行模組的動作。故障時印出位置、丟掉這次動作並回傳 false（kernel 自己的動作不走這裡：故障就停機）
-    static bool run_guarded(const char* module, const char* state, void (*fn)(void*), void* self);
     // bdm 的主迴圈用：上次 clear_wake 之後有沒有中斷進來。關著中斷時看，才不會漏掉
     static bool wake_pending();
     static void clear_wake();

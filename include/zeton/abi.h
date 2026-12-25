@@ -24,6 +24,7 @@ enum class Op : uint8_t { Call = 0, ReplyRecv = 1, Send = 2, Recv = 3, TrySend =
 // 核心送出的訊息，tag 的 label。使用者送不出 0xFFFFFFF0 以上的，所以假造不了
 constexpr uint32_t kLabelSignal = 0xFFFFFFFF; // MR1 = 訊號位元（取走就清掉）
 constexpr uint32_t kLabelFault = 0xFFFFFFFE;  // MR1 = FaultKind、MR2 = pc、MR3 = 存取位址、MR4 = 1 讀 2 寫 3 執行、MR5 = 架構原始代碼
+constexpr uint32_t kLabelLine = 1;       // DebugPutc：存到換行才一次印完
 enum class FaultKind : uint8_t { Page = 1, Illegal, Break, Arith, Fpu, Other };
 // 回覆故障訊息時的 label：暫存器都不變，從原指令重來／從 MR1 的位址繼續。其他的：不救了，停在 Faulted
 constexpr uint32_t kFaultRetry = 0, kFaultResumeAt = 1, kFaultStop = 2;
@@ -93,7 +94,8 @@ enum class ThreadState : uint8_t { Inactive, Ready, Running, SendWait, RecvWait,
 
 // ---- init 一開始拿到的（設計 §7.4）----
 constexpr uint32_t kSlotCNode = 1, kSlotThread = 2, kSlotAddressSpace = 3, kSlotIrqControl = 4, kSlotIoPort = 5, kSlotInitInfo = 6,
-                   kSlotOwnUntyped = 8, kSlotUntyped = 16, kSlotFilesEnd = 800; // 開機檔的頁框最多放到這裡，後面是 z-init 自己分配的
+                   kSlotOwnUntyped = 8, kSlotUntyped = 16, kSlotFixed = 800, // Untyped 最多放到這裡，後面是 z-init 自己分配的
+                   kSlotFiles = 1024, kSlotFilesEnd = 2048; // 開機檔的頁框
 constexpr uint64_t kInitInfoMagic = 0x4F464E495F54455Aull; // "ZET_INFO"
 
 struct UntypedInfo {

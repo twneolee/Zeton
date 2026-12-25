@@ -23,6 +23,8 @@ namespace zt {
 int run(void* self);
 template <class T> T& self() { static constinit T one{}; return one; } // 主圖的那個物件
 template <class T> int run() { return run(&self<T>()); }
+// 在主圖某個 state 的進入動作裡叫：過 ms 毫秒還在這個 state，就給主圖一個 timeout。離開這個 state 就取消
+void timeout(uint32_t ms);
 void poll(void (*fn)(), uint32_t ms); // 每次醒來、而且至少每 ms 毫秒叫一次 fn（不經過狀態圖）。給要一直看東西的服務；main 裡先設好再 run
 // 給自己的主圖一個事件（字串會抄走）。在它的動作裡叫：這是動作的結果，走內部佇列，比外面送來、還在排隊的先處理。
 // 在子圖的動作裡叫，是給那張子圖的；其他時候（poll）是主圖的外部事件
@@ -39,6 +41,9 @@ bool send(const char* service, const char* event, uint64_t data = 0);
 const char* from();                  // 正在處理的事件是哪支服務直接送來的（z-init 蓋的，假冒不了）；"" = 不是別人送的
 uint64_t data();                     // 它附帶的數字
 void with(uint64_t data);            // 這一步裡，圖上的 <send> 改成附帶這個；沒說就是把正在處理的事件的 data() 轉送出去
+
+bool up(const char* service);         // 往來的那支服務現在在不在
+inline bool same(const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
 
 // ---- 一張圖同時跑好幾份（z-target 每支服務一份）。第幾份：0 是主圖，1 起是這裡開的和 <invoke> 叫起的 ----
 int open(const char* file, void* self);          // self = 那張圖的 class 的物件。-1 = 沒有空位，或讀不懂

@@ -52,6 +52,8 @@ struct Thread {                 // 1 KB
     uint64_t timer_at, timer_bits; // 0 = 沒有設
     Thread *timer_next, *timer_prev;
     cap::CapSlot cspace, vspace, fault_ep, ntfn; // 真的權能：在衍生串列上，撤銷得到
+    uint8_t line_len;           // DebugPutc（一行一行）：還沒印的
+    char line[159];
     arch::Context ctx;
 };
 static_assert(sizeof(Thread) <= 1024);

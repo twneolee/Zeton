@@ -57,6 +57,9 @@ file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/services)
 set(ZETON_SERVICES_XML ${CMAKE_SOURCE_DIR}/services/services.xml)
 zeton_service(z-debugd DIR services/debugd SOURCES debugd.cpp gdb.cpp target.cpp mailbox.cpp serial.cpp flights.cpp CHARTS z-debugd.scxml z-gdb.scxml z-target.scxml z-mailbox.scxml SESSIONS 8)
 zeton_service(z-gfx DIR services/gfx SOURCES gfx.cpp ../../libs/text/text.cpp CHARTS z-gfx.scxml)
+zeton_service(z-taiji DIR services/taiji SOURCES taiji.cpp CHARTS z-taiji.scxml)
+zeton_service(z-yang DIR services/watcher SOURCES watcher.cpp CHARTS z-watcher.scxml)
+zeton_service(z-yin DIR services/watcher SOURCES watcher.cpp CHARTS z-watcher.scxml)
 zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml z-demo-steps.scxml)
 zeton_service(z-echo DIR services/echo SOURCES echo.cpp CHARTS z-echo.scxml)
 zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml)
@@ -64,11 +67,7 @@ zeton_service(z-old DIR services/old SOURCES old.cpp CHARTS z-old.scxml INTERPRE
 zeton_state_table()
 
 set(ZETON_SCXML_MODULES
-  ${CMAKE_SOURCE_DIR}/kernel/kernel.scxml
-  ${CMAKE_SOURCE_DIR}/services/net/z-netd.scxml
-  ${CMAKE_SOURCE_DIR}/ai/yang/z-yang.scxml
-  ${CMAKE_SOURCE_DIR}/ai/yin/z-yin.scxml
-  ${CMAKE_SOURCE_DIR}/ai/taiji/z-taiji.scxml)
+  ${CMAKE_SOURCE_DIR}/kernel/kernel.scxml)
 
 # ---- ESP 目錄（QEMU: -drive format=raw,file=fat:rw:build/<arch>/esp；scripts/run-qemu.*）----
 add_custom_target(esp ALL

@@ -10,6 +10,7 @@
 //   instance.cpp   另一隻 z-init：建立、回收
 //   board.cpp      螢幕看板：寫什麼
 //   screen.cpp     class screen：畫面歸誰，z-screen.scxml
+//   fix.cpp        class fix：AI 的修正提案，z-fix.scxml
 //   accept.cpp     驗收：開機時真的弄壞、修好一輪
 //
 // 有兩隻，主的在監督，備的在看著主的。兩隻共用同一張權能表，所以主的做出來的東西備的都拿得到；
@@ -34,7 +35,7 @@ constexpr uint64_t kPage = 4096;
 constexpr uint32_t kSelf = abi::kSlotCNode;
 constexpr int kMaxServices = 16;
 
-// ---- 權能格：800 以前是核心給的（Untyped、開機檔）和自我檢查用的 ----
+// ---- 權能格：800 以前是核心給的（Untyped）和自我檢查用的，1024–2047 是開機檔 ----
 constexpr uint32_t kSharedUt = 800;       // 2 MB：下面這些東西的記憶體，不屬於任何一隻 z-init
 constexpr uint32_t kEp = 801;             // 主的在這裡收：服務的請求、故障
 constexpr uint32_t kNote = 802;           // 主的訊號：計時器、主控台、服務有事
@@ -45,6 +46,7 @@ constexpr uint32_t kTablePage = 806;      // 服務表
 constexpr uint32_t kWherePages = abi::kSlotKernel + 32, kWhereCount = 3; // 每支服務的頁框各對映在哪裡
 constexpr uint32_t kSpareThread = 807;    // 第 0 隻以後用的執行緒物件（見 instance.cpp）
 constexpr uint32_t kLib = 808, kLibPages = 8;    // 共用的直譯器
+constexpr uint32_t kScenePage = 819;      // 現場頁：重啟以前寫，AI 三支看
 constexpr uint32_t kBoard = 816, kBoardPages = 3;    // 看板的文字頁和日誌（board.cpp）
 constexpr uint32_t kFb = 830, kFbFrames = 16;    // 畫面，2 MB 一格
 constexpr uint32_t kSplit = 846, kSplitEnd = 900;
@@ -59,7 +61,7 @@ constexpr uint32_t kSlotsPerInstance = 1024;
 constexpr uint32_t instance_slots(int me) { return 3072 - uint32_t(me) * kSlotsPerInstance; } // 第 0 隻從 3072 起：核心定的（core/init.cpp 的 kImageFirst）
 
 // 每支服務的 192 格
-constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kOwn = 46;
+constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kSceneCopy = 46, kOwn = 47;
 // kServiceNote 不是從它的記憶體切的，重啟時不換：往來對象手上叫醒它的權能才會一直有效
 constexpr uint32_t base(int id) { return kServiceSlots + uint32_t(id) * kSlotsPer; }
 constexpr unsigned kServiceBits = 20;     // 每支服務 1 MB
@@ -80,6 +82,7 @@ constexpr uint64_t kFilesVa = 0x24000000;
 constexpr uint64_t kFbVa = 0x28000000;
 constexpr uint64_t kKlogCtlVa = 0x2A000000;    // 核心日誌環的第一頁
 constexpr uint64_t kBoardVa = 0x2A100000;
+constexpr uint64_t kSceneVa = 0x2A110000;
 
 // 訊號
 constexpr uint64_t kSigTick = 1, kSigConsole = 2;
@@ -143,7 +146,7 @@ struct Service {                  // services.xml 的一筆
     uint8_t need;                 // kNeed…
     const FileInfo *elf, *statemap, *chart;
 };
-constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
+constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedScene = 32, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
 extern Service g_services[kMaxServices];
 extern int g_count;
 void read_services();
@@ -171,6 +174,8 @@ struct Table {
     volatile uint32_t phase;      // 開機做到哪裡（accept.cpp；接手的人才知道要不要接著做）
     volatile uint32_t passed, failed; // 檢查的編號接著算
     volatile uint32_t rebuilt;    // 備的死過幾次
+    volatile uint32_t builtin;    // 這些服務（位元 = 編號）不用開機檔換過的圖，改用內建的（fix.cpp）
+    volatile uint32_t tried;      // 這些試過內建的圖，還是會當掉：不再試
     volatile uint32_t screen;     // 畫面借給了第幾代的 z-gfx；0 = z-init 自己畫（screen.cpp）
     char where[2][64];            // 兩隻各自在哪個 state
     // ---- 只給測試用 ----
@@ -203,6 +208,8 @@ struct LastFault {
 };
 extern LastFault g_last;
 void report_fault(int id);
+void write_scene(int id);         // g_last 記到現場頁
+inline svc::Scene& scene() { return *reinterpret_cast<svc::Scene*>(kSceneVa); }
 bool service_build(int id, bool* refused); // 失敗：原因在 g_why；*refused = 這個檔不能用，再試也一樣
 void service_teardown(int id);
 void publish(int id);             // 告訴往來對象它現在在不在。沒變就什麼都不做
@@ -274,6 +281,14 @@ void screen_start();              // 變成主的以後
 bool screen_in(const char* state);
 void screen_event(const char* ev);
 void screen_tick(uint32_t changes); // 每 100 ms：文字頁變到第幾次了
+
+// ---- fix.cpp：class fix，AI 的修正提案 z-fix.scxml ----
+bool fix_init();
+void fix_start();
+bool fix_in(const char* state);
+void fix_propose(int from, int id);
+void fix_fault(int id);           // 這支服務當掉了
+void fix_tick();
 
 void self_test();
 void accept();                    // 主的第一次啟動、和接手之後都會呼叫；看 Table::phase 決定做什麼

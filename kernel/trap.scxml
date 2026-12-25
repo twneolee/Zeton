@@ -21,7 +21,7 @@
   </state>
   <state id="fault"> <!-- 程式故障：停住那條執行緒，把位置和原因送給負責的程式 -->
     <transition event="done" target="leaving"/>
-    <transition event="error.kernel" target="panic"/> <!-- 出錯的是核心自己。P3 以前的例外：核心裡的模組動作出錯，只丟掉那個動作，不停機 -->
+    <transition event="error.kernel" target="panic"/> <!-- 出錯的是核心自己 -->
   </state>
   <state id="leaving"> <!-- 挑下一條：優先權高的先跑，同級輪流一次 10 ms；換位址空間、還原暫存器 -->
     <transition event="done" target="user"/>

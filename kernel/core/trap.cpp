@@ -11,16 +11,6 @@
 namespace zeton {
 
 namespace {
-// 正在執行的模組動作。動作可能一層包一層（kernel 的 modules state 啟動其他模組），所以串起來
-struct Guard {
-    arch::JumpBuf jb;
-    const char *module, *state;
-    void (*fn)(void*);
-    void* self;
-    Guard* prev;
-};
-Guard* g_guard = nullptr;
-
 // 主控台收到的字：中斷放進來、bdm 拿走，一邊只改一個索引
 constexpr uint32_t kRing = 64;
 volatile uint8_t g_ring[kRing];
@@ -53,13 +43,6 @@ void trap::panic(const arch::Context& c, const FaultInfo& f) {
             if ((k->configuration() >> i & 1) && k->is_atomic(i)) { klog::puts(" "); klog::puts(k->state_id(i) ? k->state_id(i) : "?"); }
         klog::puts("\n");
     }
-    if (g_guard) {
-        klog::puts("[trap] in action ");
-        klog::puts(g_guard->module);
-        klog::puts(".");
-        klog::puts(g_guard->state);
-        klog::puts("\n");
-    }
     arch::ctx_print(c);
     klog::line("kern", "halted");
     klog::die();
@@ -72,15 +55,8 @@ void trap::fault(arch::Context& c, const FaultInfo& f) {
         ZETON_TRAP("done");
         return leaving();
     }
-    // 只救模組的動作，而且當時要開著中斷：關中斷表示核心正在改共用資料（或正在處理中斷），丟掉會留下改到一半的東西
-    if (!g_guard || f.fatal || !arch::ctx_irqs_on(c)) { ZETON_TRAP("error.kernel"); panic(c, f); }
-    print_fault(c, f);
-    klog::puts("[trap] action ");
-    klog::puts(g_guard->module);
-    klog::puts(".");
-    klog::puts(g_guard->state);
-    klog::puts(" dropped\n");
-    arch::ctx_unwind(c, &g_guard->jb);
+    ZETON_TRAP("error.kernel"); // 核心自己的錯：停機
+    panic(c, f);
 }
 
 arch::Context* trap::syscall(arch::Context& c) {
@@ -118,21 +94,6 @@ void trap::leaving() {
 }
 
 void trap::init(const PlatformInfo& p) { g_root.console_irq = p.console_irq; }
-
-bool trap::run_guarded(const char* module, const char* state, void (*fn)(void*), void* self) {
-    Guard g;
-    g.fn = fn;
-    g.self = self;
-    g.module = module;
-    g.state = state;
-    g.prev = g_guard;
-    g_guard = &g;
-    asm volatile("" ::: "memory");
-    bool ok = zeton_guarded_call([] { g_guard->fn(g_guard->self); }, &g.jb) == 0;
-    asm volatile("" ::: "memory");
-    g_guard = g.prev;
-    return ok;
-}
 
 bool trap::wake_pending() { return g_root.wake; }
 void trap::clear_wake() { g_root.wake = 0; }

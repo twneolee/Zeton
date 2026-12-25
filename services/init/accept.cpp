@@ -19,7 +19,7 @@ void derail(int instance, uint64_t pc) { // 讓那隻從 pc 跑下去，不管�
 }
 constexpr uint64_t kNowhere = 8; // 空指標那一頁，跳過去就故障
 
-int demo, echo, old, peer, dbg, gfx;
+int demo, echo, old, peer, dbg, gfx, taiji, yang, yin;
 bool stress() { return find_file("services/stress"); }
 
 Entry& entry(int id) { return table().e[id]; }
@@ -136,7 +136,47 @@ void check_screen() {
     check("without z-gfx z-init draws the board itself", ok && takes_over());
 }
 
+bool watch(int on, int off, const char* chosen) { return in(taiji, chosen) && in(on, "monitoring") && in(off, "training"); }
+bool yang_watches() { return watch(yang, yin, "yang_monitors"); }
+bool yin_watches() { return watch(yin, yang, "yin_monitors"); }
+void check_ai() {
+    check("exactly one AI is on watch, the other one trains", until(yang_watches, 3000));
+    // 當掉的照常馬上重啟；值班的看現場頁，找不到辦法就回去值班
+    restart(peer);
+    bool ok = until([] { return in(peer, "together") || in(peer, "again"); }, 3000);
+    uint32_t before = status_of(yang).transitions, n = scene().e[peer].faults;
+    ok = ok && send_event(peer, "crash") && until([&] { return scene().e[peer].faults == n + 1 && status_of(yang).transitions >= before + 2 && yang_watches(); }, 3000);
+    char last[8] = {};
+    for (int i = 0; i < 7; ++i) last[i] = scene().e[peer].state[i];
+    check("the AI on watch diagnoses a crash", ok && eq(last, "crash"));
+    kill(yang);
+    ok = until(yin_watches, 5000);
+    check("when the AI on watch dies the other one takes over", ok);
+    check("the AIs swap when asked", send_event(taiji, "swap") && until(yang_watches, 3000));
+
+    ok = true;
+    table().tried = 0;
+    if (g_services[demo].chart && status_of(demo).chart_from == 1) { // 開機檔有換過的圖：連續當掉就提案換回內建的
+        ok = idle() && send_event(demo, "crash") && until([] { return status_of(demo).magic && in(demo, "idle") && status_of(demo).chart_from == 1; }, 3000) && send_event(demo, "crash") &&
+             until([] { return fix_in("trial") && in(demo, "idle") && status_of(demo).chart_from == 0; }, 5000);
+        const uint32_t bit = 1u << demo; // 內建的也會當掉：退回原本那份，以後不再試
+        ok = ok && send_event(demo, "crash") && until([&] { return fix_in("idle") && table().tried & bit && !(table().builtin & bit) && in(demo, "idle") && status_of(demo).chart_from == 1; }, 5000);
+        ok = ok && send_event(demo, "crash") && !until([] { return fix_in("trial"); }, 500) && until([] { return in(demo, "idle"); }, 1000) && status_of(demo).chart_from == 1;
+        restart(demo);
+        ok = ok && idle();
+    }
+    check("a proposed chart is tried, and taken back when it does not help", ok);
+
+    const int ais[] = {taiji, yang, yin};
+    for (int id : ais) life_stop(id, false);
+    ok = !until([] { return false; }, 20) && crash("crash") && goes(demo, "serve", "caught") && goes(demo, "back", "idle") && (gfx < 0 || until(gfx_draws, 1000));
+    restart(demo);
+    for (int id : ais) life_start(id, 0, 0);
+    check("everything goes on without the AIs", ok && idle() && until(yang_watches, 3000));
+}
+
 void run_services() {
+    table().tried = ~0u; // 前面故意弄壞很多次：先不要讓 AI 換圖，check_ai 才開
     check("a service runs its own statechart in its own address space", idle() && status_of(demo).configuration == 2);
     bool ok = true;
     for (int i = 0; i < 5; ++i) ok = ok && goes(demo, "work", "work") && goes(demo, "back", "idle");
@@ -275,6 +315,8 @@ void run_services() {
 
     if (dbg >= 0) check_stops();
     if (gfx >= 0) check_screen();
+    if (taiji >= 0 && yang >= 0 && yin >= 0) check_ai();
+    table().tried = 0;
 }
 
 // 主的死掉再接手：沒被動到的服務不能重啟
@@ -321,6 +363,9 @@ void accept() {
     peer = find_service("z-peer");
     dbg = find_service("z-debugd");
     gfx = find_service("z-gfx");
+    taiji = find_service("z-taiji");
+    yang = find_service("z-yang");
+    yin = find_service("z-yin");
     const uint32_t phase = table().phase;
     if (phase >= kDone) return;
     if (demo < 0 || echo < 0 || old < 0 || peer < 0 || !g_services[peer].elf || !g_services[demo].elf || !g_services[echo].elf || !g_services[old].elf) {

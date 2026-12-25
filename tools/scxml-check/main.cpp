@@ -7,6 +7,7 @@
 //   有給服務清單：圖上每個 <send target="#z-x">、<invoke type="zeton:service" src="z-x"> 都要在清單裡，不然執行時一定失敗
 //   <send target="#z-init"> 只收 screen.*（給 z-screen）、fix.*（給 z-fix）；z-init 自己的圖只能送給 #z-… 和 #_service、#_fix、#_asker
 //   提醒：什麼動作都沒綁、也沒有可執行內容的葉 state 不提醒——很多 state 本來就只是等事件
+#include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
@@ -236,7 +237,10 @@ int main(int argc, char** argv) {
         const char* why = nullptr;
         const auto* list = scxml::parse_xml(text.data(), text.size(), arena, &why);
         if (!list) error(std::string("services.xml: ") + (why ? why : "?"));
-        else for (const auto& l : loaded) check_list(l.root, list, loaded[0].name);
+        else {
+            const std::string service = g_file.data() + find(".zeton.service")->off + offsetof(svc::ServiceInfo, name); // 不一定和主圖同名
+            for (const auto& l : loaded) check_list(l.root, list, service);
+        }
     }
     if (g_errors) return 1;
     std::printf("%s: %zu chart(s), %d action(s) ok\n", g_name, loaded.size(), n);

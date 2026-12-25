@@ -28,6 +28,7 @@ constexpr uint64_t kAllDebugVa = 0x1E0000;   // + 服務編號 × 0x1000：大�
 constexpr uint64_t kWindowVa = 0x1F0000;     // 看目標記憶體的窗口，一格一頁
 constexpr uint32_t kWindows = 2;
 // 只有 z-gfx 有（<need screen>）：畫面、文字頁和 states.tbl，在堆疊上面
+constexpr uint64_t kSceneVa = 0x50020000; // Scene，唯讀（<need scene>）
 constexpr uint64_t kScreenVa = 0x50000000, kTextVa = 0x50010000, kStatesVa = 0x50100000, kFbVa = 0x52000000;
 constexpr uint64_t kImageMin = 0x400000, kStackTop = 0x40000000, kStackPages = 8; // 堆疊下面那頁不對映
 
@@ -65,6 +66,19 @@ struct ScreenInfo {                       // kScreenVa，唯讀。fb_size = 0：
     uint32_t width, height, stride, format;
     uint64_t states_size;                 // states.tbl，0 = 沒有
 };
+// 現場頁（階段二 §6.1）：每支服務最後一次當掉的樣子。z-init 重啟它之前寫，AI 三支（<need scene>）只能讀
+struct Scene {
+    struct Entry {
+        volatile uint32_t faults;             // 總共當掉幾次
+        volatile uint32_t same_state;         // 連續幾次停在同一個 state
+        volatile uint32_t generation, kind;   // 第幾代、abi::FaultKind（0 = 沒有反應、通道壞了這一類）
+        volatile uint32_t chart_from;         // 那時用的圖：0 = 內建、1 = 換過的
+        uint32_t _pad;
+        volatile uint64_t pc, addr;
+        volatile char name[32], state[64], event[48], where[56];
+    } e[16];
+};
+static_assert(sizeof(Scene) <= 4096);
 struct Boot {
     uint64_t magic;                       // kBootMagic
     uint32_t abi, id;

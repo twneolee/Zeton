@@ -80,9 +80,11 @@ constexpr uint64_t kTagCap = 8; // 帶一個權能：送出時 MR7 = 自己的�
 
 inline void yield() { Msg m; raw(Op::Yield, 0, m); }
 
-inline void print(const char* s) { // 開發版的主控台：一次送 8 個字
+// 開發版的主控台：一次送 8 個字。by_line：核心存到換行才一次印完，不會被別人插在中間
+inline void print(const char* s, bool by_line = false) {
     while (*s) {
         Msg m;
+        if (by_line) m.tag = uint64_t(abi::kLabelLine) << 32;
         for (int i = 0; i < 8 && *s; ++i) m.mr[0] |= uint64_t(uint8_t(*s++)) << (8 * i);
         raw(Op::DebugPutc, 0, m);
     }

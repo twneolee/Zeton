@@ -140,50 +140,6 @@ zeton_trap:                         // gp 留著使用者的值：核心用 -mno
     ld      sp, 16(sp)
     sret
 
-// int zeton_guarded_call(void (*fn)(), JumpBuf*)
-    .global zeton_guarded_call
-zeton_guarded_call:
-    sd      ra, 0(a1)
-    sd      sp, 8(a1)
-    sd      s0, 16(a1)
-    sd      s1, 24(a1)
-    sd      s2, 32(a1)
-    sd      s3, 40(a1)
-    sd      s4, 48(a1)
-    sd      s5, 56(a1)
-    sd      s6, 64(a1)
-    sd      s7, 72(a1)
-    sd      s8, 80(a1)
-    sd      s9, 88(a1)
-    sd      s10, 96(a1)
-    sd      s11, 104(a1)
-    addi    sp, sp, -16
-    sd      ra, 0(sp)
-    jalr    a0
-    ld      ra, 0(sp)
-    addi    sp, sp, 16
-    li      a0, 0
-    ret
-// 故障後 sret 到這裡，a0 = JumpBuf*：當作 zeton_guarded_call 回傳 1
-    .global zeton_guard_fail
-zeton_guard_fail:
-    ld      ra, 0(a0)
-    ld      sp, 8(a0)
-    ld      s0, 16(a0)
-    ld      s1, 24(a0)
-    ld      s2, 32(a0)
-    ld      s3, 40(a0)
-    ld      s4, 48(a0)
-    ld      s5, 56(a0)
-    ld      s6, 64(a0)
-    ld      s7, 72(a0)
-    ld      s8, 80(a0)
-    ld      s9, 88(a0)
-    ld      s10, 96(a0)
-    ld      s11, 104(a0)
-    li      a0, 1
-    ret
-
     .section .bss.stack, "aw", %nobits
     .balign 4096
     .global kernel_stack_guard

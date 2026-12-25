@@ -67,7 +67,9 @@ void fly(uint8_t type, int chart, uint16_t a, uint16_t b, const char* text) {
 void (*g_poll)() = nullptr;
 bool (*g_take)(const char* ev, uint64_t data) = nullptr; // z-init 來的事件先給它看（zt::on_message）
 zt::Sent (*g_route)(int from, const char* target, const char* ev) = nullptr; // 圖上自訂的對象（zt::on_send）
-uint64_t g_poll_every = 0;
+uint64_t g_poll_every = 0, g_poll_at = 0;
+uint64_t g_timeout_at = 0;                 // 0 = 沒有在等（zt::timeout）
+const char *g_timeout_state = nullptr, *g_entering = nullptr;
 
 // ---- 一張圖一個 session：0 是主圖，其他是 <invoke type="scxml"> 的子圖 ----
 #ifndef ZT_SESSIONS // 除了主圖，最多同時幾份（CMakeLists.txt 的 SESSIONS）
@@ -218,6 +220,7 @@ void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text)
     case Trace::Enter:
     case Trace::Exit:
         if (!s) show_state();
+        if (!s && t == Trace::Exit && id && g_timeout_state && eq(id, g_timeout_state)) g_timeout_at = 0;
         maybe_stop(t == Trace::Enter ? Stop::Enter : Stop::Exit, id);
         break;
     case Trace::Exec: maybe_stop(Stop::Exec, nullptr); break;
@@ -230,6 +233,7 @@ void call_bindings(int s, zt::On on, const char* state, const char* ev) {
     zt::each_action(scxml::api().name(g_s[s].chart), on, state, ev, [&](const zt::Binding& b) {
         const int was = g_acting;
         g_acting = s;
+        g_entering = !s && on == zt::On::Enter ? state : nullptr;
         b.fn(g_s[s].self);
         g_acting = was;
     });
@@ -353,12 +357,16 @@ const char* missing_state(int s) {
     return nullptr;
 }
 
+bool named(const char* chart, const char* file) { // 圖的名稱要和內建的那張一樣（檔名去掉 .scxml）；不一定和服務同名
+    while (*chart && *chart == *file) ++chart, ++file;
+    return !*chart && eq(file, ".scxml");
+}
 void load_main() {
     const auto& builtin = __start_zt_charts[0];
     const char* why = nullptr;
     if (g_boot.chart_size) {
         const bool ok = open(0, reinterpret_cast<const char*>(svc::kChartVa), g_boot.chart_size, &why);
-        if (ok && !eq(scxml::api().name(g_s[0].chart), g_boot.name)) why = "the chart has another name";
+        if (ok && !named(scxml::api().name(g_s[0].chart), builtin.name)) why = "the chart has another name";
         else if (ok) {
             const char* st = missing_state(0);
             if (!st) { g_status.chart_from = 1; return; }
@@ -494,7 +502,12 @@ void log(const char* text) {
     add(text ? text : "");
     line[n++] = '\n';
     line[n] = 0;
-    sys::print(line);
+    sys::print(line, true);
+}
+void timeout(uint32_t ms) { g_timeout_state = g_entering; g_timeout_at = g_entering ? sys::now() + g_boot.clock_hz / 1000 * ms : 0; }
+bool up(const char* service) {
+    for (uint32_t k = 0; k < peers(); ++k) if (eq(g_boot.peer[k].name, service)) return g_debug.peers[k] & 1;
+    return false;
 }
 void progress(uint64_t n) { g_status.progress = n; }
 void poll(void (*fn)(), uint32_t ms) { g_poll = fn; g_poll_every = g_boot.clock_hz / 1000 * ms; }
@@ -523,20 +536,25 @@ int run(void* self) {
     g_status.magic = svc::kStatusMagic;
     scxml::api().start(g_s[0].chart);
     run_charts();
-    if (g_poll) {
-        sys::call(svc::kSlotThread, abi::Method::BindNotification, svc::kSlotNote);
-        sys::call(svc::kSlotThread, abi::Method::SetTimer, sys::now() + g_poll_every, svc::kBitTimer);
-    }
+    sys::call(svc::kSlotThread, abi::Method::BindNotification, svc::kSlotNote);
+    uint64_t armed = 0;
     for (;;) {
         ++g_status.beats;
         look_at_peers();
         drain();
         drain_peers();
         run_charts();
+        if (g_timeout_at && sys::now() >= g_timeout_at) { g_timeout_at = 0; ::post_to(0, "", "timeout"); run_charts(); }
         if (g_poll) { g_poll(); run_charts(); }
+        const uint64_t t = sys::now();
+        if (g_poll && t >= g_poll_at) g_poll_at = t + g_poll_every;
+        uint64_t next = g_poll ? g_poll_at : 0;
+        if (g_timeout_at && (!next || g_timeout_at < next)) next = g_timeout_at;
+        if (next && next != armed) sys::call(svc::kSlotThread, abi::Method::SetTimer, next, svc::kBitTimer);
+        armed = next;
         sys::Msg m;
         sys::ipc(abi::Op::Recv, svc::kSlotNote, m);
-        if (m.mr[0] & svc::kBitTimer) sys::call(svc::kSlotThread, abi::Method::SetTimer, sys::now() + g_poll_every, svc::kBitTimer);
+        if (m.mr[0] & svc::kBitTimer) armed = 0; // 響過就沒了
     }
 }
 } // namespace zt

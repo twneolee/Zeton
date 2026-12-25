@@ -132,7 +132,7 @@ uint32_t device_untypeds(const BootInfo& bi, uint32_t slot) {
     for (uint32_t i = 0; i <= n; ++i) {
         uint64_t a = cur, b = i < n ? used[i].a : end;
         if (i < n && used[i].b > cur) cur = used[i].b;
-        while (a < b && slot < kImageFirst - 1) {
+        while (a < b && slot < abi::kSlotFixed) {
             unsigned bits = 12;
             while (bits < 46 && !(a & ((2ull << bits) - 1)) && (2ull << bits) <= b - a) ++bits;
             cap::put_root(at(slot++), Type::Untyped, a, bits, cap::kFlagDevice);
@@ -143,7 +143,7 @@ uint32_t device_untypeds(const BootInfo& bi, uint32_t slot) {
 }
 // z-init 用得到的開機檔：每頁一個 Frame 權能（唯讀就夠）。它自己決定要不要用、怎麼用
 bool starts_with(const char* s, const char* prefix) { while (*prefix) if (*s++ != *prefix++) return false; return true; }
-uint32_t give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
+void give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
     uint32_t n = 0;
     for (uint32_t i = 0; i < bi.boot_module_count; ++i) {
         const BootModule& m = bi.modules[i];
@@ -166,7 +166,6 @@ uint32_t give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
             at(slot++)->rights = cap::kRead | cap::kGrant;
         }
     }
-    return slot;
 }
 // 核心日誌、序列埠、trace 裝置：z-init 轉給 z-debugd。序列埠核心自己也留著，沒有人接手時照樣印
 void give_debug(const BootInfo& bi, abi::InitInfo* info) {
@@ -225,9 +224,8 @@ const char* start(const BootInfo& bi, bool* missing) {
         cap::put_root(at(abi::kSlotIoPort), Type::IoPort, 0, 0);
         at(abi::kSlotIoPort)->extra = 0xFFFF;
     }
-    uint32_t end = device_untypeds(bi, slot);
-    const uint32_t untyped_end = end;
-    end = give_files(bi, end, reinterpret_cast<abi::FileInfo*>(page[abi::kInitInfoPages - 1]));
+    const uint32_t end = device_untypeds(bi, slot), untyped_end = end;
+    give_files(bi, abi::kSlotFiles, reinterpret_cast<abi::FileInfo*>(page[abi::kInitInfoPages - 1]));
     static_assert(sizeof(abi::InitInfo) <= kPageSize && sizeof(abi::InitInfo) % sizeof(abi::UntypedInfo) == 0);
     auto* info = reinterpret_cast<abi::InitInfo*>(page[0]);
     info->magic = abi::kInitInfoMagic;
@@ -247,7 +245,7 @@ const char* start(const BootInfo& bi, bool* missing) {
     info->fb_stride = bi.framebuffer.pixels_per_line;
     info->fb_format = uint32_t(bi.framebuffer.format);
     info->free_first = end;
-    info->free_last = kImageFirst - 1;
+    info->free_last = abi::kSlotFixed - 1;
     info->image_first = kImageFirst;
     info->image_last = g_next - 1;
     for (uint32_t i = abi::kSlotUntyped; i < untyped_end && info->untyped_count < abi::kMaxUntyped; ++i) {

@@ -35,6 +35,7 @@ class init {
         set_tick(100000);
         if (g_info->console_irq && console_owner() < 0) take_console();
         screen_start();
+        fix_start();
         result("done");
     }
     ZT_ENTER(init, backup) {

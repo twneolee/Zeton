@@ -5,7 +5,6 @@ set(KERNEL_CORE_SOURCES
   core/kmain.cpp
   core/kernel.cpp
   core/bdm.cpp
-  core/netd.cpp
   core/early.cpp
   core/mm.cpp
   core/cap.cpp
@@ -25,7 +24,6 @@ set(KERNEL_CORE_SOURCES
   core/kheap.cpp
   core/trace.cpp
   core/trap.cpp
-  core/supervisor.cpp
   core/cxxrt.cpp
   ${CMAKE_SOURCE_DIR}/libs/scxml/src/xml.cpp
   ${CMAKE_SOURCE_DIR}/libs/scxml/src/chart.cpp)

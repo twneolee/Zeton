@@ -25,12 +25,12 @@ endfunction()
 # 靜態連結的程式：<target> 是建置目標，物件在 <target>_obj
 function(zeton_user_program target output)
   zeton_user_objects(${target}_obj ${CMAKE_SOURCE_DIR}/libs/sys/start.S ${ARGN})
-  target_compile_options(${target}_obj PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pic -g>) # 除錯資料只留在 symbols/，給開發機的 gdb 讀；開機檔裡的沒有
+  target_compile_options(${target}_obj PRIVATE $<$<COMPILE_LANGUAGE:CXX>:-fno-pic -g>) # 除錯資料和符號只留在 symbols/，給開發機的 gdb 讀；開機檔裡的沒有（RISC-V 光符號表就將近 1 MB）
   set(_elf ${CMAKE_BINARY_DIR}/${output})
   set(_ld ${CMAKE_SOURCE_DIR}/libs/sys/user.ld)
   get_filename_component(_name ${output} NAME)
   add_custom_command(OUTPUT ${_elf}
-    COMMAND ${ZETON_LD_LLD} -nostdlib -static -z max-page-size=0x1000 -z noexecstack --strip-debug -T ${_ld} -o ${_elf} $<TARGET_OBJECTS:${target}_obj>
+    COMMAND ${ZETON_LD_LLD} -nostdlib -static -z max-page-size=0x1000 -z noexecstack --strip-all -T ${_ld} -o ${_elf} $<TARGET_OBJECTS:${target}_obj>
     COMMAND ${CMAKE_COMMAND} -E make_directory ${CMAKE_BINARY_DIR}/symbols
     COMMAND ${ZETON_LD_LLD} -nostdlib -static -z max-page-size=0x1000 -z noexecstack -T ${_ld} -o ${CMAKE_BINARY_DIR}/symbols/${_name} $<TARGET_OBJECTS:${target}_obj>
     DEPENDS ${target}_obj $<TARGET_OBJECTS:${target}_obj> ${_ld}

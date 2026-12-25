@@ -99,6 +99,7 @@ class service {
         trap = g_last.id == id && g_last.stop;
         if (!trap && !g_quiet) report_fault(id);
         cause = Cause::Fault;
+        if (!trap) write_scene(id);
         if (g_last.id == id && g_last.kept && tell_debugd(id, trap ? "service.trap" : "service.fault", g_last.kind)) {
             deadline = now() + g_info->clock_hz / 2;
             return;
@@ -171,7 +172,10 @@ class service {
         h.on_enter = [](void* self, int, const char* st) { static_cast<service*>(self)->enter(st); };
         h.on_exit = [](void* self, int, const char*) { static_cast<service*>(self)->deadline = 0; };
         h.send = [](void* self, int, const char* ev, const char* to) { // 對方不在、或說的就是它：不用告訴誰
-            if (eq(to, "#z-debugd")) tell_debugd(static_cast<service*>(self)->id, ev);
+            const int id = static_cast<service*>(self)->id;
+            if (eq(to, "#z-debugd")) tell_debugd(id, ev);
+            else if (eq(to, "#_fix")) fix_fault(id);
+            else if (const int ai = find_service(to + 1); ai >= 0 && ai != id && life_in(ai, "running")) send_event(ai, ev, uint64_t(id)); // #z-taiji
         };
         *why = "out of memory";
         chart = scxml::api().create(&arena);
@@ -314,6 +318,7 @@ void check_debugd() {
 void life_tick() {
     check_printer();
     check_debugd();
+    fix_tick();
     for (int id = 0; id < g_count; ++id) g_life[id].tick();
 }
 

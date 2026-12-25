@@ -1,5 +1,5 @@
 // Zeton — state 位址查詢
-// 之後的例外處理會呼叫 find(PC) / find(存取位址)，把故障歸到「模組.state」再回報給 AI supervisor。
+// 之後的例外處理會呼叫 find(PC) / find(存取位址)，把故障歸到「模組.state」。
 #include <zeton/klog.h>
 #include <zeton/mm.h>
 #include <zeton/statemap_lookup.h>

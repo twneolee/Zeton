@@ -5,16 +5,14 @@
 #include <zeton/module.h>
 #include <zeton/names.h>
 #include <zeton/state_action.h>
-#include <zeton/supervisor.h>
 #include <zeton/trace_out.h>
-#include <zeton/trap.h>
 
 extern "C" const zt::Object __start_zt_objects[], __stop_zt_objects[];
 
 namespace zeton::module {
 
 namespace {
-constexpr uint32_t kMaxModules = 16;   // 核心內的模組；開機檔可以更多（服務的 ELF…）
+constexpr uint32_t kMaxModules = 2;
 Descriptor g_mods[kMaxModules];
 uint32_t g_count = 0;
 scxml::Hooks g_hooks;
@@ -62,30 +60,16 @@ void hook_trace(void*, int chart, scxml::Trace t, uint16_t a, uint16_t b, const 
     trace::chart_event(chart, t, a, b, text);
 }
 
-void run_actions(int chart, zt::On on, const char* state, const char* event) {
+void run_actions(int chart, zt::On on, const char* state, const char* event) { // 動作故障就停機
     Descriptor& d = g_mods[chart];
-    const bool kernel = scxml::str_eq(d.name, "kernel");
-    void* self = nullptr;
-    for (const zt::Object* o = __start_zt_objects; o != __stop_zt_objects; ++o) if (same_module(o->module, d.name)) self = o->self;
-    zt::each_action(d.name, on, state, event, [&](const zt::Binding& act) {
-        if (d.frozen || !self) return; // 故障後直譯器還會把這一步走完，但不再執行動作
-        if (kernel) { act.fn(self); return; } // kernel 自己的動作故障就停機
-        if (!trap::run_guarded(act.module, act.state, act.fn, self)) {
-            d.frozen = true;
-            supervisor::on_event(chart, "trap.fault"); // 所有狀態圖穩定後才處理
-        }
-    });
+    for (const zt::Object* o = __start_zt_objects; o != __stop_zt_objects; ++o)
+        if (same_module(o->module, d.name)) zt::each_action(d.name, on, state, event, [&](const zt::Binding& act) { act.fn(o->self); });
 }
 void hook_enter(void*, int chart, const char* state) { run_actions(chart, zt::On::Enter, state, nullptr); }
 void hook_exit(void*, int chart, const char* state) { run_actions(chart, zt::On::Exit, state, nullptr); }
 void hook_transition(void*, int chart, const char* state, const char* event) { run_actions(chart, zt::On::Event, state, event); }
 
 void hook_send(void*, int chart, const char* event, const char* target) {
-    // "#_supervisor" → AI supervisor；"#模組名" → 該模組的外部佇列
-    if (target && scxml::str_eq(target, "#_supervisor")) {
-        supervisor::on_event(chart, event);
-        return;
-    }
     Descriptor* to = (target && target[0] == '#') ? find(target + 1) : nullptr;
     if (to && to->chart) {
         to->chart->post(event);
@@ -123,7 +107,6 @@ void print_active(const Descriptor& d) {
         }
     klog::puts("  ep=");
     klog::dec(d.endpoint);
-    if (d.frozen) klog::puts("  FROZEN");
     klog::puts("\n");
 }
 } // namespace
@@ -145,8 +128,8 @@ static void use_builtin_kernel() {
     }
     const int idx = int(d - g_mods);
     const char* err = nullptr;
-    d->scxml = d->good_scxml = builtin[0].begin;
-    d->scxml_size = d->good_size = uint64_t(builtin[0].end - builtin[0].begin);
+    d->scxml = builtin[0].begin;
+    d->scxml_size = uint64_t(builtin[0].end - builtin[0].begin);
     d->chart = scxml::Chart::create(kheap::arena());
     if (!d->chart || !d->chart->load(d->scxml, d->scxml_size, kheap::arena(), idx, g_hooks, &err)) { d->chart = nullptr; return; }
     d->state = State::Loaded;
@@ -174,8 +157,6 @@ void load_all(const BootInfo& bi) {
         d.scxml = static_cast<const char*>(mm::p2v(bm.base));
         d.scxml_size = bm.size;
         d.state = State::Loaded;
-        d.fault_count = 0;
-        d.frozen = false;
         d.load_error = nullptr;
         copy(d.name, sizeof(d.name), bm.name);
 
@@ -188,8 +169,6 @@ void load_all(const BootInfo& bi) {
             continue;
         }
         if (d.chart->name()[0]) copy(d.name, sizeof(d.name), d.chart->name());
-        d.good_scxml = d.scxml;
-        d.good_size = d.scxml_size;
         trace::chart_register(idx, d.scxml, uint32_t(d.scxml_size), d.name);
     }
     if (!chart("kernel")) use_builtin_kernel();
@@ -214,7 +193,7 @@ void start_all() {
         }
         if (scxml::str_eq(d.name, "kernel")) continue; // kernel 狀態圖由 class kernel 驅動，已在執行
         d.chart->start();
-        d.state = d.frozen ? State::Faulted : State::Running;
+        d.state = State::Running;
     }
     warn_orphan_actions();
     run_pending();
@@ -231,30 +210,18 @@ void run_pending() {
         bool any = false;
         for (uint32_t i = 0; i < g_count; ++i) {
             scxml::Chart* c = g_mods[i].chart;
-            if (c && !g_mods[i].frozen && c->running() && c->has_pending()) {
+            if (c && c->running() && c->has_pending()) {
                 c->process();
                 any = true;
             }
         }
-        // 所有狀態圖都穩定後才讓 supervisor 動手（它可能重新載入模組）
-        if (!any && !supervisor::process()) return;
+        if (!any) return;
     }
     klog::line("module", "event storm: run_pending gave up after 1000 rounds");
 }
 
 uint32_t count() { return g_count; }
 const Descriptor* get(uint32_t index) { return index < g_count ? &g_mods[index] : nullptr; }
-
-void report_fault(uint32_t index, const char* reason) {
-    if (index >= g_count) return;
-    g_mods[index].state = State::Faulted;
-    ++g_mods[index].fault_count;
-    klog::puts("[module] FAULT ");
-    klog::puts(g_mods[index].name);
-    klog::puts(": ");
-    klog::puts(reason);
-    klog::puts("\n");
-}
 
 int find_index(const char* name) {
     for (uint32_t i = 0; i < g_count; ++i)
@@ -297,22 +264,14 @@ bool reload(uint32_t index, const char* new_scxml, uint64_t size, const char** e
     d.scxml = new_scxml;
     d.scxml_size = size;
     d.load_error = nullptr;
-    d.frozen = false;
     trace::chart_register(int(index), new_scxml, uint32_t(size), d.name);
     fresh->start();
-    d.state = d.frozen ? State::Faulted : State::Running; // 起始 state 的動作又故障：supervisor 會再處理
-    d.good_scxml = new_scxml;
-    d.good_size = size;
+    d.state = State::Running;
     klog::puts("[module] ");
     klog::puts(d.name);
     klog::puts(" reloaded\n");
     print_active(d);
     return true;
-}
-
-bool restore(uint32_t index) {
-    if (index >= g_count || !g_mods[index].good_scxml) return false;
-    return reload(index, g_mods[index].good_scxml, g_mods[index].good_size);
 }
 
 } // namespace zeton::module

@@ -201,6 +201,18 @@ void syscall(arch::Context& c) {
     case Op::Yield: sched::yield(); r = Status::Ok; break;
     case Op::DebugPutc: { // 開發版才有；一次最多 8 個字，MR1 的低位元組先印
         uint64_t v = arch::ctx_mr(c, 1);
+        if (uint32_t(arch::ctx_mr(c, 0) >> 32) == abi::kLabelLine) { // 先存著，滿一行才一次印完：低優先權的服務一行才不會被插隊切成兩半
+            Thread& t = *sched::current();
+            for (int i = 0; i < 8 && (v & 0xFF); ++i, v >>= 8) {
+                if (t.line_len < sizeof t.line - 1) t.line[t.line_len++] = char(v);
+                if (char(v) != '\n' && t.line_len < sizeof t.line - 1) continue;
+                t.line[t.line_len] = 0;
+                t.line_len = 0;
+                klog::puts(t.line);
+            }
+            r = Status::Ok;
+            break;
+        }
         for (int i = 0; i < 8 && (v & 0xFF); ++i, v >>= 8) klog::putc(char(v));
         if (!v) klog::flush(); // 空的：只是請核心把還沒印的印完
         r = Status::Ok;

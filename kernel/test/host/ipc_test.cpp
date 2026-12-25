@@ -45,6 +45,7 @@ struct Halted {}; // 核心停機
 namespace zeton::klog { void flush() {} void puts(const char*) {} void putc(char) {} void hex(uint64_t) {} void dec(uint64_t) {} void line(const char*, const char*) {} void die() { throw Halted{}; } }
 namespace zeton::charts { void print_active(const char*) {} }
 namespace zeton::init { void lost() { g_root.init_lost = 0; } }
+namespace zeton::klog { void finish() {} }
 namespace zeton::statemap { void describe(uint64_t) {} }
 static uint64_t g_now, g_alarm, g_active_root;
 extern "C" void zeton_guard_fail() {}

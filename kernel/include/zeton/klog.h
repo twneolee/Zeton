@@ -31,6 +31,6 @@ bool collecting();                           // 有 logbox：這次開機是為�
 void file_only(bool on);                     // 只寫進 logbox：很長、只有事後才看的東西
 void to_screen();                            // 從現在起也印在螢幕上，先補印最近的
 [[noreturn]] void die();                     // 停機：把最近的日誌印在螢幕上；有 logbox 就等 20 秒再重開機
-void finish();                               // 正常開到最後，重開機讓 loader 存日誌。沒辦法重開機時會回來
+void finish();                               // 把日誌收尾、重開機：收日誌的開機會先整份顯示一遍，讓 loader 存檔。沒辦法重開機時會回來
 
 } // namespace zeton::klog

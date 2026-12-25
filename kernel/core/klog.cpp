@@ -179,6 +179,11 @@ uint32_t show_pages(bool draw, uint32_t total) {
 } // namespace
 
 void finish() {
+    arch::irq_disable();
+    if (!g_box) { // 平常的重開機：把還沒印的印完就好
+        reclaim();
+        return arch::reboot();
+    }
     puts("[log] boot finished, showing the whole log page by page, then restarting to save it\n");
     logbox_state(g_box, LogState::Idle);
     reclaim();

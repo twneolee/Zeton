@@ -225,6 +225,8 @@ const char* start(const BootInfo& bi, bool* missing) {
         if (!(page[i] = map_page(kInfoVa + i * kPageSize, cap::kRead, i ? 0 : abi::kSlotInitInfo))) return g_why;
 
     cap::put_root(at(abi::kSlotIrqControl), Type::IrqControl, 0, 0);
+    cap::put_root(at(abi::kSlotPower), Type::Power, 0, 0);
+    at(abi::kSlotPower)->rights = cap::kWrite; // 沒有 G：也不能隨訊息送走
     if (bi.arch == 0) {
         cap::put_root(at(abi::kSlotIoPort), Type::IoPort, 0, 0);
         at(abi::kSlotIoPort)->extra = 0xFFFF;
@@ -234,10 +236,11 @@ const char* start(const BootInfo& bi, bool* missing) {
     static_assert(sizeof(abi::InitInfo) <= kPageSize && sizeof(abi::InitInfo) % sizeof(abi::UntypedInfo) == 0);
     auto* info = reinterpret_cast<abi::InitInfo*>(page[0]);
     info->magic = abi::kInitInfoMagic;
-    info->version = 4;
+    info->version = 5;
     give_debug(bi, info);
     info->console_irq = bi.platform.console_irq;
     info->arch = bi.arch;
+    info->log_boot = klog::collecting();
     info->clock_hz = bi.platform.clock_hz;
     info->acpi_rsdp = bi.acpi_rsdp;
     info->dtb = bi.dtb;

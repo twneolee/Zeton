@@ -46,6 +46,7 @@ enum class Type : uint8_t {
     IrqControl,
     IrqHandler,
     IoPort,        // object = 第一個 port、extra = 最後一個
+    Power,         // 重開機。不能複製，也不能轉送
 };
 
 constexpr uint8_t kRead = 1, kWrite = 2, kExec = 4, kGrant = 8, kAllRights = 15;
@@ -88,13 +89,15 @@ enum class Method : uint32_t {
     // Frame
     SyncCode = 80,        // 這一頁的程式剛改過：讓 CPU 重新讀。要有 W
     GetPhys,              // → 實體位址。給模擬器讀 SCXML 原文、之後的驅動做 DMA
+    // Power
+    Reboot = 88,          // 把日誌收尾（收日誌的開機：整份顯示一遍、記成「正常結束」），然後重開機。會回來就是沒辦法重開
 };
 
 enum class MapKind : uint8_t { Default = 0, WriteCombine = 1 }; // Default：RAM 可快取、裝置不快取
 enum class ThreadState : uint8_t { Inactive, Ready, Running, SendWait, RecvWait, ReplyWait, Faulted };
 
 // ---- init 一開始拿到的（設計 §7.4）----
-constexpr uint32_t kSlotCNode = 1, kSlotThread = 2, kSlotAddressSpace = 3, kSlotIrqControl = 4, kSlotIoPort = 5, kSlotInitInfo = 6,
+constexpr uint32_t kSlotCNode = 1, kSlotThread = 2, kSlotAddressSpace = 3, kSlotIrqControl = 4, kSlotIoPort = 5, kSlotInitInfo = 6, kSlotPower = 7,
                    kSlotOwnUntyped = 8, kSlotUntyped = 16, kSlotFixed = 800, // Untyped 最多放到這裡，後面是 z-init 自己分配的
                    kSlotFiles = 1024, kSlotFilesEnd = 2048; // 開機檔的頁框
 constexpr uint64_t kInitInfoMagic = 0x4F464E495F54455Aull; // "ZET_INFO"
@@ -117,6 +120,7 @@ struct InitInfo {
     uint32_t console_irq;              // 0 = 主控台沒有中斷
     uint32_t console_kind, trace;      // ConsoleKind，0 = 沒有序列埠可以交出去；trace：1 = 有 SCXML trace 裝置（模擬器）
     uint64_t console_base;             // UART 暫存器的實體位址，或 I/O port
+    uint32_t log_boot, _pad[3];        // 1 = 這次開機是為了收日誌（畫面給日誌用）：z-init 時間到了要重開機
     UntypedInfo untyped[1];            // 接著有 untyped_count 筆
 };
 constexpr uint32_t kInitInfoPages = 5;       // 最後一頁是 FileInfo

@@ -591,6 +591,13 @@ void set_tick(uint64_t us) {
     call(kInstance[g_me].thread, Method::SetTimer, now() + g_period, kSigTick);
 }
 
+// 收日誌的開機：開機 20 秒後重開。驗收還沒做完就再等，最多 2 分鐘——做到一半的日誌看不出什麼
+static void check_reboot() {
+    const uint64_t at = table().reboot_at;
+    if (!at || now() < at || (table().phase < 100 && now() < at + 100 * g_info->clock_hz)) return;
+    table().reboot_at = 0; // 只試一次
+    role("reboot.due");
+}
 void step() {
     Msg m;
     uint32_t badge = 0;
@@ -602,7 +609,7 @@ void step() {
             heartbeat();
             call(kInstance[g_me].thread, Method::SetTimer, now() + g_period, kSigTick);
             static uint64_t last = 0;
-            if (now() - last >= 100 * ms()) { last = now(); check_peer(); life_tick(); board_draw(); }
+            if (now() - last >= 100 * ms()) { last = now(); check_peer(); life_tick(); board_draw(); check_reboot(); }
         }
         if (bits & kSigConsole) take_console();
         for (int id = 0; id < g_count; ++id)

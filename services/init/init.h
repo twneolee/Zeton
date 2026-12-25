@@ -177,6 +177,7 @@ struct Table {
     volatile uint32_t phase;      // 開機做到哪裡（accept.cpp；接手的人才知道要不要接著做）
     volatile uint32_t passed, failed; // 檢查的編號接著算
     volatile uint32_t rebuilt;    // 備的死過幾次
+    volatile uint64_t reboot_at;  // 收日誌的開機：什麼時候重開機。0 = 沒有這回事
     volatile uint32_t live[kMaxServices]; // 除錯工具換上的狀態圖有多大；0 = 沒有
     volatile uint32_t builtin;    // 這些服務（位元 = 編號）不用開機檔換過的圖，改用內建的（fix.cpp）
     volatile uint32_t tried;      // 這些試過內建的圖，還是會當掉：不再試

@@ -162,6 +162,10 @@ Status invoke(const Call& k) {
         arch::sync_icache(mm::p2v(k.target->object), 1ull << k.target->size_bits);
         return Status::Ok;
     case Type::IoPort: return io_port(k, m);
+    case Type::Power:
+        if (m != Method::Reboot) return Status::BadOp;
+        klog::finish();
+        return Status::BadOp; // 這台機器沒辦法自己重開
     case Type::IrqControl:
     case Type::IrqHandler: return irq_op(k, m);
     default: return Status::BadOp;

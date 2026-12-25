@@ -95,6 +95,10 @@ bool map_outside() {
     table_reset();
     table().passed = g_passed;
     table().failed = g_failed;
+    if (g_info->log_boot) {
+        table().reboot_at = now() + 20 * g_info->clock_hz;
+        say("[log] this boot collects a log: restarting in 20 s\n");
+    }
     read_services();
     services_init();
     if (!map_outside() || call(kInstance[g_me].thread, Method::BindNotification, kNote) != Status::Ok) give_up("cannot start");

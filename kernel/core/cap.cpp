@@ -102,7 +102,7 @@ Status derive(CapSlot* dst, CapSlot* src, uint8_t rights, uint32_t badge, unsign
     if (!budget || !reap(budget)) return Status::Again;
     if (!src || !dst || src->type == Type::Null) return Status::BadCap;
     // Untyped 有兩份的話，兩邊會切出重疊的物件；PageTable 只能裝在一個地方；Reply 只能用一次；IrqControl 只有一個
-    if (src->type == Type::Untyped || src->type == Type::PageTable || src->type == Type::Reply || src->type == Type::IrqControl) return Status::BadOp;
+    if (src->type == Type::Untyped || src->type == Type::PageTable || src->type == Type::Reply || src->type == Type::IrqControl || src->type == Type::Power) return Status::BadOp;
     if (badge && (src->badge || (src->type != Type::Endpoint && src->type != Type::Notification))) return Status::BadArg;
     if (dst->type != Type::Null) return Status::SlotBusy;
     if (src->depth >= kMaxDepth) return Status::NoMemory;

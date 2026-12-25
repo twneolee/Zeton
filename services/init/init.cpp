@@ -47,7 +47,11 @@ class init {
         life_services();
         result("done");
     }
-    ZT_ENTER(init, rebooting) { result("error.denied"); } // 核心還沒有這個呼叫（K8）；現在沒有人送 reboot.due
+    ZT_ENTER(init, rebooting) { 
+        say("[z-init] this boot collected a log, asking the kernel to save it and restart\n");
+        call(abi::kSlotPower, Method::Reboot);
+        result("error.denied"); // 會回來就是沒辦法重開
+    }
     ZT_ENTER(init, alone) { life_services(); }
 
     bool load(const char* text, size_t size) {

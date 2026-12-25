@@ -34,7 +34,6 @@ class kernel {
     uint64_t usable_bytes = 0;
     const char* event = "done"; // 這個 state 做完要送的事件
     bool irqs_on = false;       // traps 做完了：可以睡
-    uint64_t finish_at = 0;     // 收日誌的開機：什麼時候重開機。0 = 沒有這回事
     ZETON_STATE_DATA(kernel, statemap) static inline uint32_t described = 0; // 只有 statemap 用
 
     void report(const char* e) { event = e; }
@@ -230,7 +229,6 @@ class kernel {
         if (!irqs_on) return arch::cpu_relax();
         arch::irq_disable();
         if (!trap::wake_pending()) {
-            if (finish_at) sched::set_alarm(finish_at);
             if (charts::child() && trace::enabled()) sched::set_alarm(arch::now() + boot->platform.clock_hz / 100); // 主機命令信箱沒有中斷：每 10 ms 看一次
             arch::wait_for_interrupt();
         }
@@ -277,16 +275,7 @@ class kernel {
         if (g_root.init_lost) init::lost();
 
         // 開機完成：這條執行緒是最低優先權的 idle，之後只會睡
-        if (klog::collecting()) { // 跑 20 秒（init 的自我檢查幾秒就做完），然後自己重開機（K8 做好以後由 z-init 計時）
-            finish_at = arch::now() + 20 * bi.platform.clock_hz;
-            klog::puts("[log] this boot collects a log: restarting in 20 s\n");
-        }
-        for (;;) {
-            sleep();
-            if (!finish_at || arch::now() < finish_at) continue;
-            finish_at = 0;
-            klog::finish();
-        }
+        for (;;) sleep();
     }
 };
 ZETON_MODEL(kernel) static constinit kernel g_kernel;

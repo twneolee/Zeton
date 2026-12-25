@@ -171,8 +171,8 @@ void check_ai() {
     if (g_services[demo].chart && status_of(demo).chart_from == 1) { // 開機檔有換過的圖：連續當掉就提案換回內建的
         ok = idle() && send_event(demo, "crash") && until([] { return status_of(demo).magic && in(demo, "idle") && status_of(demo).chart_from == 1; }, 3000) && send_event(demo, "crash") &&
              until([] { return fix_in("trial") && in(demo, "idle") && status_of(demo).chart_from == 0; }, 5000);
-        const uint32_t bit = 1u << demo; // 內建的也會當掉：退回原本那份，以後不再試
-        ok = ok && send_event(demo, "crash") && until([&] { return fix_in("idle") && table().tried & bit && !(table().builtin & bit) && in(demo, "idle") && status_of(demo).chart_from == 1; }, 5000);
+        const uint64_t mine = bit(demo); // 內建的也會當掉：退回原本那份，以後不再試
+        ok = ok && send_event(demo, "crash") && until([&] { return fix_in("idle") && table().tried & mine && !(table().builtin & mine) && in(demo, "idle") && status_of(demo).chart_from == 1; }, 5000);
         ok = ok && send_event(demo, "crash") && !until([] { return fix_in("trial"); }, 500) && until([] { return in(demo, "idle"); }, 1000) && status_of(demo).chart_from == 1;
         restart(demo);
         ok = ok && idle();
@@ -198,7 +198,7 @@ void check_reload() {
     auto swap = [&]<size_t N>(const char (&t)[N]) { return reload_chart(peer, t, N - 1, &phys); };
     ok = ok && !reload_chart(peer, text, size / 2, &phys) && !swap("<scxml name=\"other\" initial=\"a\"><state id=\"a\"/></scxml>") && !swap("<scxml name=\"z-peer\" initial=\"here\"><state id=\"here\"/></scxml>") && entry(peer).generation == gen && status_of(peer).chart_from == 0;
     ok = ok && reload_chart(peer, text, size, &phys) && phys && until([] { return in(peer, "together"); }, 3000) && status_of(peer).chart_from == 1 && has_chart(peer);
-    table().tried = table().tried | 1u << peer; // 新的圖不算試過：先不要讓 AI 換回內建的
+    table().tried = table().tried | bit(peer); // 新的圖不算試過：先不要讓 AI 換回內建的
     ok = ok && send_event(peer, "crash") && until([&] { return entry(peer).generation == gen + 2 && in(peer, "together"); }, 3000) && status_of(peer).chart_from == 1;
     table().live[peer] = 0;
     restart(peer);
@@ -472,7 +472,7 @@ void accept() {
     case kFixUndo: { // 退回中：重做一次，記住這份不行
         const bool ok = table().takeovers == table().mark + 1 && until([] { return fix_in("idle") && peer_runs(1); }, 3000) && table().tried >> peer & 1 && !(table().builtin >> peer & 1);
         check("the next z-init finishes taking the chart back", ok);
-        table().tried = table().tried & ~(1u << peer);
+        table().tried = table().tried & ~(bit(peer));
         table().fix_ms = stress() ? 0 : 1500;
         expect_fix_death(kFixTry, FixStep::Trying);
         fix_propose(-1, peer);
@@ -486,7 +486,7 @@ void accept() {
         check("the next z-init goes on with the trial and keeps a good chart", ok);
         table().fix_ms = 0;
         table().live[peer] = 0;
-        table().builtin = table().builtin & ~(1u << peer);
+        table().builtin = table().builtin & ~(bit(peer));
         restart(peer);
         check("somebody who is not the administrator cannot give orders", until([] { return in(peer, "again") || in(peer, "together") || in(peer, "first"); }, 3000) && goes(demo, "guest", "caught") && goes(demo, "back", "idle"));
         expect_takeover(kJobTaken, note_restart(peer) ? kInjectFault : 0); // 記下工作、還沒動手就死

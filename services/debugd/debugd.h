@@ -14,7 +14,7 @@
 #include <zeton/trace.h>
 
 using namespace zeton;
-constexpr uint32_t kMaxServices = 16;
+constexpr uint32_t kMaxServices = svc::kMaxServices;
 inline const svc::DebugDir& dir() { return *reinterpret_cast<const svc::DebugDir*>(svc::kDebugDirVa); }
 inline const volatile svc::Status& status(uint32_t id) { return *reinterpret_cast<const volatile svc::Status*>(svc::kAllStatusVa + id * 0x1000); }
 inline svc::Debug& settings(uint32_t id) { return *reinterpret_cast<svc::Debug*>(svc::kAllDebugVa + id * 0x1000); }

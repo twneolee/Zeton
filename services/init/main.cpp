@@ -33,6 +33,15 @@ Line& Line::h(uint64_t v) {
     t[k] = 0;
     return s(t);
 }
+uint32_t biggest_ram() {
+    uint32_t from = 0;
+    unsigned best = 0;
+    for (uint32_t i = 0; i < g_info->untyped_count; ++i) {
+        const auto& u = g_info->untyped[i];
+        if (!u.device && u.size_bits > best) { best = u.size_bits; from = u.slot; }
+    }
+    return from;
+}
 uint64_t ms() { return g_info->clock_hz / 1000; }
 
 namespace {
@@ -41,26 +50,22 @@ bool g_have_table = false;
 
 // 所有共用的東西切自這幾塊，只切一次；之後重啟、接手都只用固定的格子
 bool carve() {
-    uint32_t from = 0;
-    unsigned best = 0;
-    for (uint32_t i = 0; i < g_info->untyped_count; ++i) {
-        const auto& u = g_info->untyped[i];
-        if (!u.device && u.size_bits > best) { best = u.size_bits; from = u.slot; }
-    }
-    const Space s{0, from, 0, 0};
-    bool ok = make(s, Type::Untyped, kInstanceBits, kInstance[1].ut) && make(s, Type::Untyped, 21, kSharedUt);
-    for (int i = 0; ok && i < kMaxServices; ++i) ok = make(s, Type::Untyped, kServiceBits, base(i) + kUt);
+    const Space s{0, biggest_ram(), 0, 0};
+    bool ok = make(s, Type::Untyped, kInstanceBits, kInstance[1].ut) && make(s, Type::Untyped, 22, kSharedUt);
     const Space shared{0, kSharedUt, 0, 0};
     for (uint32_t i = 0; ok && i < kWhereCount; ++i) ok = make(shared, Type::Frame, 12, kWherePages + i);
     for (uint32_t i = 0; ok && i < kBoardPages; ++i) ok = make(shared, Type::Frame, 12, kBoard + i);
-    ok = ok && make(shared, Type::Frame, 12, kScenePage);
+    for (uint32_t i = 0; ok && i < kScenePages; ++i) ok = make(shared, Type::Frame, 12, kScenePage + i);
+    for (uint32_t i = 0; ok && i < kTablePages; ++i) ok = make(shared, Type::Frame, 12, kTablePage + i);
     for (uint32_t i = 0; ok && i < svc::kStagePages; ++i) ok = make(shared, Type::Frame, 12, kStage + i);
     static_assert(kMaxServices * kSlotsPer * 4 <= kWhereCount * kPage);
-    return ok && make(shared, Type::Thread, 0, kInstance[1].thread) && make(shared, Type::Thread, 0, kSpareThread) && make(shared, Type::Frame, 12, kTablePage);
+    return ok && make(shared, Type::Thread, 0, kInstance[1].thread) && make(shared, Type::Thread, 0, kSpareThread);
 }
 
 bool share_table() {
-    if (!map_copy(g_own, 0, kTablePage, kTableVa, R | W) || !map_copy(g_own, 0, abi::kSlotKlog, kKlogCtlVa, R | W) || !map_copy(g_own, 0, kScenePage, kSceneVa, R | W)) return false;
+    if (!map_copy(g_own, 0, abi::kSlotKlog, kKlogCtlVa, R | W)) return false;
+    for (uint32_t i = 0; i < kTablePages; ++i) if (!map_copy(g_own, 0, kTablePage + i, kTableVa + i * kPage, R | W)) return false;
+    for (uint32_t i = 0; i < kScenePages; ++i) if (!map_copy(g_own, 0, kScenePage + i, kSceneVa + i * kPage, R | W)) return false;
     for (uint32_t i = 0; i < svc::kStagePages; ++i)
         if (!map_copy(g_own, 0, kStage + i, kStageVa + i * kPage, R)) return false;
     for (uint32_t i = 1; i < abi::kKlogPages; ++i)

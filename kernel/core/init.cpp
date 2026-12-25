@@ -19,7 +19,7 @@ using cap::CapSlot;
 constexpr uint64_t kInfoVa = 0x100000;          // InitInfo
 constexpr uint64_t kStackTop = 0x40000000, kStackPages = 16; // 下面那頁不對映
 constexpr unsigned kOwnBits = 22;               // init 自己的物件：4 MB
-constexpr uint32_t kImageFirst = 3072;          // 頁表、程式、堆疊的權能放這裡起
+constexpr uint32_t kImageFirst = abi::kSlotImage; // 頁表、程式、堆疊的權能放這裡起
 
 struct Ehdr {
     uint8_t ident[16];

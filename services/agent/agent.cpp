@@ -11,14 +11,14 @@ ZT_CHART("z-agent.scxml")
 using namespace zeton;
 
 class agent {
-    uint32_t pending = 0;                   // 記下來還沒看的（位元 = 現場頁的第幾格）
+    uint64_t pending = 0;                   // 記下來還沒看的（位元 = 現場頁的第幾格）
     uint32_t looking = 0;                   // 正在看哪一支（第幾格）
 
     static const svc::Scene& scene() { return *reinterpret_cast<const svc::Scene*>(svc::kSceneVa); }
 
-    static int faulted() { return svc::index_of_number(zt::get<msg::service::fault>().service, 16); } // -1 = 沒說
+    static int faulted() { return svc::index_of_number(zt::get<msg::service::fault>().service, svc::kMaxServices); } // -1 = 沒說
     void remember() {
-        if (const int i = faulted(); i >= 0) pending |= 1u << i;
+        if (const int i = faulted(); i >= 0) pending |= 1ull << i;
         else zt::log("a service.fault does not name a service, ignored");
     }
 
@@ -32,8 +32,8 @@ class agent {
     ZT_ENTER(agent, diagnosing) {
         if (!pending) return zt::post("agent.unknown"); // 送來的那個沒說是哪一支
         const int now = faulted(); // 剛送來的先看，再看之前記下來的
-        looking = now >= 0 ? uint32_t(now) : uint32_t(__builtin_ctz(pending));
-        pending &= ~(1u << looking);
+        looking = now >= 0 ? uint32_t(now) : uint32_t(__builtin_ctzll(pending));
+        pending &= ~(1ull << looking);
         const volatile auto& e = scene().e[looking];
         const uint32_t times = e.same_state;
         const bool replaced = e.chart_from == 1;

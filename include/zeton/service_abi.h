@@ -12,7 +12,8 @@ namespace zeton::svc {
 constexpr uint8_t number_of_index(uint32_t index) { return uint8_t(index + 1); }
 constexpr int index_of_number(uint64_t number, uint32_t count) { return number >= 1 && number <= count ? int(number) - 1 : -1; } // -1 = 沒說，或沒有這支
 
-constexpr uint32_t kAbiVersion = 7;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last、6：服務編號從 1 算起、7：終端機、管理的呼叫
+constexpr uint32_t kAbiVersion = 8;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last、6：服務編號從 1 算起、7：終端機、管理的呼叫、8：64 支服務
+constexpr uint32_t kMaxServices = 64;
 constexpr uint32_t kRingVersion = 2;   // EventRing
 
 // ---- 服務的位址空間：每支都一樣。直譯器在 scxml::kSharedBase ----
@@ -29,21 +30,23 @@ constexpr uint64_t kFlightVa = 0x170000;  // Flight，服務寫、z-debugd 讀
 constexpr uint32_t kFlightPages = 4;
 // 只有 z-debugd 有（services.xml 的 <need console trace klog>）
 constexpr uint64_t kDebugDirVa = 0x180000, kKlogVa = 0x181000, kConsoleVa = 0x18E000, kTraceVa = 0x18F000;
-constexpr uint64_t kAllStatusVa = 0x190000;  // + 服務編號 × 0x1000：大家的狀態頁，唯讀
-constexpr uint64_t kAllFlightVa = 0x1A0000;  // + 服務編號 × 0x4000：大家的飛行紀錄，唯讀
-constexpr uint64_t kAllDebugVa = 0x1E0000;   // + 服務編號 × 0x1000：大家的除錯設定頁，可寫
+constexpr uint64_t kAllStatusVa = 0x51000000;  // + 服務編號 × 0x1000：大家的狀態頁，唯讀
+constexpr uint64_t kAllFlightVa = 0x51100000;  // + 服務編號 × 0x4000：大家的飛行紀錄，唯讀
+constexpr uint64_t kAllDebugVa = 0x51200000;  // + 服務編號 × 0x1000：大家的除錯設定頁，可寫
 constexpr uint64_t kWindowVa = 0x1F0000;     // 看目標記憶體的窗口，一格一頁
 constexpr uint32_t kWindows = 2;
 constexpr uint64_t kStageVa = 0x50200000;    // 要換上的狀態圖先放這裡，可寫
 constexpr uint32_t kStagePages = 8;
 // 只有 z-gfx 有（<need screen>）：畫面、文字頁和 states.tbl，在堆疊上面
+constexpr uint32_t kScenePages = 4;
 constexpr uint64_t kSceneVa = 0x50020000; // Scene，唯讀（<need scene>）
 constexpr uint64_t kTermVa = 0x50030000;  // Term：第 k 個往來對象是終端機、或接我的終端機的（Peer::term），+ k × 0x1000
 constexpr uint64_t kManageVa = 0x50040000; // Manage（<manage>）
 constexpr uint64_t kScreenVa = 0x50000000, kTextVa = 0x50010000, kStatesVa = 0x50100000, kFbVa = 0x52000000;
 constexpr uint64_t kImageMin = 0x400000, kStackTop = 0x40000000, kStackPages = 8; // 堆疊下面那頁不對映
 
-// ---- 服務自己的權能表（64 格）----
+// ---- 服務自己的權能表（128 格）----
+constexpr unsigned kSlotBits = 7;
 constexpr uint32_t kSlotInit = 1;         // z-init 的端點（只能送；badge 是 z-init 蓋的，改不了）
 constexpr uint32_t kSlotNote = 2;         // 自己的 Notification（只能收）
 constexpr uint32_t kSlotInitNote = 3;     // 叫醒 z-init（只能送）
@@ -52,7 +55,7 @@ constexpr uint32_t kSlotPeerNote = 5;     // 叫醒第 k 個往來對象（只�
 constexpr uint32_t kSlotConsole = 13;      // z-debugd：序列埠的 I/O port（x86）
 constexpr uint32_t kSlotConsoleIrq = 14;  // z-debugd：主控台的中斷線，只用來 Ack
 constexpr uint32_t kSlotFree = 16;        // 這格起自己用
-constexpr uint32_t kSlotTarget = 48;      // z-debugd：+ 服務編號，那支服務的執行緒（DebugOp::Attach 給的，它重啟後要再要一次）
+constexpr uint32_t kSlotTarget = 64;      // z-debugd：+ 服務編號，那支服務的執行緒（DebugOp::Attach 給的，它重啟後要再要一次）
 
 // 自己的 Notification 上的位元：1 = z-init、2 = 往來對象
 constexpr uint64_t kBitTimer = 4, kBitConsole = 8;
@@ -133,9 +136,9 @@ struct Scene {
         uint32_t _pad;
         volatile uint64_t pc, addr;
         volatile char name[32], state[64], event[48], where[56];
-    } e[16];
+    } e[kMaxServices];
 };
-static_assert(sizeof(Scene) <= 4096);
+static_assert(sizeof(Scene) <= kScenePages * 4096);
 struct Boot {
     uint64_t magic;                       // kBootMagic
     uint32_t abi, id;                     // id：服務編號，從 1 算起
@@ -318,8 +321,9 @@ struct DebugDir {
         char name[32];
         uint64_t text[2];             // 原文的實體位址：0 = 內建、1 = 替換的；沒有是 0
         uint32_t size[2];
-    } e[16];
+    } e[kMaxServices];
 };
+static_assert(sizeof(DebugDir) <= 4096);
 constexpr uint64_t kDirMagic = 0x5249445F4755425Aull;    // "ZBUG_DIR"
 
 // ---- 服務說明：ELF 的 section .zeton.service。啟動以前就看得出能不能用 ----

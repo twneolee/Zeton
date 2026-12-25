@@ -14,7 +14,7 @@ extern "C" const char zi_services_begin[], zi_services_end[];
 asm(".section .rodata.services, \"a\"\n .global zi_services_begin\nzi_services_begin:\n .incbin \"" ZI_SERVICES_XML "\"\n .global zi_services_end\nzi_services_end:\n .byte 0\n .previous\n");
 
 constexpr uint32_t kEntryMagic = 0x5952544E; // "NTRY"
-alignas(16) uint8_t g_heap[48 << 10];
+alignas(16) uint8_t g_heap[96 << 10];
 
 int find(const char* name) {
     for (int i = 0; i < g_count; ++i) if (eq(g_services[i].name, name)) return i;
@@ -31,7 +31,7 @@ bool parse(const char* text, size_t len, const char** why) {
     g_count = 0;
     for (auto* e = root->first_child; e; e = e->next_sibling) {
         if (!eq(a.xml_local(e->tag), "service")) continue;
-        *why = "too many services (max 16)";
+        *why = "too many services (max 64)";
         if (g_count == kMaxServices) return false;
         Service& s = g_services[g_count];
         s = Service{};
@@ -81,7 +81,7 @@ bool parse(const char* text, size_t len, const char** why) {
             if (send) {
                 *why = "<send to=…> must name another service";
                 if (t < 0 || t == id) return false;
-                g_services[id].may_send |= uint16_t(1u << t);
+                g_services[id].may_send |= bit(t);
                 if (const char* as = a.xml_attr(c, "as")) {
                     *why = "<send as=…> knows \"terminal\", once for one service";
                     if (!eq(as, "terminal") || g_services[id].terminal >= 0) return false;
@@ -91,7 +91,7 @@ bool parse(const char* text, size_t len, const char** why) {
             }
             *why = "<invoke to=…> must name a service with start=\"invoke\"";
             if (t < 0 || !g_services[t].on_invoke) return false;
-            g_services[id].may_invoke |= uint16_t(1u << t);
+            g_services[id].may_invoke |= bit(t);
         }
         const char* after = a.xml_attr(e, "after"); // 空白分隔
         *why = "after=… must name services that start at boot";
@@ -104,18 +104,18 @@ bool parse(const char* text, size_t len, const char** why) {
             if (!n) break;
             const int t = find(one);
             if (t < 0 || g_services[t].on_invoke) return false;
-            g_services[id].after |= uint16_t(1u << t);
+            g_services[id].after |= bit(t);
         }
         ++id;
     }
     *why = "after=… goes in a circle"; // 每一輪拿掉不用等的，拿不完就是有圈
-    for (uint32_t left = (1u << g_count) - 1; left;) {
-        uint32_t next = left;
-        for (int i = 0; i < g_count; ++i) if (!(g_services[i].after & left)) next &= ~(1u << i);
+    for (uint64_t left = g_count == 64 ? ~0ull : (1ull << g_count) - 1; left;) {
+        uint64_t next = left;
+        for (int i = 0; i < g_count; ++i) if (!(g_services[i].after & left)) next &= ~bit(i);
         if (next == left) return false;
         left = next;
     }
-    *why = "too many <send> (32 in all, 8 partners for one service)";
+    *why = "too many <send> (128 in all, 8 partners for one service)";
     int channels = 0;
     for (int i = 0; i < g_count; ++i) {
         uint32_t peers = 0;

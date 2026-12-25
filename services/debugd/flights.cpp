@@ -10,8 +10,8 @@ void puts(const char* s, uint32_t max) { for (uint32_t i = 0; i < max && s[i]; +
 void commit() { *reinterpret_cast<volatile uint32_t*>(g_trace + trace::kCommitReg) = 1; }
 
 constexpr uint8_t kFirstChart = 64 + 1; // 圖編號 = 64 + 服務編號（從 1 算起）；前面的是核心裡的模組
-struct { uint64_t at; bool known; } g_seen[16];
-struct { uint64_t phys; uint32_t size; } g_live[16]; // 我們起來以後才換的圖：dir() 裡還沒有
+struct { uint64_t at; bool known; } g_seen[kMaxServices];
+struct { uint64_t phys; uint32_t size; } g_live[kMaxServices]; // 我們起來以後才換的圖：dir() 裡還沒有
 
 bool announce(uint32_t id, uint32_t from) { // 面板看到同一個編號再登記一次，就從頭來過
     const auto& e = dir().e[id];
@@ -77,7 +77,7 @@ bool forward(uint32_t id) { // true = 還有
 }
 
 // ---- 倒帶：故障時印出最後幾筆 ----
-static uint64_t g_walk[16]; // 每支服務留一個落後幾 KB 的位置：紀錄長短不一，只能從某一筆的開頭往後讀
+static uint64_t g_walk[kMaxServices]; // 每支服務留一個落後幾 KB 的位置：紀錄長短不一，只能從某一筆的開頭往後讀
 void keep_place(uint32_t id) {
     constexpr uint32_t N = svc::Flight::kBytes;
     if (flight(id).head - g_walk[id] < N / 2) return;

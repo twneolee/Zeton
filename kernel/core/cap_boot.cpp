@@ -9,7 +9,7 @@
 namespace zeton::cap {
 
 namespace {
-constexpr unsigned kRootBits = 13;            // 8192 格，512 KB
+constexpr unsigned kRootBits = 15;            // 32768 格，2 MB：z-init 替 64 支服務各留 256 格
 constexpr uint64_t kSelf = 1, kFirst = 16;    // 設計 §7.4 的格子
 constexpr uint64_t kKeepFrames = 64;          // 留給核心自己的頁表（之後還會對映裝置）
 

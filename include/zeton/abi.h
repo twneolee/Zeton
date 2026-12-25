@@ -99,7 +99,8 @@ enum class ThreadState : uint8_t { Inactive, Ready, Running, SendWait, RecvWait,
 // ---- init 一開始拿到的（設計 §7.4）----
 constexpr uint32_t kSlotCNode = 1, kSlotThread = 2, kSlotAddressSpace = 3, kSlotIrqControl = 4, kSlotIoPort = 5, kSlotInitInfo = 6, kSlotPower = 7,
                    kSlotOwnUntyped = 8, kSlotUntyped = 16, kSlotFixed = 800, // Untyped 最多放到這裡，後面是 z-init 自己分配的
-                   kSlotFiles = 1024, kSlotFilesEnd = 2048; // 開機檔的頁框
+                   kSlotFiles = 1024, kSlotFilesEnd = 4096, // 開機檔的頁框
+                   kSlotImage = 28672;                      // 第一隻 z-init 自己的頁表、程式、堆疊從這裡起
 constexpr uint64_t kInitInfoMagic = 0x4F464E495F54455Aull; // "ZET_INFO"
 
 struct UntypedInfo {

@@ -207,7 +207,13 @@ void board_draw() {
     t.put(row++, kDim);
     put(row++, "", kText);
     put(row++, "service         status      state                   events  restarts", kDim);
+    // 放不下全部時（最少留 kLogLeast 行日誌），從後面收起好好的那幾支：有事的一定看得到
+    const int fit = int(p.rows) - int(row) - int(kLogLeast) - 2;
+    uint64_t hidden = 0;
+    int hide = g_count > fit ? g_count - fit + 1 : 0; // 多收一支，留一行說收了幾支
+    for (int id = g_count; id-- && hide;) if (table().e[id].state == State::Running || table().e[id].state == State::Off) { hidden |= bit(id); --hide; }
     for (int id = 0; id < g_count; ++id) {
+        if (hidden >> id & 1) continue;
         const Entry& e = table().e[id];
         char state[64], event[48];
         copy_status(id, state, event);
@@ -217,6 +223,13 @@ void board_draw() {
         l.s(alive(e) ? state : "-").pad(52).d(status_of(id).events);
         l.pad(60).d(e.restarts);
         l.put(row++, alive(e) ? kGood : e.state == State::Off ? kDim : e.state == State::Starting ? kWarn : kBad);
+    }
+    if (hidden) {
+        uint32_t n = 0;
+        for (uint64_t h = hidden; h; h &= h - 1) ++n;
+        Row l;
+        l.s("+ ").d(n).s(" more, all running or off");
+        l.put(row++, kDim);
     }
     put(row++, "", kText);
 

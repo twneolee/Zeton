@@ -50,15 +50,15 @@ class fix {
         note(FixStep::None);
     }
     ZT_ENTER(fix, checking) {
-        const uint32_t bit = 1u << target;
+        const uint64_t mine = bit(target);
         if (table().e[target].state == State::Off) return result("error.off");
-        if (!has_chart(target) || table().builtin & bit) return result("error.same");
-        if (table().tried & bit) return result("error.tried");
+        if (!has_chart(target) || table().builtin & mine) return result("error.same");
+        if (table().tried & mine) return result("error.tried");
         result("done");
     }
     ZT_ENTER(fix, applying) {        // 先換好，圖才會送 cmd.restart
         note(FixStep::Switching);
-        table().builtin = table().builtin | 1u << target;
+        table().builtin = table().builtin | bit(target);
         say_it(": trying the built-in chart for 30 s");
         result("done");
     }
@@ -69,8 +69,8 @@ class fix {
     ZT_ENTER(fix, reverting) {
         deadline = 0;
         note(FixStep::Undoing);
-        table().tried = table().tried | 1u << target;
-        table().builtin = table().builtin & ~(1u << target);
+        table().tried = table().tried | bit(target);
+        table().builtin = table().builtin & ~(bit(target));
         say_it(": it faulted again, back to the chart it had");
         result("done");
     }

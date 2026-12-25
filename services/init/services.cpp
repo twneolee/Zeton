@@ -105,8 +105,8 @@ static bool live_install(int id) {
         if (call(g_own.space, Method::Unmap, slot + 1 + i) != Status::Ok) return false;
     }
     table().live[id] = g_pending.size;
-    table().builtin = table().builtin & ~(1u << id); // 新的圖：以前試過的不算數
-    table().tried = table().tried & ~(1u << id);
+    table().builtin = table().builtin & ~(bit(id)); // 新的圖：以前試過的不算數
+    table().tried = table().tried & ~(bit(id));
     return true;
 }
 bool has_chart(int id) { return table().live[id] || g_services[id].chart; }
@@ -228,7 +228,7 @@ bool build(int id, uint32_t generation, bool invoked) {
     const Service& s = g_services[id];
     const uint32_t b = base(id);
     Space sp{b + kSpace, b + kUt, b + kOwn, b + kSlotsPer, where_of(id), b};
-    if (!make(sp, Type::Thread, 0, b + kThread) || !make(sp, Type::AddressSpace, 0, b + kSpace) || !make(sp, Type::CNode, 6, b + kCNode)) return false;
+    if (!make(sp, Type::Thread, 0, b + kThread) || !make(sp, Type::AddressSpace, 0, b + kSpace) || !make(sp, Type::CNode, svc::kSlotBits, b + kCNode)) return false;
     // 它的權能表：只有這四樣，加上叫醒往來對象的
     auto give = [&](uint32_t dst, uint32_t src, uint8_t rights, uint32_t badge) {
         return call(b + kCNode, Method::Mint, dst, kSelf, src, rights, badge) == Status::Ok || (g_why = "cannot fill the service's capability table", false);
@@ -252,7 +252,7 @@ bool build(int id, uint32_t generation, bool invoked) {
         if (out >= 0 && (!map_copy(sp, b + kPeerCopy + k * 2 + 1, kChannel + uint32_t(out), va + kPage, R | W) || !give(svc::kSlotPeerNote + k, base(p) + kServiceNote, W, 2))) return false;
     }
     uint64_t entry_pc = 0;
-    if (!load_elf(sp, {file_data(s.elf), s.elf->size}, &entry_pc, svc::kImageMin, svc::kStackTop - 0x200000, 120)) return false;
+    if (!load_elf(sp, {file_data(s.elf), s.elf->size}, &entry_pc, svc::kImageMin, svc::kStackTop - 0x200000, 160)) return false;
     for (uint64_t i = 1; i <= svc::kStackPages; ++i)
         if (!new_page(sp, svc::kStackTop - i * kPage, R | W, nullptr, 0)) return false;
     boot.magic = svc::kBootMagic;
@@ -283,7 +283,7 @@ bool build(int id, uint32_t generation, bool invoked) {
     for (uint32_t i = 0; i < svc::kFlightPages; ++i)
         if (!map_copy(sp, b + kFlightCopy + i, kFlight + uint32_t(id) * svc::kFlightPages + i, svc::kFlightVa + i * kPage, R | W)) return false;
     if (!debug_give(id, sp) || !board_give(id, sp)) return false;
-    if (s.need & kNeedScene && !map_copy(sp, b + kSceneCopy, kScenePage, svc::kSceneVa, R)) return false;
+    for (uint32_t i = 0; s.need & kNeedScene && i < kScenePages; ++i) if (!map_copy(sp, b + kSceneCopy + i, kScenePage + i, svc::kSceneVa + i * kPage, R)) return false;
     if (!map_lib(sp, b + kLibCopy)) return false;
     uint64_t top = svc::kStackTop;
 #if defined(__x86_64__)
@@ -592,6 +592,9 @@ bool tell_debugd(int id, const char* ev, const svc::Body& body) {
 void services_init() {
     const Space shared{0, kSharedUt, 0, 0};
     bool ok = make(shared, Type::Endpoint, 0, kEp) && make(shared, Type::Endpoint, 0, kPeerEp) && make(shared, Type::Notification, 0, kNote) && make(shared, Type::Notification, 0, kPeerNote);
+    Line().s("[z-init] ").d(uint64_t(g_count)).s(" services").end();
+    const Space ram{0, biggest_ram(), 0, 0};
+    for (int i = 0; ok && i < g_count; ++i) ok = make(ram, Type::Untyped, kServiceBits, base(i) + kUt);
     for (uint32_t i = 0; ok && i < uint32_t(g_count) * 4; ++i) ok = make(shared, Type::Frame, 12, kOutside + i);
     for (uint32_t i = 0; ok && i < uint32_t(g_count) * svc::kFlightPages; ++i) ok = make(shared, Type::Frame, 12, kFlight + i);
     for (int i = 0; ok && i < g_count; ++i) ok = make(shared, Type::Notification, 0, base(i) + kServiceNote);

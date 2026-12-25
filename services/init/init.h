@@ -35,43 +35,48 @@ using abi::InitInfo, abi::FileInfo, abi::ThreadState;
 constexpr uint8_t R = abi::kRead, W = abi::kWrite, X = abi::kExec, G = abi::kGrant;
 constexpr uint64_t kPage = 4096;
 constexpr uint32_t kSelf = abi::kSlotCNode;
-constexpr int kMaxServices = 16;
+constexpr int kMaxServices = 64;
+static_assert(kMaxServices == int(svc::kMaxServices));
 
-// ---- 權能格：800 以前是核心給的（Untyped）和自我檢查用的，1024–2047 是開機檔 ----
-constexpr uint32_t kSharedUt = 800;       // 2 MB：下面這些東西的記憶體，不屬於任何一隻 z-init
+// ---- 權能格（32768 格）：800 以前是核心給的（Untyped）和自我檢查用的，1024–4095 是開機檔，4096 起是核心日誌、序列埠 ----
+constexpr uint32_t kSharedUt = 800;       // 4 MB：下面這些東西的記憶體，不屬於任何一隻 z-init
 constexpr uint32_t kEp = 801;             // 主的在這裡收：服務的請求、故障
 constexpr uint32_t kNote = 802;           // 主的訊號：計時器、主控台、服務有事
 constexpr uint32_t kPeerEp = 803;         // 備的在這裡收：主的故障
 constexpr uint32_t kPeerNote = 804;       // 備的計時器
 constexpr uint32_t kIrq = 805;            // 主控台的中斷線
-constexpr uint32_t kTablePage = 806;      // 服務表
-constexpr uint32_t kWherePages = abi::kSlotKernel + 32, kWhereCount = 3; // 每支服務的頁框各對映在哪裡
 constexpr uint32_t kSpareThread = 807;    // 第 0 隻以後用的執行緒物件（見 instance.cpp）
 constexpr uint32_t kLib = 808, kLibPages = 8;    // 共用的直譯器
-constexpr uint32_t kScenePage = 819;      // 現場頁：重啟以前寫，AI 三支看
 constexpr uint32_t kBoard = 816, kBoardPages = 3;    // 看板的文字頁和日誌（board.cpp）
 constexpr uint32_t kFb = 830, kFbFrames = 16;    // 畫面，2 MB 一格
 constexpr uint32_t kSplit = 846, kSplitEnd = 900;
-constexpr uint32_t kReply = 900;          // 停在停點的服務，它的回覆先存著
-constexpr uint32_t kOutside = 920;        // 每支服務 4 頁：狀態、除錯、進、出。服務死了還在
-constexpr uint32_t kChannel = 984, kMaxChannels = 32; // 服務之間的事件通道，一對一個方向一頁。也一樣死了還在
-constexpr uint32_t kFlight = abi::kSlotKernel + 64; // 每支服務 svc::kFlightPages 頁：飛行紀錄。也一樣死了還在
-constexpr uint32_t kDebugCopy = abi::kSlotKernel + 128, kDebugCopies = 192; // 只給 z-debugd 的對映
+// 跟服務數量有關的，每一段接著上一段。都不屬於服務自己：它死了還在
+constexpr uint32_t kReply = 8192;                               // 停在停點的服務，它的回覆先存著
+constexpr uint32_t kOutside = kReply + kMaxServices;            // 每支服務 4 頁：狀態、除錯、進、出
+constexpr uint32_t kFlight = kOutside + 4 * kMaxServices;       // 每支服務 svc::kFlightPages 頁：飛行紀錄
+constexpr uint32_t kChannel = kFlight + svc::kFlightPages * kMaxServices, kMaxChannels = 128; // 服務之間的事件通道，一對一個方向一頁
+constexpr uint32_t kDebugCopy = kChannel + kMaxChannels, kDebugCopies = (2 + svc::kFlightPages) * kMaxServices + 64; // 只給 z-debugd 的對映
 constexpr uint32_t kScreenCopy = kDebugCopy + kDebugCopies, kScreenCopies = 64; // 只給 z-gfx 的對映
 constexpr uint32_t kLive = kScreenCopy + kScreenCopies, kLiveEach = 1 + svc::kStagePages; // 除錯工具換上的狀態圖，每支服務一份：一塊 Untyped、切成連續的頁
-constexpr uint32_t kStage = kLive + 16 * kLiveEach; // z-debugd 交圖過來的地方
-constexpr uint32_t kManage = kStage + svc::kStagePages; // 每支 <manage> 的服務一頁（svc::Manage）
-constexpr uint32_t kTerm = kManage + kMaxServices;      // 每支有終端機的服務一頁（svc::Term）
-constexpr uint32_t kServiceSlots = 5120, kSlotsPer = 192; // 到 8192，表的尾端
-constexpr uint32_t kSlotsPerInstance = 1024;
-constexpr uint32_t instance_slots(int me) { return 3072 - uint32_t(me) * kSlotsPerInstance; } // 第 0 隻從 3072 起：核心定的（core/init.cpp 的 kImageFirst）
+constexpr uint32_t kStage = kLive + kMaxServices * kLiveEach;   // z-debugd 交圖過來的地方
+constexpr uint32_t kManage = kStage + svc::kStagePages;         // 每支 <manage> 的服務一頁（svc::Manage）
+constexpr uint32_t kTerm = kManage + kMaxServices;              // 每支有終端機的服務一頁（svc::Term）
+constexpr uint32_t kTablePage = kTerm + kMaxServices, kTablePages = 2;       // 服務表
+constexpr uint32_t kScenePage = kTablePage + kTablePages, kScenePages = svc::kScenePages; // 現場頁：重啟以前寫，AI 三支看
+constexpr uint32_t kWherePages = kScenePage + kScenePages, kWhereCount = 16; // 每支服務的頁框各對映在哪裡
+constexpr uint32_t kSharedEnd = kWherePages + kWhereCount;
+constexpr uint32_t kServiceSlots = 12288, kSlotsPer = 256;      // 每支服務自己的，到 28672
+static_assert(kSharedEnd <= kServiceSlots && kServiceSlots + kMaxServices * kSlotsPer <= abi::kSlotImage);
+constexpr uint32_t kSlotsPerInstance = 2048;
+constexpr uint32_t instance_slots(int me) { return abi::kSlotImage + uint32_t(me) * kSlotsPerInstance; } // 第 0 隻的位置是核心定的
 
-// 每支服務的 192 格
-constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kSceneCopy = 46, kManageCopy = 47, kTermCopy = 48, kOwn = 56; // kTermCopy：每個往來對象一格
+// 每支服務的 256 格
+constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kSceneCopy = 46, kManageCopy = kSceneCopy + svc::kScenePages, kTermCopy = kManageCopy + 1, kOwn = 60; // kTermCopy：每個往來對象一格
+static_assert(kTermCopy + svc::kMaxPeers <= kOwn);
 // kServiceNote 不是從它的記憶體切的，重啟時不換：往來對象手上叫醒它的權能才會一直有效
 constexpr uint32_t base(int id) { return kServiceSlots + uint32_t(id) * kSlotsPer; }
 constexpr unsigned kServiceBits = 20;     // 每支服務 1 MB
-constexpr unsigned kInstanceBits = 21;
+constexpr unsigned kInstanceBits = 22;
 
 // 兩隻 z-init 自己的東西。第 0 隻第一次是核心建立的，格子照 abi.h
 struct InstanceSlots { uint32_t ut, thread, space; };
@@ -96,7 +101,7 @@ constexpr uint64_t kFlightVa = 0x2A400000;     // 要看哪支服務的飛行紀
 
 // 訊號
 constexpr uint64_t kSigTick = 1, kSigConsole = 2;
-constexpr uint32_t sig_service(int id) { return 1u << (8 + id); }
+constexpr uint32_t sig_service(int id) { return 1u << (8 + id % 24); } // badge 只有 32 位元：幾支共用一個，醒來時那幾支都看一次
 // 端點的 badge
 constexpr uint32_t kBadgeService = 0x40000000, kBadgePeer = 0x20000000;
 constexpr uint32_t badge_of(int id, uint32_t gen) { return kBadgeService | (gen & 0xFFFF) << 8 | uint32_t(id); }
@@ -151,9 +156,9 @@ struct Service {                  // services.xml 的一筆
     char name[32];
     uint8_t priority;
     bool on_invoke;
-    uint16_t may_invoke;          // 可以叫起哪些（位元 = 編號）
-    uint16_t may_send;            // 可以直接送事件給哪些
-    uint16_t after;               // 這些跑起來以後才啟動
+    uint64_t may_invoke;          // 可以叫起哪些（位元 = 第幾支）
+    uint64_t may_send;            // 可以直接送事件給哪些
+    uint64_t after;               // 這些跑起來以後才啟動
     uint8_t need;                 // kNeed…
     uint8_t user;                 // <manage user=…>：替誰下命令（User）；0 = 不能用管理端點
     int8_t terminal;              // <send … as="terminal">：誰接它的終端機；-1 = 它不是終端機
@@ -202,8 +207,8 @@ struct Table {
     volatile uint32_t rebuilt;    // 備的死過幾次
     volatile uint64_t reboot_at;  // 收日誌的開機：什麼時候重開機。0 = 沒有這回事
     volatile uint32_t live[kMaxServices]; // 除錯工具換上的狀態圖有多大；0 = 沒有
-    volatile uint32_t builtin;    // 這些服務（位元 = 編號）不用開機檔換過的圖，改用內建的（fix.cpp）
-    volatile uint32_t tried;      // 這些試過內建的圖，還是會當掉：不再試
+    volatile uint64_t builtin;    // 這些服務（位元 = 編號）不用開機檔換過的圖，改用內建的（fix.cpp）
+    volatile uint64_t tried;      // 這些試過內建的圖，還是會當掉：不再試
     volatile uint32_t fix_step, fix_target; // z-fix 做到哪一步（FixStep）、哪一支。先記再動手
     volatile uint32_t fix_generation; // 那支服務第幾代是用內建的圖啟動的
     volatile uint32_t screen;     // 畫面借給了第幾代的 z-gfx；0 = z-init 自己畫（screen.cpp）
@@ -219,7 +224,9 @@ struct Table {
     volatile uint32_t storm_left, seed, quarantined, expect, mark, peer_was;
     Entry e[kMaxServices];
 };
+static_assert(sizeof(Table) <= kTablePages * kPage);
 Table& table();
+inline uint64_t bit(int id) { return 1ull << id; }
 void seal(Entry& e);
 bool sound(const Entry& e);
 void begin(int id, Phase p);
@@ -256,6 +263,7 @@ void tell_owner(int owner, svc::RingOp op, int handle);
 bool service_wake(int id);        // 停著給人看的，從現在的 PC 繼續
 bool tell_debugd(int id, const char* ev, const svc::Body& body); // service.*。false = 它不在，或說的就是它自己
 void services_init();             // 端點、訊號、每支服務的記憶體。只做一次
+uint32_t biggest_ram();           // 最大的一塊 RAM 在哪一格：大塊的東西都從這裡切
 void console_init();
 void take_console();              // 接手以後
 int service_needing(uint8_t need); // 拿到這樣東西、而且在跑的服務；-1 = 沒有

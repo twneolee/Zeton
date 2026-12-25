@@ -1,0 +1,36 @@
+<!-- z-tcp：一條 TCP 連線，由 z-netd 跑，每條一份；#_peer 是用它的服務。只主動連出去（階段二 §9.5，P11） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-tcp" initial="resolving">
+  <state id="resolving"> <!-- 查位址：給的是名稱就問 DNS -->
+    <transition event="done" target="connecting"/>
+    <transition event="error.* timeout" target="closed"/> <!-- error.name：沒有這個名稱／5 秒沒回答 -->
+    <transition event="cmd.close peer.down address.lost" target="closed"/> <!-- 不連了／用它的服務當掉／沒有網路了 -->
+  </state>
+  <state id="connecting"> <!-- 連線：沒回答就隔 1、2、4 秒再試 -->
+    <transition event="tcp.connected" target="open"/> <!-- 連上了 -->
+    <transition event="error.* timeout" target="closed"/> <!-- error.refused：對方不收／15 秒連不上 -->
+    <transition event="cmd.close peer.down" target="closed"/> <!-- 不連了／用它的服務當掉 -->
+    <transition event="tcp.reset address.lost" target="closed"/> <!-- 對方切斷／這張網路卡沒有位址了 -->
+  </state>
+  <state id="open"> <!-- 連線中：資料、確認、重送都不經過圖 -->
+    <transition event="tcp.finished" target="receiving_done"/> <!-- 對方說它送完了 -->
+    <transition event="cmd.close" target="closing"/> <!-- 我們用完了 -->
+    <transition event="peer.down" target="closing"/> <!-- 用它的服務當掉，沒送的丟掉 -->
+    <transition event="error.*" target="closed"/> <!-- error.timeout：重送 60 秒都沒人理 -->
+    <transition event="tcp.reset address.lost" target="closed"/> <!-- 對方切斷／這張網路卡沒有位址了 -->
+  </state>
+  <state id="receiving_done"> <!-- 對方送完了：告訴用它的服務，我們還可以送 -->
+    <transition event="cmd.close peer.down" target="closing"/> <!-- 我們也用完了／用它的服務當掉 -->
+    <transition event="error.*" target="closed"/> <!-- error.timeout：重送 60 秒都沒人理 -->
+    <transition event="tcp.reset address.lost" target="closed"/> <!-- 對方切斷／這張網路卡沒有位址了 -->
+  </state>
+  <state id="closing"> <!-- 關閉：把剩下的送完，說再見 -->
+    <transition event="tcp.closed" target="lingering"/> <!-- 兩邊都說完再見了 -->
+    <transition event="error.* timeout" target="closed"/> <!-- error.timeout：沒人理／30 秒了 -->
+    <transition event="tcp.reset address.lost" target="closed"/> <!-- 對方切斷／這張網路卡沒有位址了 -->
+  </state>
+  <state id="lingering"> <!-- 留一下：這組號碼先不給別人用，免得收到遲到的封包 -->
+    <transition event="timeout" target="closed"/> <!-- 60 秒 -->
+    <transition event="address.lost" target="closed"/> <!-- 沒有網路了 -->
+  </state>
+  <state id="closed"/> <!-- 結束：記下原因給用它的服務看，收掉這一份 -->
+</scxml>

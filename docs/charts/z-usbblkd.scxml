@@ -1,22 +1,16 @@
-<!-- z-usbblkd：USB 隨身碟，對 z-fsd 來說和 z-blkd 一樣（階段二 §9.5，P13）。骨架 -->
+<!-- z-usbblkd：USB 隨身碟的主圖；每支一份 z-stick；對 z-fsd 來說和 z-blkd 一樣（階段二 §9.5，P13） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-usbblkd" initial="waiting">
   <state id="waiting"> <!-- 等隨身碟：先問一次，可能早就插著 -->
     <onentry><send event="usb.query" target="#z-usbd"/></onentry>
-    <transition event="peer.up.z-usbd"><send event="usb.query" target="#z-usbd"/></transition> <!-- 控制器起來了，再問 -->
-    <transition event="storage.found" target="identifying"/> <!-- 插上了 -->
+    <transition event="stick.ready" target="serving"/> <!-- 有一支可以用了 -->
+    <transition event="peer.up.z-usbd timeout" target="waiting"/> <!-- z-usbd 起來了／每 30 秒，再問一次 -->
+    <transition event="disk.query"><send event="disk.none" target="#z-fsd"/></transition> <!-- z-fsd 來問：一支都沒有 -->
   </state>
-  <state id="identifying"> <!-- 認隨身碟：多大、一塊多少 -->
-    <transition event="reply.ready" target="ready"/> <!-- 認得 -->
-    <transition event="error.* timeout" target="rejected"/> <!-- 不支援／5 秒沒回答 -->
-    <transition event="storage.gone peer.down.z-usbd" target="waiting"/> <!-- 拔掉了／控制器當掉 -->
-  </state>
-  <state id="ready"> <!-- 可以讀寫：請求用 Call 進來，不經過圖 -->
-    <onentry><send event="disk.ready" target="#z-fsd"/></onentry>
-    <onexit><send event="disk.lost" target="#z-fsd"/></onexit>
-    <transition event="disk.query"><send event="disk.ready" target="#z-fsd"/></transition> <!-- 對方剛起來，再說一次 -->
-    <transition event="storage.gone peer.down.z-usbd" target="waiting"/> <!-- 拔掉了／控制器當掉 -->
-  </state>
-  <state id="rejected"> <!-- 不支援：等它被拔掉 -->
-    <transition event="storage.gone peer.down.z-usbd" target="waiting"/> <!-- 拔掉了／控制器當掉 -->
+  <state id="serving"> <!-- 可以讀寫：請求用 Call 進來，照號碼找那一支 -->
+    <transition event="stick.ready"/> <!-- 又多一支 -->
+    <transition event="stick.lost"/> <!-- 少了一支，數一數還剩幾支 -->
+    <transition event="sticks.none" target="waiting"/> <!-- 一支都不剩 -->
+    <transition event="disk.query"/> <!-- z-fsd 來問：叫那一份再說一次；沒有那一號就回 disk.none -->
+    <transition event="peer.up.z-usbd timeout"><send event="usb.query" target="#z-usbd"/></transition> <!-- z-usbd 起來了／每 30 秒，再問一次 -->
   </state>
 </scxml>

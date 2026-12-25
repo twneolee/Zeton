@@ -1,0 +1,30 @@
+<!-- z-keys：一個鍵盤，由 z-inputd 跑，每個一份：virtio、PS/2、每個 USB 鍵盤（#_peer 是 z-usbd）（階段二 §8.6，P6、P13） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-keys" initial="probing">
+  <state id="probing"> <!-- 認鍵盤：virtio 和 PS/2 先重設；USB 的看 z-usbd 說了沒 -->
+    <transition event="done" target="ready"/>
+    <transition event="error.absent" target="absent"/> <!-- 沒有這個鍵盤 -->
+    <transition event="error.*" target="resetting"/> <!-- error.device：沒照規定回應 -->
+  </state>
+  <state id="ready"> <!-- 可以用：把按鍵碼換成同一種編號 -->
+    <onentry><send event="source.ready" target="#_parent"/></onentry>
+    <onexit><send event="source.lost" target="#_parent"/></onexit>
+    <transition event="keyboard.gone peer.down error.absent" target="absent"/> <!-- USB 鍵盤被拔掉／z-usbd 當掉／佇列已經被收走，只是沒聽到 -->
+    <transition event="keyboard.found"/> <!-- 看是不是同一次插上的；不是就當成換了一個 -->
+    <transition event="keyboard.replaced" target="probing"/> <!-- 換了一個，中間沒聽到拔掉 -->
+    <transition event="device.error" target="resetting"/> <!-- 鍵盤出錯 -->
+  </state>
+  <state id="resetting"> <!-- 重設鍵盤：按著的鍵都送一次「放開」，算次數 -->
+    <transition event="done" target="probing"/>
+    <transition event="limit error.*" target="broken"/> <!-- 30 秒內超過 3 次／停不下來 -->
+  </state>
+  <state id="broken"> <!-- 不能用：不再碰它，寫進日誌 -->
+    <onentry><send event="source.none" target="#_parent"/></onentry>
+    <transition event="keyboard.found"/> <!-- 看是不是同一次插上的；同一個就不再試 -->
+    <transition event="keyboard.replaced" target="probing"/> <!-- 換了一個，可以再試 -->
+    <transition event="keyboard.gone peer.down error.absent" target="absent"/> <!-- 拔掉了，重插可以再試／z-usbd 當掉／佇列已經被收走 -->
+  </state>
+  <state id="absent"> <!-- 沒有這個鍵盤：按著的鍵都送一次「放開」 -->
+    <onentry><send event="source.none" target="#_parent"/></onentry>
+    <transition event="keyboard.found" target="probing"/> <!-- 插上 USB 鍵盤 -->
+  </state>
+</scxml>

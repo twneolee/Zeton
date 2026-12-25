@@ -1,19 +1,22 @@
-<!-- z-tensor-pool：共用大塊記憶體，傳資料不用拷貝（階段二 §9.4）。骨架 -->
+<!-- z-tensor-pool：共用大塊記憶體，傳資料不用拷貝（階段二 §9.4，P8） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-tensor-pool" initial="restoring">
-  <state id="restoring"> <!-- 還原：從帳本頁看誰拿著哪一塊 -->
+  <state id="restoring"> <!-- 還原：從帳本頁看誰的哪一代拿著哪一塊 -->
     <transition event="done" target="serving"/>
+    <transition event="peer.down"/> <!-- 先記下來，等一下收回 -->
     <transition event="error.*" target="rebuilding"/> <!-- error.ledger：帳本壞了 -->
   </state>
-  <state id="serving"> <!-- 服務中：配置、收回用 Call 進來，不經過圖 -->
-    <transition event="peer.down" target="reclaiming"/> <!-- 使用的服務當掉 -->
-  </state>
-  <state id="reclaiming"> <!-- 收回：把當掉那支手上的收回來 -->
-    <transition event="done" target="serving"/>
+  <state id="serving"> <!-- 服務中：配置、收回用 Call 進來，不經過圖；先看有沒有記下來還沒收的 -->
+    <transition event="peer.down reclaim.pending" target="reclaiming"/> <!-- 使用的服務當掉／剛才忙的時候記下來的 -->
     <transition event="error.*" target="rebuilding"/> <!-- error.ledger：帳本對不起來 -->
   </state>
-  <state id="rebuilding"> <!-- 整池重來：通知所有使用者 -->
+  <state id="reclaiming"> <!-- 收回：只收那一代拿著的；它重啟後新拿的不動 -->
+    <transition event="done" target="serving"/>
+    <transition event="peer.down"/> <!-- 又一支當掉，先記下來 -->
+    <transition event="error.*" target="rebuilding"/> <!-- error.ledger：帳本對不起來 -->
+  </state>
+  <state id="rebuilding"> <!-- 整池重來：換一個世代，舊的描述符全部作廢，叫醒所有使用者 -->
     <transition event="done" target="serving"/>
     <transition event="error.*" target="broken"/> <!-- error.memory：拿不到記憶體 -->
   </state>
-  <state id="broken"/> <!-- 不能用：等人重啟這支服務 -->
+  <state id="broken"/> <!-- 不能用：請求都回錯誤，等人重啟這支服務 -->
 </scxml>

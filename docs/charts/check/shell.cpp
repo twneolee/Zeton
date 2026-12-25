@@ -47,6 +47,7 @@ void on_send(void* x, int, const char* ev, const char* to) {
     const string t = to;
     if (t == "#_parent") { inner.push_back({&shell, ev}); return; }
     if (t == "#_peer") { put(b.host, b.peer, ev); return; }
+    if (t == "#z-usbd") return; // USB 那邊在 services.cpp
     const int id = who(t.substr(1));
     if (id < 0) die("不認得 " + t);
     put(b.host, id, ev);
@@ -82,7 +83,7 @@ void load(Box& b, const char* file, int host, int peer) {
 }
 const char* result(Box& b) { // 進來就做完、當場有結果的
     if (&b == &dbg) return in(b, "attach") ? (serial ? "console.ok" : "console.none") : in(b, "flushing") ? "done" : nullptr;
-    if (&b == &inp) return in(b, "setup") ? (keyboard ? "done" : "error.absent") : in(b, "resetting") ? (keybroken ? "limit" : "done") : nullptr;
+    if (&b == &inp) return in(b, "waiting") ? (keyboard && !keybroken ? "source.ready" : "sources.none") : nullptr;
     if (b.file != "z-session") return nullptr;
     if (in(b, "parsing")) switch (rnd(6)) { case 0: return "line.empty"; case 1: return "error.unknown"; case 2: b.ask = true; return "command.risky"; default: return "done"; }
     if (in(b, "running") && !b.gdb) switch (rnd(6)) {
@@ -109,7 +110,7 @@ void start(int id) {
     alive[id] = true; ++gen[id];
     for (int o = 0; o < Count; ++o) seen_gen[id][o] = 0;
     if (id == Dbg) { load(dbg, "z-debugd", Dbg, -1); fire(dbg, "nothing"); }
-    if (id == Inp) { load(inp, "z-inputd", Inp, -1); fire(inp, "nothing"); }
+    if (id == Inp) { keybroken = false; load(inp, "z-inputd", Inp, -1); fire(inp, "nothing"); }
     if (id == Shell) { inner.clear(); load(shell, "z-shell", Shell, -1); load(term[0], "z-session", Shell, Dbg); load(term[1], "z-session", Shell, Inp); fire(term[0], "nothing"); fire(term[1], "nothing"); }
 }
 void crash(int id) { alive[id] = false; for (Box* b : {&dbg, &inp, &shell, &term[0], &term[1]}) if (b->c && b->host == id) b->c = nullptr; }
@@ -137,7 +138,7 @@ void step() {
     case 4: case 5: look(Shell); break;
     case 6: { const int id = rnd(Count); if (alive[id]) { if (!rnd(6)) { story.push_back(string("當掉 ") + kNames[id]); crash(id); } } else { story.push_back(string("重啟 ") + kNames[id]); start(id); } break; }
     case 7: if (in(dbg, "gdb") && rnd(2)) { story.push_back("GDB 結束"); fire(dbg, "done.invoke.gdb"); } else if (alive[Dbg] && serial && !rnd(20)) { story.push_back("核心收回序列埠"); serial = false; fire(dbg, "console.lost"); } break;
-    case 8: if (in(inp, "ready") && !rnd(6)) { keybroken = !rnd(3); story.push_back(keybroken ? "鍵盤壞了" : "鍵盤出錯"); fire(inp, "device.error"); } break;
+    case 8: if (in(inp, "ready") && !rnd(6)) { keybroken = !rnd(3); story.push_back(keybroken ? "鍵盤壞了" : "鍵盤出錯"); fire(inp, "sources.lost"); } break;
     default: {
         const string e = ev[rnd(9)];
         const bool typed = e == "line.ready" || e.rfind("answer", 0) == 0 || e == "key.cancel"; // 人打的字：終端機可以用才送得進來

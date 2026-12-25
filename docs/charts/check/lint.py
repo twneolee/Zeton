@@ -5,7 +5,8 @@ N='{http://www.w3.org/2005/07/scxml}'; C={}
 F={}
 for f in sorted(glob.glob(sys.argv[1]+'/*.scxml'))+sorted(glob.glob(sys.argv[1]+'/next/*.scxml')): # next/ 是下一步要換上的新版，有就用它
     r=ET.parse(f).getroot(); n=r.get('name'); assert n==os.path.basename(f)[:-6]; C[n]=r; F[n]=f
-HOST={'z-screen':'z-init','z-fix':'z-init','z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd','z-session':'z-shell'}; PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd'],'z-session':['z-debugd','z-inputd']}
+HOST={'z-screen':'z-init','z-fix':'z-init','z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd','z-tcp':'z-netd','z-session':'z-shell','z-keys':'z-inputd','z-tls':'z-tlsd','z-usbdev':'z-usbd','z-stick':'z-usbblkd'}
+PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd'],'z-session':['z-debugd','z-inputd'],'z-keys':['z-usbd'],'z-stick':['z-usbd']}
 match=lambda d,e: any(p=='*' or e==p.removesuffix('.*') or e.startswith(p.removesuffix('.*')+'.') for p in d.split())
 ev={n:[t.get('event') for t in r.iter(N+'transition')] for n,r in C.items()}
 bad=0
@@ -18,14 +19,20 @@ for n,r in C.items():
         to=PEER[n] if t=='_peer' else {'_service':['z-service'],'_fix':['z-fix'],'_asker':['z-watcher'],'z-yang':['z-watcher'],'z-yin':['z-watcher'],'z-init':['z-screen','z-fix']}[t] if t in('_service','_fix','_asker','z-yang','z-yin','z-init') else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
         if t=='z-init': to=[x for x in to if any(match(d,e) for d in ev[x])] or to
         for x in to:
-            fam=[x]+[k for k,h in HOST.items() if h==x and n in PEER.get(k,[])]
+            fam=[x]+[k for k,h in HOST.items() if h==x and {n,HOST.get(n,n)}&set(PEER.get(k,[]))]
             if not any(match(d,e) for y in fam for d in ev[y]): print(f'{n} 送 {e} 給 {x}，但沒人收');bad+=1
     for l in open(F[n]):
         if '<state id' in l and '<!--' not in l or ('<transition' in l and 'event="done"' not in l and '<!--' not in l): print(n,'少註解',l.strip());bad+=1
         m=re.search(r'event="([^"]+)".*<!-- (.*) -->',l)
         if m and '<transition' in l and len(m[1].split())!=len(re.split('／',m[2])): print(n,'註解數不對',l.strip());bad+=1
+# event 名稱照點分段比對：寫 drain 也會收到 drain.cancel，兩個意思不同就不能這樣取名
+for n,d in ev.items():
+    s={e for x in d for e in (x or '').split() if '*' not in e and not e.startswith('done')}
+    for a in s:
+        for b in s:
+            if b.startswith(a+'.'): print(n,f'{b} 也會被 {a} 收走，要改名');bad+=1
 # 2026-12-25 起新畫的圖：每個 state 都要對到函式（列在 board.py 的 FN）。以前畫的不查
-OLD='z-devd z-blkd z-fsd z-disk z-volume z-inputd z-nicd z-netd z-link z-tlsd z-tensor-pool z-usbd z-usbblkd z-taiji z-watcher z-fix z-init z-service z-debugd z-gdb z-target z-mailbox trap'.split()
+OLD='z-taiji z-watcher z-fix z-init z-service z-debugd z-gdb z-target z-mailbox trap'.split()
 B=open(os.path.dirname(os.path.abspath(__file__))+'/board.py').read()
 for n,r in C.items():
     if n in OLD: continue

@@ -1,4 +1,4 @@
-<!-- z-tlsd：TLS 加密連線（階段二 §9.5，P11）。骨架 -->
+<!-- z-tlsd：TLS 的主圖；每條連線一份 z-tls（階段二 §9.5，P11） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-tlsd" initial="preparing">
   <state id="preparing"> <!-- 準備：亂數、時間、信任的憑證 -->
     <transition event="done" target="offline"/>
@@ -6,18 +6,25 @@
   </state>
   <state id="offline"> <!-- 沒有網路：先問一次，可能早就通了 -->
     <onentry><send event="net.query" target="#z-netd"/></onentry>
-    <transition event="peer.up.z-netd"><send event="net.query" target="#z-netd"/></transition> <!-- 網路服務起來了，再問 -->
     <transition event="net.up" target="serving"/> <!-- 網路通了 -->
+    <transition event="peer.up.z-netd timeout" target="offline"/> <!-- 網路服務起來了／5 秒了，再問一次 -->
+    <transition event="connection.closed"/> <!-- 少了一條連線，數一數還剩幾條 -->
     <transition event="drain" target="draining"/> <!-- 新版接手了 -->
   </state>
-  <state id="serving"> <!-- 服務中：每條連線的資料不經過圖 -->
+  <state id="serving"> <!-- 服務中：可以開新的連線；資料不經過圖 -->
     <transition event="net.down peer.down.z-netd" target="offline"/> <!-- 網路斷了／網路服務當掉 -->
+    <transition event="timeout"><send event="net.query" target="#z-netd"/></transition> <!-- 每 30 秒再問一次，免得漏掉「斷了」 -->
+    <transition event="connection.closed"/> <!-- 少了一條連線 -->
     <transition event="drain" target="draining"/> <!-- 新版接手了 -->
   </state>
   <state id="draining"> <!-- 收尾：不收新連線，做完手上的 -->
-    <transition event="drain.cancel" target="offline"/> <!-- 新版不行，換回來 -->
+    <transition event="connection.closed"/> <!-- 少了一條連線，數一數還剩幾條 -->
+    <transition event="undrain" target="offline"/> <!-- 新版不行，換回來 -->
     <transition event="connections.none" target="end"/> <!-- 沒有連線了 -->
   </state>
-  <state id="refusing"/> <!-- 不收連線：少了亂數、時間或憑證，不用假的代替 -->
-  <final id="end"/> <!-- 結束：由 z-init 移除 -->
+  <state id="refusing"> <!-- 不收連線：說明少了什麼，不用假的代替 -->
+    <transition event="timeout" target="preparing"/> <!-- 60 秒後再看一次有沒有 -->
+    <transition event="drain" target="end"/> <!-- 新版接手了，手上沒有連線 -->
+  </state>
+  <final id="end"/> <!-- 結束：清掉金鑰，請 z-init 移除 -->
 </scxml>

@@ -1,29 +1,37 @@
-<!-- z-volume：一個分區的一生，由 z-fsd 跑，每個分區一份（階段二 §9.2）。骨架 -->
+<!-- z-volume：一個分區，由 z-fsd 跑，每個分區一份（階段二 §9.2，P5、P12） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-volume" initial="absent">
-  <state id="absent"> <!-- 沒有裝置 -->
-    <transition event="volume.found" target="checking"/> <!-- 裝置出現 -->
+  <state id="absent"> <!-- 沒有裝置：開著的檔案都回錯誤，放開掛載點 -->
+    <transition event="volume.found" target="checking"/> <!-- 磁碟上有這個分區 -->
   </state>
-  <state id="checking"> <!-- 檢查：認格式，清掉上次斷電的半成品 -->
+  <state id="checking"> <!-- 檢查：認格式，看上次有沒有好好卸載 -->
     <transition event="done" target="mounted"/>
+    <transition event="volume.dirty" target="repairing"/> <!-- 上次沒有卸載就斷電或被拔掉 -->
     <transition event="error.*" target="rejected"/> <!-- error.format：認不得；error.damaged：壞了 -->
-    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+    <transition event="volume.gone" target="absent"/> <!-- 磁碟不在了 -->
   </state>
-  <state id="mounted"> <!-- 掛載中：可以用 -->
+  <state id="repairing"> <!-- 收拾：清掉寫到一半的檔案（只動可以寫的分區） -->
+    <transition event="done" target="mounted"/>
+    <transition event="error.*" target="mounted"/> <!-- error.damaged：收不好，只給讀 -->
+    <transition event="volume.gone" target="absent"/> <!-- 磁碟不在了 -->
+  </state>
+  <state id="mounted"> <!-- 掛載中：給它一個掛載點，標出能不能寫 -->
     <onentry><send event="volume.mounted" target="#_parent"/></onentry>
     <onexit><send event="volume.lost" target="#_parent"/></onexit>
     <transition event="cmd.umount" target="unmounting"/> <!-- 要求卸載 -->
-    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+    <transition event="error.write"/> <!-- 寫不進去：從現在起只給讀 -->
+    <transition event="volume.gone" target="absent"/> <!-- 磁碟不在了 -->
   </state>
   <state id="unmounting"> <!-- 卸載：不收新的，寫完手上的，最多等 10 秒 -->
     <transition event="done" target="unmounted"/>
-    <transition event="error.* timeout" target="mounted"/> <!-- error.write：寫不進去／10 秒了還有檔案開著 -->
-    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+    <transition event="error.* timeout" target="mounted"/> <!-- error.write：寫不進去／10 秒了還有檔案開著，說出是誰 -->
+    <transition event="volume.gone" target="absent"/> <!-- 磁碟不在了 -->
   </state>
-  <state id="unmounted"> <!-- 已卸載：可以安全拔掉 -->
+  <state id="unmounted"> <!-- 已卸載：標成乾淨，可以安全拔掉 -->
     <transition event="cmd.mount" target="checking"/> <!-- 要求掛載 -->
-    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+    <transition event="volume.gone" target="absent"/> <!-- 磁碟不在了 -->
   </state>
-  <state id="rejected"> <!-- 不能用：說明原因 -->
-    <transition event="volume.gone" target="absent"/> <!-- 被拔掉 -->
+  <state id="rejected"> <!-- 不能用：看板標出原因，磁碟內容不動 -->
+    <transition event="cmd.mount" target="checking"/> <!-- 要求再試一次 -->
+    <transition event="volume.gone" target="absent"/> <!-- 磁碟不在了 -->
   </state>
 </scxml>

@@ -1,31 +1,58 @@
-<!-- z-link：一張網路卡的位址，由 z-netd 跑，每張卡一份；#_peer 是這張卡的驅動（階段二 §9.3）。骨架 -->
+<!-- z-link：一張網路卡的位址，由 z-netd 跑，每張一份；#_peer 是它的驅動（階段二 §9.3，P7） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-link" initial="waiting">
   <state id="waiting"> <!-- 等網路線：先問一次，可能早就接上了 -->
     <onentry><send event="link.query" target="#_peer"/></onentry>
-    <transition event="peer.up"><send event="link.query" target="#_peer"/></transition> <!-- 驅動起來了，再問 -->
-    <transition event="link.up" target="address"/> <!-- 線接上了 -->
+    <transition event="link.up link.on" target="address"/> <!-- 線剛接上／本來就接著 -->
+    <transition event="link.none" target="absent"/> <!-- 沒有這張卡，或壞了 -->
+    <transition event="peer.up timeout" target="waiting"/> <!-- 驅動起來了／5 秒沒回答，再問一次 -->
   </state>
-  <state id="address" initial="discover"> <!-- 要位址：DHCP -->
+  <state id="address" initial="choosing"> <!-- 要位址：這段時間只收送找位址的封包 -->
     <transition event="link.down peer.down" target="waiting"/> <!-- 線拔掉了／驅動當掉 -->
-    <state id="discover"> <!-- 找伺服器：廣播問誰能給位址 -->
+    <transition event="link.none" target="absent"/> <!-- 驅動放棄了 -->
+    <transition event="link.on"/> <!-- 本來就接著：看是不是同一次接上的，不是就送 link.changed -->
+    <transition event="link.up link.changed" target="address"/> <!-- 線剛才斷過又接上，從頭要／漏聽了，不是同一次 -->
+    <state id="choosing"> <!-- 看設定：固定位址還是 DHCP -->
+      <transition event="use.dhcp" target="discover"/> <!-- 沒有特別設定 -->
+      <transition event="use.static" target="probing"/> <!-- 設定裡寫了固定位址 -->
+    </state>
+    <state id="discover"> <!-- 找伺服器：廣播問誰能給位址，順便問線還在不在 -->
+      <onentry><send event="link.query" target="#_peer"/></onentry>
       <transition event="dhcp.offer" target="request"/> <!-- 有人回答 -->
-      <transition event="timeout" target="discover"/> <!-- 沒人回答，隔久一點再問 -->
+      <transition event="timeout" target="discover"/> <!-- 沒人回答，隔久一點再問，最久 60 秒一次 -->
     </state>
     <state id="request"> <!-- 要這個位址 -->
-      <transition event="dhcp.ack" target="up"/> <!-- 給了 -->
+      <transition event="dhcp.ack" target="probing"/> <!-- 給了 -->
       <transition event="dhcp.nak timeout" target="discover"/> <!-- 不給／沒回答 -->
     </state>
+    <state id="probing"> <!-- 看有沒有人在用：問三次，1 秒 -->
+      <transition event="done" target="up"/>
+      <transition event="address.taken" target="conflicted"/> <!-- 有人回答，位址重複 -->
+    </state>
+    <state id="conflicted"> <!-- 位址重複：看板標出是誰；DHCP 的退回去 -->
+      <transition event="timeout" target="choosing"/> <!-- 10 秒後再試 -->
+    </state>
   </state>
-  <state id="up" initial="leased"> <!-- 可以用：封包不經過圖 -->
+  <state id="up" initial="leased"> <!-- 可以用：設好位址、路由、DNS；封包不經過圖 -->
     <onentry><send event="address.ready" target="#_parent"/></onentry>
     <onexit><send event="address.lost" target="#_parent"/></onexit>
     <transition event="link.down peer.down" target="waiting"/> <!-- 線拔掉了／驅動當掉 -->
-    <state id="leased"> <!-- 租到位址 -->
+    <transition event="link.none" target="absent"/> <!-- 驅動放棄了 -->
+    <transition event="link.on"/> <!-- 本來就接著：看是不是同一次接上的，不是就送 link.changed -->
+    <transition event="link.up link.changed" target="address"/> <!-- 線剛才斷過又接上，可能換了網路／漏聽了，不是同一次 -->
+    <transition event="timeout"><send event="link.query" target="#_peer"/></transition> <!-- 每 30 秒再問一次，免得漏掉「拔掉了」 -->
+    <transition event="address.taken" target="conflicted"/> <!-- 用到一半發現有人用同一個 -->
+    <state id="leased"> <!-- 有位址：DHCP 的開始算租期，固定的不用 -->
       <transition event="lease.renew" target="renewing"/> <!-- 租期過一半 -->
     </state>
-    <state id="renewing"> <!-- 續租：連線照常 -->
+    <state id="renewing"> <!-- 續租：連線照常，沒回答就一直問到到期 -->
       <transition event="dhcp.ack" target="leased"/> <!-- 續到了 -->
       <transition event="dhcp.nak lease.expired" target="address"/> <!-- 不給續／到期了 -->
     </state>
+  </state>
+  <state id="absent"> <!-- 沒有這張卡：改成每 30 秒問一次 -->
+    <transition event="timeout"><send event="link.query" target="#_peer"/></transition> <!-- 30 秒到了 -->
+    <transition event="link.down" target="waiting"/> <!-- 有卡，只是線沒接：剛才那個「沒有」是舊的 -->
+    <transition event="peer.up" target="waiting"/> <!-- 驅動重啟了，再問一次 -->
+    <transition event="link.up link.on" target="address"/> <!-- 線接上了／本來就接著 -->
   </state>
 </scxml>

@@ -1,0 +1,44 @@
+<!-- z-usbdev：一個 USB 裝置，由 z-usbd 跑，插著的各一份；號碼照孔的位置，重啟後不變（階段二 §9.5，P13） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-usbdev" initial="settling">
+  <state id="settling"> <!-- 等插穩：100 ms 沒有再變 -->
+    <transition event="timeout" target="addressing"/> <!-- 100 ms 到了 -->
+    <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
+  </state>
+  <state id="addressing"> <!-- 給位址：重設那個孔，讀它的說明 -->
+    <transition event="done" target="choosing"/>
+    <transition event="error.* timeout" target="retrying"/> <!-- error.device：回答不對／5 秒沒回答 -->
+    <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
+  </state>
+  <state id="retrying"> <!-- 再試：算次數 -->
+    <transition event="done" target="settling"/>
+    <transition event="limit" target="ignored"/> <!-- 第 3 次還是不行 -->
+    <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
+  </state>
+  <state id="choosing"> <!-- 看是哪一種：選好設定 -->
+    <transition event="device.storage" target="storage"/> <!-- 隨身碟 -->
+    <transition event="device.keyboard" target="keyboard"/> <!-- 鍵盤 -->
+    <transition event="device.hub" target="hub"/> <!-- 集線器 -->
+    <transition event="error.*" target="ignored"/> <!-- error.unsupported：不支援；error.depth：集線器接太多層 -->
+    <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
+  </state>
+  <state id="storage"> <!-- 隨身碟：只給 z-usbblkd 這一個裝置的佇列 -->
+    <onentry><send event="storage.found" target="#z-usbblkd"/></onentry>
+    <onexit><send event="storage.gone" target="#z-usbblkd"/></onexit>
+    <transition event="say.again"><send event="storage.found" target="#z-usbblkd"/></transition> <!-- 對方剛起來 -->
+    <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
+  </state>
+  <state id="keyboard"> <!-- 鍵盤：開始收按鍵，送給 z-inputd，不經過圖 -->
+    <onentry><send event="keyboard.found" target="#z-inputd"/></onentry>
+    <onexit><send event="keyboard.gone" target="#z-inputd"/></onexit>
+    <transition event="say.again"><send event="keyboard.found" target="#z-inputd"/></transition> <!-- 對方剛起來 -->
+    <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
+  </state>
+  <state id="hub"> <!-- 集線器：它的每個孔也當成一個孔來看，最多 5 層 -->
+    <transition event="port.change"/> <!-- 它的孔有變化：多的開、少的收 -->
+    <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
+  </state>
+  <state id="ignored"> <!-- 不用它：關掉那個孔的電，寫進日誌 -->
+    <transition event="port.gone" target="gone"/> <!-- 拔掉了，或控制器在重設 -->
+  </state>
+  <state id="gone"/> <!-- 不在了：接在它後面的也收掉，收掉這一份 -->
+</scxml>

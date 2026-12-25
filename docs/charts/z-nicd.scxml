@@ -1,25 +1,41 @@
-<!-- z-nicd：網路卡驅動，一張卡一份（階段二 §8.6、§9.3）。骨架 -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-nicd" initial="setup">
-  <state id="setup"> <!-- 設定裝置：先重設，再建收、送佇列 -->
-    <transition event="done" target="unplugged"/>
-    <transition event="error.absent" target="absent"/> <!-- 沒有網路卡 -->
+<!-- z-nicd：網路卡驅動，一張卡一份（階段二 §8.6、§9.3，P7） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-nicd" initial="taking">
+  <state id="taking"> <!-- 接手網路卡：核心的 netlog 用過的話，請它停用並放掉（只有開發版） -->
+    <transition event="done" target="probing"/>
+    <transition event="error.*" target="broken"/> <!-- error.busy：核心不放手 -->
+  </state>
+  <state id="probing"> <!-- 認裝置：先重設，看種類和版本，談好功能 -->
+    <transition event="done" target="queueing"/>
+    <transition event="error.absent" target="absent"/> <!-- 沒有這種裝置 -->
     <transition event="error.*" target="resetting"/> <!-- error.device：裝置沒照規定回應 -->
   </state>
+  <state id="queueing"> <!-- 建佇列：排好記憶體，告訴裝置可以開始 -->
+    <transition event="done" target="unplugged"/>
+    <transition event="error.*" target="resetting"/> <!-- error.device：裝置不收這個佇列 -->
+  </state>
   <state id="unplugged"> <!-- 沒有連線：等網路線 -->
+    <onentry><send event="link.down" target="#z-netd"/></onentry>
+    <transition event="link.query"><send event="link.down" target="#z-netd"/></transition> <!-- z-netd 問接上了沒 -->
     <transition event="wire.up" target="linked"/> <!-- 線接上了 -->
     <transition event="device.error" target="resetting"/> <!-- 裝置出錯 -->
   </state>
   <state id="linked"> <!-- 連線中：封包走共用記憶體，不經過圖 -->
     <onentry><send event="link.up" target="#z-netd"/></onentry>
-    <onexit><send event="link.down" target="#z-netd"/></onexit>
-    <transition event="link.query"><send event="link.up" target="#z-netd"/></transition> <!-- 對方剛起來，再說一次 -->
+    <transition event="link.query"><send event="link.on" target="#z-netd"/></transition> <!-- z-netd 問接上了沒 -->
     <transition event="wire.down" target="unplugged"/> <!-- 線拔掉了 -->
-    <transition event="device.error" target="resetting"/> <!-- 裝置出錯 -->
+    <transition event="device.error" target="resetting"/> <!-- 裝置出錯，或送不出去 5 秒 -->
   </state>
   <state id="resetting"> <!-- 重設裝置：掉的封包不補，算次數 -->
-    <transition event="done" target="setup"/>
+    <onentry><send event="link.down" target="#z-netd"/></onentry>
+    <transition event="done" target="probing"/>
     <transition event="limit error.*" target="broken"/> <!-- 30 秒內超過 3 次／停不下來 -->
   </state>
-  <state id="broken"/> <!-- 不能用：等人重啟這支服務 -->
-  <state id="absent"/> <!-- 沒有裝置：睡著，不算故障 -->
+  <state id="broken"> <!-- 不能用：請求都回錯誤，等人重啟這支服務 -->
+    <onentry><send event="link.none" target="#z-netd"/></onentry>
+    <transition event="link.query"><send event="link.none" target="#z-netd"/></transition> <!-- z-netd 問接上了沒 -->
+  </state>
+  <state id="absent"> <!-- 沒有裝置：請求都回錯誤，不算故障 -->
+    <onentry><send event="link.none" target="#z-netd"/></onentry>
+    <transition event="link.query"><send event="link.none" target="#z-netd"/></transition> <!-- z-netd 問接上了沒 -->
+  </state>
 </scxml>

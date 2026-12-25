@@ -270,6 +270,13 @@ void fail(const char* message) {
     status(message, 0xFFB0B0);
 }
 
+void note(int row, const char* s) {
+    if (!W) return;
+    const uint32_t lh = (font::kCellH + 2) * S, y = 4 * S + uint32_t(row) * lh;
+    fill_rect(0, int(y), int(W), int(lh), 0);
+    text(int(8 * S), int(y), s, 0xFFFFFF, S, 0, W - 16 * S);
+}
+
 void menu(const char* const* items, int count, int sel, const char* hint) {
     if (!g_on) return;
     // 第一次畫選單：日誌區縮成 2 行（小螢幕 1 行），騰出空間；選單從流程列的位置開始（開機管理程式沒有流程列）

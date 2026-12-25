@@ -25,7 +25,7 @@ set(ZETON_UEFI_COMMON
 if(ZETON_ARCH STREQUAL "x86_64")
   set(_target x86_64-unknown-windows)
   set(_efi_name BOOTX64.EFI)
-  set(_arch_src arch_x86_64.cpp)
+  set(_arch_src arch_x86_64.cpp watch_x86_64.cpp)
   set(_flags -mno-red-zone -mno-stack-arg-probe -fno-pic)
   set(_asm_flags "")
   set(_machine x64)

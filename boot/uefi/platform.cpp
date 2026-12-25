@@ -336,6 +336,14 @@ uint32_t acpi_pm_timer(uint64_t rsdp) { // FADT 的 X_PM_TMR_BLK（要在 I/O �
     return port;
 }
 
+uint64_t acpi_hpet(uint64_t rsdp) { // HPET 表：位址欄位在記憶體空間
+    uint64_t base = 0;
+    each_acpi_table(rsdp, [&](const auto& t) {
+        if (sig_is(t.p, "HPET", 4) && t.has(40, 12) && t.p[40] == 0) base = rd64(t.p + 44);
+    });
+    return base;
+}
+
 bool platform_from_dtb(uint64_t dtb, uint32_t arch, PlatformInfo& p, uint64_t hart) {
     static DtScan s; // 有點大，不放堆疊（UEFI 堆疊只保證 128 KB）
     s = DtScan{};

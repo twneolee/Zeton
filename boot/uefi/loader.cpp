@@ -21,6 +21,10 @@
 #include <zeton/state_action.h>
 #include "elf64.h"
 #include "loader.h"
+#include "watch.h"
+#if ZETON_LOADER_ARCH == 0 && !defined(ZETON_LOADER_TEST)
+#define ZETON_WATCH 1
+#endif
 #include "platform.h"
 #include <zeton/scxml/chart.h>
 
@@ -479,6 +483,9 @@ class loader {
         if (++C.ebs_attempts > 4) return fail("error.exit", "ExitBootServices keeps failing");
         if (C.ebs_attempts == 1) {
             log().s("ExitBootServices, jumping to kernel").end();
+#if ZETON_WATCH
+            if (C.box) watch::prepare(C.bs, C.bi->platform.clock_hz);
+#endif
             splash::status("saving the loader log"); // 每一步先寫在畫面上再做：卡住時，照片看得出卡在哪一步
             EFI_FILE_PROTOCOL* dir = nullptr;
             if (C.box && C.root && !EFI_ERROR(C.root->Open(C.root, &dir, u"\\Zeton\\logs", EFI_FILE_MODE_READ, 0))) { // 要在拿記憶體地圖以前
@@ -504,15 +511,27 @@ class loader {
         Line l;
         l.s("leaving firmware, starting kernel (try ").dec(uint64_t(C.ebs_attempts)).s(")");
         splash::status(l.text());
+#if ZETON_WATCH
+        bool forced = false;
+        const uint64_t hpet = acpi_hpet(C.bi->acpi_rsdp);
+#endif
         UINTN map_size = room;
         EFI_STATUS st = C.bs->GetMemoryMap(&map_size, map, &map_key, &desc_size, &desc_ver);
+#if ZETON_WATCH
+        if (!EFI_ERROR(st) && C.box) { // 收日誌的開機：韌體不回來也看得到停在哪，並且照樣往下開
+            st = watch::exit_boot_services(C.bs, C.image, map_key, hpet);
+            forced = st == watch::kStopped;
+            if (forced) st = EFI_SUCCESS;
+        } else
+#endif
         if (!EFI_ERROR(st)) st = C.bs->ExitBootServices(C.image, map_key);
         if (EFI_ERROR(st)) return report("error.mapkey"); // map key 失效：地圖在中間變了，狀態圖決定要不要重試
         C.exited = true;
         // 從這裡起不碰畫面：頁表還是韌體的，新筆電的 framebuffer 在 4 GB 以上（Acer TMP214-54：256 GB），交出控制權後不保證還對映著
         splash::off();
         log_boot_services_exited();
-#if defined(__x86_64__)
+#if ZETON_WATCH
+        if (C.box) watch::note(forced ? "Going on without the firmware." : "The firmware has handed over.");
         if (C.box) caps_lock_led(); // 收日誌的開機：燈亮 = 韌體交出控制權了（還沒有字可以看）
 #endif
         // 相鄰同種類合併

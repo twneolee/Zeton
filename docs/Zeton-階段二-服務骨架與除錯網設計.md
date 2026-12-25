@@ -784,6 +784,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 1. z-init 給 z-devd：ACPI 表或 DTB 的唯讀頁、PCI 設定空間。
 2. z-devd 列舉裝置，逐一回報：種類、暫存器位址與大小、中斷、**怎麼讓它停下來**（§8.5）。
 3. z-init 對照 `services.xml` 的 `device="…"`，從裝置 Untyped 切出那幾頁，連同 IrqHandler 交給驅動。
+   - **不認得的也要記下來**：廠商和產品編號、類別。USB 的由 z-usbd 記（`ignored` 時，連描述資料一起），`devices` 命令列得出來。階段三的 AI 要靠它寫驅動（2026-12-26 使用者決定）；現在只記，不做別的。
 4. 列舉完 z-devd 就睡著。它重啟後再回報一次，z-init 發現已經配好的就略過。
 
 **圖已補完**（2026-12-25）：`docs/charts/z-devd.scxml`，`class devd`。

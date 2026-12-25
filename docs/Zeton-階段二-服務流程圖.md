@@ -85,7 +85,7 @@ P2 的和 `trap` 已經做好，其他等寫程式：
 | z-debugd | `z-debugd`、`z-gdb`、`z-target`、`z-mailbox`；一起改的 `z-service` | P2，說明在階段二 §5 |
 | 核心 | `trap`：`kernel.scxml` 的 `idle` 期間（規格，不由直譯器跑） | 階段一 §6.1 |
 | z-gfx | `z-gfx`，和 z-init 跑的 `z-screen` | ✅ P3-3 已做，說明在階段二 §9.1 |
-| z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-watcher`；z-init 跑的 `z-fix` | P3，說明在階段二 §6.1 |
+| z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-watcher`；z-init 跑的 `z-fix` | ✅ P3-4 已做；`next/z-fix` 要換上，說明在階段二 §6.1 |
 | z-shell | `z-shell`，和每個終端機一份的 `z-session`；`next/z-debugd` | P4，說明在階段二 §7 |
 | z-devd | `z-devd` | P5，說明在階段二 §8.1 |
 | z-blkd | `z-blkd` | P5，§8.6 |
@@ -130,7 +130,7 @@ P5 起再加：
    - 抓不到的 6 條都有別的規則補救，只是比較慢：`paused` 時重問磁碟、`storage.replaced`、`keyboard.replaced`、z-usbblkd 重問、z-inputd 重問、重設網路卡時馬上說 `link.down`。
    - 其中兩條很少發生（磁碟又說「好了」時要核對、網路是不是同一次接上的），要換幾組亂數才抓得到：`SEED=3 ./services ..`。
 4. **除錯流程放在一起跑**：z-init 照顧兩支服務、z-debugd 的四張圖，兩邊的通道先後順序隨機；GDB 和面板搶同一支服務、服務和 z-debugd 隨機當掉、等太久、動作失敗，20000 輪。隨時檢查兩邊對「停著」的看法一致，最後都要放開。故意拿掉 5 條規則各試一次，每次都抓得到：不清 z-debugd 留下的命令、`held` 不理 `debug.gone`、`running` 不理 `service.held`、`halted` 不理 `service.up`、`z-gdb` 離開不送 `watch.off`。
-5. **畫面和 AI 放在一起跑**：z-gfx、z-taiji、z-yang、z-yin 和 z-init 的 z-screen、z-fix、每支服務的 z-service。隨機當掉、卡住、漏掉 event、要求互換、z-init 換人，6000 輪。隨時檢查不會兩邊同時畫；最後畫面有人畫、剛好一支值班、沒有提案卡著。31 個 state 都走過，只有 z-gfx 的 `probing`、`native`（之後才做）沒有。故意拿掉 8 條規則各試一次，每次都抓得到：不清通道、`lent` 不理 `peer.down`、`lent` 不再說一次、`claiming` 不重問、太極不再說角色、太極不理值班的當掉、互換不看對方在不在、`proposing` 不等 `timeout`。
+5. **畫面和 AI 放在一起跑**：z-gfx、z-taiji、z-yang、z-yin 和 z-init 的 z-screen、z-fix、每支服務的 z-service。隨機當掉、卡住、漏掉 event、要求互換、z-init 換人，6000 輪。隨時檢查不會兩邊同時畫；最後畫面有人畫、剛好一支值班、沒有提案卡著。隨時檢查新的圖沒有試滿 30 秒就不會留著用。33 個 state 都走過，只有 z-gfx 的 `probing`、`native`（之後才做）沒有。故意拿掉 12 條規則各試一次，每次都抓得到：接手後不接著試、換圖到一半不重做、退回到一半不重做、試用中不理當掉、不清通道、`lent` 不理 `peer.down`、`lent` 不再說一次、`claiming` 不重問、太極不再說角色、太極不理值班的當掉、互換不看對方在不在、`proposing` 不等 `timeout`。
 6. **命令列放在一起跑**：z-shell、兩份 z-session、新版的 z-debugd、z-inputd。隨機當掉、進出 GDB、核心收回序列埠、鍵盤壞掉、按 Ctrl+C、等太久、漏掉 event，20000 輪，每個 state 都走過。隨時檢查沒有同意就不會執行；最後送字的那支說可以用，就一定在等命令。拿掉 10 條規則各試一次，9 條抓得到；「不理對方當掉」抓不到，因為每 30 秒的重問會救回來，只是比較慢。
 
 測不到的：動作裡的程式、時間、記憶體。

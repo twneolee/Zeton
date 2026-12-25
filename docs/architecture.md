@@ -18,8 +18,7 @@
 
 ## 例外與中斷（`kernel/core/trap.cpp`、`arch/*/irq.cpp`）
 - entry.S 把暫存器存成 `arch::Context` → `trap_fault`／`trap_irq`；處理時全程關中斷、用自己的堆疊
-- 模組的動作經 `trap::run_guarded` 執行：故障 → 印 `模組.state` → 丟掉動作、凍結狀態圖 → `#_supervisor` 收到 `trap.fault` → 重新載入
-- 其他故障（kernel 自己、關著中斷時、NMI／SError）→ 印暫存器後停機
+- 核心自己出錯 → 印暫存器後停機；使用者程式出錯 → 故障訊息送給 z-init
 - bdm（`kmain.cpp` 的 `bdm_loop`）沒事就 `hlt`／`wfi`；沒有固定 tick，要醒才 `arch::set_alarm`
 - 主控台按任何鍵會印出每個模組目前的 state
 - 測試用的犯錯動作在 `core/selftest.cpp`
@@ -78,12 +77,8 @@
 - trace 裝置位址經 BootInfo 記憶體地圖（`MemoryType::TraceDevice`）告知 kernel，協定見 `include/zeton/trace.h`；
   Register 紀錄給出 SCXML 原文在 RAM 的位址，模擬器自己解析出同樣編號的狀態樹
 
-## 熱重載與 AI supervisor
-- `module::reload(index, 原文)`：先在新的 `Chart` 上載入，成功才取代（重新登記 trace、從初始狀態開始），失敗保留舊的；
-  成功的原文成為「最後一份正常版本」（`restore()` 用）。arena 尚不回收舊的狀態圖
-- 主機命令信箱（trace 裝置 +0x08..+0x14）：Reload、Event；bdm 每 10 ms 醒來看一次（這個裝置沒有中斷）
-- `<send target="#_supervisor">` → `supervisor::on_event` 排入佇列，等所有狀態圖穩定後在 `run_pending` 處理
-  （送出者當下還在執行，不能立刻重新載入它）
-- supervisor：故障 → `report_fault` → 依 taiji 狀態選值班的 monitor（yang_monitors → yang，yin_monitors → yin）
-  → `module.fault`；次數 ≤ 3 → `fix.ready`、`restore()`、`module.reloaded`；超過 → `fix.unknown`
-- 之後把「診斷與修復」換成真正的 AI 模型，事件介面不變
+## AI 診斷（`services/taiji`、`services/watcher`、`services/init/fix.cpp`）
+- 都在使用者空間，核心裡沒有模組。服務當掉由 z-init 重啟，同時通知 z-taiji，由它交給值班的 z-yang 或 z-yin
+- 值班的看現場頁，同一個 state 連續當掉就送 `fix.propose`；z-init 的 `z-fix` 檢查後換上、試用 30 秒，不行就退回
+- 主機命令信箱（trace 裝置 +0x08..+0x14）：bdm 每 10 ms 醒來看一次（這個裝置沒有中斷）
+- 之後把診斷換成真正的 AI 模型，事件介面不變

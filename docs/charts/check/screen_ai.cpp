@@ -1,6 +1,6 @@
 // P3 的流程放在一起跑：z-init（z-service 每支一份、z-screen、z-fix）、z-gfx、z-taiji、z-yang、z-yin（都跑 z-watcher）、一支普通服務。
 // 隨機當掉（每一支服務、z-init 換人接手）、時間到、動作失敗、GDB 停住、z-gfx 卡住。通道一對一條、先進先出，不同條之間先後隨機，偶爾會掉。
-// 每一步都檢查：不會兩邊同時在畫。安靜下來後檢查：z-gfx 在就由它畫，不在就由 z-init 畫；有 AI 活著就剛好一支值班；提案做完。
+// 每一步都檢查：不會兩邊同時在畫；換上的圖沒有試滿 30 秒，就不會被當成「留著用」（z-init 在試用中換人也一樣）。安靜下來後檢查：z-gfx 在就由它畫，不在就由 z-init 畫；有 AI 活著就剛好一支值班；提案做完。
 // 第二個參數：1 = 重建服務時不清通道（對照用，要失敗）
 #include <zeton/scxml/arena.h>
 #include <zeton/scxml/chart.h>
@@ -33,6 +33,11 @@ int faults[Count];
 bool lent = false;                      // 服務表裡記的：畫面借出去了
 int trial = -1, asker = -1, about = -1; // z-fix 正在試哪一支、誰提的；目前這個 event 講的是哪支服務
 bool builtin[Count], tried[Count];
+enum Step { None, Switching, Trying, Undoing } fixing = None; // 服務表裡記的：提案做到哪一步。z-init 換人也還在
+bool half = false;                      // 記了「做到哪一步」，還沒動手 z-init 就當掉
+bool owed = false;                      // 試用中當掉了，還沒退回
+bool passed[Count];                     // 換上的圖試滿 30 秒了
+bool ran[Count];                        // 現在這一代是用新的圖建的
 int prefer = Yang;                      // z-taiji 記得現在用哪一支
 int backlog[Count];                     // 值班時記下來還沒看的
 std::deque<Msg> ring[Count + 1][Count + 1]; // [誰送的][誰收]；Count = z-init
@@ -59,7 +64,7 @@ void on_send(void* x, int, const char* ev, const char* to) {
     const bool in_init = &b == &screen || &b == &fix || (b.id >= 0 && &b == &life[b.id]);
     const int from = in_init ? Count : b.id;
     if (t == "#z-debugd") return; // 除錯流程另外有 debug.cpp
-    if (t == "#_fix") { if (trial == b.id) inner.push_back({&fix, {ev, b.id}}); return; }
+    if (t == "#_fix") { if (trial == b.id && in(fix, "trial")) owed = true; if (trial == b.id) inner.push_back({&fix, {ev, b.id}}); return; }
     if (t == "#_service") { const int id = &b == &screen ? int(Gfx) : trial; if (id >= 0) inner.push_back({&life[id], {ev, id}}); return; }
     if (t == "#_asker") { const int a = string(ev) == "fix.rejected" && in(fix, "trial") ? about : asker; if (a >= 0 && calm_or_kept()) ring[Count][a].push_back({ev, -1}); return; }
     if (t == "#z-init") { if (calm_or_kept()) ring[from][Count].push_back({ev, b.id}); return; }
@@ -83,7 +88,12 @@ void load(Box& b) {
         seen.insert(b.file + "." + s);
         const string st = s;
         if (&b == &screen) { if (st == "own") lent = false; if (st == "lent") lent = true; }
-        if (&b == &fix) { if (st == "trial") builtin[trial] = true; if (st == "reverting") { builtin[trial] = false; tried[trial] = true; } }
+        if (&b == &fix) { 
+            if (st == "applying") { fixing = Switching; passed[trial] = false; half = !calm && !rnd(5); if (!half) builtin[trial] = true; }
+            if (st == "trial") fixing = Trying;
+            if (st == "reverting") { fixing = Undoing; half = !calm && !rnd(5); if (!half) { owed = false; builtin[trial] = false; tried[trial] = true; } }
+            if (st == "idle") { fixing = None; if (owed) die("試用中當掉，卻留著用"); if (trial >= 0 && builtin[trial] && !passed[trial]) die("新的圖沒有試滿就留著用"); }
+        }
         if (b.id == Yang || b.id == Yin) if (st == "diagnosing" && backlog[b.id]) --backlog[b.id];
         check_drawing();
     };
@@ -113,7 +123,7 @@ void kill(int id) { if (!alive[id]) return; alive[id] = false; app[id].c = nullp
 void build(int id) {
     app[id].id = id;
     app[id].file = id == Yang || id == Yin ? "z-watcher" : id == Demo ? "" : kNames[id];
-    alive[id] = true;
+    alive[id] = true; ran[id] = builtin[id];
     if (id == Taiji) prefer = Yang;
     if (id != Demo) { load(app[id]); app[id].c->start(); settle(app[id]); }
 }
@@ -129,7 +139,9 @@ const char* result(Box& b) {
     if (&b == &screen) return in(b, "adopt") ? (headless ? "error.absent" : lent && alive[Gfx] ? "screen.busy" : "screen.free") : nullptr;
     if (&b == &fix) {
         if (in(b, "checking")) { const bool ok = trial >= 0 && alive[trial] && !builtin[trial] && !tried[trial]; return ok ? "done" : "error.same"; }
-        return in(b, "reverting") ? "done" : nullptr;
+        if (in(b, "adopt")) return fixing == Switching ? "fix.switching" : fixing == Trying ? (alive[trial] && !ran[trial] ? "fix.switching" : "fix.trying") // 還沒真的換過去，就重做一次
+            : fixing == Undoing ? "fix.undoing" : "fix.none";
+        return (in(b, "applying") || in(b, "reverting")) && !half ? "done" : nullptr;
     }
     if (b.id == Gfx && in(b, "showing") && bad(60)) return "error.map";
     if (b.id == Taiji && in(b, "choosing")) { if (!alive[prefer]) prefer = Yang + Yin - prefer; return !alive[prefer] ? (prefer = Yang, "pick.none") : prefer == Yang ? "pick.yang" : "pick.yin"; }
@@ -162,13 +174,14 @@ void start_init(bool takeover) {
         life[i].id = i; life[i].file = "z-service"; load(life[i]); life[i].c->start(); settle(life[i]);
         fire(life[i], !takeover ? "table.new" : gave ? "table.gave_up" : was_up && !lost ? "table.running" : "table.suspect");
     }
-    trial = -1;
-    fix.file = "z-fix"; load(fix); fix.c->start();
+    if (fixing == None) trial = -1;
+    fix.file = "z-fix"; load(fix); fix.c->start(); settle(fix);
     screen.file = "z-screen"; load(screen); screen.c->start(); settle(screen);
     run_inner();
 }
 void timers(Box& b, const char* st) { if (in(b, st)) { fire(b, "timeout"); run_inner(); } }
 void step() {
+    if (in(fix, "applying") || in(fix, "reverting")) { story.push_back("提案做到一半，z-init 換人接手"); start_init(true); return; }
     const int id = in(fix, "trial") && rnd(2) ? int(Demo) : int(rnd(Count));
     const string n = string(" ") + kNames[id];
     switch (rnd(14)) {
@@ -179,7 +192,7 @@ void step() {
     case 8: if (in(life[id], "running") && !rnd(3)) { story.push_back("GDB 停住" + n); fire(life[id], "debug.hold"); } else if (in(life[id], "held")) { fire(life[id], rnd(4) ? "debug.resume" : "debug.gone"); run_inner(); } break;
     case 9: if (in(screen, "lent") && in(life[Gfx], "running") && !rnd(3)) { story.push_back("z-gfx 卡住"); fire(screen, "screen.stalled"); run_inner(); } break;
     case 10: if (alive[Gfx]) timers(app[Gfx], "claiming"); break;
-    case 11: if (in(fix, "trial") && !rnd(12)) { story.push_back("試用滿 30 秒"); timers(fix, "trial"); } if (rnd(4)) break; for (int w : {Yang, Yin}) if (alive[w]) timers(app[w], "proposing"); break;
+    case 11: if (in(fix, "trial") && !rnd(12)) { story.push_back("試用滿 30 秒"); if (alive[trial] && !ran[trial]) die("試的不是新的圖"); passed[trial] = true; timers(fix, "trial"); } if (rnd(4)) break; for (int w : {Yang, Yin}) if (alive[w]) timers(app[w], "proposing"); break;
     case 12: if (alive[Taiji] && !rnd(30)) { story.push_back("互換"); fire(app[Taiji], "swap"); } break;
     default:
         if (!rnd(5)) { story.push_back("z-init 換人接手"); start_init(true); }
@@ -193,12 +206,13 @@ int main(int argc, char** argv) {
     dirty = argc > 2;
     constexpr int kRounds = 6000;
     for (int round = 0; round < kRounds; ++round) {
-        story.clear(); calm = false; lent = false; trial = asker = -1; headless = !rnd(10);
+        story.clear(); fixing = None; owed = false; calm = false; lent = false; trial = asker = -1; headless = !rnd(10);
         for (auto& a : ring) for (auto& q : a) q.clear();
-        for (int i = 0; i < Count; ++i) { alive[i] = false; app[i].c = nullptr; life[i].c = nullptr; faults[i] = backlog[i] = 0; builtin[i] = tried[i] = false; }
+        for (int i = 0; i < Count; ++i) { alive[i] = false; app[i].c = nullptr; life[i].c = nullptr; faults[i] = backlog[i] = 0; passed[i] = builtin[i] = tried[i] = false; }
         start_init(false);
         for (int i = 0, n = rnd(1200); i < n; ++i) step();
         calm = true;
+        if (in(fix, "applying") || in(fix, "reverting")) start_init(true);
         for (int k = 0; k < 10; ++k) {
             for (int i = 0; i < Count; ++i) {
                 if (in(life[i], "inspecting")) { fire(life[i], "timeout"); run_inner(); }
@@ -209,6 +223,7 @@ int main(int argc, char** argv) {
             if (alive[Gfx]) timers(app[Gfx], "claiming");
             if (in(screen, "lent") && alive[Gfx] && in(app[Gfx], "headless")) { fire(screen, "screen.stalled"); run_inner(); }
             if (alive[Taiji]) { timers(app[Taiji], "yang_monitors"); timers(app[Taiji], "yin_monitors"); }
+            if (in(fix, "trial")) passed[trial] = true;
             timers(fix, "trial");
             for (int w : {Yang, Yin}) if (alive[w]) timers(app[w], "proposing");
             flush();
@@ -222,6 +237,7 @@ int main(int argc, char** argv) {
             if (on != (left ? 1 : 0)) die("值班的 AI 不是剛好一支");
         }
         if (!in(fix, "idle")) die("提案沒有做完");
+        if (alive[Demo] && ran[Demo] != builtin[Demo]) die("跑的圖和服務表記的不一樣");
     }
     printf("畫面和 AI 流程 %d 輪，都對得上；走過 %zu 個 state\n", kRounds, seen.size());
     for (const char* f : {"z-gfx", "z-screen", "z-taiji", "z-watcher", "z-fix"}) { Box b; b.file = f; load(b); for (int k = 1; k < b.c->state_count(); ++k) if (!seen.count(string(f) + "." + b.c->state_id(k))) printf("  沒走到 %s.%s\n", f, b.c->state_id(k)); }

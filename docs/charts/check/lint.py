@@ -47,7 +47,7 @@ for n,r in C.items():
         if s.get('target')[1:] in SAME: continue
         if s.get('event') not in MS: print(n,'送',s.get('event'),'，messages.xml 沒有');bad+=1
 # 2026-12-25 起新畫的圖：每個 state 都要對到函式（列在 board.py 的 FN）。以前畫的不查
-OLD='z-taiji z-watcher z-fix z-init z-service z-debugd z-gdb z-target z-mailbox trap'.split()
+OLD='z-taiji z-watcher z-init z-service z-debugd z-gdb z-target z-mailbox trap'.split()
 B=open(os.path.dirname(os.path.abspath(__file__))+'/board.py').read()
 for n,r in C.items():
     if n in OLD: continue

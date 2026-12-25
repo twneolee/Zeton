@@ -201,7 +201,7 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 
 ## 5. 模組與狀態機（SCXML）
 
-- **誰啟動模組**：目前 6 個模組（含 `kernel.scxml` 自己）在核心裡，由核心啟動。目標是核心只跑 `kernel.scxml` 開機、啟動 z-init，其他服務都由 z-init 載入。
+- **誰啟動**：核心只跑 `kernel.scxml` 開機、啟動 z-init，其他服務都由 z-init 載入（✅ P3-4）。
 - 每個模組各有一份 statechart，從 `.scxml` 載入。修改 SCXML 後重新載入就能改變行為，不用重新編譯。
 - 開機程式也由 SCXML 組成（✅）：
   - `os/boot/scxml/loader.scxml` 驅動 UEFI loader，ESP 上的 `\Zeton\loader.scxml` 優先。
@@ -262,9 +262,9 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 | 路由器 | 135M–600M 參數（INT4 約 80–450 MB） | SmolLM2-135M、Gemma 3 270M、Qwen 0.5B | 常駐記憶體：意圖路由、分類、工具派發 |
 | 推理層 | 2B–4B 或雲端 | Gemma 4 E2B 等 | 複雜規劃時才按需載入，或經 z-netd 轉送 |
 
-- **目前實作**（✅，規則式第一版 supervisor）：
-  - `#_supervisor` 收到故障後，交給值班的陽或陰，`restore()` 回最後一份正常版本。
-  - 同一模組故障超過 3 次就送 `fix.unknown`，值班模型進入 training。
+- **目前實作**（✅，規則式）：
+  - 服務當掉由 z-init 立刻重啟；值班的陽或陰看現場，同一個 state 連續當掉就提案換回內建的圖。
+  - z-init 檢查、試用 30 秒，又當掉就退回，並記住這份不行。
   - 之後換成真正的 AI 模型，事件介面不變。
 
 ## 7. 跨平台原生執行（⬜ 規劃）
@@ -404,7 +404,7 @@ J.A.R.V.I.S/
 - ✅ state ↔ section 對映、zeton-statemap、位址查詢。
 - ✅ libs/scxml freestanding 直譯器（與模擬器 JS 版逐行一致）：kernel.scxml 驅動開機，6 個模組含跨模組 `<send>`。
 - ✅ SCXML trace 裝置、熱重載 `module::reload()`、主機命令信箱。
-- ✅ 規則式 AI supervisor。
+- ✅ 規則式 AI supervisor（原本在核心，P3-4 起是 z-taiji、z-yang、z-yin 三支服務）。
 - ✅ riscv64、x86_64、aarch64 都能在模擬器開機（aarch64：PL011 主控台，例外向量印 ESR/ELR/FAR）。
 - 🔶 驗證範圍：
   - 已測：主機端假 UEFI（三架構設定、44 個情境，含開機管理程式 13 個）；模擬器 ARM64／RISC-V 真 CPU 跑 EFI 檔到 kernel idle。
@@ -429,9 +429,8 @@ J.A.R.V.I.S/
 - 🔶 Capability 權能樹 ✅；Fastpath IPC（1+7 暫存器）✅；Notification ✅。
 - ✅ 階段二 P2（2026-12-25，`117069b`）：用真的 gdb 停在某一行、單步、讀寫變數；面板的停點只停那支服務。z-init 檢查 67 項，QEMU 90 種完整一輪全過。
 - ⬜ 階段二 P3b：event 帶的資料像 protobuf 一樣，先寫定義再產生程式（2026-12-25 使用者決定）。
-- 🔶 階段二 P3（2026-12-25 開始）：螢幕上列出每支服務的 state 和中文說明（`470afa9`）；重啟時不會收到上一代留下的 event（`e91c782`）；畫面改由 z-gfx 畫，它當掉或卡住時 z-init 接著畫（`8914393`）。z-init 檢查 73 項，QEMU 90 種完整一輪全過。還剩：AI 三支、其他模組搬出核心、出貨版。
+- 🔶 階段二 P3（2026-12-25 開始）：螢幕上列出每支服務的 state 和中文說明（`470afa9`）；重啟時不會收到上一代留下的 event（`e91c782`）；畫面改由 z-gfx 畫，它當掉或卡住時 z-init 接著畫（`8914393`）；AI 三支搬到使用者空間，提案先試用 30 秒、不行就退回（`b03a4ed`）。**核心裡已經沒有模組**，只剩 `kernel.scxml`。z-init 檢查 79 項，QEMU 78 種完整一輪全過（核心模組故障的情境沒有對象了，拿掉）。還剩：`bdm` 子圖、K8、出貨版。
 - ⬜ 多核：Zeton 自己叫醒其他核（ARM 用 PSCI CPU_ON；模擬器兩版都已支援 1–4 顆）。
-- ⬜ 把模組從核心內移到使用者空間服務（§13）。
 - ⬜ 真正的 AI 模型 supervisor。
 - ⬜ 每個 state 頁對齊與頁保護、state 層級熱替換。
 - ⬜ Zeton DUET 第三段（計畫 C）。
@@ -451,7 +450,7 @@ J.A.R.V.I.S/
 | 名稱 | ZeroN（撞名） | **Zeton（無極）**，定案 |
 | 語言 | Rust（no_std） | **C++20**，定案（2026-12-23 再比較過：核心維持 C++；使用者空間服務各自是獨立 ELF，階段二可以逐支考慮 Rust） |
 | 平台 | ARM64＋RISC-V 優先 | **三架構**，順序 x86_64 → ARM64 → RISC-V 64，完成度保持一致，定案 |
-| 模組在哪裡跑 | 全部是使用者空間服務 | 使用者模式已經有了（S4），目前 z-init、z-debugd 和四支測試服務在使用者空間；原有的 6 個模組還跑在核心裡。目標是階段二把其中 5 個移到使用者空間，只留 `kernel.scxml` 跑開機，SCXML 直譯器只由 z-init 帶一份，各服務共用程式碼、各自跑自己的圖（2026-12-23 定案，階段一設計 §10.7） |
+| 模組在哪裡跑 | 全部是使用者空間服務 | 使用者模式已經有了（S4），原有的 5 個模組也搬到使用者空間了（P3-4），核心只留 `kernel.scxml` 跑開機，SCXML 直譯器只由 z-init 帶一份，各服務共用程式碼、各自跑自己的圖（2026-12-23 定案，階段一設計 §10.7） |
 | 服務名稱前綴 | `z-`（Zero） | **沿用 `z-`**，定案（2026-12-23，取代同一天稍早的「不加前綴」）：`z-npud`、`z-agentd`、`z-debugd`…，放在 `\Zeton\services\`。init 改成 `z-init`；還在核心裡的 gfx、net、taiji、yang、yin 也現在就改成 `z-gfx`、`z-netd`、`z-taiji`、`z-yang`、`z-yin`。程式已經改好（2026-12-23，`bdce590`），範圍見`docs/Zeton-交接-程式改名-z前綴.md` |
 | x86_64 的 IPC 暫存器 | 沒討論 | 階段一設計 §8.1 |
 | 核心規模 | ~1.5 萬行 | 目標相同 |

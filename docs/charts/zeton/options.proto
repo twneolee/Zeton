@@ -1,0 +1,13 @@
+// Zeton 自己加的選項：proto3 沒有、而我們需要的三樣。用法見 messages.proto 最上面
+syntax = "proto3";
+package zeton;
+
+import "google/protobuf/descriptor.proto";
+
+extend google.protobuf.MessageOptions {
+  string event = 50001;  // event 的真正名稱，和圖上寫的一樣，例如 "disk.ready"（訊息名稱不能有點）
+}
+extend google.protobuf.FieldOptions {
+  uint32 bits = 50001;   // 在通道裡占幾個位元：8 或 16。沒寫就照型別（32 或 64）
+  bool key = 50002;      // 同一張圖跑好幾份時，看這一欄決定交給哪一份。一個訊息最多一個
+}

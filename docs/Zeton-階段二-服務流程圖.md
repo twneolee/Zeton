@@ -73,7 +73,7 @@
 4. **沒有裝置不算故障**：停在 `absent`，不重試；最多每 30 秒問一次，免得錯過「又有了」。
 5. **一個東西一份圖**：每顆磁碟、每個分區、每張網路卡、每個鍵盤、每支隨身碟、每條連線各自一份，一個壞了不影響別的。
 6. 一張圖一個 class、一個檔案，函式名稱就是 state 名稱（階段一 §10.2）。**新畫的圖每個 state 都要對到函式**（2026-12-25 使用者決定），`lint.py` 會查；以前畫的圖，只是在等的 state 可以沒有。
-7. **event 帶什麼資料寫在 `docs/charts/messages.xml`**（2026-12-25 使用者決定），規則和 protobuf 一樣：只能加新欄位，舊的不能改。圖左上角的 class 會列出這張圖的 event 帶什麼。最多 40 bytes，大的資料不放進來。
+7. **event 帶什麼資料寫在 `docs/charts/zeton/messages.proto`**（2026-12-25 使用者決定），用 proto3 的格式：只能加新欄位，舊的不能改。圖左上角的 class 會列出這張圖的 event 帶什麼。最多 40 bytes，大的資料不放進來。
 8. 換版用的 `handover`、`drain`（階段二 §4.4）等做到 P7b 再一起加；現在只有 z-tlsd 有 `drain`。
 
 ## 3. 圖的清單
@@ -85,7 +85,7 @@ P2 的和 `trap` 已經做好，其他等寫程式：
 | z-debugd | `z-debugd`、`z-gdb`、`z-target`、`z-mailbox`；一起改的 `z-service` | P2，說明在階段二 §5 |
 | 核心 | `trap`：`kernel.scxml` 的 `idle` 期間（規格，不由直譯器跑） | 階段一 §6.1 |
 | z-gfx | `z-gfx`，和 z-init 跑的 `z-screen` | ✅ P3-3 已做，說明在階段二 §9.1 |
-| z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-watcher`；z-init 跑的 `z-fix` | ✅ P3-4 已做；`next/z-fix` 要換上，說明在階段二 §6.1 |
+| z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-watcher`；z-init 跑的 `z-fix` | ✅ P3-4、P3-6 已做，說明在階段二 §6.1 |
 | z-shell | `z-shell`，和每個終端機一份的 `z-session`；`next/z-debugd` | P4，說明在階段二 §7 |
 | z-devd | `z-devd` | P5，說明在階段二 §8.1 |
 | z-blkd | `z-blkd` | P5，§8.6 |
@@ -125,7 +125,7 @@ P5 起再加：
 
 改了圖就跑 `docs/charts/check/run.sh`，七關都要過：
 
-1. **靜態檢查**：目標 state 都存在、送出去的 event 有人收、每個 state 和 event 都有註解、新圖的每個 state 都對到函式、沒有一個 event 名稱是另一個的開頭、跨服務的 event 都列在 `messages.xml`。
+1. **靜態檢查**：目標 state 都存在、送出去的 event 有人收、每個 state 和 event 都有註解、新圖的每個 state 都對到函式、沒有一個 event 名稱是另一個的開頭、跨服務的 event 都列在 `messages.proto`，而且只用准用的寫法。
 2. **終點**：51 串 event，各自要停在指定的 state（沒有裝置、放棄、不支援……）。
 3. **基本服務放在一起跑**：11 支服務、18 張圖，磁碟、三個 USB 孔、鍵盤、兩張網路卡、加密連線、張量池。隨機當掉、裝置出錯、拔插（含快速換一支）、網路線、漏掉十分之一的 event、通道裡留著舊的 event，3000 輪，100 個 state 都走過。隨時檢查讀寫不會送到換過的另一顆磁碟；最後插著的都能用、拔掉的都放開、沒有卡住的連線、當掉的那一代沒有拿著緩衝。
    - 拿掉 21 條規則各試一次，15 條抓得到。

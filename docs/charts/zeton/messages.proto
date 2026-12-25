@@ -1,0 +1,347 @@
+// 服務之間的 event 帶什麼資料（階段二 §4.2）。這是正本：建置時由它產生 C++（msg::…），送的和收的用同一份。
+//
+// 格式是 proto3，官方的 protoc 讀得懂。但服務之間不用 protobuf 的編碼：內容放在通道裡固定的位置，照順序、照自己的大小對齊。
+//
+// 規則：
+//   - 只能在最後面加新欄位。已經有的，編號、型別、順序都不能改，也不能刪。真的要改就取新的 event 名稱。
+//   - 編號從 1 開始、連續。一個 event 最多 40 bytes；大的資料放共用記憶體，這裡只說在哪裡。
+//   - 只用 uint32、uint64、int32、int64、bool、enum。不用 string、bytes、repeated、optional、oneof、map，也不包別的訊息。
+//   - 0 是「沒說」，所以編號和次數都從 1 算起；enum 的 0 一定是 …_UNSPECIFIED。服務編號也從 1 算起。
+//   - 訊息名稱照 event 名稱寫：disk.ready → DiskReady。
+syntax = "proto3";
+package zeton.msg;
+
+import "zeton/options.proto";
+
+// 為什麼停下來。數字和核心的 FaultKind（zeton/abi.h）一樣
+enum FaultKind {
+  FAULT_KIND_UNSPECIFIED = 0;  // 不是故障訊息來的，例如卡住
+  FAULT_KIND_PAGE = 1;         // 讀寫到不該碰的地方
+  FAULT_KIND_ILLEGAL = 2;      // 不認得的指令
+  FAULT_KIND_BREAK = 3;        // 停點、中斷點、單步
+  FAULT_KIND_ARITH = 4;        // 除以 0 之類的
+  FAULT_KIND_FPU = 5;          // 用了浮點
+  FAULT_KIND_OTHER = 6;        // 其他
+}
+
+// ==== 磁碟和隨身碟 ====
+
+// 問磁碟好了沒
+message DiskQuery {
+  option (zeton.event) = "disk.query";
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+}
+
+// 磁碟好了
+message DiskReady {
+  option (zeton.event) = "disk.ready";
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+  uint32 times = 2;  // 第幾次準備好；之後每個讀寫都要帶著它
+}
+
+// 磁碟在重設，等一下可能回來
+message DiskLost {
+  option (zeton.event) = "disk.lost";
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+  uint32 times = 2;  // 第幾次準備好的那次不能用了
+}
+
+// 隨身碟被拔掉
+message DiskGone {
+  option (zeton.event) = "disk.gone";
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+  uint32 times = 2;  // 哪一次的那支
+}
+
+// 沒有這顆磁碟，或放棄了
+message DiskNone {
+  option (zeton.event) = "disk.none";
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+}
+
+// ==== USB ====
+
+// 叫 z-usbd 把插著的再說一次
+message UsbQuery {
+  option (zeton.event) = "usb.query";
+}
+
+// 插著一支隨身碟
+message StorageFound {
+  option (zeton.event) = "storage.found";
+  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個孔；重啟後不變
+  uint32 times = 2;  // 第幾次插上
+}
+
+// 隨身碟拔掉了
+message StorageGone {
+  option (zeton.event) = "storage.gone";
+  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個孔
+  uint32 times = 2;  // 第幾次插上的那支
+}
+
+// 插著一個鍵盤
+message KeyboardFound {
+  option (zeton.event) = "keyboard.found";
+  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個孔
+  uint32 times = 2;  // 第幾次插上
+}
+
+// 鍵盤拔掉了
+message KeyboardGone {
+  option (zeton.event) = "keyboard.gone";
+  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個孔
+  uint32 times = 2;  // 第幾次插上的那個
+}
+
+// ==== 網路：哪張卡看是誰送的，不用帶 ====
+
+// 問線接上了沒
+message LinkQuery {
+  option (zeton.event) = "link.query";
+}
+
+// 線剛接上
+message LinkUp {
+  option (zeton.event) = "link.up";
+  uint32 times = 1;  // 第幾次接上
+}
+
+// 線本來就接著
+message LinkOn {
+  option (zeton.event) = "link.on";
+  uint32 times = 1;  // 第幾次接上；變了就是中間斷過
+}
+
+// 線沒接，或在重設
+message LinkDown {
+  option (zeton.event) = "link.down";
+}
+
+// 沒有這張卡，或放棄了
+message LinkNone {
+  option (zeton.event) = "link.none";
+}
+
+// 問網路通了沒
+message NetQuery {
+  option (zeton.event) = "net.query";
+}
+
+// 網路通了
+message NetUp {
+  option (zeton.event) = "net.up";
+}
+
+// 網路斷了
+message NetDown {
+  option (zeton.event) = "net.down";
+}
+
+// ==== 終端機 ====
+
+// 問終端機能不能用
+message TermQuery {
+  option (zeton.event) = "term.query";
+}
+
+// 可以打字
+message TermReady {
+  option (zeton.event) = "term.ready";
+}
+
+// 暫時不行
+message TermGone {
+  option (zeton.event) = "term.gone";
+}
+
+// 這台沒有
+message TermNone {
+  option (zeton.event) = "term.none";
+}
+
+// 鎖定，或換人用
+message SessionLock {
+  option (zeton.event) = "session.lock";
+  uint32 terminal = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪個終端機
+}
+
+// 用 gdb 看一支服務
+message CmdGdb {
+  option (zeton.event) = "cmd.gdb";
+  uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
+}
+
+// ==== 畫面 ====
+
+// z-gfx 要畫
+message ScreenWant {
+  option (zeton.event) = "screen.want";
+}
+
+// 給 z-gfx 畫
+message ScreenYours {
+  option (zeton.event) = "screen.yours";
+}
+
+// z-gfx 還回來
+message ScreenBack {
+  option (zeton.event) = "screen.back";
+}
+
+// 這台沒有螢幕
+message ScreenNone {
+  option (zeton.event) = "screen.none";
+}
+
+// ==== AI 診斷 ====
+
+// 你值班
+message RoleMonitor {
+  option (zeton.event) = "role.monitor";
+}
+
+// 你去訓練
+message RoleTrain {
+  option (zeton.event) = "role.train";
+}
+
+// 提案：換回內建的圖
+message FixPropose {
+  option (zeton.event) = "fix.propose";
+  uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
+}
+
+// 提案撐過試用
+message FixAccepted {
+  option (zeton.event) = "fix.accepted";
+  uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
+}
+
+// 提案不行
+message FixRejected {
+  option (zeton.event) = "fix.rejected";
+  uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
+}
+
+// ==== 服務的狀況和除錯 ====
+
+// 有服務當掉
+message ServiceFault {
+  option (zeton.event) = "service.fault";
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+  FaultKind kind = 2 [(zeton.bits) = 8];  // 為什麼停下來
+}
+
+// 停在停點、中斷點
+message ServiceTrap {
+  option (zeton.event) = "service.trap";
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+  FaultKind kind = 2 [(zeton.bits) = 8];  // 為什麼停下來
+}
+
+// 停好了
+message ServiceHeld {
+  option (zeton.event) = "service.held";
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 在跑了
+message ServiceUp {
+  option (zeton.event) = "service.up";
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 被重啟或收掉
+message ServiceGone {
+  option (zeton.event) = "service.gone";
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 停著，先別重啟
+message DebugHold {
+  option (zeton.event) = "debug.hold";
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 讓它繼續
+message DebugResume {
+  option (zeton.event) = "debug.resume";
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 現場抄完了
+message DebugDone {
+  option (zeton.event) = "debug.done";
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 重啟它
+message CmdRestart {
+  option (zeton.event) = "cmd.restart";
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// ==== 測試服務（z-demo、z-peer、z-echo） ====
+
+// z-demo 給一個數字。z-peer 用多一個欄位的定義（services/peer/newer.proto）
+message Number {
+  option (zeton.event) = "number";
+  uint64 value = 1;  // 多少
+}
+
+// z-peer 加一還回來
+message NumberBack {
+  option (zeton.event) = "number.back";
+  uint64 value = 1;  // 多少
+}
+
+// 圖上直接送的
+message Ball {
+  option (zeton.event) = "ball";
+}
+
+// 還回來
+message BallBack {
+  option (zeton.event) = "ball.back";
+}
+
+// 一直送到滿
+message Noise {
+  option (zeton.event) = "noise";
+}
+
+// z-demo 不收的
+message Nothing {
+  option (zeton.event) = "nothing";
+}
+
+// 名稱只是像結果，要收得到
+message Done2 {
+  option (zeton.event) = "done2";
+}
+
+// 同上
+message Errors {
+  option (zeton.event) = "errors";
+}
+
+// 給用 invoke 叫起來的 z-echo
+message Hello {
+  option (zeton.event) = "hello";
+}
+
+// 叫 z-echo 結束
+message Finish {
+  option (zeton.event) = "finish";
+}
+
+// z-echo 好了
+message EchoReady {
+  option (zeton.event) = "echo.ready";
+}
+
+// z-echo 回答
+message EchoReply {
+  option (zeton.event) = "echo.reply";
+}

@@ -3,7 +3,7 @@
 > 2026-12-25 使用者決定：基本服務先把流程圖設計好，之後一支一支補完整。
 >
 > - 圖的正本是 `docs/charts/*.scxml`，說明都在裡面的註解。這份只寫共同規則、進度和待補的地方，不重抄圖。
-> - 白板第 12 頁「基本服務」是總覽，底下每支服務一個子頁，從 `.scxml` 自動產生，照 UML 狀態圖畫。
+> - 白板第 12 頁「基本服務」是總覽，底下每支服務一個子頁，從 `.scxml` 自動產生，照 UML 狀態圖畫，state 由上往下排成直列。第 4–7 頁（z-init、服務的一生、kernel、kernel 平常）也一樣。產生程式是 `docs/charts/check/board.py`。
 > - z-debugd（P2，已做好）和 P3 要用的圖已經補完，其他還是**骨架**：主要的 state 和 event 有了，細節還沒補，也還沒有程式。
 
 ## 1. 為什麼先畫圖
@@ -65,6 +65,7 @@
 | z-gfx | `z-gfx`，和 z-init 跑的 `z-screen` | P3，說明在階段二 §9.1 |
 | z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-watcher`；z-init 跑的 `z-fix` | P3，說明在階段二 §6.1 |
 | z-init | `next/z-init`、`next/z-service` | P3 換上 |
+| 核心 | `next/trap`：連續收中斷、假中斷 | 現在就可以換上 |
 
 **`docs/charts/next/`**：已經做好的圖在 `docs/charts/` 裡是連結，指到程式旁邊的正本，直接改會動到程式的測試。所以下一步要換的新版先放 `next/`；檢查時用新版。開發換上後，把 `next/` 裡那一張刪掉。
 

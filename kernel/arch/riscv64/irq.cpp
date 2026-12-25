@@ -82,9 +82,15 @@ void zeton_arch_irq(uint64_t cause) {
         asm volatile("csrc sie, %0" ::"r"(STIE)); // 下次 set_alarm 才會清掉 pending，先關起來
         trap::timer();
     } else if (cause == 9 && g_ctx) {
-        while (uint32_t n = g_ctx[1]) {
+        uint32_t n = g_ctx[1];
+        if (!n) return trap::spurious();
+        do { // 等著的線一次全部收完
             trap::irq(n);
             g_ctx[1] = n;
-        }
-    } else trap::irq(kStrayIrq);
+        } while ((n = g_ctx[1]));
+        trap::irq_done();
+    } else {
+        trap::irq(kStrayIrq);
+        trap::irq_done();
+    }
 }

@@ -127,11 +127,14 @@ void zeton_arch_irq() {
     if (g_sgi) asm volatile("mrs %0, S3_0_C12_C12_0\n dsb sy" : "=r"(iar)); // ICC_IAR1_EL1
     else iar = r32(g_cpu, 0x0C);
     uint32_t id = uint32_t(iar) & (g_sgi ? 0xFFFFFF : 0x3FF);
-    if (id >= 1020 && id < 1024) return; // 假中斷
+    if (id >= 1020 && id < 1024) return trap::spurious();
     if (id == g_timer) {
         asm volatile("msr cntv_ctl_el0, %0\n isb" ::"r"(2ul)); // 電位觸發：先關掉來源，不然一放行又進來
         trap::timer();
-    } else trap::irq(id);
+    } else {
+        trap::irq(id);
+        trap::irq_done();
+    }
     if (g_sgi) asm volatile("msr S3_0_C12_C12_1, %0\n isb" ::"r"(iar)); // ICC_EOIR1_EL1
     else r32(g_cpu, 0x10) = uint32_t(iar);
 }

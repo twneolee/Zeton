@@ -126,7 +126,7 @@ void zeton::trap_moves(const char* event) {
     std::abort();
 }
 
-constexpr int kThreads = 8, kEps = 3, kNotes = 3, kLines = 2;
+constexpr int kThreads = 8, kEps = 3, kNotes = 3, kLines = 3;
 constexpr uint64_t kThreadAt = 16, kEpAt = 32, kBadged = 40, kAsAt = 60, kFree = 70, kFrames = 100, kNoteAt = 110, kNoteBadged = 114, kControl = 3, kLineAt = 120; // 格子
 static CapSlot g_top;
 static CapSlot* at(uint64_t i) { return cap::slot(&g_top, i); }
@@ -143,7 +143,7 @@ struct Run {
     std::unordered_map<ipc::Notification*, uint64_t> raised; // 發出去、還沒被收走的訊號
     std::set<Thread*> allowed; // 故障後，處理者說可以繼續的
     bool wiped = false;
-    uint64_t faults = 0, retried = 0, signals = 0, timers = 0, lines = 0;
+    uint64_t faults = 0, retried = 0, signals = 0, timers = 0, lines = 0, together[4] = {};
     std::unordered_map<Thread*, bool> expects; // 上一個操作成功的話，暫存器裡應該是一則訊息
     uint64_t next_id = 1, hits = 0, received = 0, caps = 0, aborted = 0, switches = 0;
     uint64_t rnd(uint64_t n) { return rng() % n; }
@@ -304,21 +304,42 @@ struct Run {
         for (int i = 0; i < kThreads; ++i) CHECK(!thr(i) || !thr(i)->timer_at || thr(i)->timer_at > g_now);
     }
 
+    void settle(ipc::Notification* n) {
+        if (!n->word && raised[n]) {
+            bool got = wiped;
+            for (int i = 0; i < kThreads; ++i) got |= thr(i) && arch::ctx_mr(thr(i)->ctx, 0) == (uint64_t(abi::kLabelSignal) << 32 | 1) && arch::ctx_mr(thr(i)->ctx, 1) == raised[n];
+            CHECK(got);
+            raised[n] = 0;
+        }
+        CHECK(raised[n] == n->word);
+    }
     void outside() { // 別的事：計時器、銷毀、暫停
         int i = int(rnd(kThreads));
         Thread* t = thr(i);
-        switch (rnd(14)) {
+        switch (rnd(15)) {
+        case 14: trap::spurious(); trap::leaving(); CHECK(g_trap.c->is("user")); break; // 進來了卻沒有事
         case 11: { int k = int(rnd(kNotes)); if (rnd(6)) break; while (cap::revoke(at(kNoteAt + k)) == Status::Again) {} while (cap::del(at(kNoteAt + k)) == Status::Again) {} break; }
         case 12: case 13: { // 裝置中斷
-            const uint32_t n = 5 + uint32_t(rnd(kLines));
+            uint32_t n = 5 + uint32_t(rnd(kLines));
             if (!rnd(12)) { while (cap::del(at(kLineAt + n - 5)) == Status::Again) {} CHECK(!arch::g_line_open[n] && !irq::fired(n)); break; }
-            if (!arch::g_line_open[n]) break;
-            CapSlot& e = g_root.irq_table[n];
-            if (e.type == Type::Notification) { raise(reinterpret_cast<ipc::Notification*>(e.object), e.extra); ++lines; }
-            const uint32_t stray = g_root.stray_irqs;
-            trap::irq(n);
+            const uint32_t stray = g_root.stray_irqs, want = 1 + uint32_t(rnd(3)); // 同時來一到三條：全部收完才離開
+            if (want > 1) for (int k = 0; k < kLines; ++k) if (g_root.irq_table[5 + k].type == Type::Notification) arch::irq_unmask(5 + k); // 驅動都處理完了（和 IrqAck 一樣）
+            uint32_t got = 0;
+            for (int k = 0; k < kLines && got < want; ++k, n = n + 1 < 5 + kLines ? n + 1 : 5) {
+                if (!arch::g_line_open[n]) continue;
+                CapSlot& e = g_root.irq_table[n];
+                ipc::Notification* to = e.type == Type::Notification ? reinterpret_cast<ipc::Notification*>(e.object) : nullptr;
+                if (to) { raise(to, e.extra); ++lines; }
+                trap::irq(n);
+                CHECK(g_trap.c->is("irq") && !arch::g_line_open[n]);
+                if (to) settle(to); // 下一條可能送到同一個地方：先對這一條
+                ++got;
+            }
+            if (!got) break;
+            ++together[got];
+            trap::irq_done();
             trap::leaving();
-            CHECK(g_root.stray_irqs == stray && !arch::g_line_open[n]);
+            CHECK(g_root.stray_irqs == stray && g_trap.c->is("user"));
             break;
         }
         case 10: { // 位址空間整個收回：用它的執行緒都不能跑了，等一下重新設定
@@ -394,13 +415,7 @@ struct Run {
                 CHECK(!n->word || n->bound->state != ThreadState::RecvWait || n->bound->waiting_on->type != uint8_t(Type::Endpoint));
             }
             // 發出去的不是還記著，就是這一步剛被某一條執行緒整個收走
-            if (!n->word && raised[n]) {
-                bool got = wiped;
-                for (int i = 0; i < kThreads; ++i) got |= thr(i) && arch::ctx_mr(thr(i)->ctx, 0) == (uint64_t(abi::kLabelSignal) << 32 | 1) && arch::ctx_mr(thr(i)->ctx, 1) == raised[n];
-                CHECK(got);
-                raised[n] = 0;
-            }
-            CHECK(raised[n] == n->word);
+            settle(n);
             add(n->word); add(uint64_t(index(n->bound)));
         }
         const Thread* last = nullptr;
@@ -490,6 +505,8 @@ int main(int argc, char** argv) {
     size_t trap_edges = 0;
     for (size_t p = 0; (p = g_trap_spec.find("<transition ", p)) != std::string::npos; ++p) ++trap_edges;
     printf("  trap.scxml：%zu 條轉移走過 %zu 條\n", trap_edges, g_trap_walked.size());
+    printf("  同時來的中斷線：一條 %llu 次、兩條 %llu 次、三條 %llu 次\n", (unsigned long long)a.together[1], (unsigned long long)a.together[2], (unsigned long long)a.together[3]);
+    if (steps >= 20000 && !(a.together[2] && a.together[3])) { printf("失敗：沒有測到同時來好幾條線\n"); return 1; }
     if (steps >= 20000 && g_trap_walked.size() != trap_edges) { printf("失敗：有轉移從來沒走過\n"); return 1; }
     if (steps >= 20000 && g_walked.size() != edges) { printf("失敗：有轉移從來沒走過\n"); return 1; }
     return a.hits < steps / 100 || b.hits;

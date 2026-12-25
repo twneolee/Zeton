@@ -5,6 +5,7 @@
     <transition event="syscall" target="syscall"/> <!-- 程式要求做事 -->
     <transition event="timer" target="timer"/> <!-- 時間到了 -->
     <transition event="irq" target="irq"/> <!-- 鍵盤、網卡有事 -->
+    <transition event="spurious" target="leaving"/> <!-- 假中斷：進來了卻沒有事 -->
     <transition event="fault" target="fault"/> <!-- 程式出錯，例如讀空指標 -->
   </state>
   <state id="syscall"> <!-- 系統呼叫：檢查權能，照要求做 -->
@@ -15,11 +16,12 @@
     <transition event="done" target="leaving"/>
   </state>
   <state id="irq"> <!-- 裝置中斷：遮住那條線，發訊號給驅動，驅動處理完才放開 -->
+    <transition event="irq" target="irq"/> <!-- 還有別的線，接著處理（現在只有 RISC-V 會） -->
     <transition event="done" target="leaving"/>
   </state>
   <state id="fault"> <!-- 程式故障：停住那條執行緒，把位置和原因送給負責的程式 -->
     <transition event="done" target="leaving"/>
-    <transition event="error.kernel" target="panic"/> <!-- 出錯的是核心自己 -->
+    <transition event="error.kernel" target="panic"/> <!-- 出錯的是核心自己。P3 以前的例外：核心裡的模組動作出錯，只丟掉那個動作，不停機 -->
   </state>
   <state id="leaving"> <!-- 挑下一條：優先權高的先跑，同級輪流一次 10 ms；換位址空間、還原暫存器 -->
     <transition event="done" target="user"/>

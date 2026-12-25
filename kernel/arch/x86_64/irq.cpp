@@ -97,9 +97,11 @@ void set_alarm(uint64_t deadline) {
 
 void zeton_arch_irq(uint32_t vector) {
     using namespace zeton;
-    if (vector == kSpurious) return; // 假中斷不能送 EOI
+    if (vector == kSpurious) return trap::spurious(); // 假中斷不能送 EOI
     if (vector == kTimerVec) trap::timer();
-    else if (vector >= kGsiBase && vector < kGsiBase + g_gsis) trap::irq(vector - kGsiBase);
-    else trap::irq(kStrayIrq); // 韌體留下來、還沒送出的：沒有對應的線
+    else {
+        trap::irq(vector >= kGsiBase && vector < kGsiBase + g_gsis ? vector - kGsiBase : kStrayIrq); // 沒有對應的線：韌體留下來、還沒送出的
+        trap::irq_done();
+    }
     lapic_wr(EOI, 0);
 }

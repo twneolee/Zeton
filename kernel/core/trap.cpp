@@ -110,7 +110,6 @@ void trap::irq(uint32_t n) {
         g_root.stray_irqs = g_root.stray_irqs + 1;
         arch::irq_mask(n);
     }
-    ZETON_TRAP("done");
 }
 
 void trap::leaving() {

@@ -1,6 +1,6 @@
 <!-- z-mailbox：主機（模擬器面板、SCXML 編輯器）送來的命令（階段二 §5.5） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-mailbox" initial="idle">
-  <state id="idle"> <!-- 等命令：每 10 ms 看一次信箱，有命令才進圖 -->
+  <state id="idle"> <!-- 等命令：每 50 ms 看一次信箱，有命令才進圖 -->
     <transition event="host.event" target="sending"/> <!-- 送一個事件給服務 -->
     <transition event="host.stop.set" target="arming"/> <!-- 設停點 -->
     <transition event="host.stop.clear" target="clearing"/> <!-- 拿掉停點 -->

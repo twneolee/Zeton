@@ -38,9 +38,13 @@ class trap {
     // ---- 圖上的 state。各架構呼叫，關著中斷 ----
     static arch::Context* syscall(arch::Context& c);              // 快速路徑做不到的系統呼叫。回傳接著要跑的
     static void timer();                                          // 之後要呼叫 leaving
-    static void irq(uint32_t n);                                  // 裝置中斷。可以連續呼叫好幾次，之後要呼叫 leaving
+    static void irq(uint32_t n);                                  // 裝置中斷。還有別的線就再呼叫一次；全部收完呼叫 irq_done，再 leaving
     static void fault(arch::Context& c, const FaultInfo& f);      // 回來 = 照目前這條繼續執行（已經 leaving 過）；核心自己的錯不會回來
     static void leaving();                                        // 挑下一條
+
+    // ---- 圖上的 event，動作裡看不出來的由各架構來說 ----
+    static void irq_done() { ZETON_TRAP("done"); }                // 這一趟的線全部收完了
+    static void spurious() { ZETON_TRAP("spurious"); }            // 進來了卻沒有事。之後要呼叫 leaving
 
     // ---- 工具 ----
     static void init(const PlatformInfo& p);   // 記下主控台的中斷號

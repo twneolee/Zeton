@@ -122,6 +122,7 @@ bool reload_chart(int id, const char* text, uint32_t size, uint64_t* phys) {
         scxml::Chart* c = scxml::api().create(&arena);
         const char* src = k ? reinterpret_cast<const char*>(file_data(s.elf)) + at : g_pending_text;
         if (!c || !scxml::api().load(c, src, k ? size_t(len) : size, &arena, 0, &hooks, &why)) { Line().s("[z-init] ").s(s.name).s(": the new chart is not usable: ").s(why ? why : "?").end(); return false; }
+        if (const char* st = k ? nullptr : missing_state({file_data(s.elf), s.elf->size}, c)) { Line().s("[z-init] ").s(s.name).s(": the new chart is not usable: missing state: ").s(st).end(); return false; }
         for (size_t i = 0; i < 47 && scxml::api().name(c)[i]; ++i) name[k][i] = scxml::api().name(c)[i];
     }
     if (!eq(name[0], name[1])) { Line().s("[z-init] ").s(s.name).s(": the new chart has another name").end(); return false; }

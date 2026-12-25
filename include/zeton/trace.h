@@ -18,7 +18,7 @@
 //   [0] type  [1] chart（模組編號）
 //   Register    : u64 SCXML 原文的實體位址、u32 長度、名稱（其餘 bytes）
 //                 → 模擬器直接從 RAM 讀原文、建立同樣編號的狀態樹
-//   Event       : u8 kind（0 外部、1 內部、2 平台）、事件名稱
+//   Event       : u8 kind（0 外部、1 內部、2 平台）、事件名稱；帶著內容的（只有服務有）後面再接 '\0' 和「disk=1, times=3」這樣的文字，欄位名稱見 zeton/messages.xml
 //   Transition  : u16 來源 state 編號、u16 在來源中的序號、觸發事件名稱
 //   Enter / Exit: u16 state 編號
 //   Error       : 訊息

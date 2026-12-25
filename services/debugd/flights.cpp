@@ -43,7 +43,7 @@ void resync(uint32_t id, const svc::Flight& f) {
     }
 }
 const svc::Flight& flight(uint32_t id) { return *reinterpret_cast<const svc::Flight*>(svc::kAllFlightVa + id * 0x4000); }
-struct Rec { svc::FlightRec r; char name[64]; };
+struct Rec { svc::FlightRec r; char name[64]; svc::Body body; };
 enum class Next : uint8_t { End, Ok, Lost };
 Next next(uint32_t id, uint64_t& at, Rec& e) { // 從 at 讀一筆，往前走。服務自己寫的，可能寫壞：全部檢查
     const svc::Flight& f = flight(id);
@@ -54,9 +54,13 @@ Next next(uint32_t id, uint64_t& at, Rec& e) { // 從 at 讀一筆，往前走�
     svc::fence();
     auto copy = [&](uint8_t* d, uint64_t from, uint32_t len) { for (uint32_t i = 0; i < len; ++i) d[i] = static_cast<const volatile uint8_t*>(f.data)[(from + i) % N]; };
     copy(reinterpret_cast<uint8_t*>(&e.r), at, sizeof e.r);
-    const uint64_t size = sizeof e.r + (e.r.len + 7u) / 8 * 8;
-    const bool good = e.r.type >= svc::kFlightStart && e.r.type <= uint8_t(trace::Type::Exec) && e.r.len <= 56 && size <= head - at;
-    if (good) copy(reinterpret_cast<uint8_t*>(e.name), at + sizeof e.r, e.r.len);
+    const uint64_t more = sizeof e.r + (e.r.len + 7u) / 8 * 8, size = more + (e.r.size + 7u) / 8 * 8;
+    const bool good = e.r.type >= svc::kFlightStart && e.r.type <= uint8_t(trace::Type::Exec) && e.r.len <= 56 && e.r.size <= svc::kBodyMax && size <= head - at;
+    e.body = {};
+    if (good) {
+        copy(reinterpret_cast<uint8_t*>(e.name), at + sizeof e.r, e.r.len);
+        copy(e.body.b, at + more, e.body.size = e.r.size);
+    }
     svc::fence();
     if (!good || f.reserve - at > N) return Next::Lost; // 寫壞了，或讀到一半被蓋掉
     e.name[e.r.len] = 0;
@@ -85,6 +89,8 @@ bool forward(uint32_t id) { // true = 還有
         else if (type != trace::Type::Error) put(e.r.a, 2);
         if (type == trace::Type::Transition) put(e.r.b, 2);
         if (type == trace::Type::Event || type == trace::Type::Transition || type == trace::Type::Error) puts(e.name, 56);
+        const auto* def = type == trace::Type::Event && e.body.size ? svc::find_message(msg::kDefs, e.name) : nullptr;
+        if (char text[256]; def && svc::format(*def, e.body.b, text, sizeof text)) { put(0, 1); puts(text, sizeof text); } // 帶的內容，照 messages.xml 寫成文字
         commit();
     }
     return true;

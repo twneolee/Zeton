@@ -130,21 +130,47 @@ const void* elf_section(Elf e, const char* name, uint64_t* size) {
     return nullptr;
 }
 
-bool main_chart(Elf e, uint64_t* at, uint64_t* size) { // section zt_charts 的第一筆：檔名、開頭、結尾（虛擬位址）
-    uint64_t n = 0;
-    auto* c = static_cast<const uint64_t*>(elf_section(e, "zt_charts", &n));
-    if (!c || n < 24 || (uint64_t(c) & 7)) return false;
+static const uint8_t* elf_at(Elf e, uint64_t va, uint64_t* left) { // 虛擬位址 → 檔案裡的內容，和後面還有幾個 byte
     const Ehdr* h = header(e);
-    if (h->phentsize != sizeof(Phdr) || h->phoff > e.size || (h->phoff & 7) || uint64_t(h->phnum) * sizeof(Phdr) > e.size - h->phoff) return false;
+    if (!h || h->phentsize != sizeof(Phdr) || h->phoff > e.size || (h->phoff & 7) || uint64_t(h->phnum) * sizeof(Phdr) > e.size - h->phoff) return nullptr;
     auto* ph = reinterpret_cast<const Phdr*>(e.p + h->phoff);
     for (int i = 0; i < h->phnum; ++i) {
         const Phdr& p = ph[i];
-        if (p.type != 1 || p.offset > e.size || p.filesz > e.size - p.offset || c[1] < p.vaddr || c[2] < c[1] || c[2] - p.vaddr > p.filesz) continue;
-        *at = p.offset + (c[1] - p.vaddr);
-        *size = c[2] - c[1];
-        return true;
+        if (p.type != 1 || p.offset > e.size || p.filesz > e.size - p.offset || va < p.vaddr || va - p.vaddr >= p.filesz) continue;
+        *left = p.filesz - (va - p.vaddr);
+        return e.p + p.offset + (va - p.vaddr);
     }
-    return false;
+    return nullptr;
+}
+bool main_chart(Elf e, uint64_t* at, uint64_t* size) { // section zt_charts 的第一筆：檔名、開頭、結尾（虛擬位址）
+    uint64_t n = 0, left = 0;
+    auto* c = static_cast<const uint64_t*>(elf_section(e, "zt_charts", &n));
+    if (!c || n < 24 || (uint64_t(c) & 7)) return false;
+    const uint8_t* text = elf_at(e, c[1], &left);
+    if (!text || c[2] < c[1] || c[2] - c[1] > left) return false;
+    *at = uint64_t(text - e.p);
+    *size = c[2] - c[1];
+    return true;
+}
+const char* missing_state(Elf e, const scxml::Chart* chart) { // section zt_bindings：圖、state、事件（虛擬位址）、函式、種類。服務自己起來時也會查一次
+    uint64_t n = 0;
+    auto* b = static_cast<const uint64_t*>(elf_section(e, "zt_bindings", &n));
+    if (uint64_t(b) & 7) return nullptr;
+    auto text = [&](uint64_t va) -> const char* {
+        uint64_t left = 0;
+        auto* s = reinterpret_cast<const char*>(elf_at(e, va, &left));
+        for (uint64_t i = 0; s && i < left; ++i) if (!s[i]) return s;
+        return nullptr;
+    };
+    const auto& a = scxml::api();
+    for (; b && n >= sizeof(zt::Binding); n -= sizeof(zt::Binding), b += sizeof(zt::Binding) / 8) {
+        const char *module = text(b[0]), *state = text(b[1]);
+        if (!module || !state || !names::same_module(module, a.name(chart))) continue;
+        bool found = false;
+        for (int i = 0; i < a.state_count(chart) && !found; ++i) found = a.state_id(chart, i) && eq(a.state_id(chart, i), state);
+        if (!found) return state;
+    }
+    return nullptr;
 }
 
 // ---- 開機檔 ----

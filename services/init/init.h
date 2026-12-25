@@ -133,6 +133,7 @@ bool new_page(Space& s, uint64_t va, uint8_t rights, const uint8_t* data, size_t
 struct Elf { const uint8_t* p; uint64_t size; };
 bool load_elf(Space& s, Elf e, uint64_t* entry, uint64_t lo, uint64_t hi, unsigned max_pages);
 const void* elf_section(Elf e, const char* name, uint64_t* size); // 找不到 = nullptr
+const char* missing_state(Elf e, const scxml::Chart* chart); // 這支程式要的、圖上卻沒有的 state；nullptr = 都有
 bool main_chart(Elf e, uint64_t* at, uint64_t* size); // 內建狀態圖的原文在檔案裡的哪裡
 const FileInfo* find_file(const char* name, const char* name2 = "", const char* ext = "");
 const uint8_t* file_data(const FileInfo* f);
@@ -223,7 +224,7 @@ void report_fault(int id);
 void write_scene(int id);         // g_last 記到現場頁
 inline svc::Scene& scene() { return *reinterpret_cast<svc::Scene*>(kSceneVa); }
 bool has_chart(int id);           // 有換過的圖可以用：除錯工具換上的，或開機檔的
-bool reload_chart(int id, const char* text, uint32_t size, uint64_t* phys); // 換狀態圖，重啟它。讀不懂就不換
+bool reload_chart(int id, const char* text, uint32_t size, uint64_t* phys); // 換狀態圖，重啟它。讀不懂、少了程式要的 state 就不換
 bool service_build(int id, bool* refused); // 失敗：原因在 g_why；*refused = 這個檔不能用，再試也一樣
 void service_teardown(int id);
 void publish(int id);             // 告訴往來對象它現在在不在。沒變就什麼都不做

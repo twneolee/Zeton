@@ -238,9 +238,9 @@ inline void skip_all(EventRing& r) { r.tail = r.head; fence(); }
 
 // ---- 飛行紀錄（階段二 §5.4）：一個一直往前寫的環，讀的人自己記位置，落後太多就會被蓋掉 ----
 // 服務自己寫的，壞掉的程式可能寫壞它：讀的人每一筆都要檢查
-struct FlightRec {                    // 後面接 len 個 byte 的名稱，補到 8 的倍數
+struct FlightRec {                    // 後面接 len 個 byte 的名稱，補到 8 的倍數；再接 size 個 byte 的內容（只有 event），也補到 8 的倍數
     uint8_t type;                     // kFlightStart，或 scxml::Trace 的值（2–7）
-    uint8_t chart, len, _pad;         // chart：0 = 主圖，其他是子圖
+    uint8_t chart, len, size;         // chart：0 = 主圖，其他是子圖
     uint16_t a, b;                    // 意思和 scxml::Hooks::trace 相同；Start：a = 1 用替換的圖
     uint64_t time;
 };

@@ -50,16 +50,17 @@ template <size_t N> void put(char (&d)[N], const char* s) {
 }
 
 // ---- 飛行紀錄：死了還在，重啟後接著寫 ----
-void fly(uint8_t type, int chart, uint16_t a, uint16_t b, const char* text) {
+void fly(uint8_t type, int chart, uint16_t a, uint16_t b, const char* text, const Body& body = {}) {
     uint32_t len = 0;
     while (text && text[len] && len < 56) ++len;
-    svc::FlightRec r{type, uint8_t(chart), uint8_t(len), 0, a, b, sys::now()};
-    const uint64_t at = g_flight.head, end = at + sizeof r + (len + 7) / 8 * 8;
+    svc::FlightRec r{type, uint8_t(chart), uint8_t(len), body.size, a, b, sys::now()};
+    const uint64_t at = g_flight.head, more = sizeof r + (len + 7) / 8 * 8, end = at + more + (body.size + 7u) / 8 * 8;
     g_flight.reserve = end;
     svc::fence();
     auto put8 = [&](uint64_t o, uint8_t v) { *const_cast<volatile uint8_t*>(&g_flight.data[(at + o) % svc::Flight::kBytes]) = v; };
     for (uint32_t i = 0; i < sizeof r; ++i) put8(i, reinterpret_cast<const uint8_t*>(&r)[i]);
     for (uint32_t i = 0; i < len; ++i) put8(sizeof r + i, uint8_t(text[i]));
+    for (uint32_t i = 0; i < body.size; ++i) put8(more + i, body.b[i]);
     svc::fence();
     g_flight.head = end;
 }
@@ -218,7 +219,7 @@ void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text)
     const int s = which(ctx);
     const char* id = t == Trace::Event || t == Trace::Error ? nullptr : scxml::api().state_id(g_s[s].chart, a);
     if (t == Trace::Event) g_now = text >= g_names[0] && text < g_names[0] + sizeof g_names ? g_origin[(text - g_names[0]) / 64] : Origin{};
-    if (t <= Trace::Exec) fly(uint8_t(t), s, a, b, t == Trace::Enter ? id : text); // 進入的 state 也記名稱：給人看的
+    if (t <= Trace::Exec) fly(uint8_t(t), s, a, b, t == Trace::Enter ? id : text, t == Trace::Event ? g_now.body : Body{}); // 進入的 state 也記名稱：給人看的
     switch (t) {
     case Trace::Event:
         put(g_status.event, text);

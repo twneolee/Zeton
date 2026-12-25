@@ -175,7 +175,7 @@ void check_ai() {
     check("everything goes on without the AIs", ok && idle() && until(yang_watches, 3000));
 }
 
-// 除錯工具換狀態圖：讀不懂、名稱不同的不收，舊的照跑；好的換上去、重啟，再當掉也還是用它
+// 除錯工具換狀態圖：讀不懂、名稱不同、少了程式要的 state（crash）的不收，舊的照跑；好的換上去、重啟，再當掉也還是用它
 void check_reload() {
     uint64_t at = 0, len = 0, phys = 0;
     const Service& s = g_services[peer];
@@ -183,7 +183,8 @@ void check_reload() {
     static char text[16384];
     memcpy(text, file_data(s.elf) + at, size_t(len));
     const uint32_t gen = entry(peer).generation, size = uint32_t(len);
-    ok = ok && !reload_chart(peer, text, size / 2, &phys) && !reload_chart(peer, "<scxml name=\"other\" initial=\"a\"><state id=\"a\"/></scxml>", 51, &phys) && entry(peer).generation == gen && status_of(peer).chart_from == 0;
+    auto swap = [&]<size_t N>(const char (&t)[N]) { return reload_chart(peer, t, N - 1, &phys); };
+    ok = ok && !reload_chart(peer, text, size / 2, &phys) && !swap("<scxml name=\"other\" initial=\"a\"><state id=\"a\"/></scxml>") && !swap("<scxml name=\"z-peer\" initial=\"here\"><state id=\"here\"/></scxml>") && entry(peer).generation == gen && status_of(peer).chart_from == 0;
     ok = ok && reload_chart(peer, text, size, &phys) && phys && until([] { return in(peer, "together"); }, 3000) && status_of(peer).chart_from == 1 && has_chart(peer);
     table().tried = table().tried | 1u << peer; // 新的圖不算試過：先不要讓 AI 換回內建的
     ok = ok && send_event(peer, "crash") && until([&] { return entry(peer).generation == gen + 2 && in(peer, "together"); }, 3000) && status_of(peer).chart_from == 1;

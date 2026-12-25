@@ -72,7 +72,7 @@ flowchart TB
     subgraph TOP ["使用者空間：AI 命名空間 & 跨平台相容層"]
         direction LR
         NS["Neural Translators<br/>/ai/vision/* · /ai/llm/reasoner · /ai/memory/context · /dev/actuator/*"]
-        COMPAT["相容層<br/>Linux ELF · Windows PE · 跨指令集轉譯"]
+        COMPAT["相容層<br/>Linux ELF · Windows PE · Mac Mach-O · 跨指令集轉譯"]
     end
     subgraph SRV ["使用者空間：核心服務（最小特權沙盒，各有 SCXML 狀態圖）"]
         direction LR
@@ -277,6 +277,7 @@ ZeroN 推演裡有一份 Rust 版的介面草稿，見推演紀錄〈雙架構�
 |---|---|---|
 | Linux 相容（z-linux-shim） | 同指令集的 Linux ELF 直接以原生速度執行。它發出的系統呼叫（`svc #0`／`ecall`／`syscall`）由核心當成例外，轉給 shim 處理：`mmap` 改走 z-tensor-pool，`open("/dev/npu0")` 改走 `/ai/...`，`socket` 交給 z-netd | WSL1、L4Linux |
 | Windows 相容（z-win-compat） | 在使用者空間解析 PE，把 Win32／NT API 轉成 Zeton 的 IPC（精簡版 Wine） | Wine、ReactOS |
+| Mac 相容（z-mac-compat，2026-12-26 加入） | 在使用者空間解析 Mach-O，把 Darwin 的系統呼叫和框架轉成 Zeton 的 IPC。**最難，排最後**：先做命令列程式；視窗程式要自己重做 Apple 的框架。不放 Apple 的檔案 | Darling（Linux 上的同類專案） |
 | 跨指令集（選配） | 動態二進位轉譯，例如 x86-64 程式跑在 ARM64／RISC-V 上 | Box64、FEX、Rosetta 2 |
 
 - 每個相容環境各自是一個 Capability 沙盒，可以並行，共用 NPU 算力。
@@ -443,7 +444,7 @@ J.A.R.V.I.S/
 1. **微核心原型**：頁表與位址空間、例外與中斷、權能樹、Fastpath IPC、第一次進入使用者空間（z-init）。每一步先做 x86_64，再 ARM64、RISC-V 64，三個都過才進下一步。含服務自帶 SCXML、當機報出 state、螢幕看板、主／備 z-init。**詳細設計與步驟（S0–S9）見階段一設計文件。**
 2. **服務骨架與除錯網**：z-init → z-debugd（GDB RSP、飛行紀錄器、接上 statemap 與 SCXML）→ z-shell → virtio 磁碟／網路／輸入 → z-tensor-pool（零拷貝佇列）；現有模組搬出核心（`kernel.scxml` 留著跑開機），之後做開發版的 A/B 保底和核心熱更新（步驟 H0–H8 見 `Zeton-系統熱更新設計.md`）。AI 層要用的基礎也在這一階段（2026-12-23 定案）：多核、浮點／SIMD、TCP／TLS、可寫的資料分區、USB。多人使用的登入和從網路進來也在這一階段（P15、P16）。**分兩段做**（2026-12-25 使用者決定）：前段 P0–P6、P12、P13，在實機上用鍵盤、螢幕、隨身碟操作，先驗收（P14a）；後段是網路、多核、浮點、換版不中斷、多人、KPTI（P7–P11、P15、P15b、P16、P16b、P14）。**詳細設計與步驟見階段二設計文件 §13。**
 3. **AI 層**：z-npud、z-agentd、Neural Translator 命名空間；太極／陽／陰換成真正的模型；自我修復閉環。網頁版 x86 的 virtio 也在這一階段。**步驟（A0–A8）見階段三設計文件（大綱）。**
-4. **安全閉環與相容層**：z-actd 心跳熔斷、Deadline 排程；Linux shim → Windows 相容 → 跨指令集轉譯。
+4. **安全閉環與相容層**：z-actd 心跳熔斷、Deadline 排程；Linux shim → Windows 相容 → Mac 相容 → 跨指令集轉譯。Linux、Windows、Mac 的程式都要能跑（2026-12-26 使用者決定），當掉時 AI 用 coredump 找原因（階段三設計 §5）。
 5. **出貨準備**（2026-12-23 新增，最後才做）：出貨版把更新存進隨身碟、更新包簽章（熱更新 H8）；公開發佈前的安全項目（KASLR、評估 IOMMU；KPTI 提前到階段二 P15b）。
 
 ## 13. 待定與差異

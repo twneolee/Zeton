@@ -72,9 +72,9 @@ FN={'z-logind':'waiting serving','z-login':'offline online asking checking denie
  'z-stick':'identifying ready rejected gone',
  'z-shell':'waiting serving','z-session':'offline online prompt parsing confirming running working cancelling printing absent','kernel':'console memory traps framebuffer ipc statemap root degraded panic','z-gfx':'claiming showing framebuffer probing native headless','z-screen':'adopt own lent recalling none','z-taiji':'choosing yang_monitors yin_monitors','z-watcher':'monitoring diagnosing proposing','z-fix':'adopt idle checking applying trial reverting','trap':'syscall timer irq fault leaving','z-init':'suspend check reclaim backup services alone rebooting','z-service':'adopt waiting starting running inspecting held stopping retiring quarantined gave_up',
  'z-debugd':'attach gdb flushing','z-gdb':'halted session_on_target_gone','z-target':'noting skipping joining holding halted resuming releasing watched_on_watch_off','z-mailbox':'sending arming clearing continuing reloading answering'}
-def msgs():                                # zeton/messages.proto：(分組, event, 說明, [(欄位, 型別, 說明, key)])
+def msgs():                                # zeton/msg/*.proto：(分組, event, 說明, [(欄位, 型別, 說明, key)])
     sys.path.insert(0,os.path.abspath(D+'check')); import messages
-    return [(m['group'],m['event'],m['desc'],[(f['name'],f['type'],f['desc'],f['key']) for f in m['fields']]) for m in messages.load(D+'zeton/messages.proto')[0]]
+    return [(m['group'],m['event'],m['desc'],[(f['name'],f['type'],f['desc'],f['key']) for f in m['fields']]) for m in messages.load(D)[0]]
 MSG={e:F for _,e,_,F in msgs()}
 cls=lambda n:(n[2:] if n.startswith('z-') else n).replace('-','_')
 def chart(n,page,x0,y0,done=(),title=None,todo=()):
@@ -282,9 +282,9 @@ if __name__=='__main__':
         T(pg,-150,s+'：'+t,size='title'); T(pg,-76,({'z-debugd':'P2 已經做完，綠色已經在跑。term.ready、term.gone、term.none、term.query 是 P4 要加的：告訴 z-shell 序列埠能不能打字。','z-target':'P2 已經做完。綠色已經在跑。','z-mailbox':'P2 已經做完。','z-shell':'流程補完了，P4 做。每個終端機一份 z-session：序列埠一份、鍵盤一份，互相不等。走網路時，配對碼由 z-dbgnet 管。','z-gfx':'P3 已經做完，綠色已經在跑；藍色是顯示卡驅動，之後做。z-screen 由 z-init 跑，決定畫面歸誰，任何時候只有一邊在畫。','AI 診斷':'綠色已經在跑。z-init 在試用中換人，接手的會接著做完。重啟由 z-init 立刻做；AI 只找原因、提案，換不換由 z-init 決定。z-yang、z-yin 都跑 z-watcher。'}.get(s) or NOTE[s]+f'　{p} 做。'),wrap=1100)
         x=-24
         for c in cs: x,_=chart(c,pg,x,28,DONE.get(c,()),todo=TODO.get(c,())); x+=60
-    # event 帶的資料：從 messages.proto 產生
+    # event 帶的資料：從 zeton/msg/*.proto 產生
     pages['p29']=dict(at=29,name='event 帶的資料',parent='p12')
-    T('p29',-150,'event 帶的資料',size='title'); T('p29',-76,'正本是 messages.proto（proto3 格式），送的和收的都用它產生的程式。只能在最後面加新欄位，舊的不能改；0 是「沒說」，編號和次數都從 1 算起。一個 event 最多 40 bytes，大的資料放共用記憶體。',wrap=1100)
+    T('p29',-150,'event 帶的資料',size='title'); T('p29',-76,'正本是 zeton/msg/ 底下的 .proto（proto3），一組一個檔：package disk 裡的 message ready，就是 disk.ready。送的和收的都用它產生的程式。只能在最後面加新欄位，舊的不能改；0 是「沒說」，編號和次數都從 1 算起。一個 event 最多 40 bytes，大的資料放共用記憶體。',wrap=1100)
     L=msgs(); G=[]
     for g,*_ in L:
         if g not in G: G.append(g)

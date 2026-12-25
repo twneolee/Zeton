@@ -1,0 +1,6 @@
+// USB
+syntax = "proto3";
+package usb;
+
+// 叫 z-usbd 把插著的再說一次
+message query {}

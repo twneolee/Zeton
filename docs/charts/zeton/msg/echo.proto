@@ -1,0 +1,9 @@
+// 測試服務 z-echo
+syntax = "proto3";
+package echo;
+
+// z-echo 好了
+message ready {}
+
+// z-echo 回答
+message reply {}

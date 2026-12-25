@@ -1,0 +1,36 @@
+// 測試服務（z-demo、z-peer、z-echo）用的，名稱只有一段，所以沒有 package
+syntax = "proto3";
+
+// z-demo 給一個數字。z-peer 用多一個欄位的定義（services/peer/newer/）
+message number {
+  uint64 value = 1;  // 多少
+}
+
+// z-peer 加一還回來
+message number_back {
+  uint64 value = 1;  // 多少
+}
+
+// 圖上直接送的
+message ball {}
+
+// 還回來
+message ball_back {}
+
+// 一直送到滿
+message noise {}
+
+// z-demo 不收的
+message nothing {}
+
+// 名稱只是像結果，要收得到
+message done2 {}
+
+// 同上
+message errors {}
+
+// 給用 invoke 叫起來的 z-echo
+message hello {}
+
+// 叫 z-echo 結束
+message finish {}

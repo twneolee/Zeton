@@ -1,0 +1,17 @@
+// 鍵盤
+syntax = "proto3";
+package keyboard;
+
+import "zeton/options.proto";
+
+// 插著一個鍵盤
+message found {
+  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個孔
+  uint32 times = 2;  // 第幾次插上
+}
+
+// 鍵盤拔掉了
+message gone {
+  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個孔
+  uint32 times = 2;  // 第幾次插上的那個
+}

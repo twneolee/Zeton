@@ -31,23 +31,23 @@ for n,d in ev.items():
     for a in s:
         for b in s:
             if b.startswith(a+'.'): print(n,f'{b} 也會被 {a} 收走，要改名');bad+=1
-# zeton/messages.proto：跨服務的 event 都要列在裡面。格式由 messages.py 檢查
+# zeton/msg/*.proto：跨服務的 event 都要列在裡面。格式由 messages.py 檢查
 sys.path.insert(0,os.path.dirname(os.path.abspath(__file__))); import messages
-try: ML,_=messages.load(sys.argv[1]+'/zeton/messages.proto')
+try: ML,_=messages.load(sys.argv[1])
 except messages.Bad as e: print(e); sys.exit(1)
 MS={m['event']:m for m in ML}
-if len(MS)!=len(ML): print('messages.proto 有重複的 event');bad+=1
 # 程式還在用舊的 messages.xml 時，兩份要一樣；xml 拿掉就不比了
 if os.path.exists(sys.argv[1]+'/messages.xml'):
     Z=dict(u8=1,bool=1,u16=2,u32=4,i32=4,u64=8,i64=8)
-    old={m.get('event'):[(f.get('name'),Z[f.get('type')],f.get('key')=='1') for f in m] for m in ET.parse(sys.argv[1]+'/messages.xml').getroot()}
+    NEW={'number.back':'number_back','ball.back':'ball_back'} # 這兩個改了名
+    old={NEW.get(m.get('event'),m.get('event')):[(f.get('name'),Z[f.get('type')],f.get('key')=='1') for f in m] for m in ET.parse(sys.argv[1]+'/messages.xml').getroot()}
     for e in sorted(old.keys()|MS.keys()):
-        if old.get(e)!=(MS.get(e) and [(f['name'],f['size'],f['key']) for f in MS[e]['fields']]): print('messages.proto 和 messages.xml 不一樣：',e);bad+=1
+        if old.get(e)!=(MS.get(e) and [(f['name'],f['size'],f['key']) for f in MS[e]['fields']]): print('msg/*.proto 和 messages.xml 不一樣：',e);bad+=1
 SAME={'_parent','_target','_watchers','_service','_fix'} # 同一支服務裡面的，不經過通道
 for n,r in C.items():
     for s in r.iter(N+'send'):
         if s.get('target')[1:] in SAME: continue
-        if s.get('event') not in MS: print(n,'送',s.get('event'),'，messages.proto 沒有');bad+=1
+        if s.get('event') not in MS: print(n,'送',s.get('event'),'，zeton/msg 沒有');bad+=1
 # 2026-12-25 起新畫的圖：每個 state 都要對到函式（列在 board.py 的 FN）。以前畫的不查
 OLD='z-taiji z-watcher z-init z-service z-debugd z-gdb z-target z-mailbox trap'.split()
 B=open(os.path.dirname(os.path.abspath(__file__))+'/board.py').read()

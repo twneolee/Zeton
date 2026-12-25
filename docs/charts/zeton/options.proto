@@ -1,13 +1,24 @@
-// Zeton 自己加的選項：proto3 沒有、而我們需要的三樣。用法見 messages.proto 最上面
+// 服務之間的 event 帶什麼資料（階段二 §4.2）：定義在 zeton/msg/ 底下，一個 package 一個檔。這是正本，建置時由它產生 C++（msg::…），送的和收的用同一份。
+//
+//   package disk;  message ready { … }   →  event 名稱就是 disk.ready，和圖上寫的一樣
+//
+// 格式是 proto3，官方的 protoc 讀得懂。但服務之間不用 protobuf 的編碼：內容放在通道裡固定的位置，照順序、照自己的大小對齊。
+//
+// 規則：
+//   - 檔名就是 package 的名稱。名稱只有一段的 event 放在沒有 package 的 test.proto，只有測試服務用。
+//   - 名稱不能同時是 event 又是 package：有 number，就不能有 number.back（圖上寫 number 也會收到它）。protoc 會擋。
+//   - 只能在最後面加新欄位。已經有的，編號、型別、順序都不能改，也不能刪。真的要改就取新的 event 名稱。
+//   - 編號從 1 開始、連續。一個 event 最多 40 bytes；大的資料放共用記憶體，這裡只說在哪裡。
+//   - 只用 uint32、uint64、int32、int64、bool、enum。不用 string、bytes、repeated、optional、oneof、map，也不包別的訊息。
+//   - 0 是「沒說」，所以編號和次數都從 1 算起；enum 的 0 一定是 …_UNSPECIFIED。服務編號也從 1 算起。
+//
+// 下面是 proto3 沒有、而我們需要的兩樣
 syntax = "proto3";
 package zeton;
 
 import "google/protobuf/descriptor.proto";
 
-extend google.protobuf.MessageOptions {
-  string event = 50001;  // event 的真正名稱，和圖上寫的一樣，例如 "disk.ready"（訊息名稱不能有點）
-}
 extend google.protobuf.FieldOptions {
-  uint32 bits = 50001;   // 在通道裡占幾個位元：8 或 16。沒寫就照型別（32 或 64）
-  bool key = 50002;      // 同一張圖跑好幾份時，看這一欄決定交給哪一份。一個訊息最多一個
+  uint32 bits = 50001;  // 在通道裡占幾個位元：8 或 16。沒寫就照型別（32 或 64）
+  bool key = 50002;     // 同一張圖跑好幾份時，看這一欄決定交給哪一份。一個訊息最多一個
 }

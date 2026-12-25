@@ -162,27 +162,36 @@ struct EventRing {                 // 一頁；只有一個寫的人、一個讀
 
 **event 帶的資料：像 protobuf 一樣先定義，再產生程式〔定〕**（2026-12-25 使用者決定，✅ P3b；上面的 `data` 是改之前的樣子）
 
-格式只寫在一個檔案 `messages.proto`，用 **proto3 的格式**（2026-12-25 使用者決定；原本是自己訂的 `messages.xml`，P3c 換掉）。建置時由 `tools/messages` 產生 C++，送的和收的用同一份：
+定義用 **proto3 的格式**（2026-12-25 使用者決定；原本是自己訂的 `messages.xml`，P3c 換掉），放在 `zeton/msg/`，一個 package 一個檔。建置時由 `tools/messages` 產生 C++，送的和收的用同一份：
 
 ```proto
+// 磁碟和隨身碟                      ← zeton/msg/disk.proto
+syntax = "proto3";
+package disk;
+
+import "zeton/options.proto";
+
 // 磁碟好了
-message DiskReady {
-  option (zeton.event) = "disk.ready";
+message ready {
   uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
   uint32 times = 2;  // 第幾次準備好
 }
 ```
 
-- **只換定義檔，傳送的格式不變**：內容照舊放在通道裡固定的位置，不用 protobuf 的編碼（原因見下）。產生出來的 C++ 名稱也不變，服務的程式不用改。
-- 官方的 `protoc` 讀得懂同一個檔，網頁面板、Python 工具、AI 層要用時直接產生。但它編出來的 bytes 和通道裡的不同，要送到 Zeton 外面時得轉一次。
-- **proto3 沒有的三樣**，用它正式支援的自訂選項補，寫在 `options.proto`：`(zeton.event)` 是 event 的真正名稱、`(zeton.bits)` 是占 8 或 16 位元、`(zeton.key)` 是照這一欄交給哪一份。
+- **`package disk` 裡的 `message ready`，全名就是 event 名稱 `disk.ready`〔定〕**（使用者決定），不用另外寫一次。
+- **package 和圖的 class 同名〔定〕**（使用者決定）：`z-disk.scxml`、`class disk`、`disk.proto`、`disk.*` 是同一件事。event 在說哪張圖的事，就用那張圖的 class 當 package。C++ 寫 `msg::disk::ready`，不放進 class 裡：state 的函式可能同名（`screen` 有 `none()`，也有 `screen.none`）。
+  - 現在同名的有 `disk`、`link`、`fix`、`screen`、`service`、`session`、`echo`。`keyboard`、`storage`、`usb`、`net`、`role`、`debug`、`cmd`、`term` 還沒有。
+- **一個名稱不能同時是 event 又是 package**：有 `number` 就不能有 `number.back`，`protoc` 會擋。這和「圖上寫 `number` 也會收到 `number.back`」是同一條規則。測試用的 `number.back`、`ball.back` 改叫 `number_back`、`ball_back`。
+- **只換定義檔，傳送的格式不變**：內容照舊放在通道裡固定的位置，不用 protobuf 的編碼（原因見下）。
+- 官方的 `protoc` 讀得懂同一份檔案，網頁面板、Python 工具、AI 層要用時直接產生。但它編出來的 bytes 和通道裡的不同，要送到 Zeton 外面時得轉一次。
+- **proto3 沒有的兩樣**，用它正式支援的自訂選項補，寫在 `zeton/options.proto`：`(zeton.bits)` 是占 8 或 16 位元、`(zeton.key)` 是照這一欄交給哪一份。
 - **只准用一小部分**：`uint32`、`uint64`、`int32`、`int64`、`bool`、`enum`。不用 `string`、`bytes`、`repeated`、`optional`、`oneof`、`map`，也不包別的訊息：那些長度不固定，放不進 40 bytes 的固定位置。
-- `enum` 的第一個一定是 `…_UNSPECIFIED = 0`；面板印名稱，不印數字。現在用在 `service.fault`、`service.trap` 的 `kind`（`FaultKind`，數字和 `abi.h` 一樣）。
+- `enum` 的第一個一定是 `…_UNSPECIFIED = 0`；面板印名稱，不印數字。現在用在 `service.fault`、`service.trap` 的 `kind`（`service.proto` 的 `fault_kind`，數字和 `abi.h` 的 `FaultKind` 一樣）。
 
 ```cpp
-zt::send("z-fsd", msg::disk_ready{.disk = 1, .times = 3});   // 程式裡送
-const auto m = zt::get<msg::disk_ready>();                   // 收：m.disk、m.times
-void fill(msg::disk_query& m) { m.disk = number_; }          // 圖上的 <send> 帶什麼：class 裡寫一次
+zt::send("z-fsd", msg::disk::ready{.disk = 1, .times = 3});   // 程式裡送
+const auto m = zt::get<msg::disk::ready>();                   // 收：m.disk、m.times
+void fill(msg::disk::query& m) { m.disk = number_; }          // 圖上的 <send> 帶什麼：class 裡寫一次
 ```
 
 **通道格式改一次**：`data` 換成最多 40 bytes 的內容，一筆從 64 變 96 bytes；32 筆加開頭共 3,200 bytes，還是一頁。
@@ -192,7 +201,7 @@ void fill(msg::disk_query& m) { m.disk = number_; }          // 圖上的 <send>
         uint32_t seq;
         uint8_t  len, size, op, child; // 名稱多長；內容幾 bytes；做什麼；給哪一個 invoke
         char     name[48];
-        uint8_t  body[40];         // 照 messages.proto 的順序，各欄位照自己的大小對齊
+        uint8_t  body[40];         // 照 .proto 的順序，各欄位照自己的大小對齊
     } e[32];
 ```
 
@@ -202,7 +211,7 @@ void fill(msg::disk_query& m) { m.disk = number_; }          // 圖上的 <send>
 - **圖上的 `<send>`**：event 有欄位時，那張圖的 class 一定要有 `fill()`，沒寫就建置失敗。轉送也寫在 `fill()` 裡，抄 `zt::get()` 的內容。原本「自動帶正在處理的 event 的數字」和 `zt::with()` 都拿掉，一張圖跑好幾份時才不會帶到別份的號碼。
 - **`(zeton.key)`**：同一張圖跑好幾份時，框架看這一欄，交給號碼相同的那幾份；一份都沒有才給主圖。
 - **一樣當成不可信**：`size` 超過 40 就丟掉；數字的範圍由收的函式檢查。
-- 沒列在 `messages.proto` 的 event 不能跨服務送，`scxml-check` 和 `lint.py` 都會查。同一支服務裡面的（送給主圖的）不用列。
+- 沒列在 `zeton/msg/` 的 event 不能跨服務送，`scxml-check` 和 `lint.py` 都會查。同一支服務裡面的（送給主圖的）不用列。
 - 面板和 z-shell 照同一份定義印出 `disk.ready（disk=1, times=3）`。飛行紀錄和 trace 也記內容，條件中斷點可以寫 `_event.data.disk === 1`。
 - **`Call` 的請求和回覆也用同一套**，用 proto3 的 `service`／`rpc` 寫，P5 有第一支提供呼叫的服務時再加。封包、畫面、張量不用，照舊走共用記憶體。
 
@@ -1158,7 +1167,7 @@ struct TensorDesc {
 | P2 ✅ 2026-12-25 | GDB、停點命令、K1、K2、K4；流程照 §5.2 的四張圖和新的 `z-service` | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state；GDB 開著一分鐘、日誌超過一個環，連線不斷、z-debugd 沒有被重啟；停著時殺掉 z-debugd，服務會重啟、不會一直停著；gdb 不說再見就關掉，回得到文字模式 |
 | P3 ✅ 2026-12-25 | 先換上 P3 的圖（`docs/charts/` 的 z-gfx、z-screen、z-taiji、z-watcher、z-fix，和 `next/` 兩張）、文字頁和文字版的 state 清單（§9.1）；5 個模組搬出去、`bdm` 改成 `kernel.scxml` 用 `<invoke>` 叫起的子圖（§6.2）、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 的子圖已經收掉；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；換人畫時只有一邊在畫、看板的字不會不見；殺值班的 AI，另一支接手；提案換上去又當掉會退回；試用中弄死 z-init，接手的會試滿 30 秒，壞的照樣退回；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
 | P3b ✅ 2026-12-25 | event 帶的資料先定義、再產生程式（§4.2）；通道一筆改 96 bytes；現有的服務都改用 | 現有測試全過；兩支測試服務，一支用多一個欄位的新定義、一支用舊的，互送兩個方向都對；改掉舊欄位的型別、少寫 `fill()`、送沒列出來的 event，建置都會失敗；亂寫 `size` 和內容 20 萬次不會讀寫到外面 |
-| P3c | 定義檔換成 `messages.proto`（§4.2）；服務編號從 1 算起 | `messages.xml` 拿掉後，產生的欄位位置和大小跟原來一樣，`messages.lock` 不用重來；官方 `protoc` 讀得過；不准用的寫法（`string`、`repeated`……）、跳號、超過 40 bytes 都建置失敗；`service=0` 一律當成沒說；兩種版本的測試全過 |
+| P3c | 定義檔換成 `zeton/msg/*.proto`（§4.2）；C++ 寫成 `msg::disk::ready`；服務編號從 1 算起 | `messages.xml` 拿掉後，產生的欄位位置和大小跟原來一樣，`messages.lock` 只有改了名的兩個不同；官方 `protoc` 讀得過；不准用的寫法（`string`、`repeated`……）、跳號、超過 40 bytes 都建置失敗；`service=0` 一律當成沒說；兩種版本的測試全過 |
 | P4 | z-shell（序列埠）；同一張圖跑好幾份和 `#_peer`（`Zeton-階段二-服務流程圖.md` §4，原本最晚 P5）；z-init 的管理端點和工作編號 | §7 不需要裝置的指令全部能用；日誌一直印時打字不會被切斷；長的命令按 Ctrl+C 停得下來；命令做到一半殺 z-shell、z-debugd、主 z-init 各一次，都能再下命令；用 `gdb` 進出 100 次，z-shell 都會回來；沒有同意就不會執行危險的命令；測試用的一般人下管理者的命令會被拒絕 |
 | P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5；服務換版（§4.4） | 讀寫中重設磁碟，開著的檔案不斷；磁碟換成另一顆時不會寫到新的那顆；`reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確；`update z-gfx` 換成會當的版本，自動退回，別的服務重啟次數是 0 |
 | P5b | 執行中加入、移除服務（§4.5） | 執行中加入一支清單裡沒有的測試服務，和現有服務互傳；不同意就什麼都沒變；會當的自動移除；加入、移除 1000 次用量不變；別的服務重啟次數是 0 |

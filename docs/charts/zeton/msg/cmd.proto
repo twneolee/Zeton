@@ -1,0 +1,15 @@
+// z-shell 下的命令
+syntax = "proto3";
+package cmd;
+
+import "zeton/options.proto";
+
+// 用 gdb 看一支服務
+message gdb {
+  uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
+}
+
+// 重啟它
+message restart {
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}

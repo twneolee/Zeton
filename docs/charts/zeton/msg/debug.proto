@@ -1,0 +1,20 @@
+// 除錯
+syntax = "proto3";
+package debug;
+
+import "zeton/options.proto";
+
+// 停著，先別重啟
+message hold {
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 讓它繼續
+message resume {
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 現場抄完了
+message done {
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}

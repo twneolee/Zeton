@@ -93,13 +93,13 @@ with sync_playwright() as pw:
         from pypdf.generic import Fit
         ph=float(pdf.pages[0].mediabox.height); k=.75; q=Q[i]
         pdf.add_annotation(0,Link(rect=(q[0]*k,ph-q[3]*k,q[2]*k,ph-q[1]*k),target_page_index=i+1,fit=Fit('/Fit')))
-    # 最後一頁：event 帶的資料（messages.proto）
+    # 最後一頁：event 帶的資料（zeton/msg/*.proto）
     sys.argv=['x']; sys.path.insert(0,C+'/check'); os.chdir(C); import board
     g0=None; rows=''; n=0
     for g,e,d,F in board.msgs():
         if g!=g0: rows+=f'<tr><th colspan=3 style="background:#eef1f4">{esc(g)}</th></tr>'; g0=g; n+=34
         rows+=f'<tr><td>{esc(e)}</td><td>{esc(d)}</td><td>'+('<br>'.join(f'<b>{esc(a)}</b>：{esc(x)}' for a,_,x,_ in F) or '—')+'</td></tr>'; n+=14+22*max(1,len(F),-(-len(d)//11))
-    page(f'<div style="padding:24px"><h1 style="font-size:24px;margin:0 0 6px">event 帶的資料</h1><p style="margin:0 0 12px;color:#57606a">正本是 messages.proto（proto3）。只能加新欄位，舊的不能改。0 是「沒說」。</p><style>td,th{{border:1px solid #ccd1d7;padding:6px 8px;text-align:left;vertical-align:top;line-height:20px}}table{{border-collapse:collapse;width:100%}}</style><table>{rows}</table></div>',760,n+150)
+    page(f'<div style="padding:24px"><h1 style="font-size:24px;margin:0 0 6px">event 帶的資料</h1><p style="margin:0 0 12px;color:#57606a">正本是 zeton/msg/ 底下的 .proto（proto3）：package disk 裡的 message ready，就是 disk.ready。只能加新欄位，舊的不能改。0 是「沒說」。</p><style>td,th{{border:1px solid #ccd1d7;padding:6px 8px;text-align:left;vertical-align:top;line-height:20px}}table{{border-collapse:collapse;width:100%}}</style><table>{rows}</table></div>',760,n+150)
     pdf.add_outline_item('event 帶的資料',len(P)+1)
     b.close()
 pdf.compress_identical_objects(); pdf.write(out); print(out,len(pdf.pages),'頁',os.path.getsize(out)//1024,'KB')

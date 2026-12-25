@@ -1,0 +1,12 @@
+// 網路
+syntax = "proto3";
+package net;
+
+// 問網路通了沒
+message query {}
+
+// 網路通了
+message up {}
+
+// 網路斷了
+message down {}

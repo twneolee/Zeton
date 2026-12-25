@@ -1,0 +1,43 @@
+// 服務的狀況
+syntax = "proto3";
+package service;
+
+import "zeton/options.proto";
+
+// 為什麼停下來。數字和核心的 FaultKind（zeton/abi.h）一樣
+enum fault_kind {
+  FAULT_KIND_UNSPECIFIED = 0;  // 不是故障訊息來的，例如卡住
+  FAULT_KIND_PAGE = 1;  // 讀寫到不該碰的地方
+  FAULT_KIND_ILLEGAL = 2;  // 不認得的指令
+  FAULT_KIND_BREAK = 3;  // 停點、中斷點、單步
+  FAULT_KIND_ARITH = 4;  // 除以 0 之類的
+  FAULT_KIND_FPU = 5;  // 用了浮點
+  FAULT_KIND_OTHER = 6;  // 其他
+}
+
+// 有服務當掉
+message fault {
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+  fault_kind kind = 2 [(zeton.bits) = 8];  // 為什麼停下來
+}
+
+// 停在停點、中斷點
+message trap {
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+  fault_kind kind = 2 [(zeton.bits) = 8];  // 為什麼停下來
+}
+
+// 停好了
+message held {
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 在跑了
+message up {
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 被重啟或收掉
+message gone {
+  uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}

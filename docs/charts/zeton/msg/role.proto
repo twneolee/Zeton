@@ -1,0 +1,9 @@
+// AI 誰值班
+syntax = "proto3";
+package role;
+
+// 你值班
+message monitor {}
+
+// 你去訓練
+message train {}

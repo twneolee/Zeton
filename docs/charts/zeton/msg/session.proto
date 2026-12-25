@@ -1,0 +1,10 @@
+// 登入的人在用的畫面
+syntax = "proto3";
+package session;
+
+import "zeton/options.proto";
+
+// 鎖定，或換人用
+message lock {
+  uint32 terminal = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪個終端機
+}

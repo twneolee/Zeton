@@ -1,0 +1,33 @@
+// 磁碟和隨身碟
+syntax = "proto3";
+package disk;
+
+import "zeton/options.proto";
+
+// 問磁碟好了沒
+message query {
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+}
+
+// 磁碟好了
+message ready {
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+  uint32 times = 2;  // 第幾次準備好；之後每個讀寫都要帶著它
+}
+
+// 磁碟在重設，等一下可能回來
+message lost {
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+  uint32 times = 2;  // 第幾次準備好的那次不能用了
+}
+
+// 隨身碟被拔掉
+message gone {
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+  uint32 times = 2;  // 哪一次的那支
+}
+
+// 沒有這顆磁碟，或放棄了
+message none {
+  uint32 disk = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 第幾顆
+}

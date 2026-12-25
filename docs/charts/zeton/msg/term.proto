@@ -1,0 +1,15 @@
+// 終端機
+syntax = "proto3";
+package term;
+
+// 問終端機能不能用
+message query {}
+
+// 可以打字
+message ready {}
+
+// 暫時不行
+message gone {}
+
+// 這台沒有
+message none {}

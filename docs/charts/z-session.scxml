@@ -1,0 +1,54 @@
+<!-- z-session：一個終端機，由 z-shell 跑，每個終端機一份；#_peer 是送字進來的那支：z-debugd（序列埠）或 z-inputd（鍵盤）（階段二 §7，P4） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-session" initial="offline">
+  <state id="offline"> <!-- 還不能用：放開按著的鍵、丟掉打到一半的字，問一次好了沒 -->
+    <onentry><send event="term.query" target="#_peer"/></onentry>
+    <transition event="term.ready" target="online"/> <!-- 可以用了 -->
+    <transition event="term.none" target="absent"/> <!-- 這台沒有這個終端機 -->
+    <transition event="peer.up timeout" target="offline"/> <!-- 送字的那支起來了／5 秒沒回答，再問一次 -->
+  </state>
+  <state id="online" initial="prompt"> <!-- 可以用：接上字的佇列，開始每 50 ms 收字；打字、改字、印字都不經過圖 -->
+    <onentry><send event="terminal.ready" target="#_parent"/></onentry>
+    <onexit><send event="terminal.lost" target="#_parent"/></onexit>
+    <transition event="term.gone peer.down" target="offline"/> <!-- 序列埠交給 GDB 了，或鍵盤出錯／送字的那支當掉；長的工作照做，只是沒有人看結果 -->
+    <transition event="term.none" target="absent"/> <!-- 重啟以後發現沒有這個終端機 -->
+    <state id="prompt"> <!-- 等命令：印提示字，開始算 30 秒 -->
+      <transition event="line.ready" target="parsing"/> <!-- 按了 Enter -->
+      <transition event="timeout"><send event="term.query" target="#_peer"/></transition> <!-- 每 30 秒再問一次，免得漏掉「不能用了」 -->
+    </state>
+    <state id="parsing"> <!-- 看懂命令：查命令表、檢查參數 -->
+      <transition event="done" target="running"/>
+      <transition event="line.empty" target="prompt"/> <!-- 什麼都沒打 -->
+      <transition event="command.risky" target="confirming"/> <!-- add、remove、update 這種要先問 -->
+      <transition event="error.*" target="printing"/> <!-- error.unknown：沒有這個命令；error.args：參數不對；error.denied：出貨版不能用 -->
+    </state>
+    <state id="confirming"> <!-- 等同意：印出會多給哪些權限、會影響誰 -->
+      <transition event="answer.yes" target="running"/> <!-- 打了 yes -->
+      <transition event="answer.no key.cancel timeout" target="prompt"/> <!-- 打了別的／按了 Ctrl+C／30 秒沒回答，都當成不同意 -->
+    </state>
+    <state id="running"> <!-- 執行：交給 z-init 或那支服務；短的當場有結果，長的拿到工作編號 -->
+      <transition event="done" target="printing"/>
+      <transition event="job.started" target="working"/> <!-- 要做一陣子 -->
+      <transition event="error.*" target="printing"/> <!-- error.absent：那支不在；error.busy：正在做別的；error.denied：不准 -->
+      <transition event="timeout" target="printing"/> <!-- 5 秒沒回答（gdb 命令成功時會先收到 term.gone） -->
+    </state>
+    <state id="working"> <!-- 等長的工作：每秒問一次做到哪裡，印進度；log 一直印也在這裡 -->
+      <transition event="job.done" target="printing"/> <!-- 做完了 -->
+      <transition event="job.failed" target="printing"/> <!-- 做不成，有原因 -->
+      <transition event="error.*" target="printing"/> <!-- error.absent：在做的那支不在了；error.job：查不到這個工作 -->
+      <transition event="key.cancel" target="cancelling"/> <!-- 按了 Ctrl+C -->
+    </state>
+    <state id="cancelling"> <!-- 請它停下來：送出取消，開始算 5 秒；已經改到一半的由它自己收好 -->
+      <transition event="job.done job.failed" target="printing"/> <!-- 來不及，已經做完了／停下來了 -->
+      <transition event="error.*" target="printing"/> <!-- error.absent：在做的那支不在了 -->
+      <transition event="timeout" target="printing"/> <!-- 5 秒停不下來：說明它還在做，不等了 -->
+    </state>
+    <state id="printing"> <!-- 印結果：一次印不完就分段，不停下來等 -->
+      <transition event="done" target="prompt"/>
+      <transition event="key.cancel" target="prompt"/> <!-- 按了 Ctrl+C，後面不印了 -->
+    </state>
+  </state>
+  <state id="absent"> <!-- 沒有這個終端機：停止收字，不算故障 -->
+    <transition event="peer.up" target="offline"/> <!-- 送字的那支重啟了，再問一次 -->
+    <transition event="term.ready" target="online"/> <!-- 可以用了 -->
+  </state>
+</scxml>

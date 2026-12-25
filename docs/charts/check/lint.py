@@ -5,7 +5,7 @@ N='{http://www.w3.org/2005/07/scxml}'; C={}
 F={}
 for f in sorted(glob.glob(sys.argv[1]+'/*.scxml'))+sorted(glob.glob(sys.argv[1]+'/next/*.scxml')): # next/ 是下一步要換上的新版，有就用它
     r=ET.parse(f).getroot(); n=r.get('name'); assert n==os.path.basename(f)[:-6]; C[n]=r; F[n]=f
-HOST={'z-screen':'z-init','z-fix':'z-init','z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd'}; PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd']}
+HOST={'z-screen':'z-init','z-fix':'z-init','z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd','z-session':'z-shell'}; PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd'],'z-session':['z-debugd','z-inputd']}
 match=lambda d,e: any(p=='*' or e==p.removesuffix('.*') or e.startswith(p.removesuffix('.*')+'.') for p in d.split())
 ev={n:[t.get('event') for t in r.iter(N+'transition')] for n,r in C.items()}
 bad=0
@@ -24,5 +24,13 @@ for n,r in C.items():
         if '<state id' in l and '<!--' not in l or ('<transition' in l and 'event="done"' not in l and '<!--' not in l): print(n,'少註解',l.strip());bad+=1
         m=re.search(r'event="([^"]+)".*<!-- (.*) -->',l)
         if m and '<transition' in l and len(m[1].split())!=len(re.split('／',m[2])): print(n,'註解數不對',l.strip());bad+=1
+# 2026-12-25 起新畫的圖：每個 state 都要對到函式（列在 board.py 的 FN）。以前畫的不查
+OLD='z-devd z-blkd z-fsd z-disk z-volume z-inputd z-nicd z-netd z-link z-tlsd z-tensor-pool z-usbd z-usbblkd z-taiji z-watcher z-fix z-init z-service z-debugd z-gdb z-target z-mailbox trap'.split()
+B=open(os.path.dirname(os.path.abspath(__file__))+'/board.py').read()
+for n,r in C.items():
+    if n in OLD: continue
+    m=re.search("'"+n+"':'([a-z_ ]+)'",B); fn=set(m[1].split()) if m else set()
+    miss={s.get('id') for t in('state','final') for s in r.iter(N+t)}-fn
+    if miss: print(n,'沒有對到函式：',' '.join(sorted(miss)));bad+=1
 print(len(C),'張，',sum(len(list(r.iter(N+'state')))+len(list(r.iter(N+'final'))) for r in C.values()),'個 state，問題',bad)
 sys.exit(1 if bad else 0)

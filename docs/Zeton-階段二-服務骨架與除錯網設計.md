@@ -321,7 +321,7 @@ stateDiagram-v2
 
 同一個序列埠上有核心日誌、服務日誌、z-shell、GDB 四種用途。讓 z-debugd 獨占，由它分配：
 
-- 平常是**文字模式**：輸出日誌，輸入的字送給 z-shell。z-shell（P4）做好以前，z-debugd 自己只認得一個命令 `gdb <服務>`。
+- 平常是**文字模式**：輸出日誌，輸入的字送給 z-shell。z-shell（P4）做好以前，z-debugd 自己只認得一個命令 `gdb <服務>`。做好以後由 z-shell 處理，但 z-shell 沒在跑時 z-debugd 仍認得這一個，不然 z-shell 壞了就不能除錯。
 - z-shell 下 `gdb <服務>` 後變成 **GDB 模式**：日誌先存著，離開（gdb 的 `detach`）後補印。
   - **存著的時候不能算卡住**。現在的規則是「有字等著又沒往前印」就重啟 z-debugd，落後半個環核心就自己印，兩個都會弄壞 GDB 連線。所以控制頁的 `taken` 多一個值 2：有人負責，但先不印。核心只有停機時才蓋過去；z-init 改看它的心跳。
   - 環滿了就蓋掉最舊的，補印時說漏了幾個字。
@@ -601,6 +601,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 ## 7. z-shell
 
 - 一支普通服務，沒有特別的權能。輸入來自 z-debugd（序列埠）和 z-inputd（鍵盤），輸出到 z-debugd 和 z-gfx。
+- **圖已補完**（2026-12-25）：`docs/charts/z-shell.scxml`、`z-session.scxml`，和 `next/z-debugd.scxml`。
 - 它能做的事全靠 z-init 的一個**管理端點**：z-shell 拿到的權能帶著自己的 badge，z-init 看 badge 決定准不准。
 
 | 指令 | 做什麼 | 需求 |
@@ -619,6 +620,56 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 | `log`、`dev`、`ls`、`cat`、`net` | 日誌、裝置、檔案、網路狀態 | — |
 
 - `kill`、`send`、`gdb` 只有開發版有。`update` 在有簽章檢查以前也只有開發版有。
+- P4 先做不需要磁碟和裝置的：`ps`、`state`、`send`、`kill`、`restart`、`gdb`、`log`。其他跟著各自的步驟加。
+
+**每個終端機一份 `z-session`〔定〕**（2026-12-25）：序列埠一份、鍵盤加螢幕一份，之後走網路的每條連線一份。
+
+- 一邊在等很久的命令，另一邊照常能用。結果只印到下命令的那個終端機。
+- 終端機能不能用，由送字的那支說：`term.ready`（可以）、`term.gone`（暫時不行，例如序列埠交給 GDB）、`term.none`（這台沒有）。z-session 進 `offline` 時問 `term.query`，5 秒沒回答再問；等命令時每 30 秒也問一次。
+- 兩個終端機同時要改同一支服務時，由 z-init 擋：後來的收到 `error.busy`。
+- 主圖 `z-shell` 只管「還有沒有終端機」，看板會標出來。
+
+**字不經過圖〔定〕**：每 50 ms 收一次，打字、退格、印字都在 `class session` 裡做；按了 Enter 才送 `line.ready`，Ctrl+C 才送 `key.cancel`。
+
+- 序列埠上日誌和命令列共用一條線。打到一半的那一行放在共用頁，z-debugd 要印日誌時，先清掉那一行、印日誌、再把那一行印回來。所以打字不會被日誌切斷。
+- 輸出排隊滿了就下次再寫，不停下來等。
+- `offline()` 要放開所有按著的鍵：鍵盤當掉時收不到「放開」，不清的話 Ctrl 會一直算按著。
+
+**命令怎麼執行**
+
+| 種類 | 例子 | 怎麼做 |
+|---|---|---|
+| 短的 | `ps`、`state`、`kill` | `running()` 對 z-init 的管理端點 `Call` 一次，當場有結果，送 `done` |
+| 長的 | `restart`、`update`、`mount` | `Call` 拿到工作編號，送 `job.started`；`working()` 每秒問一次做到哪裡。結果是問來的，不靠通知，所以不會漏 |
+| 一直印的 | `log` | 也在 `working`，直到按 Ctrl+C |
+| `gdb` | | 送 `cmd.gdb` 給 z-debugd。成功時序列埠會交出去，先收到 `term.gone`；5 秒沒動靜就印「叫不起來」 |
+
+- z-init 接到長的工作只記下來就回覆，不能讓 `Call` 等著。工作記在服務表裡，z-init 換人後接手的那隻照樣答得出來；答不出來就是 `error.job`。
+- **取消**：Ctrl+C 後請它停下來，最多等 5 秒。已經改到一半的（例如正在換版）由做的人自己收好，不會留一半。5 秒停不下來就說「它還在做」，不再等。
+- 終端機中途不見了（拔線、進 GDB），工作照做，只是沒有人看結果；之後用 `ps` 看得到。
+
+**危險的命令要先問〔定〕**：`add`、`remove`、`update`、要連帶停掉別人的 `umount`。
+
+- `confirming()` 印出會多給哪些權限、會影響誰，要打 `yes`。打別的、按 Ctrl+C、30 秒沒回答、終端機斷了，都算不同意。
+- 同意的是印出來的那一份：`Call` 帶著它的檢查碼，z-init 發現內容變了就拒絕，要重問。
+- 檢查的是 z-init，不是 z-shell。z-shell 只負責問，它壞了也不會多拿到權限。
+
+**走網路時的配對碼不在這裡**：由 `z-dbgnet`（§5.7）管，配對成功才送 `term.ready`，所以 z-shell 看不到沒配對的連線。
+
+| 函式（`class session`） | 做什麼 | 送什麼 |
+|---|---|---|
+| `offline()` | 放開按著的鍵、丟掉打到一半的字，開始算 5 秒 | `timeout` |
+| `online()` | 接上字的佇列，開始每 50 ms 收字 | 不送 |
+| `prompt()` | 印提示字，每 30 秒一次 | `line.ready`、`timeout` |
+| `parsing()` | 查命令表、檢查參數 | `done`、`line.empty`、`command.risky`、`error.*` |
+| `confirming()` | 印出會改什麼，開始算 30 秒 | `answer.yes`、`answer.no`、`key.cancel`、`timeout` |
+| `running()` | 交給 z-init 或那支服務，開始算 5 秒 | `done`、`job.started`、`error.*`、`timeout` |
+| `working()` | 每秒問一次進度 | `job.done`、`job.failed`、`error.*`、`key.cancel` |
+| `cancelling()` | 請它停下來，開始算 5 秒 | `job.done`、`job.failed`、`error.*`、`timeout` |
+| `printing()` | 印結果，一次印不完就分段 | `done`、`key.cancel` |
+| `absent()` | 停止收字 | 不送 |
+
+主圖 `class shell`：`waiting()` 在看板標「沒有終端機」，`serving()` 標出有哪幾個。
 
 ## 8. 裝置與驅動
 
@@ -692,7 +743,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 
 - z-gfx 每 100 ms 看一次，只畫有變的字。這件事不進圖。
 - z-gfx 不在時，z-init 自己從同一頁畫。所以換人畫時內容不會不見，畫面的樣子也一樣；看板的程式只有一份。
-- z-shell 之後有自己的文字頁，z-shell 寫、z-gfx 讀。
+- z-shell 之後有自己的文字頁，z-shell 寫、z-gfx 讀。畫面上半是看板（最多一半高，放不下就輪流顯示），下半是 z-shell，P6 做。
 - 停在停點時字還在，畫面只是不動。
 
 **誰在畫，由 z-init 的 `z-screen` 決定〔定〕**：任何時候只有一邊在畫。
@@ -929,7 +980,7 @@ struct TensorDesc {
 | P1 ✅ 2026-12-24 | z-debugd：序列埠、核心日誌、trace 轉送、K6 | 模擬器面板看得到使用者空間服務的 state；殺掉 z-debugd，系統照常 |
 | P2 ✅ 2026-12-25 | GDB、停點命令、K1、K2、K4；流程照 §5.2 的四張圖和新的 `z-service` | 真的 gdb 能停在 `z-demo` 的某一行並單步；SCXML 編輯器能停在某個 state；GDB 開著一分鐘、日誌超過一個環，連線不斷、z-debugd 沒有被重啟；停著時殺掉 z-debugd，服務會重啟、不會一直停著；gdb 不說再見就關掉，回得到文字模式 |
 | P3 | 先換上 P3 的圖（`docs/charts/` 的 z-gfx、z-screen、z-taiji、z-watcher、z-fix，和 `next/` 兩張）、文字頁和文字版的 state 清單（§9.1）；5 個模組搬出去、`bdm` 改成 `kernel.scxml` 用 `<invoke>` 叫起的子圖（§6.2）、重啟與診斷分開、K8 | 核心裡只剩 `kernel.scxml`；開發版的面板即時看得到開機流程，z-init 載入後 `bdm` 的子圖已經收掉；出貨版的 kernel.elf 裡找不到 `bdm`、trace、命令信箱；兩種版本都跑同一套測試；收日誌的 USB 映像仍會自己重開並存檔；換人畫時只有一邊在畫、看板的字不會不見；殺值班的 AI，另一支接手；提案換上去又當掉會退回；殺 z-gfx 時 z-init 重啟它、值班的 z-yang 走完診斷流程；三支 AI 全死，系統照常 |
-| P4 | z-shell（序列埠） | §7 不需要裝置的指令全部能用 |
+| P4 | z-shell（序列埠）；同一張圖跑好幾份和 `#_peer`（`Zeton-階段二-服務流程圖.md` §4，原本最晚 P5）；z-init 的管理端點和工作編號 | §7 不需要裝置的指令全部能用；日誌一直印時打字不會被切斷；長的命令按 Ctrl+C 停得下來；命令做到一半殺 z-shell、z-debugd、主 z-init 各一次，都能再下命令；用 `gdb` 進出 100 次，z-shell 都會回來；沒有同意就不會執行危險的命令 |
 | P5 | z-devd、`libs/virtio`、z-blkd、z-fsd、K3、K5；服務換版（§4.4） | `reload z-gfx` 用磁碟上的檔案換圖；讀取中殺 z-blkd，資料仍正確；`update z-gfx` 換成會當的版本，自動退回，別的服務重啟次數是 0 |
 | P5b | 執行中加入、移除服務（§4.5） | 執行中加入一支清單裡沒有的測試服務，和現有服務互傳；不同意就什麼都沒變；會當的自動移除；加入、移除 1000 次用量不變；別的服務重啟次數是 0 |
 | P6 | z-inputd、z-shell 上螢幕；在螢幕上看流程圖（§9.1） | 不接序列埠也能操作；選一支服務，現在的 state 會亮，服務換 state 時跟著變 |

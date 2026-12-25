@@ -1,22 +1,10 @@
-<!-- z-shell：命令列（階段二 §7）。骨架 -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-shell" initial="prompt">
-  <state id="prompt"> <!-- 等命令：序列埠或鍵盤 -->
-    <transition event="line.ready" target="parsing"/> <!-- 按了 Enter -->
+<!-- z-shell：命令列的主圖；每個終端機一份 z-session（階段二 §7，P4） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-shell" initial="waiting">
+  <state id="waiting"> <!-- 沒有終端機可以用：看板標「沒有終端機」；序列埠在 GDB 模式、沒有鍵盤，或都還沒好 -->
+    <transition event="terminal.ready" target="serving"/> <!-- 有一個可以用了 -->
   </state>
-  <state id="parsing"> <!-- 看懂命令 -->
-    <transition event="done" target="running"/>
-    <transition event="command.risky" target="confirming"/> <!-- add、remove 要先問 -->
-    <transition event="error.*" target="printing"/> <!-- error.unknown：沒有這個命令；error.args：參數不對 -->
-  </state>
-  <state id="confirming"> <!-- 等同意：列出會多給哪些權限 -->
-    <transition event="answer.yes" target="running"/> <!-- 同意 -->
-    <transition event="answer.no timeout" target="prompt"/> <!-- 不同意／30 秒沒回答 -->
-  </state>
-  <state id="running"> <!-- 執行：請 z-init 或那支服務做，等它回答 -->
-    <transition event="reply.ready" target="printing"/> <!-- 有結果了 -->
-    <transition event="error.* timeout key.cancel" target="printing"/> <!-- 送不出去／5 秒沒回答／按了 Ctrl+C -->
-  </state>
-  <state id="printing"> <!-- 印結果 -->
-    <transition event="done" target="prompt"/>
+  <state id="serving"> <!-- 可以下命令：看板標出有哪幾個；每個終端機各做各的 -->
+    <transition event="terminal.lost"/> <!-- 少了一個，數一數還剩幾個 -->
+    <transition event="terminals.none" target="waiting"/> <!-- 一個都不剩 -->
   </state>
 </scxml>

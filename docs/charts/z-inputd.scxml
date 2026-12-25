@@ -6,12 +6,21 @@
     <transition event="error.*" target="resetting"/> <!-- error.device：裝置沒照規定回應 -->
   </state>
   <state id="ready"> <!-- 收按鍵：每個鍵直接送給 z-shell，不經過圖 -->
+    <onentry><send event="term.ready" target="#z-shell"/></onentry>
+    <onexit><send event="term.gone" target="#z-shell"/></onexit>
+    <transition event="term.query"><send event="term.ready" target="#z-shell"/></transition> <!-- z-shell 問能不能用 -->
     <transition event="device.error" target="resetting"/> <!-- 裝置出錯 -->
   </state>
   <state id="resetting"> <!-- 重設裝置：把按著的鍵都送一次「放開」，算次數 -->
     <transition event="done" target="setup"/>
     <transition event="limit error.*" target="broken"/> <!-- 30 秒內超過 3 次／停不下來 -->
   </state>
-  <state id="broken"/> <!-- 不能用：等人重啟這支服務 -->
-  <state id="absent"/> <!-- 沒有裝置：睡著，不算故障 -->
+  <state id="broken"> <!-- 不能用：等人重啟這支服務 -->
+    <onentry><send event="term.none" target="#z-shell"/></onentry>
+    <transition event="term.query"><send event="term.none" target="#z-shell"/></transition> <!-- z-shell 問能不能用 -->
+  </state>
+  <state id="absent"> <!-- 沒有裝置：睡著，不算故障 -->
+    <onentry><send event="term.none" target="#z-shell"/></onentry>
+    <transition event="term.query"><send event="term.none" target="#z-shell"/></transition> <!-- z-shell 問能不能用 -->
+  </state>
 </scxml>

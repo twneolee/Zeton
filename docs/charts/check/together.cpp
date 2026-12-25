@@ -31,6 +31,7 @@ string conf(Svc*s){string r;for(int i=0;i<s->c->state_count();++i)if(s->c->state
 bool isst(const string&chart,const char*st){for(auto*s:S)if(s->chart==chart&&s->c->is(st))return true;return false;}
 void fire(Svc*s,const string&e){ if(!s->c->running())return; s->keep.push_back(e); if(s->keep.size()>200)s->keep.pop_front(); s->c->send(s->keep.back().c_str());
   if(e=="volume.lost"&&s->name=="z-fsd"&&!isst("z-volume","mounted")){s->keep.push_back("volumes.none");s->c->send(s->keep.back().c_str());}
+  if(e=="terminal.lost"&&s->name=="z-shell"&&!isst("z-session","online")){s->keep.push_back("terminals.none");s->c->send(s->keep.back().c_str());}
   if(e=="address.lost"&&s->name=="z-netd"&&!isst("z-link","up")){s->keep.push_back("addresses.none");s->c->send(s->keep.back().c_str());} }
 void drain(){int g=0;while(!bus.empty()&&g++<5000){auto m=bus.front();bus.pop_front();fire(m.to,m.ev);} if(g>=5000){printf("!! 訊息停不下來\n");exit(2);} }
 void crash(const string&h){ for(auto i=bus.begin();i!=bus.end();)i=i->to->host==h?bus.erase(i):i+1; for(auto&o:hosts)if(o!=h)deliver(h,o,"peer.down."+h); boot(h); for(auto&o:hosts)if(o!=h){deliver(h,o,"peer.up."+h);deliver(o,h,"peer.up."+o);} drain(); }
@@ -42,15 +43,15 @@ std::map<string,std::map<string,string>> good={
  {"z-disk",{{"scanning","done"}}},{"z-volume",{{"checking","done"},{"unmounting","done"},{"unmounted","cmd.mount"}}},
  {"z-link",{{"discover","dhcp.offer"},{"request","dhcp.ack"},{"renewing","dhcp.ack"}}},
  {"z-gfx",{{"claiming","done"},{"probing","timeout"}}},
- {"z-shell",{{"parsing","done"},{"confirming","timeout"},{"running","timeout"},{"printing","done"}}},
+ {"z-session",{{"offline","timeout"},{"parsing","done"},{"confirming","timeout"},{"running","done"},{"working","job.done"},{"cancelling","job.failed"},{"printing","done"}}},
  {"z-tensor-pool",{{"restoring","done"},{"reclaiming","done"},{"rebuilding","done"}}},
  {"z-debugd",{{"attach","console.ok"},{"gdb","gdb.detach"},{"flushing","done"}}},
  {"z-usbd",{{"taking","done"},{"setup","done"},{"resetting","done"},{"enumerating","scan.finished"}}},
  {"z-usbblkd",{{"identifying","reply.ready"}}},
  {"z-tlsd",{{"preparing","done"},{"draining","drain.cancel"}}}};
-std::map<string,std::set<string>> okst={{"z-devd",{"idle"}},{"z-blkd",{"ready"}},{"z-inputd",{"ready"}},{"z-nicd",{"linked"}},{"z-fsd",{"serving"}},{"z-disk",{"serving"}},{"z-volume",{"mounted"}},{"z-netd",{"online"}},{"z-link",{"up"}},{"z-gfx",{"framebuffer","native"}},{"z-shell",{"prompt"}},{"z-tensor-pool",{"serving"}},{"z-debugd",{"text"}},{"z-usbd",{"ready"}},{"z-usbblkd",{"ready"}},{"z-tlsd",{"serving"}}};
+std::map<string,std::set<string>> okst={{"z-devd",{"idle"}},{"z-blkd",{"ready"}},{"z-inputd",{"ready"}},{"z-nicd",{"linked"}},{"z-fsd",{"serving"}},{"z-disk",{"serving"}},{"z-volume",{"mounted"}},{"z-netd",{"online"}},{"z-link",{"up"}},{"z-gfx",{"framebuffer","native"}},{"z-shell",{"serving"}},{"z-session",{"prompt"}},{"z-tensor-pool",{"serving"}},{"z-debugd",{"text"}},{"z-usbd",{"ready"}},{"z-usbblkd",{"ready"}},{"z-tlsd",{"serving"}}};
 // 環境隨機事件（不致命的）
-std::map<string,std::vector<string>> noise={{"z-blkd",{"device.error"}},{"z-inputd",{"device.error"}},{"z-nicd",{"device.error","wire.down","wire.up"}},{"z-link",{"timeout","dhcp.nak","lease.renew","lease.expired"}},{"z-usbd",{"device.error","port.change"}},{"z-usbblkd",{"UNPLUG"}},{"z-tlsd",{"drain","drain.cancel"}},{"z-shell",{"line.ready","command.risky","answer.yes","reply.ready","error.unknown"}},{"z-gfx",{"display.found","driver.ready","driver.lost"}},{"z-debugd",{"cmd.gdb","gdb.continue","target.stopped","gdb.detach"}},{"z-volume",{"cmd.umount","timeout"}},{"z-tensor-pool",{"error.ledger"}},{"z-devd",{"cmd.rescan"}}};
+std::map<string,std::vector<string>> noise={{"z-blkd",{"device.error"}},{"z-inputd",{"device.error"}},{"z-nicd",{"device.error","wire.down","wire.up"}},{"z-link",{"timeout","dhcp.nak","lease.renew","lease.expired"}},{"z-usbd",{"device.error","port.change"}},{"z-usbblkd",{"UNPLUG"}},{"z-tlsd",{"drain","drain.cancel"}},{"z-session",{"line.ready","command.risky","answer.yes","job.started","key.cancel","error.unknown"}},{"z-gfx",{"display.found","driver.ready","driver.lost"}},{"z-debugd",{"cmd.gdb","gdb.continue","target.stopped","gdb.detach"}},{"z-volume",{"cmd.umount","timeout"}},{"z-tensor-pool",{"error.ledger"}},{"z-devd",{"cmd.rescan"}}};
 #ifndef NOTIFY
 #define NOTIFY 1
 #endif
@@ -64,6 +65,7 @@ int main(int n,char**v){ string d=v[1]; auto add=[&](string name,string chart,st
  add("z-nicd.1","z-nicd","z-nicd.1","");
  for(string p:{"z-blkd","z-usbblkd"}){add("z-volume@"+p,"z-volume","z-fsd","");add("z-disk@"+p,"z-disk","z-fsd",p);}
  for(string p:{"z-nicd","z-nicd.1"})add("z-link@"+p,"z-link","z-netd",p);
+ add("z-session@z-inputd","z-session","z-shell","z-inputd");
  std::mt19937 r(7); int bad=0; std::map<string,int> stuck; std::map<string,string> ex; std::map<string,std::set<string>> seen;
  for(int round=0;round<3000;++round){ bus.clear(); std::shuffle(S.begin(),S.end(),r); std::vector<string> log; plugged=true;
   for(auto&h:hosts)boot(h); for(auto&s:hosts)for(auto&o:hosts)if(o!=s)deliver(o,s,"peer.up."+o); drain();

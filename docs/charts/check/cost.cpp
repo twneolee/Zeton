@@ -19,7 +19,7 @@ const std::vector<Case> cases = {
     {"z-target：停一次再繼續", "z-target", {"watch.on", "done"}, {"service.trap", "service.held", "cmd.continue", "done"}},
     {"z-service：當掉到重啟好", "z-service", {"table.new", "deps.ready", "ready"}, {"fault", "debug.done", "done", "ready"}},
     {"z-mailbox：一個命令", "z-mailbox", {}, {"host.event", "done", "done"}},
-    {"z-shell：一行命令", "z-shell", {}, {"line.ready", "done", "reply.ready", "done"}},
+    {"z-shell：一行命令", "z-session", {"term.ready"}, {"line.ready", "done", "done", "done"}},
     {"z-nicd：拔線再插上", "z-nicd", {"done"}, {"wire.up", "wire.down"}},
     {"z-link：續租", "z-link", {"link.up", "dhcp.offer", "dhcp.ack"}, {"lease.renew", "dhcp.ack"}},
 };

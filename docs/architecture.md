@@ -77,8 +77,8 @@
 - trace 裝置位址經 BootInfo 記憶體地圖（`MemoryType::TraceDevice`）告知 kernel，協定見 `include/zeton/trace.h`；
   Register 紀錄給出 SCXML 原文在 RAM 的位址，模擬器自己解析出同樣編號的狀態樹
 
-## AI 診斷（`services/taiji`、`services/watcher`、`services/init/fix.cpp`）
+## AI 診斷（`services/taiji`、`services/agent`、`services/init/fix.cpp`）
 - 都在使用者空間，核心裡沒有模組。服務當掉由 z-init 重啟，同時通知 z-taiji，由它交給值班的 z-yang 或 z-yin
-- 值班的看現場頁，同一個 state 連續當掉就送 `fix.propose`；z-init 的 `z-fix` 檢查後換上、試用 30 秒，不行就退回
+- 值班的看現場頁，同一個 state 連續當掉就送 `agent.propose`；z-init 的 `z-fix` 檢查後換上、試用 30 秒，不行就退回
 - 主機命令信箱（trace 裝置 +0x08..+0x14）：bdm 每 10 ms 醒來看一次（這個裝置沒有中斷）
 - 之後把診斷換成真正的 AI 模型，事件介面不變

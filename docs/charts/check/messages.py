@@ -40,11 +40,12 @@ def load1(path):
             if int(i)!=len(F)+1: bad(n,'編號要從 1 開始、連續')
             if any(f['name']==name for f in F): bad(n,'欄位名稱重複')
             if not d: bad(n,'欄位後面要寫註解')
-            size=1 if t in enums else SIZE[t]; key=False
+            size=0 if t in enums else SIZE[t]; key=False
             for o in filter(None,(opt or '').split(', ')):
                 if o=='(zeton.key) = true': key=True
                 elif o in('(zeton.bits) = 8','(zeton.bits) = 16') and (t=='uint32' or t in enums): size=int(o.split('= ')[1])//8
                 else: bad(n,'選項看不懂：'+o)
+            if not size: bad(n,'enum 一定要寫 (zeton.bits) = 8')
             if key and any(f['key'] for f in F): bad(n,'只能有一個 key')
             at=(cur['size']+size-1)//size*size; cur['size']=at+size
             F.append(dict(id=int(i),name=name,type=t,size=size,at=at,key=key,desc=d)); continue

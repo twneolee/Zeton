@@ -189,7 +189,10 @@ message ready {
 - **只換定義檔，傳送的格式不變**：內容照舊放在通道裡固定的位置，不用 protobuf 的編碼（原因見下）。
 - 官方的 `protoc` 讀得懂同一份檔案，網頁面板、Python 工具、AI 層要用時直接產生。但它編出來的 bytes 和通道裡的不同，要送到 Zeton 外面時得轉一次。
 - **proto3 沒有的兩樣**，用它正式支援的自訂選項補，寫在 `zeton/options.proto`：`(zeton.bits)` 是占 8 或 16 位元、`(zeton.key)` 是照這一欄交給哪一份。
-- **只准用一小部分**：`uint32`、`uint64`、`int32`、`int64`、`bool`、`enum`。不用 `string`、`bytes`、`repeated`、`optional`、`oneof`、`map`，也不包別的訊息：那些長度不固定，放不進 40 bytes 的固定位置。
+- **能用哪些寫法，照系統的規則〔定〕**（2026-12-25 使用者決定）。proto3 本身都支援，是我們自己限制：
+  - **event**：只用 `uint32`、`uint64`、`int32`、`int64`、`bool`、`enum`。event 是通知，滿了會丟，又只有固定的 40 bytes，長的內容不放在裡面。
+  - **`Call` 的請求和回覆**（P5）：另外可以用 `string`、`repeated`、`optional`，內容放共用記憶體，一次最多一頁。`string`（bytes 數）和 `repeated`（個數）**一定要用 `(zeton.max)` 寫上限**，沒寫就建置失敗；收的一方先檢查長度才讀。
+  - 兩邊都不用 `bytes`、`oneof`、`map`，真的需要再談。
 - `enum` 的第一個一定是 `…_UNSPECIFIED = 0`；面板印名稱，不印數字。現在用在 `service.fault`、`service.trap` 的 `kind`（`service.proto` 的 `fault_kind`，數字和 `abi.h` 的 `FaultKind` 一樣）。
 
 ```cpp

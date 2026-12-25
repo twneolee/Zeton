@@ -50,7 +50,7 @@ def parse(n):
     return root,S,C,T
 def who(t): return {'#_peer':'它的驅動','#_parent':'主圖','#_target':'z-target','#_watchers':'看的人','#_init':'z-init','#_service':'z-service','#_asker':'提案的 AI','#_fix':'z-fix'}.get(t,t[1:])
 # 有函式的 state：沒列的圖用猜的（會自己送 done、error.* 的才有）
-FN={'kernel':'console memory traps framebuffer ipc modules statemap root degraded panic','z-gfx':'claiming showing','z-screen':'adopt own lent recalling none','z-taiji':'choosing yang_monitors yin_monitors','z-watcher':'monitoring diagnosing proposing','z-fix':'checking trial reverting','trap':'syscall timer irq fault leaving','z-init':'suspend check reclaim backup services alone rebooting','z-service':'adopt waiting starting running inspecting held stopping retiring quarantined gave_up',
+FN={'kernel':'console memory traps framebuffer ipc modules statemap root degraded panic','z-gfx':'claiming showing framebuffer probing native headless','z-screen':'adopt own lent recalling none','z-taiji':'choosing yang_monitors yin_monitors','z-watcher':'monitoring diagnosing proposing','z-fix':'checking trial reverting','trap':'syscall timer irq fault leaving','z-init':'suspend check reclaim backup services alone rebooting','z-service':'adopt waiting starting running inspecting held stopping retiring quarantined gave_up',
  'z-debugd':'attach gdb flushing','z-gdb':'halted session_on_target_gone','z-target':'noting skipping joining holding halted resuming releasing watched_on_watch_off','z-mailbox':'sending arming clearing continuing reloading answering'}
 cls=lambda n:(n[2:] if n.startswith('z-') else n).replace('-','_')
 def chart(n,page,x0,y0,done=(),title=None,todo=()):
@@ -170,7 +170,7 @@ def chart(n,page,x0,y0,done=(),title=None,todo=()):
     if bad: print('  !!',n,'有',bad,'條線擠在一起')
     # 橫的範圍，左上角放 class
     fn=[s+'()' for s in FN[n].split()] if n in FN else [s['id']+'()' for s in leaf if s['act']]
-    cb=[f"**class {cls(n)}**",f"{n}.scxml","────────","資料：之後補","────────"]+(fn or ['（還沒有函式）'])
+    cb=[f"**class {cls(n)}**",f"{n}.scxml","────────",*DATA.get(n,'資料：之後補').split('\n'),"────────"]+(fn or ['（還沒有函式）'])
     bh=len(cb)*21+26; cbw=230
     L=[(W/2+20,0,bot)]+[(o[4]+12+o[6],min(cy(o[0]),cy(o[1]))-30,max(cy(o[0]),cy(o[1]))) for o in placed.values() if o[3]<0]+[(ext[k][0],*box[k]) for k in box]
     rt=max([W/2+20]+[b_[1]+10 for b_ in SB]+[o[4]+12+o[6] for o in placed.values() if o[3]>0]+[ext[k][1] for k in box])
@@ -207,6 +207,7 @@ def chart(n,page,x0,y0,done=(),title=None,todo=()):
         add(dict(page=page,type='arrow',**{'from':ids[a]},to=ids[b],bends=['h',round(X(d,x)-mid[a])]))
         txt(X(1,x)+8 if d>0 else X(-1,x)-8-w,y0+ly,l)
     return x0+fw,round(y0+H)
+DATA={'z-gfx':'文字頁（唯讀）、上次畫的字\n畫面位址、現在畫到哪裡','z-screen':'文字頁、畫面位址\nz-gfx 上次畫到第幾版'}
 DONE={'z-debugd':1,'z-gdb':1,'z-target':1,'z-mailbox':1}
 SV=[('z-devd',['z-devd'],'P5','找裝置，回報給 z-init'),('z-blkd',['z-blkd'],'P5','磁碟驅動'),('z-fsd',['z-fsd','z-disk','z-volume'],'P5、P12','檔案系統、掛載、卸載'),('z-inputd',['z-inputd'],'P6','鍵盤驅動'),('z-gfx',['z-gfx','z-screen'],'P3、P6','畫面'),('z-shell',['z-shell'],'P4','命令列'),('z-nicd',['z-nicd'],'P7','網路卡驅動，一張卡一份'),('z-netd',['z-netd','z-link'],'P7','網路協定，每張卡一份 z-link'),('z-tlsd',['z-tlsd'],'P11','TLS 加密連線'),('z-tensor-pool',['z-tensor-pool'],'P8','共用大塊記憶體'),('z-usbd',['z-usbd'],'P13','USB 控制器'),('z-usbblkd',['z-usbblkd'],'P13','隨身碟'),('z-debugd',['z-debugd','z-gdb'],'P2','序列埠給誰用、GDB 連線'),
 ('z-target',['z-target'],'P2','被除錯的一支服務（z-debugd 的圖）'),('z-mailbox',['z-mailbox'],'P2','面板的命令（z-debugd 的圖）'),

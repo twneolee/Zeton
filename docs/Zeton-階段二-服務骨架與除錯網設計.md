@@ -703,6 +703,17 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 4. z-gfx 還在、但字變了 1 秒都沒畫：送 `cmd.restart` 給它的 `z-service`，由它重啟。停在停點不算。
 5. 沒有螢幕，或核心正在用畫面收日誌（實機測試）：回 `screen.none`，z-gfx 進 `headless`。
 
+**每個 state 都有自己的函式**，都在 `class gfx`（2026-12-25 補）：
+
+| 函式 | 做什麼 | 送什麼 |
+|---|---|---|
+| `gfx::claiming()` | 開始算 1 秒 | 時間到 `timeout` |
+| `gfx::showing()` | 接上文字頁和畫面，開始每 100 ms 看一次 | 接不上 `error.map` |
+| `gfx::framebuffer()` | 改畫到韌體給的畫面，整個重畫 | 不送 |
+| `gfx::probing()` | 連上顯示卡驅動、問解析度（之後做） | `driver.ready`、`driver.lost`、5 秒 `timeout` |
+| `gfx::native()` | 改畫到顯示卡，整個重畫（之後做） | 不送 |
+| `gfx::headless()` | 停止看文字頁、放掉畫面 | 不送 |
+
 **在螢幕上看 state**（2026-12-25 使用者提出）：分兩步。
 
 | | 樣子 | 什麼時候 | 誰畫 |

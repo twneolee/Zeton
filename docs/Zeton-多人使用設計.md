@@ -72,7 +72,7 @@ flowchart LR
 每個終端機一份 `z-login`，主圖 `z-logind` 只管還有沒有終端機。
 
 - **送字的那幾支不用知道有沒有登入**：圖上送給 `#_terminal`，是誰由 `services.xml` 決定。P4 是 `z-shell`，P15 改成 `z-logind`，只改設定。
-- **斷線、鎖定、換人以後都要重新登入**。原本的工作照做，同一個人回來接得上。網路來的，斷線 1 小時又沒有工作就登出。
+- **斷線、鎖定、換人以後都要重新登入**。原本的工作照做，同一個人回來接得上。瀏覽器例外：帶著還有效的代號回來，核對過就不用再打密碼（§5，P16）。網路來的，斷線 1 小時又沒有工作就登出。
 - **他的 `z-shell` 當掉不用重新登入**：等 z-init 重啟，10 秒內接回去。`session.up`、`session.down`、`session.ended`（被收掉、登出）由框架看服務表產生，和 `peer.*` 一樣不會漏，也假冒不了。
 - 打錯：等 1、2、4 秒才能再試，最久 60 秒；同一個帳號從哪個終端機錯都算在一起。不說是名稱錯還是密碼錯。
 - 本機按 Ctrl+Alt+Del 一定回到真的登入畫面：由 z-inputd 直接處理，別的程式攔不到，所以假的登入畫面騙不到密碼。
@@ -82,7 +82,7 @@ flowchart LR
 |---|---|---|
 | `offline()` | 忘掉剛才是誰，開始算 5 秒 | `timeout` |
 | `online()` | 接上字的佇列 | 不送 |
-| `asking()` | 清畫面、忘掉上一個人、收名稱和密碼，密碼不顯示 | `login.entered`、`login.auto`、`timeout` |
+| `asking()` | 清畫面、忘掉上一個人、收名稱和密碼，密碼不顯示 | `login.entered`、`login.returning`（P16）、`login.auto`、`timeout` |
 | `checking()` | 問 z-userd，清掉密碼，開始算 10 秒 | `done`、`error.*`、`timeout` |
 | `denied()` | 算要等多久 | `timeout` |
 | `creating()` | 收第一個帳號，等 z-userd 存好 | `done`、`error.*`、`key.cancel`、`timeout` |

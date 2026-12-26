@@ -1,0 +1,8 @@
+// 用記憶體的程式問 z-memd 的。好幾支都能問，所以不照送的那支取名
+syntax = "proto3";
+package mem;
+
+import "zeton/options.proto";
+
+// 問現在夠不夠。通知可能漏掉，所以自己放掉模型以後每 30 秒問一次
+message query {}

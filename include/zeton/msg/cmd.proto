@@ -24,3 +24,9 @@ message connect {
 message disconnect {
   uint32 wire = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一條，1 是網路
 }
+
+// 閒的時候慢慢測空的記憶體（mem test）
+message memtest {}
+
+// 不測了（mem test off）
+message memtest_off {}

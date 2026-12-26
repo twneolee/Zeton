@@ -1,0 +1,30 @@
+// z-mapping 送的：用到才載入的檔案，載得怎樣（z-memd 跑的），送給 z-paging
+syntax = "proto3";
+package mapping;
+
+import "zeton/options.proto";
+
+enum fail_reason {
+  FAIL_REASON_UNSPECIFIED = 0;
+  FAIL_REASON_GONE = 1;  // 磁碟拔掉了
+  FAIL_REASON_READ = 2;  // 檔案壞了，讀不出來
+  FAIL_REASON_CHANGED = 3;  // z-fsd 重啟後，已經不是同一個檔案
+  FAIL_REASON_MEMORY = 4;  // 沒有記憶體可以放
+}
+
+// 載好了，可以繼續
+message loaded {
+  uint32 ticket = 1 [(zeton.key) = true];  // 哪一次停住；對不上的不理
+}
+
+// 讀不到，照當掉處理
+message failed {
+  uint32 ticket = 1 [(zeton.key) = true];  // 哪一次停住；對不上的不理
+  fail_reason reason = 2 [(zeton.bits) = 8];  // 為什麼
+}
+
+// 放掉了，記憶體還回來（只給自己的 z-memd，不經過通道）
+message released {}
+
+// 剛好又有人用，留著（只給自己的 z-memd，不經過通道）
+message kept {}

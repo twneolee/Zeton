@@ -41,3 +41,8 @@ message up {
 message gone {
   uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
 }
+
+// 7 天內至少 2 支、共 3 次當在同一個 64 KB：那一段記憶體可能壞了，請 z-memd 測。只有那一段歸 z-memd 時才送
+message suspect {
+  uint64 address = 1;  // 那 64 KB 從哪裡開始
+}

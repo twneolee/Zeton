@@ -8,6 +8,8 @@ chart.want
 cmd.connect 1:u8:wire
 cmd.disconnect 1:u8:wire
 cmd.gdb 1:u8:service 2:u8:wire
+cmd.memtest
+cmd.memtest_off
 cmd.restart 1:u8:service
 dbgnet.query
 disk.gone 1:u16:disk 2:u32:times
@@ -29,6 +31,13 @@ handover.go 1:u32:round
 hello
 inputd.query
 link.query
+mapping.failed 1:u32:ticket 2:u8:reason
+mapping.kept
+mapping.loaded 1:u32:ticket
+mapping.released
+mem.query
+memd.ok 1:u8:free
+memd.tight 1:u8:free 2:u8:seconds
 netd.down
 netd.up
 nicd.down
@@ -39,6 +48,7 @@ noise
 nothing
 number 1:u64:value
 number_back 1:u64:value
+paging.wanted 1:u32:mapping 2:u32:block 3:u32:ticket
 screen.booted
 screen.none
 screen.trouble
@@ -46,6 +56,7 @@ screen.yours
 service.fault 1:u8:service 2:u8:kind
 service.gone 1:u8:service
 service.held 1:u8:service
+service.suspect 1:u64:address
 service.trap 1:u8:service 2:u8:kind
 service.up 1:u8:service
 session.lock 1:u8:terminal

@@ -1,0 +1,63 @@
+<!-- z-mapping：一個用到才載入的檔案，由 z-memd 跑，每個檔案一份，大家共用（階段二 §9.11，P8b）。一次讀 2 MB；讀檔在另一條執行緒，不擋別人要記憶體 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-mapping" initial="ready">
+  <state id="ready"> <!-- 等人讀到還沒載的地方；有記下來的，或要整份載好，就接著載 -->
+    <onentry><send event="mapping.loaded" target="#_waiters"/></onentry>
+    <transition event="paging.wanted block.pending block.bad" target="loading"/> <!-- 有程式停在還沒載的地方／還有記下來的，或在背景整份載／有一塊記憶體壞了，換一塊重載 -->
+    <transition event="file.complete" target="complete"/> <!-- 整份都載好了 -->
+    <transition event="mapping.evict" target="releasing"/> <!-- 記憶體不夠，這個沒有人在用 -->
+  </state>
+  <state id="loading"> <!-- 向 z-fsd 讀一塊：先讀有人在等的，再讀背景的；已經有了就不讀 -->
+    <transition event="done" target="ready"/>
+    <transition event="paging.wanted"/> <!-- 又有人在等，先記下來 -->
+    <transition event="error.memory" target="starved"/> <!-- 沒有空的 2 MB -->
+    <transition event="error.closed peer.down.z-fsd" target="reopening"/> <!-- z-fsd 不認得這個檔了，它重啟過／z-fsd 當掉 -->
+    <transition event="error.*" target="lost"/> <!-- error.gone：磁碟拔掉；error.read：檔案壞了 -->
+    <transition event="mapping.evict" target="releasing"/> <!-- 記憶體不夠，這個沒有人在用 -->
+  </state>
+  <state id="starved"> <!-- 等記憶體：z-memd 正在請大家還 -->
+    <transition event="memory.freed" target="loading"/> <!-- 有人還了，再試 -->
+    <transition event="paging.wanted"/> <!-- 又有人在等，先記下來 -->
+    <transition event="timeout" target="lost"/> <!-- 30 秒都沒有，說明是記憶體不夠 -->
+    <transition event="mapping.evict" target="releasing"/> <!-- 這個沒有人在用 -->
+  </state>
+  <state id="reopening"> <!-- 重開檔案：z-fsd 重啟過。磁碟、大小、日期都一樣才算同一個 -->
+    <transition event="done" target="loading"/>
+    <transition event="paging.wanted"/> <!-- 又有人在等，先記下來 -->
+    <transition event="error.absent" target="retrying"/> <!-- z-fsd 還沒起來，或磁碟還沒掛好 -->
+    <transition event="error.* timeout" target="lost"/> <!-- error.changed：換了一個檔／30 秒都開不起來 -->
+    <transition event="mapping.evict" target="releasing"/> <!-- 這個沒有人在用 -->
+  </state>
+  <state id="retrying"> <!-- 等一秒再開；從 z-fsd 不見算起，最多 30 秒 -->
+    <transition event="timeout" target="reopening"/> <!-- 一秒了 -->
+    <transition event="limit" target="lost"/> <!-- 30 秒都開不起來 -->
+    <transition event="paging.wanted"/> <!-- 又有人在等，先記下來 -->
+    <transition event="mapping.evict" target="releasing"/> <!-- 這個沒有人在用 -->
+  </state>
+  <state id="complete"> <!-- 整份都在：不再需要磁碟，拔掉也能用 -->
+    <onentry><send event="mapping.loaded" target="#_waiters"/></onentry>
+    <transition event="paging.wanted"><send event="mapping.loaded" target="#_waiters"/></transition> <!-- 已經有了，再說一次 -->
+    <transition event="block.bad" target="loading"/> <!-- 有一塊記憶體壞了，換一塊重載 -->
+    <transition event="mapping.evict" target="releasing"/> <!-- 記憶體不夠，這個沒有人在用 -->
+  </state>
+  <state id="lost"> <!-- 讀不到了：載好的還能用，沒載的都回讀不到，說明是哪個檔案、為什麼 -->
+    <onentry><send event="mapping.failed" target="#_waiters"/></onentry>
+    <transition event="paging.wanted" target="checking"/> <!-- 有人要一塊，看是不是載好的 -->
+    <transition event="mapping.evict" target="releasing"/> <!-- 沒有人在用了 -->
+  </state>
+  <state id="checking"> <!-- 看那一塊是不是早就載好了 -->
+    <transition event="block.present" target="answering"/> <!-- 有 -->
+    <transition event="block.missing" target="lost"/> <!-- 沒有 -->
+  </state>
+  <state id="answering"> <!-- 只回答有的那一塊，檔案還是讀不到 -->
+    <onentry><send event="mapping.loaded" target="#_waiters"/></onentry>
+    <transition event="done" target="lost"/>
+  </state>
+  <state id="releasing"> <!-- 放掉以前再看一次：可能剛好又有人要用 -->
+    <transition event="file.used" target="ready"><send event="mapping.kept" target="#_parent"/></transition> <!-- 又有人用了，留著 -->
+    <transition event="paging.wanted"/> <!-- 先記下來 -->
+    <transition event="done" target="released"/>
+  </state>
+  <final id="released"> <!-- 放掉了：關檔、還記憶體，這份圖收掉 -->
+    <onentry><send event="mapping.released" target="#_parent"/></onentry>
+  </final>
+</scxml>

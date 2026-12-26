@@ -1,0 +1,41 @@
+<!-- loader：開機第一段，還在用韌體的時候（階段一 §7；P8b 加上 bad_list、check_memory、save_bad 三格） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="loader" initial="banner">
+  <state id="banner"> <!-- 印出版本 -->
+    <transition event="done" target="graphics"/>
+  </state>
+  <state id="graphics"> <!-- 選畫面大小 -->
+    <transition event="done error.gop" target="acpi"/> <!-- 選好了／沒有畫面也可以繼續，走序列埠 -->
+  </state>
+  <state id="acpi"> <!-- 找硬體資訊表 -->
+    <transition event="done" target="save_log"/>
+  </state>
+  <state id="save_log"> <!-- 有 \Zeton\logs 目錄才做：把上次開機留在記憶體的日誌寫成檔案 -->
+    <transition event="done" target="bad_list"/>
+  </state>
+  <state id="bad_list"> <!-- 讀 \Zeton\badmem：之前測到壞的那幾頁先占住，誰都不用 -->
+    <transition event="done error.*" target="check_memory"/> <!-- 讀好了／沒有這個檔，或讀不懂：當成沒有壞的 -->
+  </state>
+  <state id="check_memory"> <!-- 開機時按住 M 才測：現在空的全部測一次，畫面上有進度 -->
+    <transition event="check.skipped done" target="load_kernel"/> <!-- 沒有按 M／測完了，都沒問題 -->
+    <transition event="memory.bad" target="save_bad"/> <!-- 測到壞的；測完，或按任何鍵停下來以後才送 -->
+    <transition event="check.stopped" target="load_kernel"/> <!-- 按了任何鍵，不測了；前面測過的都沒問題 -->
+  </state>
+  <state id="save_bad"> <!-- 把壞的寫進 \Zeton\badmem，並占住 -->
+    <transition event="done error.*" target="load_kernel"/> <!-- 寫好了／寫不進去：這次照樣跳過，畫面說明 -->
+  </state>
+  <state id="load_kernel"> <!-- 讀核心；要放的位置有壞的，就搬到別的地方 -->
+    <transition event="done" target="load_modules"/>
+    <transition event="error.*" target="failed"/> <!-- error.kernel：找不到、格式錯、架構不對、沒有位置放 -->
+  </state>
+  <state id="load_modules"> <!-- 讀服務和流程圖 -->
+    <transition event="done" target="exit_boot_services"/>
+    <transition event="error.*" target="failed"/> <!-- 讀不到 -->
+  </state>
+  <state id="exit_boot_services"> <!-- 請韌體交出機器 -->
+    <transition event="done" target="handoff"/>
+    <transition event="error.mapkey" target="exit_boot_services"/> <!-- 記憶體地圖剛好變了，再試；最多 4 次 -->
+    <transition event="error.*" target="failed"/> <!-- error.exit：韌體一直不交 -->
+  </state>
+  <final id="handoff"/> <!-- 交給核心 -->
+  <final id="failed"/> <!-- 開不了：畫面說明原因 -->
+</scxml>

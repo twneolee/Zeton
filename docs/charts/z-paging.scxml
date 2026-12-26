@@ -1,0 +1,17 @@
+<!-- z-paging：一支程式停在還沒載入的地方，等 z-memd 載好（階段二 §9.11，P8b）。停住才開一份，好了就收掉。系統服務由 z-init 跑；一般程式以後由 z-appd 跑同一張。z-service 一直停在 running，不算當掉 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-paging" initial="asking">
+  <state id="asking"> <!-- 請 z-memd 載：那支程式的呼叫留著不回；同一次一直用同一個號碼 -->
+    <onentry><send event="paging.wanted" target="#z-memd"/></onentry>
+    <transition event="mapping.loaded" target="resuming"/> <!-- 載好了 -->
+    <transition event="mapping.failed" target="failing"/> <!-- 讀不到 -->
+    <transition event="peer.up.z-memd timeout" target="asking"/> <!-- z-memd 重啟好了，再說一次／5 秒沒消息，再說一次 -->
+    <transition event="limit error.*" target="failing"/> <!-- 2 分鐘都沒有結果／error.gone：z-memd 已經被放棄 -->
+  </state>
+  <state id="resuming"> <!-- 讓那支程式從原地繼續 -->
+    <transition event="done" target="end"/>
+  </state>
+  <state id="failing"> <!-- 照當掉處理：送 fault 給它的 z-service，說明是哪個檔案讀不到 -->
+    <transition event="done" target="end"/>
+  </state>
+  <final id="end"/> <!-- 收掉這一份 -->
+</scxml>

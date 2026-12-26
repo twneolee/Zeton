@@ -1,0 +1,34 @@
+<!-- z-memcheck：對帳和測記憶體，由 z-memd 跑一份（階段二 §9.11，P8b） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-memcheck" initial="resting">
+  <state id="resting"> <!-- 等下一分鐘；還有沒測完的就接著測 -->
+    <transition event="timeout" target="auditing"/> <!-- 一分鐘了 -->
+    <transition event="cmd.memtest service.suspect test.pending" target="testing"/> <!-- 打了 mem test／好幾支都當在同一段，馬上測那一段／還沒測完 -->
+    <transition event="cmd.memtest_off"/> <!-- 不測了，剩下的不測 -->
+  </state>
+  <state id="auditing"> <!-- 對帳：加起來對不對、有沒有重疊、有沒有漏掉、誰一直增加 -->
+    <transition event="done" target="resting"/>
+    <transition event="audit.mismatch" target="reporting"/> <!-- 帳對不起來，或漏掉了 -->
+    <transition event="cmd.memtest cmd.memtest_off service.suspect"/> <!-- 打了 mem test，先記下來／不測了，先記下來／有一段可疑，先記下來 -->
+  </state>
+  <state id="reporting"> <!-- 通知：說是哪一段，那一段先不給人用；不自己改帳 -->
+    <transition event="done" target="resting"/>
+    <transition event="cmd.memtest cmd.memtest_off service.suspect"/> <!-- 打了 mem test，先記下來／不測了，先記下來／有一段可疑，先記下來 -->
+  </state>
+  <state id="testing"> <!-- 測一塊空的：先測可疑的那一段；寫進去、讓快取寫回、再讀出來比 -->
+    <transition event="block.good" target="testing"/> <!-- 這塊沒問題，測下一塊 -->
+    <transition event="error.*" target="marking"/> <!-- error.bits：讀出來不一樣 -->
+    <transition event="memory.wanted" target="yielding"/> <!-- 有人要記憶體，馬上讓出來 -->
+    <transition event="audit.due" target="auditing"/> <!-- 一分鐘了，先對帳，等一下再接著測 -->
+    <transition event="test.finished cmd.memtest_off" target="resting"/> <!-- 測完了，日誌寫結果／不測了 -->
+    <transition event="service.suspect"/> <!-- 又有一段可疑，下一塊就測它 -->
+  </state>
+  <state id="yielding"> <!-- 讓給別人：這一塊沒測完不算，5 秒後再繼續 -->
+    <transition event="timeout" target="resting"/> <!-- 5 秒了 -->
+    <transition event="cmd.memtest_off" target="resting"/> <!-- 不測了 -->
+    <transition event="service.suspect"/> <!-- 先記下來 -->
+  </state>
+  <state id="marking"> <!-- 標成壞的：這一頁和前後各一頁不再給人用，寫進開機分區上留好的檔案 -->
+    <transition event="done error.*" target="resting"/> <!-- 寫好了／寫不進去：這次開機照樣不用它，日誌說明 -->
+    <transition event="cmd.memtest_off service.suspect"/> <!-- 不測了，先記下來／有一段可疑，先記下來 -->
+  </state>
+</scxml>

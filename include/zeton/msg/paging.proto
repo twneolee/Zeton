@@ -1,0 +1,12 @@
+// z-paging 送的：一支程式停在還沒載入的地方（z-init 跑的，以後 z-appd 也跑），送給 z-memd
+syntax = "proto3";
+package paging;
+
+import "zeton/options.proto";
+
+// 請載這一塊
+message wanted {
+  uint32 mapping = 1 [(zeton.key) = true];  // 哪一個檔案
+  uint32 block = 2;  // 第幾個 2 MB，從 1 算起
+  uint32 ticket = 3;  // 哪一次停住；再說一次時用同一個
+}

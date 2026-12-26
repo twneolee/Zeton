@@ -1,0 +1,16 @@
+// z-memd 送的：記憶體夠不夠，送給用它的程式
+syntax = "proto3";
+package memd;
+
+import "zeton/options.proto";
+
+// 夠用了
+message ok {
+  uint32 free = 1 [(zeton.bits) = 8];  // 剩百分之幾
+}
+
+// 不太夠，請還一些；大的 AI 模型先放
+message tight {
+  uint32 free = 1 [(zeton.bits) = 8];  // 剩百分之幾
+  uint32 seconds = 2 [(zeton.bits) = 8];  // 幾秒內還；正在回答的可以先答完
+}

@@ -1,0 +1,56 @@
+<!-- z-memd：管系統以外的記憶體（階段二 §9.11，P8b）。要、還、對映檔案用 Call 進來，不經過圖；答不答應只看帳本，不看現在在哪個 state -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-memd" initial="restoring">
+  <state id="restoring"> <!-- 還原：從帳本看誰拿著哪些、對映了哪些檔案；每個檔案開一份 z-mapping -->
+    <transition event="done" target="serving"/>
+    <transition event="peer.down"/> <!-- 先記下來，等一下收回 -->
+    <transition event="error.*" target="rebuilding"/> <!-- error.ledger：帳本讀不懂 -->
+  </state>
+  <state id="serving" initial="measuring"> <!-- 服務中：照剩多少分成下面幾格 -->
+    <transition event="peer.down reclaim.pending" target="collecting"/> <!-- 用記憶體的服務當掉／剛才忙的時候記下來的 -->
+    <state id="measuring"> <!-- 看剩多少：先看有沒有記下來還沒收的。上次說過不夠的話，要到 20% 才算恢復 -->
+      <transition event="memory.plenty" target="plenty"/> <!-- 夠用 -->
+      <transition event="memory.low memory.critical" target="evicting"/> <!-- 少於 15%／少於 5% -->
+    </state>
+    <state id="plenty"> <!-- 夠用 -->
+      <onentry><send event="memd.ok" target="#_users"/></onentry>
+      <transition event="memory.low memory.critical" target="evicting"/> <!-- 少於 15%／少於 5% -->
+      <transition event="mem.query"><send event="memd.ok" target="#_users"/></transition> <!-- 有人問現在夠不夠 -->
+    </state>
+    <state id="evicting"> <!-- 放掉沒有人在用的檔案內容，之後要用再載；放完再看剩多少 -->
+      <transition event="mapping.released mapping.kept"/> <!-- 放掉一個，數一數還有沒有／剛好又有人用，留著 -->
+      <transition event="memory.plenty" target="plenty"/> <!-- 這樣就夠了 -->
+      <transition event="memory.low" target="tight"/> <!-- 還是少於 15%（說過不夠的話是 20%） -->
+      <transition event="memory.critical" target="critical"/> <!-- 還是少於 5% -->
+      <transition event="timeout" target="tight"/> <!-- 1 秒還沒放完，先請大家還 -->
+    </state>
+    <state id="tight"> <!-- 不太夠：先看一次剩多少；請大家自己還，大的 AI 模型先放 -->
+      <onentry><send event="memd.tight" target="#_users"/></onentry>
+      <transition event="memory.plenty" target="plenty"/> <!-- 恢復到 20% 以上 -->
+      <transition event="memory.critical" target="critical"/> <!-- 少於 5% -->
+      <transition event="timeout" target="evicting"/> <!-- 30 秒了，再放一次、再說一次 -->
+      <transition event="mem.query"><send event="memd.tight" target="#_users"/></transition> <!-- 有人問現在夠不夠 -->
+    </state>
+    <state id="critical"> <!-- 快沒了：新的都不答應，開程式時先說不夠；等大家還 5 秒 -->
+      <onentry><send event="memd.tight" target="#_users"/></onentry>
+      <transition event="memory.plenty" target="plenty"/> <!-- 恢復到 20% 以上 -->
+      <transition event="memory.low" target="tight"/> <!-- 有人還了，超過 5% -->
+      <transition event="timeout" target="asking"/> <!-- 5 秒了還是不夠 -->
+      <transition event="mem.query"><send event="memd.tight" target="#_users"/></transition> <!-- 有人問現在夠不夠 -->
+    </state>
+    <state id="asking"> <!-- 問你要關哪一支：列出誰用最多，不自動關 -->
+      <transition event="memory.plenty" target="plenty"/> <!-- 恢復到 20% 以上 -->
+      <transition event="memory.low" target="tight"/> <!-- 有人還了，超過 5% -->
+      <transition event="timeout" target="evicting"/> <!-- 30 秒了，從頭再試一次；問題還留在畫面上 -->
+      <transition event="mem.query"><send event="memd.tight" target="#_users"/></transition> <!-- 有人問現在夠不夠 -->
+    </state>
+    <state id="collecting"> <!-- 收回：當掉的那一代拿著的全部收回；它重啟後新拿的不動 -->
+      <transition event="done" target="measuring"/>
+      <transition event="peer.down"/> <!-- 又一支當掉，先記下來 -->
+    </state>
+  </state>
+  <state id="rebuilding"> <!-- 從頭來：帳本壞了，用它的程式都要重開，系統服務不受影響 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="broken"/> <!-- error.memory：z-init 不給記憶體 -->
+  </state>
+  <state id="broken"/> <!-- 不能用：都回錯誤，等人重啟這支服務 -->
+</scxml>

@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 57 個。
+共 68 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -37,6 +37,8 @@
 | `cmd.restart` | 重啟它 | `service`：哪一支服務 | `z-fix`、`z-gdb`、`z-handover`、`z-screen`、`z-target`、`z-update` | `z-service`、`z-target` |
 | `cmd.connect` | 打開一條除錯線（netdebug on）；已經開著就重新載入 | `wire`：哪一條，1 是網路 | 程式裡 | `z-wire` |
 | `cmd.disconnect` | 關掉一條除錯線（netdebug off） | `wire`：哪一條，1 是網路 | 程式裡 | `z-wire` |
+| `cmd.memtest` | 閒的時候慢慢測空的記憶體（mem test） | — | 程式裡 | `z-memcheck` |
+| `cmd.memtest_off` | 不測了（mem test off） | — | 程式裡 | `z-memcheck` |
 
 **`dbgnet`**：z-dbgnet 送的：用網路除錯
 
@@ -87,6 +89,28 @@
 |---|---|---|---|---|
 | `link.query` | 問線接上了沒 | — | `z-link` | `z-nicd` |
 
+**`mapping`**：z-mapping 送的：用到才載入的檔案，載得怎樣（z-memd 跑的），送給 z-paging
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `mapping.loaded` | 載好了，可以繼續 | `ticket`：哪一次停住；對不上的不理 | `z-mapping` | `z-paging` |
+| `mapping.failed` | 讀不到，照當掉處理 | `ticket`：哪一次停住；對不上的不理<br>`reason`：為什麼 | `z-mapping` | `z-paging` |
+| `mapping.released` | 放掉了，記憶體還回來（只給自己的 z-memd，不經過通道） | — | `z-mapping` | `z-memd` |
+| `mapping.kept` | 剛好又有人用，留著（只給自己的 z-memd，不經過通道） | — | `z-mapping` | `z-memd` |
+
+**`mem`**：用記憶體的程式問 z-memd 的。好幾支都能問，所以不照送的那支取名
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `mem.query` | 問現在夠不夠。通知可能漏掉，所以自己放掉模型以後每 30 秒問一次 | — | 程式裡 | `z-memd` |
+
+**`memd`**：z-memd 送的：記憶體夠不夠，送給用它的程式
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `memd.ok` | 夠用了 | `free`：剩百分之幾 | `z-memd` | 程式裡 |
+| `memd.tight` | 不太夠，請還一些；大的 AI 模型先放 | `free`：剩百分之幾<br>`seconds`：幾秒內還；正在回答的可以先答完 | `z-memd` | 程式裡 |
+
 **`netd`**：z-netd 送的
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
@@ -102,6 +126,12 @@
 | `nicd.on` | 線本來就接著 | `times`：第幾次接上；變了就是中間斷過 | `z-nicd` | `z-link` |
 | `nicd.down` | 線沒接，或在重設 | — | `z-nicd` | `z-link` |
 | `nicd.none` | 沒有這張卡，或放棄了 | — | `z-nicd` | `z-link` |
+
+**`paging`**：z-paging 送的：一支程式停在還沒載入的地方（z-init 跑的，以後 z-appd 也跑），送給 z-memd
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `paging.wanted` | 請載這一塊 | `mapping`：哪一個檔案<br>`block`：第幾個 2 MB，從 1 算起<br>`ticket`：哪一次停住；再說一次時用同一個 | `z-paging` | `z-mapping` |
 
 **`screen`**：z-screen 送的：畫面歸誰畫
 
@@ -121,6 +151,7 @@
 | `service.held` | 停好了 | `service`：哪一支服務 | `z-service` | `z-target` |
 | `service.up` | 在跑了 | `service`：哪一支服務 | `z-service` | `z-target` |
 | `service.gone` | 被重啟或收掉 | `service`：哪一支服務 | `z-service` | `z-target` |
+| `service.suspect` | 7 天內至少 2 支、共 3 次當在同一個 64 KB：那一段記憶體可能壞了，請 z-memd 測。只有那一段歸 z-memd 時才送 | `address`：那 64 KB 從哪裡開始 | 程式裡 | `z-memcheck` |
 
 **`session`**：z-session 送的
 
@@ -192,6 +223,7 @@
 | 代號 | 值 |
 |---|---|
 | `chart.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_NO_SCREEN`（這台沒有螢幕）、2 `FAIL_REASON_LOGGING`（畫面正在收日誌） |
+| `mapping.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_GONE`（磁碟拔掉了）、2 `FAIL_REASON_READ`（檔案壞了，讀不出來）、3 `FAIL_REASON_CHANGED`（z-fsd 重啟後，已經不是同一個檔案）、4 `FAIL_REASON_MEMORY`（沒有記憶體可以放） |
 | `service.fault_kind` | 0 `FAULT_KIND_UNSPECIFIED`（不是故障訊息來的，例如卡住）、1 `FAULT_KIND_PAGE`（讀寫到不該碰的地方）、2 `FAULT_KIND_ILLEGAL`（不認得的指令）、3 `FAULT_KIND_BREAK`（停點、中斷點、單步）、4 `FAULT_KIND_ARITH`（除以 0 之類的）、5 `FAULT_KIND_FPU`（用了浮點）、6 `FAULT_KIND_OTHER`（其他） |
 | `turn.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_FORMAT`（看不懂舊版的格式）、2 `FAIL_REASON_STATE`（新的圖沒有那個 state）、3 `FAIL_REASON_CHECKSUM`（檢查碼不對）、4 `FAIL_REASON_BUSY`（手上的那一筆做不完） |
 
@@ -222,6 +254,16 @@
 | event | 什麼時候 |
 |---|---|
 | `retry` | 主機送來的：再試一次 |
+
+**`loader`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.gop` | 沒有畫面也可以繼續，走序列埠 |
+| `check.skipped` | 沒有按 M |
+| `memory.bad` | 測到壞的；測完，或按任何鍵停下來以後才送 |
+| `check.stopped` | 按了任何鍵，不測了；前面測過的都沒問題 |
+| `error.mapkey` | 記憶體地圖剛好變了，再試；最多 4 次 |
 
 **`trap`**
 
@@ -424,6 +466,42 @@
 | `host.unknown` | 看不懂 |
 | `reload.ok` | 換好了 |
 | `reload.failed` | 讀不懂，留著舊的 |
+
+**`z-mapping`**
+
+| event | 什麼時候 |
+|---|---|
+| `block.pending` | 還有記下來的，或在背景整份載 |
+| `block.bad` | 有一塊記憶體壞了，換一塊重載 |
+| `file.complete` | 整份都載好了 |
+| `mapping.evict` | 記憶體不夠，這個沒有人在用；這個沒有人在用；沒有人在用了 |
+| `error.memory` | 沒有空的 2 MB |
+| `error.closed` | z-fsd 不認得這個檔了，它重啟過 |
+| `memory.freed` | 有人還了，再試 |
+| `error.absent` | z-fsd 還沒起來，或磁碟還沒掛好 |
+| `block.present` | 有 |
+| `block.missing` | 沒有 |
+| `file.used` | 又有人用了，留著 |
+
+**`z-memcheck`**
+
+| event | 什麼時候 |
+|---|---|
+| `test.pending` | 還沒測完 |
+| `audit.mismatch` | 帳對不起來，或漏掉了 |
+| `block.good` | 這塊沒問題，測下一塊 |
+| `memory.wanted` | 有人要記憶體，馬上讓出來 |
+| `audit.due` | 一分鐘了，先對帳，等一下再接著測 |
+| `test.finished` | 測完了，日誌寫結果 |
+
+**`z-memd`**
+
+| event | 什麼時候 |
+|---|---|
+| `reclaim.pending` | 剛才忙的時候記下來的 |
+| `memory.plenty` | 夠用；這樣就夠了；恢復到 20% 以上 |
+| `memory.low` | 少於 15%；還是少於 15%（說過不夠的話是 20%）；有人還了，超過 5% |
+| `memory.critical` | 少於 5%；還是少於 5% |
 
 **`z-netd`**
 

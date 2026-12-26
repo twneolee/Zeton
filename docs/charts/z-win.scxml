@@ -15,9 +15,11 @@
     <onexit><send event="win.release" target="#z-inputd"/><send event="term.gone" target="#_terminal"/></onexit>
     <transition event="term.query"><send event="term.ready" target="#_terminal"/></transition> <!-- z-login 問能不能用 -->
     <transition event="inputd.ready"><send event="win.keys" target="#z-inputd"/></transition> <!-- z-inputd 剛起來，還不知道要給我 -->
-    <transition event="timeout"><send event="win.keys" target="#z-inputd"/><send event="term.ready" target="#_terminal"/></transition> <!-- 每 30 秒再說一次，也再看一次登入頁，免得漏掉 -->
+    <transition event="timeout"><send event="win.keys" target="#z-inputd"/><send event="term.ready" target="#_terminal"/><send event="win.focus" target="#z-imed"/></transition> <!-- 每 30 秒再說一次，也再看一次登入頁，免得漏掉 -->
     <transition event="app.ask"/> <!-- 有程式要問你，交給 z-ask 排隊；同一件只排一次 -->
     <transition event="window.closed"/> <!-- 一個視窗結束了，收掉那一份，換下一個到最前面 -->
+    <transition event="focus.moved imed.ready"><send event="win.focus" target="#z-imed"/></transition> <!-- 換了一格、切換輸入法、鎖定或解鎖／z-imed 剛起來，還不知道是哪一格 -->
+    <transition event="peer.down.z-imed"/> <!-- z-imed 當掉：擦掉組到一半的，按鍵先照英文給程式 -->
     <transition event="fontd.ready peer.down.z-fontd"/> <!-- 有好看的字了，整個重畫／改用點陣字 -->
     <transition type="internal" event="peer.down.z-gfx" target="blind"/> <!-- z-gfx 當掉，現在看不到 -->
     <transition event="error.screen" target="headless"/> <!-- 螢幕不見了 -->

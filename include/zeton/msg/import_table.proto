@@ -1,0 +1,6 @@
+// z-import-table 送的：匯入一份字碼表（z-imed 跑的）
+syntax = "proto3";
+package import_table;
+
+// 問試用的那支讀好了沒
+message query {}

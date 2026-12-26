@@ -26,3 +26,16 @@ enum power_kind {
 message power {
   power_kind kind = 1 [(zeton.bits) = 8];  // 關機還是重開機；沒說就不做
 }
+
+enum field_kind {
+  FIELD_KIND_UNSPECIFIED = 0;  // 沒有能打字的地方
+  FIELD_KIND_TEXT = 1;  // 一般的字
+  FIELD_KIND_NUMBER = 2;  // 只收數字，不用輸入法
+}
+
+// 現在打字的是哪一格。密碼、登入、要你同意都說「沒有」，不讓輸入法知道
+message focus {
+  uint32 field = 1;  // 哪一格，換一格就換一個號碼；不說是哪支程式
+  uint32 method = 2 [(zeton.bits) = 16];  // 用哪一種輸入法；沒說就是英文
+  field_kind kind = 3 [(zeton.bits) = 8];  // 哪一種格子
+}

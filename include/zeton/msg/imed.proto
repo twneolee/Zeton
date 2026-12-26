@@ -1,0 +1,6 @@
+// z-imed 送的：輸入法的主圖
+syntax = "proto3";
+package imed;
+
+// 可以把按鍵送來了
+message ready {}

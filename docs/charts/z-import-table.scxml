@@ -1,0 +1,32 @@
+<!-- z-import-table：匯入一份 Linux 的 .cin，由 z-imed 跑，一次一份；#_peer 是專門試這份表的 z-ime-table，它沒有任何權限（階段三 §6.3，A5g） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-import-table" initial="reading">
+  <state id="reading"> <!-- 看檔案：大小、是不是 UTF-8，把開頭的說明抄下來 -->
+    <transition event="done" target="trying"/>
+    <transition event="error.*" target="refused"/> <!-- error.big：超過 4 MB；error.encoding：不是 UTF-8 -->
+  </state>
+  <state id="trying"> <!-- 試載入：叫起一支空的 z-ime-table 讀這份表；看不懂的行跳過；每 1 秒問一次 -->
+    <onentry><send event="import_table.query" target="#_peer"/></onentry>
+    <transition event="ime.ready" target="previewing"/> <!-- 讀得懂 -->
+    <transition event="ime.failed error.* limit" target="refused"/> <!-- 整份看不懂／error.invoke：叫不起來／10 秒了 -->
+    <transition event="peer.up timeout" target="trying"/> <!-- 它起來了／1 秒了，再問一次 -->
+    <transition event="key.cancel" target="end"/> <!-- 不要了 -->
+  </state>
+  <state id="previewing"> <!-- 給人看：名稱、幾筆、跳過幾行、檔案裡的授權說明；有一格可以試打 -->
+    <transition event="answer.yes" target="saving"/> <!-- 按了「加入」 -->
+    <transition event="answer.no key.cancel timeout" target="end"/> <!-- 按了「不要」／按了 Esc／5 分鐘沒有回答 -->
+    <transition event="peer.down" target="refused"/> <!-- 試打時當掉了：這份表有問題 -->
+  </state>
+  <state id="saving"> <!-- 存起來：先寫新檔再換名；同名的舊表留一份，可以退回 -->
+    <transition event="done" target="adding"/>
+    <transition event="error.*" target="refused"/> <!-- error.write：磁碟寫不進去；error.full：裝太多種了 -->
+  </state>
+  <state id="adding"> <!-- 加進清單：馬上能切換；原本的輸入法不受影響 -->
+    <transition event="done" target="end"/>
+  </state>
+  <state id="refused"> <!-- 不能加：說明原因、第一個錯在第幾行；什麼都沒變 -->
+    <transition event="done" target="end"/>
+  </state>
+  <final id="end"> <!-- 結束：收掉試用的那支 -->
+    <onentry><send event="import_table.closed" target="#_parent"/></onentry>
+  </final>
+</scxml>

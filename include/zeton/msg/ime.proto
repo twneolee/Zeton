@@ -1,0 +1,25 @@
+// z-ime 送的：一支輸入法服務。哪一支看是誰送的，不用帶
+syntax = "proto3";
+package ime;
+
+import "zeton/options.proto";
+
+enum fail_reason {
+  FAIL_REASON_UNSPECIFIED = 0;
+  FAIL_REASON_ABSENT = 1;  // 沒有這個檔
+  FAIL_REASON_FORMAT = 2;  // 看不懂
+  FAIL_REASON_BIG = 3;  // 太大
+}
+
+// 可以用了
+message ready {
+  uint32 entries = 1;  // 有幾筆
+  uint32 skipped = 2;  // 跳過幾行
+  uint32 first = 3;  // 第一個跳過的在第幾行；沒說就是沒有
+}
+
+// 不能用
+message failed {
+  fail_reason reason = 1 [(zeton.bits) = 8];  // 為什麼
+  uint32 line = 2;  // 第幾行；沒說就是和行數無關
+}

@@ -1,0 +1,30 @@
+<!-- z-engine：一種輸入法現在能不能用，由 z-imed 跑，裝了的每種一份；#_peer 是那支輸入法服務，例如 z-ime-zhuyin、z-ime-table.1（階段三 §6.3，A5b）。用到才載入 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-engine" initial="off">
+  <state id="off"> <!-- 沒載入：不占記憶體 -->
+    <transition event="engine.wanted" target="on"/> <!-- 要用了 -->
+  </state>
+  <state id="on" initial="starting"> <!-- 載入了：進來時叫起那一支（哪一支看設定），離開就收掉 -->
+    <transition event="engine.unused" target="off"/> <!-- 10 分鐘沒有人用 -->
+    <transition event="engine.removed" target="off"/> <!-- 使用者移除了這一種 -->
+    <state id="starting"> <!-- 等它說好了；每 1 秒再問一次 -->
+      <onentry><send event="engine.query" target="#_peer"/></onentry>
+      <transition event="ime.ready" target="ready"/> <!-- 可以用了 -->
+      <transition event="ime.failed error.*" target="failed"/> <!-- 詞庫或字碼表讀不了／error.invoke：叫不起來，或當太多次被放棄了 -->
+      <transition event="peer.up timeout" target="starting"/> <!-- 它起來了／1 秒了，再問一次 -->
+    </state>
+    <state id="ready"> <!-- 可以用 -->
+      <onentry><send event="engine.ready" target="#_compose"/></onentry>
+      <onexit><send event="engine.lost" target="#_compose"/></onexit>
+      <transition event="engine.wanted"><send event="engine.ready" target="#_compose"/></transition> <!-- 又要用，本來就好了 -->
+      <transition event="ime.ready"/> <!-- 換過詞庫、存完學到的詞，照常 -->
+      <transition event="peer.down" target="starting"/> <!-- 它當掉，z-init 會重啟 -->
+      <transition event="ime.failed" target="failed"/> <!-- 換了一份壞的詞庫 -->
+    </state>
+    <state id="failed"> <!-- 不能用：說明原因，只影響這一種 -->
+      <onentry><send event="engine.failed" target="#_compose"/></onentry>
+      <transition event="engine.wanted"><send event="engine.failed" target="#_compose"/></transition> <!-- 又要用，還是不行 -->
+      <transition event="ime.ready" target="ready"/> <!-- 換了好的詞庫 -->
+      <transition event="timeout" target="off"/> <!-- 1 分鐘了，下次要用再從頭來 -->
+    </state>
+  </state>
+</scxml>

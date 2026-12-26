@@ -43,6 +43,7 @@ drain.start 1:u32:round
 drain.undo 1:u32:round
 echo.ready
 echo.reply
+engine.query
 errors
 finish
 fix.accepted 1:u8:service
@@ -58,6 +59,10 @@ gfx.want
 handover.freeze 1:u32:round
 handover.go 1:u32:round
 hello
+ime.failed 1:u8:reason 2:u32:line
+ime.ready 1:u32:entries 2:u32:skipped 3:u32:first
+imed.ready
+import_table.query
 inputd.query
 inputd.ready
 link.query
@@ -114,6 +119,7 @@ usbdev.found 1:u16:port 2:u32:times
 usbdev.gone 1:u16:port 2:u32:times
 webd.close 1:u16:port
 webd.open 1:u16:port 2:u8:who
+win.focus 1:u32:field 2:u16:method 3:u8:kind
 win.keys
 win.lock
 win.logout

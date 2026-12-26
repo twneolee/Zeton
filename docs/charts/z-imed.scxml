@@ -1,0 +1,21 @@
+<!-- z-imed：輸入法的主圖；正在打字的那一格一份 z-compose、每種輸入法一份 z-engine、匯入字碼表一份 z-import-table（階段三 §6.3，A5b）。按鍵和字走共用的佇列，不經過圖；不能連網路，打過的字不寫進日誌 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-imed" initial="loading">
+  <state id="loading"> <!-- 讀設定：裝了哪些輸入法、順序、哪個鍵切換 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="serving"/> <!-- error.absent：資料分區還沒掛上；error.damaged：設定壞了；先只有注音和英文 -->
+  </state>
+  <state id="serving"> <!-- 服務中：告訴 z-win 可以把按鍵送來了 -->
+    <onentry><send event="imed.ready" target="#z-win"/></onentry>
+    <transition event="peer.up.z-win"><send event="imed.ready" target="#z-win"/></transition> <!-- z-win 起來了，還不知道我在 -->
+    <transition event="win.focus"><send event="focus.changed" target="#_compose"/></transition> <!-- 換了視窗、換了一格，或切換輸入法；每次都說完整 -->
+    <transition event="peer.down.z-win"><send event="focus.changed" target="#_compose"/></transition> <!-- z-win 當掉：當成沒有地方打字 -->
+    <transition event="import.wanted"/> <!-- 要匯入一份 .cin，開一份 z-import-table；一次一份 -->
+    <transition event="import_table.closed"/> <!-- 匯入完或不要了，收掉那一份 -->
+    <transition event="list.changed" target="saving"/> <!-- 多一種、少一種、換順序 -->
+  </state>
+  <state id="saving"> <!-- 存設定：先寫新檔再換名；打字照常 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="serving"/> <!-- error.write：存不起來，這次開機有效，說一聲 -->
+    <transition event="win.focus"><send event="focus.changed" target="#_compose"/></transition> <!-- 存檔時照樣能換一格 -->
+  </state>
+</scxml>

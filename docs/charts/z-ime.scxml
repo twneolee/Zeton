@@ -1,0 +1,24 @@
+<!-- z-ime：一支輸入法服務，z-ime-zhuyin 和 z-ime-table 共用這一張（階段三 §6.3，A5b、A5g）。收按鍵、回候選字走 Call，不經過圖；只讀得到自己的詞庫，只寫得到自己學到的詞 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-ime" initial="loading">
+  <state id="loading"> <!-- 讀詞庫或字碼表，再讀學到的詞；都當成不可信 -->
+    <transition event="done" target="ready"/>
+    <transition event="error.learned" target="ready"/> <!-- 學到的詞壞了：留著給人看，從空的開始 -->
+    <transition event="error.*" target="broken"/> <!-- error.absent：沒有這個檔；error.format：看不懂；error.big：太大 -->
+  </state>
+  <state id="ready"> <!-- 可以用 -->
+    <onentry><send event="ime.ready" target="#z-imed"/></onentry>
+    <transition event="engine.query import_table.query"><send event="ime.ready" target="#z-imed"/></transition> <!-- z-imed 問好了沒／匯入的那份問好了沒 -->
+    <transition event="words.changed" target="saving"/> <!-- 有新學到的，而且 30 秒沒打字 -->
+    <transition event="file.changed" target="loading"/> <!-- 換了詞庫或字碼表 -->
+  </state>
+  <state id="saving"> <!-- 存學到的詞：先寫新檔再換名；照樣收按鍵 -->
+    <transition event="done" target="ready"/>
+    <transition event="error.*" target="ready"/> <!-- error.write：存不起來，先放記憶體，下次再存 -->
+    <transition event="engine.query import_table.query"><send event="ime.ready" target="#z-imed"/></transition> <!-- z-imed 問好了沒／匯入的那份問好了沒 -->
+  </state>
+  <state id="broken"> <!-- 不能用：說明是哪一行、為什麼 -->
+    <onentry><send event="ime.failed" target="#z-imed"/></onentry>
+    <transition event="engine.query import_table.query"><send event="ime.failed" target="#z-imed"/></transition> <!-- z-imed 問好了沒／匯入的那份問好了沒 -->
+    <transition event="file.changed" target="loading"/> <!-- 換了一份 -->
+  </state>
+</scxml>

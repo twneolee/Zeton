@@ -1,0 +1,6 @@
+// z-engine 送的：一種輸入法現在能不能用（z-imed 跑的）
+syntax = "proto3";
+package engine;
+
+// 問那支輸入法好了沒
+message query {}

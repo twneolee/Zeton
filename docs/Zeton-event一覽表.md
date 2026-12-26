@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 110 個。
+共 116 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -109,6 +109,12 @@
 | `drain.start` | 新的連線改給另一版了，做完手上的就好 | `round`：第幾句。再說一次用同一個；收到就抄進狀態頁，z-init 看得到聽到哪一句 | `z-drain` | `z-tlsd` |
 | `drain.undo` | 換回來，又由你收新的連線 | `round`：第幾句。再說一次用同一個；收到就抄進狀態頁，z-init 看得到聽到哪一句 | `z-drain` | `z-tlsd` |
 
+**`engine`**：z-engine 送的：一種輸入法現在能不能用（z-imed 跑的）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `engine.query` | 問那支輸入法好了沒 | — | `z-engine` | `z-ime` |
+
 **`fix`**：z-fix 送的：提案的結果
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
@@ -150,6 +156,25 @@
 |---|---|---|---|---|
 | `handover.freeze` | 停在乾淨的地方，把東西收好 | `round`：第幾次交接；對不上的不理 | `z-handover` | `z-turn` |
 | `handover.go` | 東西都在你這裡了，開始做 | `round`：第幾次交接；對不上的不理 | `z-handover` | `z-turn` |
+
+**`ime`**：z-ime 送的：一支輸入法服務。哪一支看是誰送的，不用帶
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `ime.ready` | 可以用了 | `entries`：有幾筆<br>`skipped`：跳過幾行<br>`first`：第一個跳過的在第幾行；沒說就是沒有 | `z-ime` | `z-engine`、`z-import-table` |
+| `ime.failed` | 不能用 | `reason`：為什麼<br>`line`：第幾行；沒說就是和行數無關 | `z-ime` | `z-engine`、`z-import-table` |
+
+**`imed`**：z-imed 送的：輸入法的主圖
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `imed.ready` | 可以把按鍵送來了 | — | `z-imed` | `z-win` |
+
+**`import_table`**：z-import-table 送的：匯入一份字碼表（z-imed 跑的）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `import_table.query` | 問試用的那支讀好了沒 | — | `z-import-table` | `z-ime` |
 
 **`inputd`**：z-inputd 送的
 
@@ -317,6 +342,7 @@
 | `win.lock` | 請鎖定這個畫面 | — | `z-win` | `z-login` |
 | `win.logout` | 在真的畫面按了登出 | — | `z-win` | `z-desk` |
 | `win.power` | 在登入畫面按了關機或重開機 | `kind`：關機還是重開機；沒說就不做 | `z-win` | `z-power` |
+| `win.focus` | 現在打字的是哪一格。密碼、登入、要你同意都說「沒有」，不讓輸入法知道 | `field`：哪一格，換一格就換一個號碼；不說是哪支程式<br>`method`：用哪一種輸入法；沒說就是英文<br>`kind`：哪一種格子 | `z-win` | `z-imed` |
 
 **`window`**：z-window 送的：一個視窗（z-win 跑的）
 
@@ -333,11 +359,13 @@
 | `chart.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_NO_SCREEN`（這台沒有螢幕）、2 `FAIL_REASON_LOGGING`（畫面正在收日誌） |
 | `desk.power_kind` | 0 `POWER_KIND_UNSPECIFIED`、1 `POWER_KIND_OFF`（關機）、2 `POWER_KIND_REBOOT`（重開機） |
 | `gate.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_BUSY`（埠有人用）、2 `FAIL_REASON_RANDOM`（沒有亂數）、3 `FAIL_REASON_CLOCK`（不知道時間）、4 `FAIL_REASON_WRITE`（憑證存不起來） |
+| `ime.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_ABSENT`（沒有這個檔）、2 `FAIL_REASON_FORMAT`（看不懂）、3 `FAIL_REASON_BIG`（太大） |
 | `mapping.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_GONE`（磁碟拔掉了）、2 `FAIL_REASON_READ`（檔案壞了，讀不出來）、3 `FAIL_REASON_CHANGED`（z-fsd 重啟後，已經不是同一個檔案）、4 `FAIL_REASON_MEMORY`（沒有記憶體可以放） |
 | `service.fault_kind` | 0 `FAULT_KIND_UNSPECIFIED`（不是故障訊息來的，例如卡住）、1 `FAULT_KIND_PAGE`（讀寫到不該碰的地方）、2 `FAULT_KIND_ILLEGAL`（不認得的指令）、3 `FAULT_KIND_BREAK`（停點、中斷點、單步）、4 `FAULT_KIND_ARITH`（除以 0 之類的）、5 `FAULT_KIND_FPU`（用了浮點）、6 `FAULT_KIND_OTHER`（其他） |
 | `turn.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_FORMAT`（看不懂舊版的格式）、2 `FAIL_REASON_STATE`（新的圖沒有那個 state）、3 `FAIL_REASON_CHECKSUM`（檢查碼不對）、4 `FAIL_REASON_BUSY`（手上的那一筆做不完） |
 | `webd.audience` | 0 `AUDIENCE_UNSPECIFIED`、1 `AUDIENCE_LOCAL`（只收區域網路）、2 `AUDIENCE_ANYONE`（外面也收） |
 | `win.power_kind` | 0 `POWER_KIND_UNSPECIFIED`、1 `POWER_KIND_OFF`（關機）、2 `POWER_KIND_REBOOT`（重開機） |
+| `win.field_kind` | 0 `FIELD_KIND_UNSPECIFIED`（沒有能打字的地方）、1 `FIELD_KIND_TEXT`（一般的字）、2 `FIELD_KIND_NUMBER`（只收數字，不用輸入法） |
 
 ## 2. 每張圖都可能收到的
 
@@ -461,6 +489,25 @@
 | `view.changed` | 要看另一張 |
 | `file.changed` | 那支服務換了圖（reload、update、AI 的修正）；那支服務換了圖，再試一次 |
 
+**`z-compose`**
+
+| event | 什麼時候 |
+|---|---|
+| `focus.none` | 沒有能打字的地方，或是密碼、鎖定 |
+| `focus.direct` | 英文，或只要換鍵盤排列的語言 |
+| `focus.ime` | 要用輸入法 |
+| `focus.changed` | 換了一格；換了一格，或切換輸入法；換了一格；排著的鍵丟掉；換了一格，還有沒打完的；換了一格，還沒選好 |
+| `engine.ready` | 可以用了，或本來就在；後來好了 |
+| `engine.failed` | 開不起來 |
+| `engine.lost` | 輸入法當掉：組到一半的不見，送出去的不受影響；輸入法剛好當掉，沒成字的本來就要丟 |
+| `text.started` | 打了第一個注音或字根 |
+| `text.choices` | 要選字 |
+| `text.finished` | 按了 Enter，或查到只有一個字；選了，可以送出 |
+| `text.cleared` | 刪光了，或按了 Esc |
+| `text.picked` | 選了，這句還沒完 |
+| `key.cancel` | 按了 Esc，不選了 |
+| `text.left` | 前半句送出了，後面還在組 |
+
 **`z-courier`**
 
 | event | 什麼時候 |
@@ -534,6 +581,14 @@
 | `old.gone` | 舊版之前就不在了 |
 | `new.empty` | 一條都不剩 |
 
+**`z-engine`**
+
+| event | 什麼時候 |
+|---|---|
+| `engine.wanted` | 要用了；又要用，本來就好了；又要用，還是不行 |
+| `engine.unused` | 10 分鐘沒有人用 |
+| `engine.removed` | 使用者移除了這一種 |
+
 **`z-fix`**
 
 | event | 什麼時候 |
@@ -606,6 +661,30 @@
 | `new.fault` | 新版當掉；新版當掉，狀態不能信 |
 | `cmd.rollback` | 使用者不換了；使用者不滿意，反過來交接 |
 | `old.fault` | 舊版剛好當掉；舊版當掉 |
+
+**`z-ime`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.learned` | 學到的詞壞了：留著給人看，從空的開始 |
+| `words.changed` | 有新學到的，而且 30 秒沒打字 |
+| `file.changed` | 換了詞庫或字碼表；換了一份 |
+
+**`z-imed`**
+
+| event | 什麼時候 |
+|---|---|
+| `import.wanted` | 要匯入一份 .cin，開一份 z-import-table；一次一份 |
+| `import_table.closed` | 匯入完或不要了，收掉那一份 |
+| `list.changed` | 多一種、少一種、換順序 |
+
+**`z-import-table`**
+
+| event | 什麼時候 |
+|---|---|
+| `key.cancel` | 不要了；按了 Esc |
+| `answer.yes` | 按了「加入」 |
+| `answer.no` | 按了「不要」 |
 
 **`z-init`**
 
@@ -1004,6 +1083,7 @@
 |---|---|
 | `error.screen` | 這台沒有螢幕，或畫面正在收日誌；螢幕不見了 |
 | `window.closed` | 一個視窗結束了，收掉那一份，換下一個到最前面 |
+| `focus.moved` | 換了一格、切換輸入法、鎖定或解鎖 |
 | `user.known` | 有人登入；登入了 |
 | `user.unknown` | 沒有人登入，或 z-logind 不在；登出、鎖定了，或 z-logind 當掉；鎖好了 |
 | `choice.power` | 在登入畫面按了關機；有人的程式還開著時 z-init 不准 |

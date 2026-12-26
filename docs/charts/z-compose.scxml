@@ -1,0 +1,54 @@
+<!-- z-compose：正在打字的那一格，由 z-imed 跑一份（階段三 §6.3，A5b）。組到一半的字畫在 z-win；密碼、登入、要你同意不會到這裡 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-compose" initial="looking">
+  <state id="looking"> <!-- 看現在是哪一格、用哪一種：照 z-win 最後說的 -->
+    <transition event="focus.none" target="away"/> <!-- 沒有能打字的地方，或是密碼、鎖定 -->
+    <transition event="focus.direct" target="direct"/> <!-- 英文，或只要換鍵盤排列的語言 -->
+    <transition event="focus.ime" target="waiting"/> <!-- 要用輸入法 -->
+  </state>
+  <state id="away"> <!-- 沒有地方打字：什麼都不收 -->
+    <transition event="focus.changed" target="looking"/> <!-- 換了一格 -->
+  </state>
+  <state id="direct"> <!-- 直接打：按鍵由 z-win 自己變成字；剛切過來、還排在佇列裡的，先照順序放出來 -->
+    <transition event="focus.changed" target="looking"/> <!-- 換了一格，或切換輸入法 -->
+  </state>
+  <state id="waiting"> <!-- 等輸入法載入：先按的鍵照順序排著；開始算 2 秒 -->
+    <onentry><send event="engine.wanted" target="#_engine"/></onentry>
+    <transition event="engine.ready" target="active"/> <!-- 可以用了，或本來就在 -->
+    <transition event="engine.failed timeout" target="failed"/> <!-- 開不起來／2 秒還沒好 -->
+    <transition event="focus.changed" target="looking"/> <!-- 換了一格；排著的鍵丟掉 -->
+  </state>
+  <state id="active" initial="empty"> <!-- 用輸入法打字：每個鍵送給它，拿回組到一半的字和候選字 -->
+    <transition event="engine.lost" target="waiting"/> <!-- 輸入法當掉：組到一半的不見，送出去的不受影響 -->
+    <state id="empty"> <!-- 沒有組到一半的：Enter、方向鍵這些直接給程式 -->
+      <transition event="text.started" target="composing"/> <!-- 打了第一個注音或字根 -->
+      <transition event="focus.changed" target="looking"/> <!-- 換了一格，或切換輸入法 -->
+    </state>
+    <state id="composing"> <!-- 組字中：畫在游標旁邊 -->
+      <transition event="text.choices" target="picking"/> <!-- 要選字 -->
+      <transition event="text.finished" target="committing"/> <!-- 按了 Enter，或查到只有一個字 -->
+      <transition event="text.cleared" target="empty"/> <!-- 刪光了，或按了 Esc -->
+      <transition event="focus.changed" target="settling"/> <!-- 換了一格，還有沒打完的 -->
+    </state>
+    <state id="picking"> <!-- 選字：候選字由 z-win 畫，可以翻頁、按數字、用滑鼠點 -->
+      <transition event="text.picked" target="composing"/> <!-- 選了，這句還沒完 -->
+      <transition event="text.finished" target="committing"/> <!-- 選了，可以送出 -->
+      <transition event="key.cancel" target="composing"/> <!-- 按了 Esc，不選了 -->
+      <transition event="focus.changed" target="settling"/> <!-- 換了一格，還沒選好 -->
+    </state>
+    <state id="committing"> <!-- 送出：字帶著是哪一格、第幾次，放進給 z-win 的佇列；重複的 z-win 不收 -->
+      <transition event="done" target="empty"/>
+      <transition event="text.left" target="composing"/> <!-- 前半句送出了，後面還在組 -->
+      <transition event="error.*" target="empty"/> <!-- error.gone：那一格已經不在了，丟掉 -->
+    </state>
+    <state id="settling"> <!-- 換格前收尾：已經成字的送到原本那一格，還沒成字的丟掉 -->
+      <transition event="done error.*" target="looking"/> <!-- 收好了／error.gone：那一格已經不在了 -->
+      <transition event="timeout" target="looking"/> <!-- 輸入法半秒沒回答，不等了 -->
+      <transition event="engine.lost" target="looking"/> <!-- 輸入法剛好當掉，沒成字的本來就要丟 -->
+    </state>
+  </state>
+  <state id="failed"> <!-- 這種不能用：排著的鍵照英文送出，Dock 標出來；照樣能打英文、切別種 -->
+    <transition event="engine.ready" target="active"/> <!-- 後來好了 -->
+    <transition event="focus.changed" target="looking"/> <!-- 換了一格，或切換輸入法 -->
+    <transition event="timeout" target="waiting"/> <!-- 每 30 秒再試一次 -->
+  </state>
+</scxml>

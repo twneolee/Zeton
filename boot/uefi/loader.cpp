@@ -97,7 +97,7 @@ class loader {
         EFI_FILE_PROTOCOL* root = nullptr;
         BootInfo* bi = nullptr;
         uint64_t entry = 0;
-        Range ranges[3 + kMaxBootModules] = {};
+        Range ranges[3 + kMaxAllModules] = {};
         uint32_t nranges = 0;
         int ebs_attempts = 0;
         LogBox* box = nullptr; // 這次開機的日誌
@@ -315,8 +315,8 @@ class loader {
     }
 
     BootModule* add_module(const char* name, uint64_t base, uint64_t size) {
-        if (C.bi->boot_module_count >= kMaxBootModules) return nullptr;
-        BootModule& m = C.bi->modules[C.bi->boot_module_count++];
+        if (C.bi->boot_module_count >= kMaxAllModules) return nullptr;
+        BootModule& m = boot_module(*C.bi, C.bi->boot_module_count++);
         m.base = base;
         m.size = size;
         size_t k = 0;
@@ -443,8 +443,8 @@ class loader {
             uint64_t attr = *reinterpret_cast<uint64_t*>(buf + 72);
             auto* wname = reinterpret_cast<const CHAR16*>(buf + 80);
             if ((attr & 0x10) /*DIRECTORY*/ || (only_scxml && !ends_with_scxml(wname))) continue;
-            if (C.bi->boot_module_count >= kMaxBootModules) {
-                log().s("modules: more than ").dec(kMaxBootModules).s(" files, skipping ").w(wname).end();
+            if (C.bi->boot_module_count >= kMaxAllModules) {
+                log().s("modules: more than ").dec(kMaxAllModules).s(" files, skipping ").w(wname).end();
                 continue;
             }
             uint64_t base = 0, size = 0;
@@ -472,7 +472,7 @@ class loader {
         };
         for (auto& f : files) {
             uint64_t base = 0, size = 0;
-            if (C.bi->boot_module_count >= kMaxBootModules || EFI_ERROR(read_file(C.root, f.path, EfiLoaderData, base, size))) continue;
+            if (C.bi->boot_module_count >= kMaxAllModules || EFI_ERROR(read_file(C.root, f.path, EfiLoaderData, base, size))) continue;
             add_module(f.name, base, size);
             log().s("file: ").s(f.name).s(" (").bytes(size).c(')').end();
         }
@@ -668,11 +668,11 @@ class loader {
         // kernel 會一直用 BootInfo 和開機檔：記在 C.ranges，交給 kernel 的地圖上標成 BootModules。
         // 不用自訂的記憶體種類（0x80000000 以上）：標準准用，但有的韌體拿它當陣列索引，叫 ExitBootServices 就當掉（Acer TMP214-54，INSYDE）
         EFI_PHYSICAL_ADDRESS bi_addr = 0;
-        UINTN bi_pages = (sizeof(BootInfo) + 0xFFF) / 0x1000;
+        UINTN bi_pages = (kBootInfoSpan + 0xFFF) / 0x1000;
         EFI_STATUS s = C.bs->AllocatePages(AllocateAnyPages, EfiLoaderData, bi_pages, &bi_addr);
         if (EFI_ERROR(s)) halt_early("AllocatePages(BootInfo)", s);
         C.bi = reinterpret_cast<BootInfo*>(bi_addr);
-        for (size_t i = 0; i < sizeof(BootInfo); ++i) reinterpret_cast<uint8_t*>(C.bi)[i] = 0;
+        for (size_t i = 0; i < kBootInfoSpan; ++i) reinterpret_cast<uint8_t*>(C.bi)[i] = 0;
         C.bi->magic = kBootInfoMagic;
         C.bi->version = kBootInfoVersion;
         C.bi->arch = kArchId;

@@ -19,6 +19,9 @@ const session::Command session::kCommands[] = {
     {"find", ManageOp::Ps, 1, "", "find <字>", "照檔名、日期、種類找檔案", "find .scxml", "要找什麼", lister::What::Find},
     {"log", ManageOp::Log, 0, "", "log", "最近的日誌，一直印到按 Ctrl+C", "log", ""},
     {"restart", ManageOp::Restart, 1, "出問題的時候", "restart <服務>", "重新啟動；已經放棄的也救得回來", "restart z-gfx", "要重新啟動哪一支服務"},
+    {"reload", ManageOp::Reload, 2, "", "reload <服務> [檔案]", "換狀態圖；不寫檔案就用磁碟上它那一張", "reload z-gfx", "要換哪一支服務", lister::What::None, 1},
+    {"update", ManageOp::Update, 2, "", "update <服務> [檔案]", "換成新版的程式，不好會自動退回（只有開發版）", "update z-gfx /boot/new/z-gfx.elf", "要換哪一支服務", lister::What::None, 1},
+    {"rollback", ManageOp::Rollback, 1, "", "rollback <服務>", "退回換版以前的程式（只有開發版）", "rollback z-gfx", "要退回哪一支服務"},
     {"gdb", ManageOp::Gdb, 1, "", "gdb <服務>", "把這條序列埠借給 gdb 用（只有開發版）", "gdb z-demo", "要看哪一支服務"},
     {"send", ManageOp::Send, 2, "測試（只有開發版）", "send <服務> <event>", "送一個 event 給它", "send z-demo ping", "要送給哪一支服務、哪個 event"},
     {"kill", ManageOp::Kill, 1, "", "kill <服務>", "故意弄當掉，看它會不會自己回來", "kill z-demo", "要弄當掉哪一支服務"},
@@ -215,12 +218,33 @@ void session::parsing() {
     for (uint32_t i = 1; i < count; ++i) { if (i > 1) args[k++] = ' '; for (const char* s = word[i]; *s; ++s) args[k++] = *s; }
     args[k] = 0;
     if (command->files != lister::What::None) return zt::post("done"); // 看檔案：誰都可以
+    if (command->op == ManageOp::Reload || command->op == ManageOp::Update) {
+        const auto may = zt::manage(ManageOp::Stage, word[1], 0, true); // 先看有沒有這支、准不准，才去讀檔案
+        if (may.result != ManageResult::Ok) return fail(may);
+        if (!fetch(word, count)) return zt::post("error.args");
+        for (k = 0; word[1][k]; ++k) args[k] = word[1][k];
+        args[k] = 0;
+    }
     const auto r = zt::manage(command->op, args, 0, true);
     if (r.result == ManageResult::Ok) return zt::post("done");
     if (r.result != ManageResult::Confirm) return fail(r);
     keep(r);
     number = r.value;
     zt::post("command.risky");
+}
+bool session::fetch(char* const* word, uint32_t count) {
+    static char path[256];
+    const bool chart = command->op == ManageOp::Reload;
+    uint32_t n = 0;
+    auto add = [&](const char* p) { for (; *p && n < sizeof path - 12; ++p) path[n++] = *p; path[n] = 0; };
+    sent = size = 0;
+    if (count > 2) add(word[2]); else { add("/boot/Zeton/services/"); add(word[1]); add(chart ? ".scxml" : ".elf"); }
+    if (!files.send(word[1], chart ? "chart" : "elf", path, text, sizeof text, size)) return false;
+    if (chart || n < 4 || !zt::same(path + n - 4, ".elf")) return true;
+    n -= 4;
+    add(".statemap"); // 有就一起帶：當掉時才說得出在哪個 state
+    if (!files.send(word[1], "map", path, text, sizeof text, size)) size = 0;
+    return true;
 }
 void session::confirming() {
     zt::timeout(30000);

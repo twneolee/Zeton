@@ -559,7 +559,7 @@ void check_modules() {
         const std::string& n = want[w];
         const zeton::BootModule* m = nullptr;
         for (uint32_t i = 0; i < g_bi->boot_module_count; ++i)
-            if (n == g_bi->modules[i].name) m = &g_bi->modules[i];
+            if (n == zeton::boot_module(*g_bi, i).name) m = &zeton::boot_module(*g_bi, i);
         if (!m) die("少了模組 %s", n.c_str());
         auto bytes = slurp(g_esp + (w >= loose || n.rfind("services/", 0) == 0 ? "/Zeton/" : "/Zeton/modules/") + n);
         if (m->size != bytes.size() || std::memcmp(reinterpret_cast<void*>(m->base), bytes.data(), bytes.size()) != 0)

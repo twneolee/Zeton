@@ -126,15 +126,16 @@ struct InitInfo {
     uint32_t log_boot, _pad[3];        // 1 = 這次開機是為了收日誌（畫面給日誌用）：z-init 時間到了要重開機
     UntypedInfo untyped[1];            // 接著有 untyped_count 筆
 };
-constexpr uint32_t kInitInfoPages = 5;       // 最後一頁是 FileInfo
-constexpr uint32_t kMaxUntyped = ((kInitInfoPages - 1) * 4096 - sizeof(InitInfo)) / sizeof(UntypedInfo);
+constexpr uint32_t kFilePages = 3;           // FileInfo
+constexpr uint32_t kInitInfoPages = 4 + kFilePages; // 最後幾頁是 FileInfo
+constexpr uint32_t kMaxUntyped = ((kInitInfoPages - kFilePages) * 4096 - sizeof(InitInfo)) / sizeof(UntypedInfo);
 // z-init 要用的開機檔：z-init.elf、services.xml、services/ 底下的。每頁一個 Frame 權能，格子連續；name 是空的 = 沒有了
 struct FileInfo {
     char name[48];
     uint64_t size, phys;               // 實體上連續：模擬器用實體位址讀 SCXML 原文
     uint32_t slot, pages;
 };
-constexpr uint32_t kMaxFiles = 4096 / sizeof(FileInfo);
+constexpr uint32_t kMaxFiles = kFilePages * 4096 / sizeof(FileInfo) - 1; // 後面一定留一筆空的
 static_assert(sizeof(FileInfo) == 72);
 
 // ---- 核心交給 z-init、再轉給 z-debugd 的（階段二 §5.1）----

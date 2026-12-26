@@ -144,10 +144,13 @@ uint32_t device_untypeds(const BootInfo& bi, uint32_t slot) {
 }
 // z-init 用得到的開機檔：每頁一個 Frame 權能（唯讀就夠）。它自己決定要不要用、怎麼用
 bool starts_with(const char* s, const char* prefix) { while (*prefix) if (*s++ != *prefix++) return false; return true; }
-void give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
+void give_files(const BootInfo& bi, uint32_t slot, uint8_t* const* pages_at) {
+    auto put = [&](uint32_t i, const abi::FileInfo& f) { // 那幾頁實體上不連續，一筆可能跨頁
+        for (uint32_t k = 0; k < sizeof f; ++k) { const uint32_t at = i * sizeof f + k; pages_at[at / kPageSize][at % kPageSize] = reinterpret_cast<const uint8_t*>(&f)[k]; }
+    };
     uint32_t n = 0;
     for (uint32_t i = 0; i < bi.boot_module_count; ++i) {
-        const BootModule& m = bi.modules[i];
+        const BootModule& m = boot_module(bi, i);
         if (!starts_with(m.name, "services/") && !starts_with(m.name, "services.xml") && !starts_with(m.name, "z-init.elf")) continue;
         const uint64_t pages = (m.size + kPageSize - 1) / kPageSize;
         if (!pages || (m.base & (kPageSize - 1)) || n == abi::kMaxFiles || pages > abi::kSlotFilesEnd || slot + pages > abi::kSlotFilesEnd) {
@@ -156,12 +159,13 @@ void give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
             klog::puts("\n");
             continue;
         }
-        abi::FileInfo& f = out[n++];
+        abi::FileInfo f{};
         for (int k = 0; k < 47 && m.name[k]; ++k) f.name[k] = m.name[k];
         f.size = m.size;
         f.phys = m.base;
         f.slot = slot;
         f.pages = uint32_t(pages);
+        put(n++, f);
         for (uint64_t p = 0; p < pages; ++p) {
             cap::put_root(at(slot), Type::Frame, m.base + p * kPageSize, 12);
             at(slot++)->rights = cap::kRead | cap::kGrant;
@@ -177,12 +181,13 @@ void give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
         }
     const uint64_t pages = (size + kPageSize - 1) / kPageSize;
     if (!pages || pages > 64 || bi.dtb & (kPageSize - 1) || n == abi::kMaxFiles || slot + pages > abi::kSlotFilesEnd) return;
-    abi::FileInfo& f = out[n];
+    abi::FileInfo f{};
     for (int k = 0; k < 4; ++k) f.name[k] = "dtb"[k];
     f.size = size;
     f.phys = bi.dtb;
     f.slot = slot;
     f.pages = uint32_t(pages);
+    put(n, f);
     for (uint64_t p = 0; p < pages; ++p) {
         cap::put_root(at(slot), Type::Frame, bi.dtb + p * kPageSize, 12);
         at(slot++)->rights = cap::kRead | cap::kGrant;
@@ -216,9 +221,9 @@ void give_debug(const BootInfo& bi, abi::InitInfo* info) {
 const char* start(const BootInfo& bi, bool* missing) {
     const BootModule* file = nullptr;
     for (uint32_t i = 0; i < bi.boot_module_count; ++i) {
-        const char *a = bi.modules[i].name, *b = "z-init.elf";
+        const char *a = boot_module(bi, i).name, *b = "z-init.elf";
         while (*a && *a == *b) ++a, ++b;
-        if (*a == *b) file = &bi.modules[i];
+        if (*a == *b) file = &boot_module(bi, i);
     }
     *missing = !file;
     if (!file) return "z-init.elf not found";
@@ -253,7 +258,7 @@ const char* start(const BootInfo& bi, bool* missing) {
         at(abi::kSlotIoPort)->extra = 0xFFFF;
     }
     const uint32_t end = device_untypeds(bi, slot), untyped_end = end;
-    give_files(bi, abi::kSlotFiles, reinterpret_cast<abi::FileInfo*>(page[abi::kInitInfoPages - 1]));
+    give_files(bi, abi::kSlotFiles, &page[abi::kInitInfoPages - abi::kFilePages]);
     static_assert(sizeof(abi::InitInfo) <= kPageSize && sizeof(abi::InitInfo) % sizeof(abi::UntypedInfo) == 0);
     auto* info = reinterpret_cast<abi::InitInfo*>(page[0]);
     info->magic = abi::kInitInfoMagic;

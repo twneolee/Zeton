@@ -45,6 +45,7 @@ class init {
     ZT_ENTER(init, services) {
         life_services();
         fix_start();
+        update_start();
         result("done");
     }
     ZT_ENTER(init, rebooting) { 
@@ -55,6 +56,7 @@ class init {
     ZT_ENTER(init, alone) {
         life_services();
         fix_start();
+        update_start();
     }
 
     bool load(const char* text, size_t size) {

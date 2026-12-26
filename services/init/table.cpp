@@ -16,6 +16,7 @@ asm(".section .rodata.services, \"a\"\n .global zi_services_begin\nzi_services_b
 constexpr uint32_t kEntryMagic = 0x5952544E; // "NTRY"
 alignas(16) uint8_t g_heap[96 << 10];
 
+int g_left_out = 0; // 清單上有、但放不下的
 int find(const char* name) {
     for (int i = 0; i < g_count; ++i) if (eq(g_services[i].name, name)) return i;
     return -1;
@@ -28,11 +29,10 @@ bool parse(const char* text, size_t len, const char** why) {
     *why = "the root element is not <services version=\"1\">";
     const char* v = a.xml_attr(root, "version");
     if (!eq(a.xml_local(root->tag), "services") || !v || !eq(v, "1")) return false;
-    g_count = 0;
+    g_count = g_left_out = 0;
     for (auto* e = root->first_child; e; e = e->next_sibling) {
         if (!eq(a.xml_local(e->tag), "service")) continue;
-        *why = "too many services (max 64)";
-        if (g_count == kMaxServices) return false;
+        if (g_count == kMaxServices) { ++g_left_out; continue; } // 滿了：後面的不要，前面的照常
         Service& s = g_services[g_count];
         s = Service{};
         s.terminal = -1;
@@ -51,9 +51,12 @@ bool parse(const char* text, size_t len, const char** why) {
         if (start && !s.on_invoke && !eq(start, "boot")) return false;
         ++g_count;
     }
+    // 提到的是放不下的那幾支：當作沒寫
+    auto left_out = [&](const char* name) { for (auto* e = root->first_child; g_left_out && e; e = e->next_sibling) if (const char* n = a.xml_attr(e, "name"); n && eq(n, name) && find(n) < 0) return true; return false; };
     int id = 0;
     for (auto* e = root->first_child; e; e = e->next_sibling) {
         if (!eq(a.xml_local(e->tag), "service")) continue;
+        if (id == g_count) break;
         for (auto* c = e->first_child; c; c = c->next_sibling) {
             if (eq(a.xml_local(c->tag), "need")) {
                 *why = "<need> knows console, trace, klog, debug, screen and devices, for one service each, and scene";
@@ -98,6 +101,7 @@ bool parse(const char* text, size_t len, const char** why) {
             if (!send && !calls && !eq(a.xml_local(c->tag), "invoke")) return false;
             const char* to = a.xml_attr(c, "to");
             const int t = to ? find(to) : -1;
+            if (to && left_out(to)) continue;
             if (calls) {
                 *why = "<call to=…> must name another service";
                 if (t < 0 || t == id) return false;
@@ -128,6 +132,7 @@ bool parse(const char* text, size_t len, const char** why) {
             for (; *after && *after != ' ' && n < 31; ++after) one[n++] = *after;
             one[n] = 0;
             if (!n) break;
+            if (left_out(one)) continue;
             const int t = find(one);
             if (t < 0 || g_services[t].on_invoke) return false;
             g_services[id].after |= bit(t);
@@ -188,6 +193,11 @@ uint32_t crc(const Entry& e) {
 }
 } // namespace
 
+void service_boot_files(int id) {
+    Service& s = g_services[id];
+    s.elf = find_file("services/", s.name, ".elf");
+    s.statemap = find_file("services/", s.name, ".statemap");
+}
 void read_services() {
     const char* why = nullptr;
     const FileInfo* f = find_file("services.xml");
@@ -195,10 +205,10 @@ void read_services() {
         if (f && !g_have_told) Line().s("[z-init] services.xml: ").s(why).s("; using the built-in list").end();
         if (!parse(zi_services_begin, size_t(zi_services_end - zi_services_begin), &why)) g_count = 0;
     }
+    if (g_left_out && !g_have_told) Line().s("[z-init] services.xml: full, only ").d(uint64_t(kMaxServices)).s(" services fit; the last ").d(uint64_t(g_left_out)).s(" are left out").end();
     for (int i = 0; i < g_count; ++i) {
         Service& s = g_services[i];
-        s.elf = find_file("services/", s.name, ".elf");
-        s.statemap = find_file("services/", s.name, ".statemap");
+        service_boot_files(int(&s - g_services));
         s.chart = find_file("services/", s.name, ".scxml");
     }
 }

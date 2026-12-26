@@ -81,6 +81,7 @@ enum class DebugOp : uint8_t {
     Sync,             // MR2 = 第幾格窗口：那一頁的程式改過了
     Event,            // MR2–MR7 = 事件名稱：送給它的主圖
     Reload,           // MR2 = 幾個 byte（在 kStageVa）：換成這張狀態圖，重啟它。回覆 MR1 = 新的原文的實體位址。失敗：讀不懂、名稱不同、太大，舊的照用
+    Text,             // 它內建的圖現在在哪裡：回覆 MR1 = 原文的實體位址、MR2 = 幾個 byte。換過版的和開機時的不一樣
 };
 // z-init → z-debugd：service.fault、service.trap、service.held、service.up、service.gone（service.proto）
 // z-debugd → z-init（ToInit）：target.hold、target.resume、target.done、cmd.restart（target.proto、cmd.proto）。圖在 z-service.scxml、z-target.scxml
@@ -119,7 +120,9 @@ template <uint32_t N> int term_get(const volatile uint8_t (&ring)[N], const vola
 // 回覆 MR1 = ManageResult、MR2 = Manage::text 有幾個字、MR3 = 數字
 constexpr uint32_t kCallManage = 3;
 constexpr uint32_t kManageCheck = 0x100;  // 只檢查能不能做、要不要先問，不做
-enum class ManageOp : uint8_t { Ps = 1, State, Send, Kill, Restart, Gdb, Log, Job, Cancel, Devices };
+enum class ManageOp : uint8_t { Ps = 1, State, Send, Kill, Restart, Gdb, Log, Job, Cancel, Devices,
+    Stage,     // 交檔案：arg = 服務 種類（elf、map、chart），MR2 = 從第幾個 byte | 幾個 << 32，內容在 text。從 0 開始就是重新交
+    Reload, Update, Rollback };
 enum class ManageResult : uint8_t {
     Ok,        // 做了；text 是結果
     Confirm,   // 要先問：text 說會影響什麼，MR3 = 檢查碼，同意以後放在 MR2 再叫一次

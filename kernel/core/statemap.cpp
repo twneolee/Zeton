@@ -20,7 +20,7 @@ bool init(const BootInfo& bi) {
     g_entries = nullptr;
     g_count = 0;
     for (uint32_t i = 0; i < bi.boot_module_count; ++i) {
-        const BootModule& m = bi.modules[i];
+        const BootModule& m = boot_module(bi, i);
         if (!nameIs(m.name, "kernel.statemap")) continue;
         if (m.size < sizeof(StatemapHeader)) return false;
         auto* h = static_cast<const StatemapHeader*>(mm::p2v(m.base));

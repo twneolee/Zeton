@@ -10,7 +10,7 @@
 #         <架構>-stress       服務重啟 1000 次、<invoke> 1000 次、在隨機的位置弄死主 z-init 300 次（平常是 50、50、20）
 #         <架構>-bothdead     主、備 z-init 都死：kernel 印出兩隻的故障、停住（出貨版重開機）
 #         <架構>-chart        開機檔換一份 z-demo.scxml：用新的；-badchart：缺了程式要的 state，退回內建的；-badxml：services.xml 壞掉，用內建清單
-#         <架構>-many         多 30 支服務，排在最前面（z-demo 是第 38 支）：編號超過 32 也要一樣對
+#         <架構>-many         清單放到 66 支：64 支都起得來，多的 2 支說滿了；原本的排在最後面，編號超過 32 也要一樣對
 #         <架構>-initchart    z-init 自己的兩張圖換成開機檔的；-badinit：換成壞掉的，要退回內建的
 #         <架構>-nokernelchart、-badkernelchart   開機檔沒有 kernel.scxml、讀不懂：用映像裡內建的，一樣開到 idle
 #     init 會從使用者空間印出「ok 編號 - 名稱」，正常開機的情境都要全部通過
@@ -35,7 +35,7 @@ BREW="$(brew --prefix 2>/dev/null || echo /usr/local)/share/qemu"
 fw() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; }
 
 KERNEL_OK='\[kern\] init complete, idle'
-CHECKS=89   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
+CHECKS=90   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
   esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$REL$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$REL$arch/esp"; return 1; }
@@ -57,14 +57,15 @@ PY
     *-stress) echo 1 > "$esp/Zeton/services/stress" ;;
     *-bothdead) echo 1 > "$esp/Zeton/services/die" ;;
     *-many) python3 - "$esp/Zeton" <<'PY' || return 1
-import sys
-d = sys.argv[1] + '/services'; elf = open(d + '/z-echo.elf', 'rb').read(); extra = ''
-for i in range(30):
-    n = 'z-m%03d' % i
+import re, sys
+d = sys.argv[1] + '/services'; elf = open(d + '/z-echo.elf', 'rb').read()
+x = sys.argv[1] + '/services.xml'; s = open(x, encoding='utf-8').read()
+def make(n):
+    n = 'z-m%03d' % n
     open('%s/%s.elf' % (d, n), 'wb').write(elf.replace(b'z-echo\0', n.encode() + b'\0'))
-    extra += '  <service name="%s" priority="20"/>\n' % n
-x = sys.argv[1] + '/services.xml'; s = open(x, encoding='utf-8').read(); at = s.index('  <service name="z-debugd"')
-open(x, 'w', encoding='utf-8').write(s[:at] + extra + s[at:])
+    return '  <service name="%s" priority="20"/>\n' % n
+have = len(re.findall(r'^  <service ', s, re.M)); at = s.index('  <service name="z-debugd"'); end = s.index('</services>')
+open(x, 'w', encoding='utf-8').write(s[:at] + ''.join(make(i) for i in range(64 - have)) + s[at:end] + make(900) + make(901) + s[end:])
 PY
       ;;
     *-chart) sed 's/label="pong"/label="replaced chart"/' "$ROOT/services/demo/z-demo.scxml" > "$esp/Zeton/services/z-demo.scxml" ;;
@@ -164,7 +165,7 @@ PY
   case "$name" in
     *-bothdead) grep -aq 'z-init is gone' "$log" && { [ -n "$REL" ] && [ -n "$gone" ] || grep -aq '\[kern\] halted' "$log"; } && [ "$(grep -ac '\[fault\] thread .*exec\|\[fault\] thread .*write' "$log")" -ge 2 ] || { echo "失敗 $name：兩隻 z-init 都死了，kernel 沒有停住（出貨版：重開機）或沒印出原因"; tail -n 8 "$log"; return 1; } ;;
     *-chart) grep -aq 'z-demo chart: replaced' "$log" && grep -aq '\[z-demo\] replaced chart' "$log" || { echo "失敗 $name：沒有用替換的圖"; return 1; } ;;
-    *-many) grep -aq '\[z-init\] 41 services' "$log" && ! grep -aq 'z-m0.*\(fault\|refused\|no memory\)' "$log" || { echo "失敗 $name：不是 41 支服務，或多的那幾支起不來"; return 1; } ;;
+    *-many) grep -aq '\[z-init\] 64 services' "$log" && grep -aq 'only 64 services fit; the last 2 are left out' "$log" && ! grep -aq 'z-m900' <(grep -a '^\[z-init\]' "$log") && ! grep -aq 'z-m0.*\(fault\|refused\|no memory\)' "$log" || { echo "失敗 $name：應該是 64 支都起得來、多的 2 支說滿了"; return 1; } ;;
     *-badchart) grep -aq 'z-demo chart: built-in (missing state: crash)' "$log" || { echo "失敗 $name：缺 state 的圖應該退回內建的"; return 1; } ;;
     *-initchart) grep -aq 'using services/z-init.scxml' "$log" && grep -aq 'using services/z-service.scxml' "$log" || { echo "失敗 $name：z-init 沒有用替換的圖"; return 1; } ;;
     *-badinit) grep -aq 'services/z-init.scxml: .*built-in' "$log" && grep -aq 'services/z-service.scxml: missing state: held; using the built-in' "$log" || { echo "失敗 $name：壞掉的圖應該退回內建的"; return 1; } ;;

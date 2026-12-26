@@ -21,6 +21,7 @@ constexpr Rule kRules[] = {
     {ManageOp::Kill, "kill", true, true, true},    {ManageOp::Restart, "restart", true, false, true}, {ManageOp::Gdb, "gdb", true, true, true},
     {ManageOp::Log, "log", true, false, false},    {ManageOp::Job, "job", false, false, false},    {ManageOp::Cancel, "cancel", false, false, false},
     {ManageOp::Devices, "dev", false, false, false},
+    {ManageOp::Stage, "stage", true, false, true}, {ManageOp::Reload, "reload", true, false, true}, {ManageOp::Update, "update", true, true, true}, {ManageOp::Rollback, "rollback", true, true, true},
 };
 constexpr int kInit = kMaxServices;  // kill z-init：不是服務，但測試要弄得死
 bool g_die = false;                  // 回覆以後再死
@@ -49,6 +50,7 @@ struct Row {                         // 對齊欄位
     explicit Row(Text& x) : t(x), from(x.n) {}
     Row& pad(uint32_t col) { while (t.n < t.cap && t.n - from < col) t.c(' '); return *this; }
 };
+const char* doing(uint8_t op) { return ManageOp(op) == ManageOp::Update ? "換版 " : ManageOp(op) == ManageOp::Rollback ? "退回舊版 " : "重新啟動 "; }
 const char* user_name(uint8_t u) { return u == kAdmin ? "admin" : u == kGuest ? "guest" : "?"; }
 const char* name_of(int id) { return id == kInit ? "z-init" : g_services[id].name; }
 bool active(const Job& j) { return j.step == JobStep::Noted || j.step == JobStep::Acting; }
@@ -73,7 +75,7 @@ void ps(Text& t, uint8_t user) {
     for (const Job& j : table().job) {
         if (!sane(j) || !active(j)) continue;
         if (j.user != user && user != kAdmin) t.s("（").s(g_services[j.target].name).s(" 有人在用）\n");
-        else t.s("工作 ").d(j.id).s("：正在重新啟動 ").s(g_services[j.target].name).s("（").s(user_name(j.user)).s(" 下的）\n");
+        else t.s("工作 ").d(j.id).s("：正在").s(doing(j.op)).s(g_services[j.target].name).s("（").s(user_name(j.user)).s(" 下的）\n");
     }
 }
 void show_state(Text& t, int id) {
@@ -176,11 +178,11 @@ bool event_name(const char* s) {
     return n && !svc::reserved(s);
 }
 
-ManageResult start_restart(Text& t, uint8_t user, int target, uint64_t& number) {
+ManageResult start_job(Text& t, uint8_t user, ManageOp op, int target, uint64_t& number) {
     Job* free = nullptr;
     for (Job& j : table().job) {
-        if (sane(j) && j.step == JobStep::Noted && j.target == target && j.user == user) { number = j.id; return ManageResult::Started; } // 剛剛那一次：回覆沒收到，重送的
-        if (sane(j) && active(j) && j.target == target) { t.s(g_services[target].name).s(" 正在被別的命令重新啟動（工作 ").d(j.id).s("），等它做完再試；打 ps 看得到"); return ManageResult::Busy; }
+        if (sane(j) && j.step == JobStep::Noted && j.target == target && j.user == user && j.op == uint8_t(op)) { number = j.id; return ManageResult::Started; } // 剛剛那一次：回覆沒收到，重送的
+        if (sane(j) && active(j) && j.target == target) { t.s(g_services[target].name).s(" 正在").s(doing(j.op)).s("（工作 ").d(j.id).s("），等它做完再試；打 ps 看得到"); return ManageResult::Busy; }
         if (!sane(j) || !active(j)) if (!free || !sane(j) || (sane(*free) && j.id < free->id)) free = &j;
     }
     if (!free) { t.s("同時在做的工作太多了，等一下再試；打 ps 看有哪些"); return ManageResult::Busy; }
@@ -190,7 +192,7 @@ ManageResult start_restart(Text& t, uint8_t user, int target, uint64_t& number) 
     table().next_job = id ? id : 1;
     free->id = table().next_job;
     free->user = user;
-    free->op = uint8_t(ManageOp::Restart);
+    free->op = uint8_t(op);
     free->target = uint8_t(target);
     free->tries = free->why = 0;
     svc::fence();
@@ -199,13 +201,18 @@ ManageResult start_restart(Text& t, uint8_t user, int target, uint64_t& number) 
     return ManageResult::Started;
 }
 ManageResult job_result(Text& t, uint8_t user, uint64_t number, bool cancel) {
-    static const char* const why[] = {"", "一直當掉，已經放棄了", "30 秒還沒準備好", "還沒開始就取消了", "它沒有在跑，也叫不起來"};
+    static const char* const why[] = {"", "一直當掉，已經放棄了", "30 秒還沒準備好", "還沒開始就取消了", "它沒有在跑，也叫不起來", "新版不能用，已經退回原來的。別的服務沒有受影響", "正在換另一支服務，等它試用完（30 秒）再試"};
     for (Job& j : table().job) {
         if (!sane(j) || j.id != number || (j.user != user && user != kAdmin)) continue; // 別人的：當作沒有
         if (cancel && j.step == JobStep::Noted) { j.why = 3; j.step = JobStep::Failed; }
-        t.s("重新啟動 ").s(g_services[j.target].name).s("：");
-        if (j.step == JobStep::Done) { t.s("做完了，現在是第 ").d(table().e[j.target].generation).s(" 代"); return ManageResult::Done; }
-        if (j.step == JobStep::Failed) { t.s(why[j.why < 5 ? j.why : 0]); if (j.why == 1 || j.why == 2 || j.why == 4) t.s("。打 state ").s(g_services[j.target].name).s(" 看它最後做了什麼"); return ManageResult::Failed; }
+        const auto op = ManageOp(j.op);
+        t.s(doing(j.op)).s(g_services[j.target].name).s("：");
+        if (j.step == JobStep::Done) {
+            if (op == ManageOp::Update) t.s("換好了，現在是版本 ").s(version_of(j.target, false)).s("。先試用 30 秒，一直當掉會自動退回。\n只換在記憶體裡：重開機就回到磁碟上的版本");
+            else t.s("做完了，現在是第 ").d(table().e[j.target].generation).s(" 代");
+            return ManageResult::Done;
+        }
+        if (j.step == JobStep::Failed) { t.s(why[j.why < 7 ? j.why : 0]); if (j.why == 1 || j.why == 2 || j.why == 4) t.s("。打 state ").s(g_services[j.target].name).s(" 看它最後做了什麼"); return ManageResult::Failed; }
         t.s(cancel ? "已經在重新啟動，會做完" : life_state(j.target)); // 換到一半不能停：做的人自己收好
         return ManageResult::Running;
     }
@@ -236,7 +243,7 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
             return ManageResult::Absent;
         }
         const bool on = target == kInit ? role_in("supervise") : life_in(target, "running") || life_in(target, "held");
-        if (!on && op != ManageOp::State && op != ManageOp::Restart) { t.s(name_of(target)).s(" 沒有在跑（").s(target == kInit ? "?" : life_state(target)).s("）。打 restart ").s(name_of(target)).s(" 讓它重新啟動"); return ManageResult::Absent; }
+        if (!on && op != ManageOp::State && op != ManageOp::Restart && op != ManageOp::Stage && op != ManageOp::Rollback) { t.s(name_of(target)).s(" 沒有在跑（").s(target == kInit ? "?" : life_state(target)).s("）。打 restart ").s(name_of(target)).s(" 讓它重新啟動"); return ManageResult::Absent; }
         if (op == ManageOp::Restart && g_services[target].on_invoke && !table().e[target].owner) { t.s(name_of(target)).s(" 要由別的服務叫起來，不能自己啟動"); return ManageResult::Absent; }
         if (op == ManageOp::Gdb && g_services[target].need & kNeedDebug) { t.s(name_of(target)).s(" 就是負責除錯的，看不了自己。換一支試試"); return ManageResult::BadArgs; }
         if (op == ManageOp::Send && !event_name(more)) { t.s("「").typed(more).s("」不能當 event 送：只能用英文、數字、. - _，而且 done、error、peer 開頭的只有系統能送。例如 send ").s(name_of(target)).s(" ping"); return ManageResult::BadArgs; }
@@ -250,8 +257,28 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
             if (number != code) { t.s(name_of(target)).s(" 剛剛又重新啟動過，和你同意的時候不一樣了。請再下一次命令"); return ManageResult::Changed; }
         }
     }
+    if (op == ManageOp::Stage) {
+        const char* no = stage(*more == 'c' ? 'c' : *more == 'm' ? 'm' : 'e', uint32_t(number), t.p, uint32_t(number >> 32) < t.cap ? uint32_t(number >> 32) : t.cap);
+        if (no) { t.s(no); return ManageResult::Busy; }
+        return ManageResult::Ok;
+    }
+    if (op == ManageOp::Update) { // 新版拿到的權能照清單，不會因為換版變多
+        if (const char* no = staged_problem(target)) { t.s("這個檔案不能用：").s(no); return ManageResult::BadArgs; }
+        const uint64_t code = confirm_code(op, target) ^ uint64_t(staged_sum()) << 8;
+        if (check || !number) {
+            number = code;
+            t.s("把 ").s(g_services[target].name).s(" 換成新的檔案（版本 ").s(version_of(target, false)).s(" → ").s(version_of(target, true)).s("），它會重新啟動一次").s(breaks_terminal(target) ? "，終端機會斷一下" : "").s("；權限不變");
+            return ManageResult::Confirm;
+        }
+        if (number != code) { t.s("檔案或服務和你同意的時候不一樣了。請再下一次命令"); return ManageResult::Changed; }
+    }
+    if (op == ManageOp::Rollback && !rollback_possible(target)) { t.s(g_services[target].name).s(" 沒有上一版可以退回"); return ManageResult::BadArgs; }
     if (check) return ManageResult::Ok;
     switch (op) {
+    case ManageOp::Reload:
+        if (!staged_chart(target)) { t.s("這張圖不能用，沒有換（打 log 看原因）"); return ManageResult::BadArgs; }
+        t.s("換好了，用新的圖重新啟動。只換在記憶體裡：重開機就回到原來的");
+        return ManageResult::Ok;
     case ManageOp::Ps: ps(t, user); return ManageResult::Ok;
     case ManageOp::State: show_state(t, target); return ManageResult::Ok;
     case ManageOp::Send:
@@ -263,12 +290,15 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
         else kill_service(target);
         t.s("弄當掉 ").s(name_of(target)).s(" 了，會照平常的方式回來");
         return ManageResult::Ok;
-    case ManageOp::Restart: return start_restart(t, user, target, number);
+    case ManageOp::Update:
+    case ManageOp::Rollback:
+    case ManageOp::Restart: return start_job(t, user, op, target, number);
     case ManageOp::Gdb: number = svc::number_of_index(uint32_t(target)); return ManageResult::Ok;
     case ManageOp::Log: number = log_text(t, number); return ManageResult::Ok;
     case ManageOp::Devices: devices(t); return ManageResult::Ok;
     case ManageOp::Job: return job_result(t, user, number, false);
     case ManageOp::Cancel: return job_result(t, user, number, true);
+    case ManageOp::Stage: break;
     }
     return ManageResult::BadArgs;
 }
@@ -306,7 +336,7 @@ bool note_restart(int id) {
     char none[1];
     Text t{none, 0};
     uint64_t number = 0;
-    return start_restart(t, kAdmin, id, number) == ManageResult::Started;
+    return start_job(t, kAdmin, ManageOp::Restart, id, number) == ManageResult::Started;
 }
 bool jobs_active() {
     for (const Job& j : table().job) if (sane(j) && active(j)) return true;
@@ -324,7 +354,15 @@ void manage_tick() {
             j.tries = 1;
             svc::fence();
             j.step = JobStep::Acting;
-            restart(j.target);
+            const auto op = ManageOp(j.op);
+            if (op == ManageOp::Restart) restart(j.target);
+            else if (!(op == ManageOp::Update ? update_begin(j.target) : rollback_begin(j.target))) { j.why = 6; j.step = JobStep::Failed; }
+            continue;
+        }
+        if (ManageOp(j.op) == ManageOp::Update) { // 新版準備好了，或退回來了
+            if (update_ready(j.target)) j.step = JobStep::Done;
+            else if (update_in("idle") && (update_failed() || now() - j.since > 2 * g_info->clock_hz)) { j.why = 5; j.step = JobStep::Failed; }
+            else if (now() - j.since > 60 * g_info->clock_hz) { j.why = 2; j.step = JobStep::Failed; }
             continue;
         }
         if (e.generation != j.generation && e.state == State::Running) { j.step = JobStep::Done; continue; }

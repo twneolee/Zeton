@@ -191,8 +191,8 @@ void board_draw() {
     t.put(row++, kDim);
     put(row++, "", kText);
     put(row++, "service         status      state                   events  restarts", kDim);
-    // 放不下全部時（最少留 kLogLeast 行日誌），從後面收起好好的那幾支：有事的一定看得到
-    const int fit = int(p.rows) - int(row) - int(kLogLeast) - 2;
+    // 放不下全部時（最少留 kLogLeast 行日誌、5 行 state 清單），從後面收起好好的那幾支：有事的一定看得到。分頁是 P6
+    const int fit = int(p.rows) - int(row) - int(kLogLeast) - 2 - 5;
     uint64_t hidden = 0;
     int hide = g_count > fit ? g_count - fit + 1 : 0; // 多收一支，留一行說收了幾支
     for (int id = g_count; id-- && hide;) if (table().e[id].state == State::Running || table().e[id].state == State::Off) { hidden |= bit(id); --hide; }

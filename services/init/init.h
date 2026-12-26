@@ -73,7 +73,9 @@ constexpr uint32_t kTerm = kManage + kMaxServices;              // 每支有終�
 constexpr uint32_t kTablePage = kTerm + kMaxServices, kTablePages = 2;       // 服務表
 constexpr uint32_t kScenePage = kTablePage + kTablePages, kScenePages = svc::kScenePages; // 現場頁：重啟以前寫，AI 三支看
 constexpr uint32_t kWherePages = kScenePage + kScenePages, kWhereCount = 16; // 每支服務的頁框各對映在哪裡
-constexpr uint32_t kSharedEnd = kWherePages + kWhereCount;
+constexpr uint32_t kImageTable = kWherePages + kWhereCount;       // 服務換版的紀錄（update.cpp）
+constexpr uint32_t kImage = kImageTable + 1, kImages = 8, kImageBits = 19, kImagePages = 1u << (kImageBits - 12); // 換上去的原檔：一塊 512 KB，切成連續的頁
+constexpr uint32_t kSharedEnd = kImage + kImages * (1 + kImagePages);
 constexpr uint32_t kServiceSlots = 12288, kSlotsPer = 256;      // 每支服務自己的，到 28672
 static_assert(kSharedEnd <= kServiceSlots && kServiceSlots + kMaxServices * kSlotsPer <= abi::kSlotImage);
 constexpr uint32_t kSlotsPerInstance = 2048;
@@ -107,6 +109,7 @@ constexpr uint64_t kBoardVa = 0x2A100000;
 constexpr uint64_t kSceneVa = 0x2A110000;
 constexpr uint64_t kKlogTextVa = 0x2A010000;   // 核心日誌環的內容
 constexpr uint64_t kDevicesVa = 0x2A380000; // 裝置表那 11 頁
+constexpr uint64_t kImageTableVa = 0x2A3F0000, kImageVa = 0x2B000000; // 換上去的原檔（update.cpp）
 constexpr uint64_t kStepVa = 0x2AA00000;       // 照 Step 做事時，裝置暫存器暫時對映在這裡（小的）；大的在後面 2 MB
 constexpr uint64_t kManageVa = 0x2A300000;     // + 服務編號 × 0x1000
 constexpr uint64_t kFlightVa = 0x2A400000;     // 要看哪支服務的飛行紀錄才對映
@@ -375,6 +378,28 @@ bool fix_in(const char* state);
 void fix_propose(int from, int id);
 void fix_fault(int id);           // 這支服務當掉了
 void fix_tick();
+// update.cpp：服務換版（§4.4）。字串都是給使用者看的；nullptr = 沒問題
+bool update_init();
+void update_start();
+void update_fault(int id);
+void update_tick();
+bool update_in(const char* state);
+bool update_failed();             // 上一次換版退回來了
+bool update_ready(int id);        // 新版跑起來了，試用中
+int update_target();
+bool images_map();
+void images_apply();              // 接手以後：照紀錄換回各支服務現在用的原檔
+const uint8_t* image_data(const FileInfo* f);
+const char* stage(char what, uint32_t at, const volatile char* from, uint32_t size);
+const char* staged_problem(int id);
+uint32_t staged_sum();
+bool staged_chart(int id);
+const char* version_of(int id, bool staged);
+bool update_begin(int id);
+bool rollback_possible(int id);
+bool rollback_begin(int id);
+void service_boot_files(int id);  // 用開機檔的那一份（table.cpp）
+bool check_elf(Elf e, unsigned max_pages); // 只檢查，不載入
 
 // ---- manage.cpp ----
 void on_manage(int id, const Msg& m); // <manage> 的服務送來的 Call

@@ -12,10 +12,11 @@ using namespace zeton;
 
 class lister {
   public:
-    enum class What : uint8_t { None, Ls, Cat, Find };
+    enum class What : uint8_t { None, Ls, Cat, Find, Send }; // Send：把檔案交給 z-init（reload、update）
     enum class Step : uint8_t { More, Done, Failed }; // More：還有，等一下再叫
     void begin(What what, const char* about);
     Step go(char* text, uint32_t cap, uint32_t& size); // 接著寫進 text
+    bool send(const char* service, const char* kind, const char* from, char* text, uint32_t cap, uint32_t& size); // 整份交過去。false = text 是原因
     void stop();                      // 中途不做了：開著的檔案關掉
 
   private:
@@ -49,6 +50,8 @@ class session {
     uint64_t next = 0;                // 下次什麼時候問
     bool stopping = false;
     lister files;
+
+    bool fetch(char* const* word, uint32_t count); // 先把檔案整份讀進記憶體
 
     char text[4096] = {};             // 要印的結果
     uint32_t size = 0, sent = 0;

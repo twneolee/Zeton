@@ -203,7 +203,7 @@ class service {
             const int id = static_cast<service*>(self)->id;
             const svc::Body body = zt::fill("service", self, ev);
             if (eq(to, "#z-debugd")) tell_debugd(id, ev, body);
-            else if (eq(to, "#_fix")) fix_fault(id);
+            else if (eq(to, "#_fix")) { fix_fault(id); update_fault(id); }
             else if (const int ai = find_service(to + 1); ai >= 0 && ai != id && life_in(ai, "running")) send_event(ai, ev, body); // #z-taiji
         };
         *why = "out of memory";
@@ -348,6 +348,7 @@ void life_tick() {
     check_printer();
     check_debugd();
     fix_tick();
+    update_tick();
     manage_tick();
     for (int id = 0; id < g_count; ++id) {
         if (g_services[id].device[0] && life_in(id, "waiting") && deps_ready(id)) life_event(id, "deps.ready");
@@ -380,6 +381,7 @@ void life_services() {
 // takeover.check：表的內容不直接相信。檢查碼不對，或停在「準備」的那一筆就是可疑的——害死前一隻的多半就是它
 void check_table() {
     uint32_t suspects = 0;
+    images_apply();
     for (int id = 0; id < g_count; ++id) {
         Entry& e = entry(id);
         const bool good = sound(e);

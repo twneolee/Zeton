@@ -43,8 +43,8 @@ inline bool logbox_valid(const LogBox* b) {
 
 // 開機模組裡的 logbox（實體位址）；0 = 沒有。early.cpp 在開分頁前也用，所以不能靠全域變數
 inline uint64_t find_logbox(const BootInfo& bi) {
-    for (uint32_t i = 0; i < bi.boot_module_count && i < kMaxBootModules; ++i) {
-        const BootModule& m = bi.modules[i];
+    for (uint32_t i = 0; i < bi.boot_module_count && i < kMaxAllModules; ++i) {
+        const BootModule& m = boot_module(bi, i);
         const char* n = m.name;
         if (n[0] == 'l' && n[1] == 'o' && n[2] == 'g' && n[3] == 'b' && n[4] == 'o' && n[5] == 'x' && !n[6] &&
             m.size == kLogBoxBytes && !(m.base & (kLogBoxBytes - 1))) return m.base;

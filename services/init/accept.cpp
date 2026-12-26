@@ -224,6 +224,14 @@ void check_devices() {
     check("devices are found once, and every one of them can be stopped", ok);
 }
 
+// 清單上開機就要啟動的都起來了（清單放滿 64 支時也一樣）
+void check_everyone() {
+    const auto up = [] { for (int i = 0; i < g_count; ++i) if (!g_services[i].on_invoke && g_services[i].elf && !life_in(i, "running")) return i; return -1; };
+    const bool ok = until([&] { return up() < 0; }, 10000);
+    if (!ok) Line().s("[z-init] ").s(g_services[up()].name).s(" is not running").end();
+    check("every service in the list is running", ok);
+}
+
 void run_services() {
     table().tried = ~0ull; // 前面故意弄壞很多次：先不要讓 AI 換圖，check_ai 才開
     check("a service runs its own statechart in its own address space", idle() && status_of(demo).configuration == 2);
@@ -365,6 +373,7 @@ void run_services() {
     if (dbg >= 0) check_stops();
     check_reload();
     if (gfx >= 0) check_screen();
+    check_everyone();
     check_devices();
     if (taiji >= 0 && yang >= 0 && yin >= 0) check_ai();
     table().tried = 0;

@@ -65,6 +65,39 @@ void lister::stop() {
     file = 0;
     what = What::None;
 }
+bool lister::send(const char* service, const char* kind, const char* from, char* text, uint32_t cap, uint32_t& size) {
+    Out o{text, cap, size};
+    static api::open_request q;
+    q = {};
+    for (uint32_t i = 0; from[i] && i < 255; ++i) q.path[i] = from[i];
+    api::open_reply f;
+    auto c = zt::call<api::open>("z-fsd", q, f);
+    if (c != zt::Called::Ok || f.result) { o.s(from); o.s("："); o.s(problem(c, f.result)); o.s("\n"); return false; }
+    char arg[64];
+    uint32_t n = 0;
+    for (const char* s : (const char* const[]){service, " ", kind}) while (*s && n < sizeof arg - 1) arg[n++] = *s++;
+    arg[n] = 0;
+    auto* page = reinterpret_cast<svc::Manage*>(svc::kManageVa);
+    bool good = f.size;
+    if (!good) o.s("這是空的檔案\n");
+    for (uint64_t at = 0; good && at < f.size;) {
+        api::read_reply r;
+        c = zt::call<api::read>("z-fsd", {.file = f.file, .count = svc::kCallData, .offset = at}, r);
+        if (c != zt::Called::Ok || r.result || !r.count) { o.s(problem(c, r.result)); o.s("\n"); good = false; break; }
+        const uint8_t* data = zt::call_data("z-fsd");
+        for (uint32_t k = 0; good && k < r.count;) {
+            const uint32_t part = r.count - k < sizeof page->text ? r.count - k : uint32_t(sizeof page->text);
+            for (uint32_t i = 0; i < part; ++i) static_cast<volatile char*>(page->text)[i] = char(data[k + i]);
+            const auto m = zt::manage(svc::ManageOp::Stage, arg, (at + k) | uint64_t(part) << 32);
+            if (m.result != svc::ManageResult::Ok) { for (uint32_t i = 0; i < m.size; ++i) if (size < cap - 2) text[size++] = m.text[i]; o.s("\n"); good = false; }
+            k += part;
+        }
+        at += r.count;
+    }
+    api::close_reply done;
+    zt::call<api::close>("z-fsd", {.file = f.file}, done);
+    return good;
+}
 lister::Step lister::go(char* text, uint32_t cap, uint32_t& size) {
     Out o{text, cap, size};
     static api::list_reply a;

@@ -17,13 +17,24 @@ bool announce(uint32_t id, uint32_t from) { // 面板看到同一個編號再登
     const auto& e = dir().e[id];
     const bool live = from == 1 && g_live[id].phys;
     from = from == 1 && e.text[1] ? 1 : 0;
-    const uint64_t text = live ? g_live[id].phys : e.text[from];
+    uint64_t text = live ? g_live[id].phys : e.text[from];
+    uint32_t size = live ? g_live[id].size : e.size[from];
+    if (!from && !live) { // 內建的：可能換過版，原文在別的地方
+        sys::Msg m;
+        abi::Status r;
+        do { // z-init 換人了就重送
+            m.tag = uint64_t(svc::kCallDebug) << 32 | 1;
+            m.mr[0] = uint64_t(svc::DebugOp::Text) | uint64_t(svc::number_of_index(id)) << 8;
+            r = sys::ipc(abi::Op::Call, svc::kSlotInit, m);
+        } while (r == abi::Status::Aborted);
+        if (r == abi::Status::Ok && !(m.tag >> 32)) { text = m.mr[0]; size = uint32_t(m.mr[1]); }
+    }
     g_seen[id].known = text;
     if (!g_seen[id].known) return false;
     put(uint8_t(trace::Type::Register), 1);
     put(kFirstChart + id, 1);
     put(text, 8);
-    put(live ? g_live[id].size : e.size[from], 4);
+    put(size, 4);
     puts(e.name, 32);
     commit();
     return true;

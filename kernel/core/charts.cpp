@@ -86,7 +86,7 @@ void invoke(void*, int, const char* id, const char* type, const char* src) {
 scxml::Chart* load(const BootInfo& bi, const char** why) {
     const char* problem = "not in the boot files";
     for (uint32_t i = 0; i < bi.boot_module_count && !g_kernel; ++i)
-        if (const BootModule& m = bi.modules[i]; scxml::str_eq(m.name, "kernel.scxml")) g_kernel = open(0, static_cast<const char*>(mm::p2v(m.base)), m.size, "kernel", &problem);
+        if (const BootModule& m = boot_module(bi, i); scxml::str_eq(m.name, "kernel.scxml")) g_kernel = open(0, static_cast<const char*>(mm::p2v(m.base)), m.size, "kernel", &problem);
     *why = g_kernel ? nullptr : problem;
     if (const zt::ChartText* t = builtin("kernel.scxml"); t && !g_kernel) g_kernel = open(0, t->begin, uint64_t(t->end - t->begin), "kernel", &problem);
     return g_kernel;

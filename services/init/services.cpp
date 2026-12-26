@@ -390,6 +390,14 @@ bool debug_op(int dbg, svc::DebugOp op, int id, Msg& m) {
     }
     case svc::DebugOp::Page: return debug_page(dbg, id, m.mr[1], uint32_t(m.mr[2]), m.mr[3]);
     case svc::DebugOp::Sync: return m.mr[1] < svc::kWindows && call(kDebugCopy + uint32_t(m.mr[1]), Method::SyncCode) == Status::Ok;
+    case svc::DebugOp::Text: {
+        const Service& s = g_services[id];
+        uint64_t at = 0, size = 0;
+        if (!s.elf || !main_chart({file_data(s.elf), s.elf->size}, &at, &size)) return false;
+        m.mr[0] = s.elf->phys + at;
+        m.mr[1] = size;
+        return true;
+    }
     case svc::DebugOp::Event: {
         char name[48];
         for (int i = 0; i < 48; ++i) name[i] = char(m.mr[1 + i / 8] >> (8 * (i % 8)));
@@ -410,8 +418,9 @@ void on_debug(int id, Msg& m) {
     const bool ok = g_services[id].need & kNeedDebug && who >= 0 && debug_op(id, svc::DebugOp(m.mr[0] & 0xFF), who, m);
     if (who < 0) nobody(id, "a debug call");
     Msg r;
-    r.tag = uint64_t(!ok) << 32 | 1;
+    r.tag = uint64_t(!ok) << 32 | 2;
     r.mr[0] = m.mr[0];
+    r.mr[1] = m.mr[1];
     ipc(Op::Reply, 0, r);
 }
 

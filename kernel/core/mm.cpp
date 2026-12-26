@@ -172,7 +172,7 @@ const char* init(const BootInfo* bi, uint64_t kernel_phys) {
     if (box) klog::attach(static_cast<LogBox*>(p2v(box)), hz);
 
     // 第二輪。BootInfo 還沒對映：先對映它所在的頁才能讀記憶體地圖
-    uint64_t info = g_root.boot_info & ~(kPageSize - 1), info_end = (g_root.boot_info + sizeof(BootInfo) + kPageSize - 1) & ~(kPageSize - 1);
+    uint64_t info = g_root.boot_info & ~(kPageSize - 1), info_end = (g_root.boot_info + kBootInfoSpan + kPageSize - 1) & ~(kPageSize - 1);
     bool have = info >= g_root.frame_lo && info_end <= g_root.frame_hi;
     if (!have && !map_range(kMmioBase + kMmioSize - (info_end - info), info, info_end - info, kProtR)) return g_error;
     arch::tlb_sync_new();

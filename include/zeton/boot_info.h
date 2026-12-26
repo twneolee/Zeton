@@ -51,7 +51,8 @@ struct BootModule {
 };
 
 constexpr uint32_t kMaxMemoryRegions = 256;
-constexpr uint32_t kMaxBootModules = 64;
+constexpr uint32_t kMaxBootModules = 64;     // BootInfo 裡放得下的
+constexpr uint32_t kMaxAllModules = 192;     // 第 65 個起接在 BootInfo 後面（boot_module）：前面的位置不動，舊的 loader、模擬器照樣能用
 
 // ---- 硬體資訊 ----
 // loader 從 ACPI／DTB 解析，模擬器直接填；kernel 自己不解析韌體表格。
@@ -105,5 +106,9 @@ static_assert(__builtin_offsetof(BootInfo, memory) == 64);
 static_assert(__builtin_offsetof(BootInfo, modules) == 6208);
 static_assert(__builtin_offsetof(BootInfo, dtb) == 10304);
 static_assert(sizeof(BootInfo) == 10392);
+
+constexpr uint64_t kBootInfoSpan = sizeof(BootInfo) + (kMaxAllModules - kMaxBootModules) * sizeof(BootModule); // 連同後面接著的
+inline BootModule& boot_module(BootInfo& bi, uint32_t i) { return i < kMaxBootModules ? bi.modules[i] : reinterpret_cast<BootModule*>(&bi + 1)[i - kMaxBootModules]; }
+inline const BootModule& boot_module(const BootInfo& bi, uint32_t i) { return boot_module(const_cast<BootInfo&>(bi), i); }
 
 } // namespace zeton

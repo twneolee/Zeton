@@ -88,7 +88,7 @@ bool new_page(Space& s, uint64_t va, uint8_t rights, const uint8_t* data, size_t
 }
 
 // 只收：靜態、段落頁對齊、沒有同時可寫又可執行的段、全部在 [lo, hi) 裡面
-bool load_elf(Space& s, Elf e, uint64_t* entry, uint64_t lo, uint64_t hi, unsigned max_pages) {
+static bool load_elf(Space* s, Elf e, uint64_t* entry, uint64_t lo, uint64_t hi, unsigned max_pages) {
     const Ehdr* h = header(e);
     if (!h) return false;
     if (h->type != 2 || h->phentsize != sizeof(Phdr)) return fail("not a static executable");
@@ -108,12 +108,15 @@ bool load_elf(Space& s, Elf e, uint64_t* entry, uint64_t lo, uint64_t hi, unsign
         for (uint64_t o = 0; o < p.memsz; o += kPage) {
             if (++pages > max_pages) return fail("too big");
             const uint64_t n = o >= p.filesz ? 0 : p.filesz - o < kPage ? p.filesz - o : kPage;
-            if (!new_page(s, p.vaddr + o, rights, e.p + p.offset + o, n)) return false;
+            if (s && !new_page(*s, p.vaddr + o, rights, e.p + p.offset + o, n)) return false;
         }
     }
     *entry = h->entry;
     return entry_ok || fail("the entry point is not executable");
 }
+
+bool load_elf(Space& s, Elf e, uint64_t* entry, uint64_t lo, uint64_t hi, unsigned max_pages) { return load_elf(&s, e, entry, lo, hi, max_pages); }
+bool check_elf(Elf e, unsigned max_pages) { uint64_t entry; return load_elf(nullptr, e, &entry, svc::kImageMin, svc::kStackTop - 0x200000, max_pages); }
 
 const void* elf_section(Elf e, const char* name, uint64_t* size) {
     const Ehdr* h = header(e);
@@ -175,9 +178,10 @@ const char* missing_state(Elf e, const scxml::Chart* chart) { // section zt_bind
 
 // ---- 開機檔 ----
 namespace {
-const FileInfo* files() { return reinterpret_cast<const FileInfo*>(kInfoVa + (abi::kInitInfoPages - 1) * kPage); }
+const FileInfo* files() { return reinterpret_cast<const FileInfo*>(kInfoVa + (abi::kInitInfoPages - abi::kFilePages) * kPage); }
 }
 const uint8_t* file_data(const FileInfo* f) {
+    if (const uint8_t* p = image_data(f)) return p;
     uint64_t va = kFilesVa;
     for (const FileInfo* i = files(); i != f; ++i) va += uint64_t(i->pages) * kPage;
     return reinterpret_cast<const uint8_t*>(va);

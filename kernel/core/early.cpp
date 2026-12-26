@@ -46,7 +46,7 @@ extern "C" uint64_t zeton_early_map(const BootInfo* bi, uint64_t kphys, uint64_t
         b.map(kvirt + o, kphys + o, rwx);
     }
     uint64_t info = reinterpret_cast<uint64_t>(bi);
-    const uint64_t ends[] = {info, info + sizeof(BootInfo) - 1};
+    const uint64_t ends[] = {info, info + kBootInfoSpan - 1};
     for (uint64_t a : ends) {
         a &= ~(kLargePage - 1);
         b.map(a, a, rwx);

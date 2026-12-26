@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 68 個。
+共 70 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -34,7 +34,7 @@
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `cmd.gdb` | 用 gdb 看一支服務 | `service`：哪一支服務<br>`wire`：走哪一條除錯線，1 是網路；沒說就是序列埠 | 程式裡 | `z-debugd`、`z-wire` |
-| `cmd.restart` | 重啟它 | `service`：哪一支服務 | `z-fix`、`z-gdb`、`z-handover`、`z-screen`、`z-target`、`z-update` | `z-service`、`z-target` |
+| `cmd.restart` | 重啟它 | `service`：哪一支服務 | `z-drain`、`z-fix`、`z-gdb`、`z-handover`、`z-screen`、`z-target`、`z-update` | `z-service`、`z-target` |
 | `cmd.connect` | 打開一條除錯線（netdebug on）；已經開著就重新載入 | `wire`：哪一條，1 是網路 | 程式裡 | `z-wire` |
 | `cmd.disconnect` | 關掉一條除錯線（netdebug off） | `wire`：哪一條，1 是網路 | 程式裡 | `z-wire` |
 | `cmd.memtest` | 閒的時候慢慢測空的記憶體（mem test） | — | 程式裡 | `z-memcheck` |
@@ -55,6 +55,13 @@
 | `disk.lost` | 磁碟在重設，等一下可能回來 | `disk`：第幾顆<br>`times`：第幾次準備好的那次不能用了 | `z-blkd`、`z-stick` | `z-disk` |
 | `disk.gone` | 隨身碟被拔掉 | `disk`：第幾顆<br>`times`：哪一次的那支 | `z-stick` | `z-disk` |
 | `disk.none` | 沒有這顆磁碟，或放棄了 | `disk`：第幾顆 | `z-blkd`、`z-usbblkd` | `z-disk` |
+
+**`drain`**：z-drain 送的：新舊並存的換版，送給同一支服務的兩版
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `drain.start` | 新的連線改給另一版了，做完手上的就好 | `round`：第幾句。再說一次用同一個；收到就抄進狀態頁，z-init 看得到聽到哪一句 | `z-drain` | `z-tlsd` |
+| `drain.undo` | 換回來，又由你收新的連線 | `round`：第幾句。再說一次用同一個；收到就抄進狀態頁，z-init 看得到聽到哪一句 | `z-drain` | `z-tlsd` |
 
 **`fix`**：z-fix 送的：提案的結果
 
@@ -338,6 +345,30 @@
 | event | 什麼時候 |
 |---|---|
 | `error.absent` | 讀到一半不在了；讀寫時才發現不在 |
+
+**`z-drain`**
+
+| event | 什麼時候 |
+|---|---|
+| `drain.none` | 新的一次 |
+| `drain.preparing` | 還沒改給新版：移除新版 |
+| `drain.switching` | 改到一半，重做一次 |
+| `drain.trying` | 試用到一半，重新算 30 秒 |
+| `drain.waiting` | 已經在等舊版做完 |
+| `drain.returning` | 正要改回舊版 |
+| `drain.leaving` | 已經改回舊版，在等新版做完 |
+| `drain.cold` | 正要從頭啟動 |
+| `new.ready` | 新版準備好了 |
+| `new.fault` | 新版當掉；新版剛好當掉，它還沒收過連線；新版當掉或早就不在 |
+| `cmd.rollback` | 使用者不換了；使用者不滿意；使用者要換回來 |
+| `old.fault` | 舊版剛好當掉：照常重啟，不影響換版；舊版剛好當掉：不重啟了，新的連線反正要給新版；舊版當掉，不重啟，那幾條由用的人重連；舊版當掉；舊版當掉：照常重啟 |
+| `say.again` | 5 秒了舊版還沒開始收尾，再說一次；5 秒了新版還沒開始收尾，再說一次 |
+| `old.empty` | 一條都不剩 |
+| `cmd.now` | 使用者不等了，剩下的切斷；使用者不等了 |
+| `new.gave_up` | 新版一直當掉，被放棄了 |
+| `old.back` | 舊版聽到這一句，又在收新的連線了 |
+| `old.gone` | 舊版之前就不在了 |
+| `new.empty` | 一條都不剩 |
 
 **`z-fix`**
 
@@ -637,10 +668,7 @@
 
 | event | 什麼時候 |
 |---|---|
-| `connection.closed` | 少了一條連線，數一數還剩幾條；少了一條連線 |
-| `drain` | 新版接手了；新版接手了，手上沒有連線 |
-| `undrain` | 新版不行，換回來 |
-| `connections.none` | 沒有連線了 |
+| `connection.closed` | 少了一條連線，數一數還剩幾條；少了一條連線；少了一條連線，把剩幾條寫進狀態頁 |
 
 **`z-turn`**
 
@@ -658,9 +686,12 @@
 | `update.undoing` | 退回到一半：一律用舊檔 |
 | `update.trying` | 試用到一半，重新算 30 秒 |
 | `update.handing` | 交接到一半，由 z-handover 接著做 |
+| `update.sharing` | 新舊並存、還在試用，由 z-drain 接著做 |
 | `cmd.update` | 使用者同意換 |
 | `cmd.rollback` | 使用者要退回上一版；使用者不換了；使用者不等了 |
 | `update.handover` | 清單寫 handover，而且沒有加 now |
+| `update.drain` | 清單寫 drain，而且沒有加 now |
+| `drain.settled` | 試用有結果了，或早就結束了 |
 | `error.start` | 5 秒內沒有準備好，或建不起來 |
 
 **`z-usbblkd`**

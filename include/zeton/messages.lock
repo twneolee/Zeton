@@ -18,6 +18,8 @@ disk.none 1:u16:disk
 disk.query 1:u16:disk
 disk.ready 1:u16:disk 2:u32:times
 done2
+drain.start 1:u32:round
+drain.undo 1:u32:round
 echo.ready
 echo.reply
 errors

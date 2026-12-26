@@ -1,6 +1,7 @@
-// 後段的流程（P7、P7b），各自放在一起跑：
+// 後段的流程（P7、P7b、P11），各自放在一起跑：
 //   交接換版：z-update、z-handover（z-init），同一支服務的新舊兩份 z-turn
 //   用網路除錯：z-netd、z-dbgnet、z-wire、z-gdb、走網路的那一份 z-session
+//   新舊並存：z-update、z-drain（z-init），z-tlsd 的新舊兩份，連線隨機開、關
 // 隨機當掉、z-init 換人、漏掉 event、等太久、做不成；安靜下來後要回到正常。
 #include <zeton/scxml/arena.h>
 #include <zeton/scxml/chart.h>
@@ -25,7 +26,7 @@ string dir;
 std::map<string, string> texts;
 std::set<string> seen;
 std::vector<string> story;
-struct Box { string name, file; std::unique_ptr<uint64_t[]> mem; Arena arena; Chart* c = nullptr; std::deque<string> todo; int tries = 0, round = 0; };
+struct Box { string name, file, name2; std::unique_ptr<uint64_t[]> mem; Arena arena; Chart* c = nullptr; std::deque<string> todo; int tries = 0, round = 0; };
 std::vector<Box*> boxes;
 std::function<void(Box&, const string&, const string&)> on_send_;   // 送出去
 std::function<void(Box&, const string&)> act;                       // 進了一個 state，做它的函式
@@ -204,4 +205,110 @@ void wire() {
     printf("用網路除錯 %d 輪，都對得上；最後還連著的 %d 輪\n", kRounds, used);
     walked({"z-dbgnet", "z-wire", "z-gdb"});
 }
-int main(int, char** argv) { dir = argv[1]; handover(); wire(); }
+// ---- 新舊並存的換版 ----
+void share() {
+    Box up{"z-update"}, dr{"z-drain"}, inst[2] = {{"甲"}, {"乙"}}; boxes = {&up, &dr, &inst[0], &inst[1]};
+    struct Mail { string e; int round; };
+    std::deque<Mail> q[2]; int heard[2], conn[2], mark = 0, old = 0, door = 0, faults = 0, cut = 0; string rec = "none", uprec = "none"; bool open = false, end = false, away[2] = {}; int kept = 0, undone = 0, cold = 0, later = 0; bool allowcut = false;
+    auto idx = [&](Box& b) { return &b == &inst[1] ? 1 : 0; };
+    auto kill = [&](int i, bool fair) { if (conn[i] && !fair) die("還有連線就切斷了"); cut += conn[i]; conn[i] = 0; stop(inst[i]); q[i].clear(); heard[i] = 0; };
+    auto boot = [&](int i) { start(inst[i], "z-tlsd"); };
+    on_send_ = [&](Box& b, const string& e, const string& t) {
+        if (t == "#_old" || t == "#_new") { const int i = t == "#_old" ? old : !old; if (inst[i].c && !drop()) q[i].push_back({e, mark}); return; }
+        if (t == "#_update") { if (up.c) up.todo.push_back(e); return; }
+        if (t == "#_drain") { if (dr.c) dr.todo.push_back(e); return; }
+        if (t == "#z-netd") { if (!drop()) q[idx(b)].push_back({"netd.up", 0}); return; }
+    };
+    on_invoke_ = [](Box&, const string&, bool) {};
+    act = [&](Box& b, const string& s) {
+        auto say = [&](const char* e) { b.todo.push_back(e); };
+        const bool bad = !calm && !rnd(12); const int nw = !old;
+        if (&b == &up) {
+            if (s == "adopt") say(uprec == "sharing" ? "update.sharing" : "update.none"); if (s == "check") say("update.drain");
+            if (s == "sharing") { if (uprec == "sharing") { if (rec == "none" || rec == "waiting" || rec == "leaving") say("drain.settled"); } else { uprec = "sharing"; if (bad) say("error.start"); else open = true; } }
+            if (s == "idle") uprec = "none"; if (s == "rollback" || s == "keep" || s == "swap") say("done"); return;
+        }
+        if (&b == &dr) {
+            const string was = b.name2; b.name2 = s; later = 0;
+            if (s == "adopt") say(("drain." + rec).c_str());
+            if (s == "preparing") { rec = "preparing"; if (bad) say("error.start"); else later = 1; }
+            if (s == "switching") { rec = "switching"; door = -1; later = bad ? 3 : 2; }   // 都要一下子才做完，中間 z-init 可能換人
+            if (s == "trial") { rec = "trying"; faults = 0; ++mark; }
+            if (s == "draining") { if (faults >= 3) die("一直當掉的新版留下來了"); rec = "waiting"; if (was != "trial") ++mark; if (!inst[old].c) say("old.fault"); }
+            if (s == "removing") { kill(old, !inst[old].c || allowcut); old = nw; ++kept; say("done"); }
+            if (s == "returning") { if (rec != "returning") b.tries = 0; rec = "returning"; if (!b.tries) ++mark; door = old; if (!inst[old].c) say("old.gone"); else if (++b.tries > 4) say("limit"); }
+            if (s == "leaving") { if (rec != "leaving" || was == "adopt") ++mark; rec = "leaving"; if (!inst[nw].c) say("new.fault"); }
+            if (s == "discarding") { kill(nw, !inst[nw].c || allowcut || rec == "preparing"); ++undone; say("done"); }
+            if (s == "restarting") { rec = "cold"; kill(nw, true); kill(old, true); door = old; ++cold; away[old] = true; say("done"); }
+            if (s == "end") rec = "none", end = true;
+            return;
+        }
+        if (s == "preparing") say(!calm && !rnd(10) ? "error.clock" : "done");
+    };
+    auto settle = [&] {
+        for (bool more = true; more;) { more = false;
+            if (open) { open = false; more = true; dr.name2 = ""; start(dr, "z-drain"); }
+            for (int i = 0; i < 2; ++i) if (away[i]) { away[i] = false; more = true; boot(i); }
+            if (end) { end = false; more = true; stop(dr); allowcut = false; }
+            if (!dr.todo.empty() || !up.todo.empty()) more = true;
+            pump(dr); pump(up);
+        }
+        if (door < 0 || !inst[door].c) { if (!dr.c) die("入口沒有人收"); }
+        if (up.c && in(up, "idle") && dr.c && in(dr, "trial")) die("還在試用，z-update 就走了");
+    };
+    auto look = [&] {   // z-init 看狀態頁，做完手上的
+        if (!dr.c) return; const int nw = !old;
+        if (later) { const int l = later; later = 0; if (l == 1) { boot(nw); fire(dr, "new.ready"); } else if (l == 2) { door = nw; fire(dr, "done"); } else fire(dr, "error.cap"); settle(); return; }
+        if (in(dr, "draining") && !conn[old]) fire(dr, "old.empty");
+        else if (in(dr, "leaving") && !conn[nw]) fire(dr, "new.empty");
+        else if (in(dr, "returning") && inst[old].c && heard[old] == mark && !in(inst[old], "draining")) fire(dr, "old.back");
+        settle();
+    };
+    auto move = [&] { const int i = rnd(2); if (q[i].empty()) return; Mail m = q[i].front(); q[i].pop_front(); if (m.round) heard[i] = m.round; fire(inst[i], m.e); settle(); };
+    auto connect = [&] { if (door >= 0 && inst[door].c && in(inst[door], "serving") && conn[door] < 5) ++conn[door]; };
+    auto closeone = [&](int i) { if (conn[i]) { --conn[i]; fire(inst[i], "connection.closed"); settle(); } };
+    auto crash = [&](int i) {
+        if (!inst[i].c) return; story.push_back(inst[i].name + " 當掉"); const bool isold = i == old; kill(i, true);
+        if (!dr.c) { boot(i); settle(); return; }
+        if (isold) { const bool again = in(dr, "preparing") || in(dr, "leaving") || in(dr, "discarding"); if (again) boot(i); fire(dr, "old.fault"); }
+        else { if (in(dr, "trial")) { boot(i); if (++faults >= 3) fire(dr, "limit"); } else if (in(dr, "draining")) { boot(i); if (!rnd(6)) { kill(i, true); fire(dr, "new.gave_up"); } } else fire(dr, "new.fault"); }
+        settle();
+    };
+    constexpr int kRounds = 20000; int total[4] = {}, blocked = 0;
+    for (int round = 0; round < kRounds; ++round) {
+        story.clear(); for (Box* b : boxes) stop(*b); calm = false; for (int i = 0; i < 2; ++i) { q[i].clear(); heard[i] = conn[i] = 0; away[i] = false; } mark = old = door = faults = cut = kept = undone = cold = 0; rec = uprec = "none"; open = end = allowcut = false; later = 0;
+        boot(0); start(up, "z-update"); settle(); const bool smooth = !rnd(5); if (smooth) calm = true;
+        for (int n = 0; n < 12; ++n) move(); for (int n = rnd(4); n > 0; --n) connect(); fire(up, "cmd.update"); settle();
+        for (int n = 0, k = rnd(160); n < k; ++n) switch (rnd(18)) {
+            case 0: case 1: connect(); break;
+            case 2: closeone(rnd(2)); break;
+            case 3: if (!smooth && dr.c && !in(dr, "trial") && !in(dr, "draining")) { fire(dr, "timeout"); settle(); } else if (in(dr, "trial") && !rnd(3)) { fire(dr, "timeout"); settle(); } break;
+            case 4: { const int i = rnd(2); fire(inst[i], "timeout"); settle(); } break;
+            case 5: if (!smooth && !rnd(3)) crash(rnd(2)); break;
+            case 6: if (!smooth && !rnd(4)) { story.push_back("z-init 換人"); stop(dr); stop(up); end = false; later = 0; if (rec != "none") open = true; for (auto& a : away) a = false; settle(); start(up, "z-update"); settle(); } break;
+            case 7: if (!smooth && !rnd(4)) { if (in(up, "sharing")) fire(up, "cmd.rollback"); else if (dr.c) fire(dr, "cmd.rollback"); pump(dr); settle(); } break;
+            case 8: if (!smooth && !rnd(8) && (in(dr, "draining") || in(dr, "leaving"))) { allowcut = true; fire(dr, "cmd.now"); settle(); } break;
+            case 9: if (in(up, "idle") && !dr.c) { fire(up, "cmd.update"); settle(); } break;
+            case 10: case 11: if (dr.c) { const int i = in(dr, "leaving") ? !old : old; if (inst[i].c && heard[i] != mark) { fire(dr, "say.again"); settle(); } } break;
+            case 12: case 13: look(); break;
+            default: move();
+        }
+        calm = true;
+        for (int k = 0; k < 14; ++k) {     // 先不關連線：z-update 不能被擋住，連線不能斷
+            for (int n = 0; n < 40; ++n) move(); look(); if (dr.c && !in(dr, "draining")) { const int i = in(dr, "leaving") ? !old : old; if (in(dr, "leaving") && heard[i] != mark) fire(dr, "say.again"); else fire(dr, "timeout"); settle(); } else if (dr.c && heard[old] != mark) { fire(dr, "say.again"); settle(); }
+            for (Box& b : inst) if (b.c) { fire(b, "timeout"); settle(); }
+        }
+        if (!in(up, "idle")) die("還在等舊版做完，擋住了別的服務換版");
+        if (smooth && cut) die("什麼都沒出錯卻斷線了");
+        if (dr.c) { ++blocked; const int i = in(dr, "leaving") ? !old : old; if (!in(inst[i], "draining")) die("該收尾的還在收新的連線"); }
+        for (int n = 0; n < 12; ++n) { closeone(0); closeone(1); look(); }
+        for (int n = 0; n < 40; ++n) move();
+        if (dr.c) die("換版沒有做完"); if (!!inst[0].c + !!inst[1].c != 1 || !inst[old].c || door != old) die("最後不是剛好一版在收");
+        if (!in(inst[old], "serving")) die("留下的那版沒有在服務");
+        if (smooth && !kept) die("什麼都沒出錯卻沒有換成");
+        total[0] += kept; total[1] += undone; total[2] += cold;
+    }
+    printf("新舊並存 %d 輪，都對得上；換成 %d 次，換回舊版 %d 次，從頭啟動 %d 次；邊等邊能換別的 %d 輪\n", kRounds, total[0], total[1], total[2], blocked);
+    walked({"z-drain", "z-tlsd"});
+}
+int main(int, char** argv) { dir = argv[1]; handover(); wire(); share(); }

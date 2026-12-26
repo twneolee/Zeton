@@ -148,7 +148,7 @@ string result(Box& b) {
         if (in(b, "closing")) return !bad(3) ? "tcp.closed" : "";
         return "";
     }
-    if (c == "z-tlsd") return in(b, "preparing") ? (bad(8) ? "error.random" : "done") : in(b, "draining") && alone(b.host) ? "connections.none" : "";
+    if (c == "z-tlsd") return in(b, "preparing") ? (bad(8) ? "error.random" : "done") : "";
     if (c == "z-tls") {
         if (in(b, "dialing")) { // 對 z-netd 的 Call：當場知道行不行
             if (!hosts["z-netd"].alive || !in(main_of("z-netd"), "online")) return "error.absent";
@@ -198,7 +198,6 @@ void after(Box& b, const string& ev) { // 主圖的函式要做的事：數一�
     }
     if (b.chart == "z-inputd" && (ev == "source.lost" || ev == "source.none") && !count(h, "z-keys", "ready")) raise(b, count(h, "z-keys", "probing") + count(h, "z-keys", "resetting") ? "sources.lost" : "sources.none");
     if (b.chart == "z-usbblkd" && ev == "stick.lost" && !count(h, "z-stick", "ready")) raise(b, "sticks.none");
-    if (b.chart == "z-tlsd" && ev == "connection.closed" && in(b, "draining") && alone(h)) raise(b, "connections.none");
     if (b.chart == "z-usbd") {
         if (ev == "port.change" || in(b, "ready")) ports(b);
         if (!in(b, "ready")) for (auto& d : hosts[h].boxes) if (d->chart == "z-usbdev" && !d->dead) raise(*d, "port.gone");
@@ -345,7 +344,7 @@ void step() {
         if (!strcmp(c, "z-link")) fire(*b, rnd(3) ? "lease.renew" : "address.taken");
         if (!strcmp(c, "z-tcp")) fire(*b, rnd(3) ? "tcp.finished" : rnd(2) ? "tcp.reset" : "error.timeout");
         if (!strcmp(c, "z-tls")) fire(*b, "cmd.close");
-        if (!strcmp(c, "z-tlsd")) fire(*b, rnd(4) ? "undrain" : "drain");
+        if (!strcmp(c, "z-tlsd")) fire(*b, rnd(4) ? "drain.undo" : "drain.start");
         if (!strcmp(c, "z-devd")) fire(*b, "cmd.rescan");
         if (!strcmp(c, "z-stick")) fire(*b, "error.device");
         sweep();
@@ -379,7 +378,7 @@ int main(int, char** argv) {
         for (auto& b : hosts["z-inputd"].boxes) if (b->chart == "z-keys" && in(*b, "broken") && b->peer.empty()) { raise(*b, "peer.down"); raise(*b, "usbdev.found"); } else if (b->chart == "z-keys" && in(*b, "broken") && port[b->num].plug == b->plug) ++port[b->num].plug; // 壞的鍵盤：重插一次
         for (auto& b : hosts["z-fsd"].boxes) if (in(*b, "unusable")) raise(*b, "disk.ready"); 
         run(); sweep();
-        fire(main_of("z-tlsd"), "undrain"); sweep();
+        fire(main_of("z-tlsd"), "drain.undo"); sweep();
         for (int k = 0; k < 14; ++k) {
             for (int n = 0; n < 60; ++n) for (auto& [key, q] : std::map(ring)) { deliver(key.first, key.second); if (!rnd(4)) look(key.second); }
             for (auto& h : kHosts) look(h);

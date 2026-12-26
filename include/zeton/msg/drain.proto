@@ -1,0 +1,15 @@
+// z-drain 送的：新舊並存的換版，送給同一支服務的兩版
+syntax = "proto3";
+package drain;
+
+import "zeton/options.proto";
+
+// 新的連線改給另一版了，做完手上的就好
+message start {
+  uint32 round = 1;  // 第幾句。再說一次用同一個；收到就抄進狀態頁，z-init 看得到聽到哪一句
+}
+
+// 換回來，又由你收新的連線
+message undo {
+  uint32 round = 1;  // 第幾句。再說一次用同一個；收到就抄進狀態頁，z-init 看得到聽到哪一句
+}

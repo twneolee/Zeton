@@ -1,0 +1,63 @@
+<!-- z-drain：新舊並存的換版，舊版做完手上的才移除，由 z-init 跑，一支服務一份（階段二 §4.4，P11）。#_old、#_new 是同一支服務的兩版。
+     試用過了 z-update 就去忙別的，這份自己等舊版做完。每一步先記進服務表再動手；z-init 換人接手時從 adopt 接著做 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-drain" initial="adopt">
+  <state id="adopt"> <!-- 看紀錄：上一隻 z-init 做到哪一步 -->
+    <transition event="drain.none" target="preparing"/> <!-- 新的一次 -->
+    <transition event="drain.preparing" target="discarding"/> <!-- 還沒改給新版：移除新版 -->
+    <transition event="drain.switching" target="switching"/> <!-- 改到一半，重做一次 -->
+    <transition event="drain.trying" target="trial"/> <!-- 試用到一半，重新算 30 秒 -->
+    <transition event="drain.waiting" target="draining"/> <!-- 已經在等舊版做完 -->
+    <transition event="drain.returning" target="returning"/> <!-- 正要改回舊版 -->
+    <transition event="drain.leaving" target="leaving"/> <!-- 已經改回舊版，在等新版做完 -->
+    <transition event="drain.cold" target="restarting"/> <!-- 正要從頭啟動 -->
+  </state>
+  <state id="preparing"> <!-- 準備：另外啟動新版，最多 5 秒；新的連線照舊給舊版 -->
+    <transition event="new.ready" target="switching"/> <!-- 新版準備好了 -->
+    <transition event="new.fault timeout error.* cmd.rollback" target="discarding"/> <!-- 新版當掉／5 秒沒好／啟動不了／使用者不換了 -->
+    <transition event="old.fault"/> <!-- 舊版剛好當掉：照常重啟，不影響換版 -->
+  </state>
+  <state id="switching"> <!-- 換入口：先從舊版收回，再給新版；中間來的連線在入口等，不會不見 -->
+    <transition event="done" target="trial"/>
+    <transition event="error.* new.fault" target="returning"/> <!-- error.cap：給不過去／新版剛好當掉，它還沒收過連線 -->
+    <transition event="old.fault"/> <!-- 舊版剛好當掉：不重啟了，新的連線反正要給新版 -->
+  </state>
+  <state id="trial"> <!-- 試用 30 秒：新的連線給新版，舊版做手上的。新版當掉照常重啟，數次數；舊版當掉就不重啟了 -->
+    <onentry><send event="drain.start" target="#_old"/></onentry>
+    <transition event="say.again"><send event="drain.start" target="#_old"/></transition> <!-- 5 秒了舊版還沒開始收尾，再說一次 -->
+    <transition event="timeout" target="draining"/> <!-- 撐過 30 秒 -->
+    <transition event="limit" target="returning"/> <!-- 30 秒內第 3 次當掉 -->
+    <transition event="cmd.rollback" target="returning"/> <!-- 使用者不滿意 -->
+  </state>
+  <state id="draining"> <!-- 等舊版做完：不限時間，看板寫還剩幾條連線；這時候可以換別的服務了 -->
+    <onentry><send event="drain.settled" target="#_update"/></onentry>
+    <transition event="say.again"><send event="drain.start" target="#_old"/></transition> <!-- 5 秒了舊版還沒開始收尾，再說一次 -->
+    <transition event="old.empty old.fault" target="removing"/> <!-- 一條都不剩／舊版當掉，不重啟，那幾條由用的人重連 -->
+    <transition event="cmd.now" target="removing"/> <!-- 使用者不等了，剩下的切斷 -->
+    <transition event="cmd.rollback new.gave_up" target="returning"/> <!-- 使用者要換回來／新版一直當掉，被放棄了 -->
+  </state>
+  <state id="removing"> <!-- 移除舊版；舊檔留著，直到下一次換版 -->
+    <transition event="done" target="end"/>
+  </state>
+  <state id="returning"> <!-- 改回舊版：入口還給舊版，叫它繼續收；1 秒還沒回來再說一次 -->
+    <onentry><send event="drain.undo" target="#_old"/></onentry>
+    <transition event="old.back" target="leaving"/> <!-- 舊版聽到這一句，又在收新的連線了 -->
+    <transition event="timeout" target="returning"/> <!-- 1 秒了，再說一次 -->
+    <transition event="limit old.fault old.gone error.*" target="restarting"/> <!-- 說了 3 次都沒回來／舊版當掉／舊版之前就不在了／入口還不回去 -->
+  </state>
+  <state id="leaving"> <!-- 等新版做完：它也有手上的連線，一樣不切斷；當掉的話馬上就算做完 -->
+    <onentry><send event="drain.settled" target="#_update"/><send event="drain.start" target="#_new"/></onentry>
+    <transition event="say.again"><send event="drain.start" target="#_new"/></transition> <!-- 5 秒了新版還沒開始收尾，再說一次 -->
+    <transition event="new.empty new.fault cmd.now" target="discarding"/> <!-- 一條都不剩／新版當掉或早就不在／使用者不等了 -->
+    <transition event="old.fault"/> <!-- 舊版當掉：照常重啟 -->
+  </state>
+  <state id="discarding"> <!-- 移除新版：恢復成沒換過的樣子 -->
+    <transition event="done" target="end"/>
+  </state>
+  <state id="restarting"> <!-- 從頭啟動：兩版都收掉，用舊檔；連線會斷，說明原因 -->
+    <onentry><send event="cmd.restart" target="#_service"/></onentry>
+    <transition event="done" target="end"/>
+  </state>
+  <final id="end"> <!-- 結束：清掉紀錄，說結果 -->
+    <onentry><send event="drain.settled" target="#_update"/></onentry>
+  </final>
+</scxml>

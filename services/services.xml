@@ -7,6 +7,7 @@
      <call to="…"/>：可以對那支做 Call（請求和回覆，zeton/rpc/*.proto）。只能由上往下，不能繞圈。
      <manage user="admin 或 guest"/>：可以用 z-init 的管理端點，替誰下命令。
      <need pane="1"/>：螢幕下半的文字頁；<need ps2="1"/>：PS/2 鍵盤的 port 和中斷（x86）。各只能給一支。
+     <need states="1"/>：看得到每支服務的狀態頁（唯讀），寫螢幕上的圖形頁（zeton/picture.h）；只能給一支。
      later="…"：圖上已經寫了、之後的步驟才做的服務，現在送給它的都沒有人收。
      start="invoke"：開機時不啟動，用到才載入 -->
 <services version="1" later="z-usbd">
@@ -28,6 +29,9 @@
   <service name="z-gfx" priority="40"> <!-- 沒有它，看板由 z-init 自己畫 -->
     <need screen="1"/>
   </service>
+  <service name="z-chart" priority="30" start="invoke"> <!-- 在螢幕上畫流程圖：打 chart 命令時 z-shell 才叫起。只能看 -->
+    <need states="1"/>
+  </service>
   <service name="z-inputd" priority="50"> <!-- 鍵盤：virtio 和 PS/2。沒有它，序列埠照常能用 -->
     <need device="virtio:18" dma="64K"/>
     <need ps2="1"/>
@@ -35,6 +39,7 @@
   </service>
   <service name="z-shell" priority="30"> <!-- 命令列。沒有它系統照常，z-debugd 自己還認得 gdb 命令 -->
     <manage user="admin"/>
+    <invoke to="z-chart"/> <!-- 看流程圖 -->
     <need pane="1"/> <!-- 鍵盤打的命令，結果印在螢幕下半 -->
     <send to="z-debugd"/>
     <send to="z-inputd"/>

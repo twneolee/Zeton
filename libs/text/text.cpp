@@ -10,6 +10,9 @@ static_assert(states::kWideW == 2 * kCellW && states::kWideH == kCellH);
 constexpr uint32_t kMargin = 8, kBg = 0x101418;
 constexpr uint32_t kRgb[kColors] = {0xC8D0D8, 0x788088, 0x7FD48A, 0xFFD27F, 0xFF8080};
 
+bool same(const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
+} // namespace
+
 uint32_t decode(const char*& s) { // UTF-8；壞掉的當成 '?'
     const auto u = [&](int i) { return uint8_t(s[i]); };
     const uint32_t b = u(0);
@@ -22,8 +25,12 @@ uint32_t decode(const char*& s) { // UTF-8；壞掉的當成 '?'
     s += n ? n : 1;
     return n && v < 0xFFFF ? v : '?';
 }
-bool same(const char* a, const char* b) { while (*a && *a == *b) ++a, ++b; return *a == *b; }
-} // namespace
+uint8_t alpha(uint16_t code, int x, int y, const States& font) {
+    if (code < 0x80) return code < ' ' || code > 126 ? 0 : uefi::font::kAscii[((code - ' ') * kCellH + y) * kCellW + x];
+    constexpr int w = 2 * kCellW;
+    if (const uint8_t* a = font.glyph(code)) { const int i = y * w + x; return uint8_t((a[i / 4] >> 2 * (i % 4) & 3) * 85); }
+    return x >= 2 && x < w - 2 && y >= 3 && y < kCellH - 1 && (x == 2 || x == w - 3 || y == 3 || y == kCellH - 2) ? 255 : 0; // 字型沒有：方框
+}
 
 void put(Page& p, uint32_t row, const char* s, Color color) {
     const uint32_t cols = p.cols < kCols ? p.cols : kCols;
@@ -81,6 +88,7 @@ const uint8_t* States::glyph(uint16_t code) const {
 }
 
 uint32_t Screen::fit_cols(uint32_t w) { const uint32_t n = w > 2 * kMargin ? (w - 2 * kMargin) / uint32_t(kCellW) : 0; return n < kCols ? n : kCols; }
+uint32_t picture_height(uint32_t h) { const uint32_t low = kPictureRows * uint32_t(kCellH) + 2 * kMargin; return h > 2 * low ? h - low : h; }
 uint32_t Screen::fit_rows(uint32_t h) { const uint32_t n = h > 2 * kMargin ? (h - 2 * kMargin) / uint32_t(kCellH) : 0; return n < kRows ? n : kRows; }
 
 void Screen::open(volatile uint32_t* pixels, uint32_t w, uint32_t h, uint32_t st, uint32_t format) {

@@ -28,6 +28,7 @@
     <state id="running"> <!-- 執行：交給 z-init 或那支服務；短的當場有結果，長的拿到工作編號 -->
       <transition event="done" target="printing"/>
       <transition event="job.started" target="working"/> <!-- 要做一陣子 -->
+      <transition event="view.opened" target="charting"/> <!-- 命令是 chart：要看流程圖 -->
       <transition event="error.*" target="printing"/> <!-- error.absent：那支不在；error.busy：正在做別的；error.denied：不准 -->
       <transition event="timeout" target="printing"/> <!-- 5 秒沒回答（gdb 命令成功時會先收到 term.gone） -->
     </state>
@@ -41,6 +42,14 @@
       <transition event="job.done job.failed" target="printing"/> <!-- 來不及，已經做完了／停下來了 -->
       <transition event="error.*" target="printing"/> <!-- error.absent：在做的那支不在了 -->
       <transition event="timeout" target="printing"/> <!-- 5 秒停不下來：說明它還在做，不等了 -->
+    </state>
+    <state id="charting"> <!-- 看流程圖：收方向鍵換一張、捲動；每秒再說一次要看哪一張 -->
+      <invoke id="chart" type="zeton:service" src="z-chart"/>
+      <transition event="chart.want"><send event="session.view" target="#_chart"/></transition> <!-- z-chart 剛起來，問要看哪一張 -->
+      <transition event="view.moved"><send event="session.view" target="#_chart"/></transition> <!-- 按了方向鍵 -->
+      <transition event="timeout"><send event="session.view" target="#_chart"/><send event="term.query" target="#_peer"/></transition> <!-- 每 1 秒再說一次、再問終端機一次，免得漏掉其中一邊 -->
+      <transition event="key.cancel" target="prompt"/> <!-- 按了 q、Esc 或 Ctrl+C，不看了 -->
+      <transition event="chart.failed error.*" target="printing"/> <!-- 這台沒有螢幕，或畫面正在收日誌／error.invoke.chart：別的終端機正在看，或叫不起來 -->
     </state>
     <state id="printing"> <!-- 印結果：一次印不完就分段，不停下來等 -->
       <transition event="done" target="prompt"/>

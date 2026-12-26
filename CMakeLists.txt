@@ -52,6 +52,7 @@ add_subdirectory(${ZETON_TOOLS_DIR}/statemap ${CMAKE_BINARY_DIR}/tools/statemap)
 add_subdirectory(${ZETON_TOOLS_DIR}/elf2efi ${CMAKE_BINARY_DIR}/tools/elf2efi)  # riscv64 loader：ELF → PE32+
 
 add_subdirectory(${ZETON_TOOLS_DIR}/states ${CMAKE_BINARY_DIR}/tools/states)    # 螢幕上的 state 清單
+add_subdirectory(${ZETON_TOOLS_DIR}/charts ${CMAKE_BINARY_DIR}/tools/charts)    # 螢幕上的流程圖
 add_subdirectory(${ZETON_TOOLS_DIR}/scxml-check ${CMAKE_BINARY_DIR}/tools/scxml-check) # 圖和動作對不對得上
 
 # 服務之間的 event 帶什麼（include/zeton/msg/*.proto）→ generated/zeton/messages.h
@@ -83,7 +84,8 @@ zeton_service(z-debugd DIR services/debugd SOURCES debugd.cpp gdb.cpp target.cpp
 zeton_service(z-devd DIR services/devd SOURCES devd.cpp probe.cpp tree.cpp CHARTS z-devd.scxml)
 zeton_service(z-blkd DIR services/blkd SOURCES blkd.cpp ../../libs/virtio/virtio.cpp CHARTS z-blkd.scxml)
 zeton_service(z-fsd DIR services/fsd SOURCES fsd.cpp disk.cpp volume.cpp ../../libs/fat/fat.cpp CHARTS z-fsd.scxml z-disk.scxml z-volume.scxml SESSIONS 9)
-zeton_service(z-gfx DIR services/gfx SOURCES gfx.cpp ../../libs/text/text.cpp CHARTS z-gfx.scxml)
+zeton_service(z-gfx DIR services/gfx SOURCES gfx.cpp canvas.cpp ../../libs/text/text.cpp CHARTS z-gfx.scxml)
+zeton_service(z-chart DIR services/chart SOURCES chart.cpp CHARTS z-chart.scxml)
 zeton_service(z-inputd DIR services/inputd SOURCES inputd.cpp keys.cpp virtio.cpp ps2.cpp ../../libs/virtio/virtio.cpp CHARTS z-inputd.scxml z-keys.scxml SESSIONS 3)
 zeton_service(z-shell DIR services/shell SOURCES shell.cpp session.cpp files.cpp pane.cpp ../../libs/text/text.cpp CHARTS z-shell.scxml z-session.scxml SESSIONS 4)
 zeton_service(z-taiji DIR services/taiji SOURCES taiji.cpp CHARTS z-taiji.scxml)

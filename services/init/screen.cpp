@@ -59,7 +59,9 @@ class screen {
         arena = scxml::Arena{heap, sizeof heap, 0};
         g_why = "out of memory";
         chart = scxml::api().create(&arena);
-        return chart && scxml::api().load(chart, c.begin, size_t(c.end - c.begin), &arena, 0, &h, &g_why) && has_states(chart, kStates, &g_why);
+        if (!chart || !scxml::api().load(chart, c.begin, size_t(c.end - c.begin), &arena, 0, &h, &g_why) || !has_states(chart, kStates, &g_why)) return false;
+        own_chart(chart, c.begin, size_t(c.end - c.begin));
+        return true;
     }
     void start() {
         busy = true;

@@ -32,6 +32,7 @@ struct Api {
     const char* (*xml_local)(const char* tag);
     void (*raise)(Chart* c, const char* event);  // 動作的結果（內部佇列，見 Chart::raise）；字串一樣要留著
     void (*cancel)(Chart* c);                    // 子圖被取消：做完 <onexit> 才算結束
+    int (*parent)(const Chart* c, int i);        // 包著它的那一個；-1 = 最外面
 };
 
 inline const Api& api() { return *reinterpret_cast<const Api*>(kSharedBase); }

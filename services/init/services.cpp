@@ -16,8 +16,8 @@ template <class T> T& outside(int id, int page) { return *reinterpret_cast<T*>(k
 void clear_page(void* p) { memset(p, 0, kPage); }
 void ring_bell(uint32_t slot) { Msg m; m.mr[0] = 1; ipc(Op::Send, slot, m); }
 
-bool push_to(int id, svc::RingOp op, const svc::Body& body, const char* name) {
-    if (!svc::push(to_service(id), op, body, name)) return false;
+bool push_to(int id, svc::RingOp op, const svc::Body& body, const char* name, uint8_t child = 0) {
+    if (!svc::push(to_service(id), op, body, name, child)) return false;
     ring_bell(base(id) + kServiceNote);
     return true;
 }
@@ -202,6 +202,7 @@ void service_teardown(int id) {
     debug_take_back(id);
     devices_take_back(id);
     calls_take_back(id);
+    states_take_back(id);
     driver_take_back(id); // 先停裝置，才收回記憶體
     call(kSelf, Method::Delete, kReply + uint32_t(id));
     for (uint32_t i = kOutsideCopy; i < kServiceNote; ++i) call(kSelf, Method::Delete, b + i); // 不是從它的記憶體切的：一格一格刪
@@ -326,7 +327,7 @@ bool build(int id, uint32_t generation, bool invoked) {
         if (!map_copy(sp, b + kOutsideCopy + i, kOutside + uint32_t(id) * 4 + i, svc::kStatusVa + i * kPage, rights[i])) return false;
     for (uint32_t i = 0; i < svc::kFlightPages; ++i)
         if (!map_copy(sp, b + kFlightCopy + i, kFlight + uint32_t(id) * svc::kFlightPages + i, svc::kFlightVa + i * kPage, R | W)) return false;
-    if (!debug_give(id, sp) || !board_give(id, sp) || !devices_give(id, sp) || !driver_give(id, sp) || !ps2_give(id)) return false;
+    if (!debug_give(id, sp) || !board_give(id, sp) || !devices_give(id, sp) || !driver_give(id, sp) || !ps2_give(id) || !states_give(id, sp)) return false;
     for (uint32_t i = 0; s.need & kNeedScene && i < kScenePages; ++i) if (!map_copy(sp, b + kSceneCopy + i, kScenePage + i, svc::kSceneVa + i * kPage, R)) return false;
     if (!map_lib(sp, b + kLibCopy)) return false;
     uint64_t top = svc::kStackTop;
@@ -498,7 +499,7 @@ void pump(int id) { // 服務送來的事件、請求
         const uint64_t number = svc::number_of(e); // Event 類以外的
         switch (e.op) {
         case svc::RingOp::ToParent:
-            if (owner && !refuse(id, e.name)) push_to(owner - 1, svc::RingOp::Event, svc::body_of(e), e.name);
+            if (owner && !refuse(id, e.name)) push_to(owner - 1, svc::RingOp::Event, svc::body_of(e), e.name, uint8_t(entry(id).handle + 1)); // 叫它起來的可能是一張子圖
             break;
         case svc::RingOp::ToChild:
             if (int c = child_of(id, e.child); c >= 0 && !refuse(id, e.name)) push_to(c, svc::RingOp::Event, svc::body_of(e), e.name);
@@ -590,6 +591,7 @@ bool service_build(int id, bool* refused) {
 }
 
 void write_scene(int id) {
+    table().last_crash = uint32_t(id) + 1;
     auto& e = scene().e[id];
     const LastFault& f = g_last;
     auto put = [](volatile char* d, size_t cap, const char* s) { size_t n = 0; for (; n + 1 < cap && s[n]; ++n) d[n] = s[n]; for (; n < cap; ++n) d[n] = 0; };
@@ -625,7 +627,7 @@ void report_fault(int id) {
     else {
         l.s(kinds[f.kind < 7 ? f.kind : 0]).s(access[f.access & 3]);
         if (f.access & 3) l.h(f.addr);
-        l.s("  in ").s(f.where).s("  (state ").s(f.state).s(", event ").s(f.event[0] ? f.event : "-").s(")  pc=").h(f.pc);
+        l.s("  in ").s(f.where).s(f.state[0] ? "  (state " : "  (not started yet").s(f.state).s(f.state[0] ? ", event " : "").s(f.state[0] ? f.event[0] ? f.event : "-" : "").s(")  pc=").h(f.pc);
     }
     l.s("  #").d(entry(id).restarts + 1).end();
 }

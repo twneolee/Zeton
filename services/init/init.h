@@ -86,7 +86,10 @@ constexpr uint32_t kImage = kImageTable + 1, kImages = 8, kImageBits = 19, kImag
 constexpr uint32_t kLinksPage = kImage + kImages * (1 + kImagePages); // 誰和誰有往來（links.cpp）
 constexpr uint32_t kAddedPage = kLinksPage + 1;                   // 執行中加入的服務（add.cpp）
 constexpr uint32_t kEditCopy = kAddedPage + 1;                    // 改正在跑的服務的某一頁時，暫時的複本
-constexpr uint32_t kSharedEnd = kEditCopy + 1;
+constexpr uint32_t kPicture = kEditCopy + 1, kPicturePages = 16;  // 圖形頁（chart.cpp）
+constexpr uint32_t kInitStatusPage = kPicture + kPicturePages, kInitStatusPages = 2; // 自己的圖在哪個 state（svc::InitStatus）
+constexpr uint32_t kStatesCopy = kInitStatusPage + kInitStatusPages, kStatesCopies = 160; // 只給 z-chart 的對映
+constexpr uint32_t kSharedEnd = kStatesCopy + kStatesCopies;
 constexpr uint32_t kServiceSlots = 12288, kSlotsPer = 256;      // 每支服務自己的，到 28672
 static_assert(kSharedEnd <= kServiceSlots && kServiceSlots + kMaxServices * kSlotsPer <= abi::kSlotImage);
 constexpr uint32_t kSlotsPerInstance = 4096;
@@ -122,7 +125,7 @@ constexpr uint64_t kSceneVa = 0x2A110000;
 constexpr uint64_t kKlogTextVa = 0x2A010000;   // 核心日誌環的內容
 constexpr uint64_t kDevicesVa = 0x2A380000; // 裝置表那 11 頁
 constexpr uint64_t kImageTableVa = 0x2A3F0000, kImageVa = 0x2B000000; // 換上去的原檔（update.cpp）
-constexpr uint64_t kLinksVa = 0x2A3F1000, kAddedVa = 0x2A3F2000;
+constexpr uint64_t kLinksVa = 0x2A3F1000, kAddedVa = 0x2A3F2000, kPictureVa = 0x2A3F3000, kInitStatusVa = 0x2A3F4000;
 constexpr uint64_t kStepVa = 0x2AA00000;       // 照 Step 做事時，裝置暫存器暫時對映在這裡（小的）；大的在後面 2 MB
 constexpr uint64_t kManageVa = 0x2A300000;     // + 服務編號 × 0x1000
 constexpr uint64_t kFlightVa = 0x2A400000;     // 要看哪支服務的飛行紀錄才對映
@@ -196,7 +199,7 @@ struct Service {                  // services.xml 的一筆
     int8_t terminal;              // <send … as="terminal">：誰接它的終端機；-1 = 它不是終端機
     const FileInfo *elf, *statemap, *chart;
 };
-constexpr uint16_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedScene = 32, kNeedDevices = 64, kNeedPane = 128, kNeedPs2 = 256, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
+constexpr uint16_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedScene = 32, kNeedDevices = 64, kNeedPane = 128, kNeedPs2 = 256, kNeedStates = 512, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
 enum User : uint8_t { kNobody, kAdmin, kGuest }; // P15 起由 z-userd 決定有誰；現在固定兩個
 extern Service g_services[kMaxServices];
 extern int g_count;
@@ -263,6 +266,7 @@ struct Table {
     volatile uint32_t fix_generation; // 那支服務第幾代是用內建的圖啟動的
     volatile uint32_t screen;     // 畫面借給了第幾代的 z-gfx；0 = z-init 自己畫（screen.cpp）
     volatile uint32_t next_job;
+    volatile uint32_t last_crash; // 最近當掉的是哪一支（編號 + 1）；0 = 沒有
     Job job[kJobs];
     char where[2][64];            // 兩隻各自在哪個 state
     // ---- 只給測試用 ----
@@ -452,6 +456,7 @@ uint64_t staged_size();
 const char* staged_unfit();       // 檔案本身有沒有問題，不管是哪一支
 bool image_take(int id);          // 收好的檔案給這支新的服務用
 void image_free(int id);
+bool image_layout(uint32_t k, uint32_t& frame); // 第 k 塊原檔有沒有 .layout；frame = 第一頁
 bool image_same(const FileInfo* f); // 還是當初那一份（SHA-256）
 const char* zh(const char* why);  // 給使用者看的原因
 bool staged_chart(int id);
@@ -478,6 +483,17 @@ const char* add_name();           // 它的名稱：移除以後也還說得出�
 bool add_failed();                // 上一次加入，結果又移除了
 bool add_ready();                 // 跑起來了，試用中（或已經留下）
 const char* add_problem(Service& s, Grants& g); // 檢查收好的檔案；nullptr = 可以加
+
+// ---- chart.cpp：在螢幕上看流程圖（z-chart）要準備的 ----
+bool picture_map();
+bool states_give(int id, Space& sp); // <need states>
+void states_take_back(int id);
+void layouts_changed();
+void own_chart(const scxml::Chart* c, const char* text, size_t size); // 我自己的圖，載入時登記
+void life_chart(const char* text, size_t size); // 每支服務那一份 z-service 用的
+void chart_tick();                // 每 100 ms：寫自己的狀態頁
+uint64_t chart_number(int id);    // 回給 z-shell 的（ManageOp::Chart）；id = kMaxServices 是 z-init
+int chart_next(int from, int by);
 
 // ---- manage.cpp ----
 void on_manage(int id, const Msg& m); // <manage> 的服務送來的 Call

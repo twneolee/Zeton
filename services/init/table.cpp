@@ -49,7 +49,7 @@ bool head(const Element* e, Service& s, const char** why) { // name、priority�
     return !start || s.on_invoke || eq(start, "boot");
 }
 bool need(const Element* c, int id, const char** why) {
-    static const struct { const char* name; uint16_t bit; } known[] = {{"console", kNeedConsole}, {"trace", kNeedTrace}, {"klog", kNeedKlog}, {"debug", kNeedDebug}, {"screen", kNeedScreen}, {"scene", kNeedScene}, {"devices", kNeedDevices}, {"pane", kNeedPane}, {"ps2", kNeedPs2}};
+    static const struct { const char* name; uint16_t bit; } known[] = {{"console", kNeedConsole}, {"trace", kNeedTrace}, {"klog", kNeedKlog}, {"debug", kNeedDebug}, {"screen", kNeedScreen}, {"scene", kNeedScene}, {"devices", kNeedDevices}, {"pane", kNeedPane}, {"ps2", kNeedPs2}, {"states", kNeedStates}};
     Service& s = g_services[id];
     for (const auto* at = c->attrs; at; at = at->next) {
         *why = "<need device=… dma=…> is one device like \"virtio:2\" and 4K to 1M";
@@ -69,7 +69,7 @@ bool need(const Element* c, int id, const char** why) {
             s.dma = uint16_t(v);
             continue;
         }
-        *why = "<need> knows console, trace, klog, debug, screen, devices, pane and ps2, for one service each, and scene";
+        *why = "<need> knows console, trace, klog, debug, screen, devices, pane, ps2 and states, for one service each, and scene";
         uint16_t bit = 0;
         for (const auto& k : known) if (eq(at->name, k.name)) bit = k.bit;
         for (int i = 0; i < g_count && bit != kNeedScene; ++i) if (g_services[i].need & bit) return false;

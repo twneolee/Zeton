@@ -42,7 +42,8 @@ class agent {
         auto add = [&](const char* s) { for (; *s && n < sizeof line - 1; ++s) line[n++] = *s; };
         auto text = [&](const volatile char* s, size_t max) { for (size_t i = 0; i < max && s[i] && n < sizeof line - 1; ++i) line[n++] = s[i] >= ' ' && s[i] < 127 ? s[i] : '?'; };
         text(e.name, 32);
-        add(" faulted in ");
+        const bool started = e.state[0];
+        add(started ? " faulted in " : " faulted before its first state");
         text(e.state, 32);
         const bool fix = times >= 2 && replaced;
         add(fix ? " again: propose the built-in chart" : replaced ? ": watching it" : ": it already runs the built-in chart");

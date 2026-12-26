@@ -188,7 +188,7 @@ PY
 }
 
 usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能用 run 的 -no-reboot
-  local name=$1 d="$OUT/$1" code vars LIMIT=$((LIMIT + 60)) log="$OUT/$1.log" ser="file:$OUT/$1.log"; [ "$name" = x86_64-usblog-noserial ] && ser=none; rm -rf "$d"; mkdir -p "$d"
+  local name=$1 d="$OUT/$1" code vars LIMIT=$((LIMIT + 120)) log="$OUT/$1.log" ser="file:$OUT/$1.log"; [ "$name" = x86_64-usblog-noserial ] && ser=none; rm -rf "$d"; mkdir -p "$d"
   code=$(fw /usr/share/OVMF/OVMF_CODE_4M.fd "$BREW/edk2-x86_64-code.fd"); vars=$(fw /usr/share/OVMF/OVMF_VARS_4M.fd "$BREW/edk2-i386-vars.fd")
   [ -n "$code" ] && [ -n "$vars" ] && command -v node >/dev/null || { echo "略過 $name：沒有 EDK2 韌體或 node"; return 2; }
   if [ "$name" = x86_64-usblog-crash ]; then # 映像裡的 kernel.scxml 換成會故障的
@@ -213,7 +213,7 @@ usblog() { # 情境：真的重開機兩次（正常那個）或一次，不能�
     if (!walk(readDisk(new Uint8Array(readFileSync('$d/usb.img'))).fs.root).some((x) => /logs\\/ldr-00/i.test(x.path) && Buffer.from(x.node.data).includes('written before starting the kernel'))) { console.log('沒有 ldr-00.txt'); process.exit(1); }
     if (f.length !== 1) { console.log('隨身碟裡有 ' + f.length + ' 個日誌'); process.exit(1); }
     writeFileSync('$d/log-00.txt', f[0].node.data);" || { echo "失敗 $name（$t 秒，$log）"; tail -n 5 "$log" 2>/dev/null; return 1; }
-  local want=('kernel.elf:' '\[mm\]|\[trap\]') w
+  local want=('kernel.elf:' '\[mm\]|\[trap\]' 'the firmware handed over by itself|the watchdog went on without it') w
   if [ "$name" = x86_64-usblog-crash ]; then want+=('stopped with an error' '\[trap\] kernel state: test_null' 'restarting in 20 s'); else want+=('boot finished' 'showing the whole log' '0x0000000010200000  boot-files' "ok $CHECKS - " '\[z-init\] all ok' 'init complete, idle'); fi
   for w in "${want[@]}"; do grep -aqE "$w" "$d/log-00.txt" || { echo "失敗 $name：日誌裡沒有「$w」（$d/log-00.txt）"; return 1; }; done
   echo "通過 $name（$t 秒）隨身碟裡的日誌 $(wc -l < "$d/log-00.txt") 行：$(head -1 "$d/log-00.txt" | tr -d '\r')"

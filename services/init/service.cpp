@@ -286,6 +286,7 @@ bool life_open(int id) {
     if (g_life[id].loaded()) return true;
     const FileInfo* f = g_external ? find_file("services/z-service.scxml") : nullptr;
     const zt::ChartText& own = builtin_chart("z-service.scxml");
+    f ? life_chart(reinterpret_cast<const char*>(file_data(f)), f->size) : life_chart(own.begin, size_t(own.end - own.begin));
     return f ? g_life[id].load(reinterpret_cast<const char*>(file_data(f)), f->size, &g_why) : g_life[id].load(own.begin, size_t(own.end - own.begin), &g_why);
 }
 bool life_empty(int id) {
@@ -309,6 +310,7 @@ bool life_init(bool allow_external) {
         }
         if (!g_external && !g_life[id].load(own.begin, size_t(own.end - own.begin), &why)) { g_why = why; return false; }
     }
+    g_external ? life_chart(reinterpret_cast<const char*>(file_data(f)), f->size) : life_chart(own.begin, size_t(own.end - own.begin));
     if (g_external) say("[z-init] using services/z-service.scxml\n");
     return true;
 }
@@ -370,6 +372,7 @@ void life_tick() {
     fix_tick();
     update_tick();
     add_tick();
+    chart_tick();
     manage_tick();
     for (int id = 0; id < g_count; ++id) {
         if (g_services[id].device[0] && life_in(id, "waiting") && deps_ready(id)) life_event(id, "deps.ready");

@@ -262,6 +262,7 @@ def update(arch, out):  # 服務換版（§4.4）、從磁碟換狀態圖
 
         at = swap('update z-gfx /boot/new/dead.elf', '6.7')
         vm.wait(r'新版不能用，已經退回原來的', 15, at)
+        vm.wait(r'z-gfx fault: .*\(not started yet\)', 5, at)  # 一個 state 都還沒進
         at = swap('update z-gfx /boot/new/crash.elf', '6.6')
         vm.wait(r'換好了，現在是版本 6\.6|已經退回原來的', 15, at)
         vm.wait(r'update: z-gfx: back to the previous version', 15, at)
@@ -463,4 +464,5 @@ def main():
     sys.exit(0 if good else 1)
 
 
-main()
+if __name__ == '__main__':
+    main()

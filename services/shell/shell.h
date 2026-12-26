@@ -67,6 +67,12 @@ class session {
     uint64_t next = 0;                // 下次什麼時候問
     bool stopping = false;
     lister files;
+    msg::session::view looking{};     // 螢幕上在看哪一張流程圖
+    uint8_t copies = 1;               // 那支服務有幾份圖
+    uint16_t first = 1;               // 現在畫的從第幾行開始
+    void keys();
+    void aim(uint64_t how);
+    void refused();
 
     bool fetch(char* const* word, uint32_t count); // 先把檔案整份讀進記憶體
 
@@ -103,6 +109,12 @@ class session {
     ZT_ENTER(session, working);
     ZT_ENTER(session, cancelling);
     ZT_ON(session, cancelling, timeout) { say("停不下來，它還在做；這裡不等了，打 ps 看得到"); }
+    ZT_ENTER(session, charting);
+    ZT_EXIT(session, charting) { escape = 0; show(""); }
+    ZT_ON(session, charting, timeout) { zt::timeout(1000); }
+    ZT_ON(session, charting, chart_failed) { refused(); }
+    ZT_ON(session, charting, error_invoke_chart) { say("另一個終端機正在看流程圖，或 z-chart 叫不起來。打 ps 看看"); }
+    void fill(msg::session::view& m) { m = looking; }
     ZT_ENTER(session, printing);
     ZT_ENTER(session, absent);
     ZT_ON(session, absent, timeout) { zt::timeout(30000); }

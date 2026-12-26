@@ -3,6 +3,7 @@
 //   等訊號 → 從事件通道取出事件 → 推動狀態圖 → 更新狀態頁
 // 每支服務編一份（名稱、版本由建置給），直譯器用 z-init 映射進來的那一份。
 #include <stddef.h>
+#include <zeton/flowchart.h>
 #include <zeton/names.h>
 #include <zeton/scxml/api.h>
 #include <zeton/service.h>
@@ -254,6 +255,33 @@ void show_state() {
     }
     g_status.state[n] = 0;
 }
+void show_names() { // 主圖有哪些 state：看板、z-chart 用（後來加的服務、換過的圖，建置時的表裡沒有）
+    const auto& a = scxml::api();
+    const auto* c = g_s[0].chart;
+    size_t n = 0;
+    constexpr size_t kEnd = sizeof g_status.names - 1;
+    for (int i = 0; i < a.state_count(c); ++i) {
+        const char* id = a.state_id(c, i);
+        size_t len = 0;
+        while (id && id[len]) ++len;
+        if (!len || n + len + 2 > kEnd) continue;
+        char depth = '0';
+        for (int p = a.parent(c, i), k = 0; p >= 0 && k < 9; p = a.parent(c, p), ++k) if (a.state_id(c, p) && *a.state_id(c, p)) ++depth;
+        g_status.names[n++] = depth;
+        for (size_t k = 0; k <= len; ++k) g_status.names[n++] = id[k];
+    }
+    g_status.names[n] = 0;
+}
+void show_copy(int s) { // 每一份圖現在在哪個 state（zeton/service_abi.h 的 Status::copy）
+    if (s >= int(svc::Status::kMaxCopies)) return;
+    auto& c = g_status.copy[s];
+    const auto& a = scxml::api();
+    if (!g_s[s].chart) { c.state[0] = 0; return; }
+    const scxml::Mask conf = a.configuration(g_s[s].chart);
+    const char* id = "";
+    for (int i = 0; i < a.state_count(g_s[s].chart); ++i) if (conf >> i & 1 && a.is_atomic(g_s[s].chart, i) && a.state_id(g_s[s].chart, i)) id = a.state_id(g_s[s].chart, i);
+    put(c.state, id);
+}
 
 // ---- 直譯器的 hooks。ctx = 第幾個 session ----
 int which(void* ctx) { return int(reinterpret_cast<intptr_t>(ctx)); }
@@ -273,6 +301,7 @@ void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text)
     case Trace::Enter:
     case Trace::Exit:
         if (!s) show_state();
+        show_copy(s);
         if (t == Trace::Exit && id && g_s[s].timeout_state && eq(id, g_s[s].timeout_state)) g_s[s].timeout_at = 0;
         maybe_stop(t == Trace::Enter ? Stop::Enter : Stop::Exit, id);
         break;
@@ -336,6 +365,7 @@ void close(int s) { // 子圖收掉，連同它自己叫起來的。還沒走到
     for (int i = 0; i < 8; ++i)
         if (g_remote[i].used && g_remote[i].owner == s) { g_remote[i].used = false; tell_init(RingOp::Cancel, uint64_t(i), nullptr); }
     g_s[s].chart = nullptr;
+    show_copy(s);
 }
 
 bool open(int s, const char* text, size_t len, const char** error); // 前面的 hooks 要用到
@@ -364,7 +394,7 @@ void on_invoke(void* ctx, int, const char* id, const char* type, const char* src
                 g_s[i].parent = int8_t(s);
                 g_s[i].key = -1;
                 g_s[i].peer = -1;
-                if (!open(i, c->begin, size_t(c->end - c->begin), &why) || !find_self(i, &why)) { put(g_status.note, why); g_s[i].chart = nullptr; break; }
+                if (!open(i, c->begin, size_t(c->end - c->begin), &why) || !find_self(i, &why)) { put(g_status.note, why); g_s[i].chart = nullptr; show_copy(i); break; }
                 scxml::api().start(g_s[i].chart);
                 return;
             }
@@ -404,7 +434,14 @@ bool open(int s, const char* text, size_t len, const char** error) {
     h.log = on_log;
     *error = "out of memory";
     g_s[s].chart = scxml::api().create(&g_s[s].arena);
-    return g_s[s].chart && scxml::api().load(g_s[s].chart, text, len, &g_s[s].arena, s, &h, error);
+    if (!g_s[s].chart || !scxml::api().load(g_s[s].chart, text, len, &g_s[s].arena, s, &h, error)) return false;
+    if (!s) show_names(); // 在檢查碼之前：看的人看到檢查碼變了才重讀
+    if (s < int(svc::Status::kMaxCopies)) {
+        g_status.copy[s].sum = flow::sum(text, len);
+        put(g_status.copy[s].chart, scxml::api().name(g_s[s].chart));
+    }
+    if (g_status.copies < uint32_t(s) + 1) g_status.copies = uint32_t(s) + 1;
+    return true;
 }
 
 // 程式綁了、圖上卻沒有的 state：那個動作永遠不會執行，所以這張圖不能用
@@ -518,7 +555,10 @@ void drain() {
         case svc::Pop::Ok: break;
         }
         const uint64_t n8 = svc::number_of(e);
-        if (e.op == RingOp::Event) { if (const Body b = svc::body_of(e); !g_take || !g_take(e.name, b)) post_from(-1, b, "", e.name); }
+        if (e.op == RingOp::Event) { const Body b = svc::body_of(e);
+            if (e.child && e.child <= 8 && g_remote[e.child - 1].used) post_to(g_remote[e.child - 1].owner, "", e.name, b); // 用 <invoke> 叫起的那支送給 #_parent：給叫它的那一份圖
+            else if (!g_take || !g_take(e.name, b)) post_from(-1, b, "", e.name);
+        }
         else if ((e.op == RingOp::InvokeDone || e.op == RingOp::InvokeError) && n8 < 8 && g_remote[n8].used) {
             g_remote[n8].used = false;
             post_to(g_remote[n8].owner, e.op == RingOp::InvokeDone ? "done.invoke." : "error.invoke.", g_remote[n8].id);
@@ -551,7 +591,7 @@ int open(const char* file, void* self, int64_t key, const char* peer) {
             g_s[i].key = key;
             g_s[i].peer = -1;
             for (uint32_t k = 0; peer && k < peers(); ++k) if (eq(g_boot.peer[k].name, peer)) g_s[i].peer = int8_t(k);
-            if (!::open(i, c->begin, size_t(c->end - c->begin), &why)) { log(why); g_s[i].chart = nullptr; return -1; }
+            if (!::open(i, c->begin, size_t(c->end - c->begin), &why)) { log(why); g_s[i].chart = nullptr; show_copy(i); return -1; }
             scxml::api().start(g_s[i].chart);
             return i;
         }

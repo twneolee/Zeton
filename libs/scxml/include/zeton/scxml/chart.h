@@ -66,6 +66,7 @@ public:
     int state_count() const { return nstates_; }
     const char* state_id(int i) const { return states_[i].id; }
     Mask configuration() const { return config_; }
+    int parent(int i) const { return states_[i].parent; }
     bool is_atomic(int i) const { return states_[i].children == 0; }
 
 private:

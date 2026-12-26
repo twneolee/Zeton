@@ -60,6 +60,7 @@ add_custom_target(zeton_scxml_image DEPENDS ${ZETON_SCXML_IMAGE})
 set(ZETON_SERVICE_FILES "" CACHE INTERNAL "")
 set(ZETON_SERVICE_TARGETS "" CACHE INTERNAL "")
 set(ZETON_STATE_CHARTS "" CACHE INTERNAL "")
+set(ZETON_ALL_CHARTS "" CACHE INTERNAL "") # 每一張，給流程圖用
 function(zeton_service name)
   cmake_parse_arguments(S "" "DIR;VERSION;INTERPRETER;SESSIONS;MESSAGES;MANIFEST" "SOURCES;CHARTS" ${ARGN})
   if(NOT S_VERSION)
@@ -107,6 +108,16 @@ function(zeton_service name)
   set(ZETON_SERVICE_FILES ${ZETON_SERVICE_FILES} ${_out}.elf ${_out}.statemap CACHE INTERNAL "")
   set(ZETON_SERVICE_TARGETS ${ZETON_SERVICE_TARGETS} ${_t}_map CACHE INTERNAL "")
   list(GET S_CHARTS 0 _main) # 第一張是主圖
+  set(_every ${ZETON_ALL_CHARTS} ${S_CHARTS})
+  if(S_MANIFEST) # 後來才加的：自己帶一份排好的位置，和 ELF 放在一起
+    set(_every ${ZETON_ALL_CHARTS})
+    add_custom_command(OUTPUT ${_out}.layout COMMAND $<TARGET_FILE:zeton-charts> -o ${_out}.layout ${S_CHARTS} DEPENDS zeton-charts ${S_CHARTS} COMMENT "產生 ${name}.layout")
+    add_custom_target(${_t}_layout DEPENDS ${_out}.layout)
+    set(ZETON_SERVICE_FILES ${ZETON_SERVICE_FILES} ${_out}.layout CACHE INTERNAL "")
+    set(ZETON_SERVICE_TARGETS ${ZETON_SERVICE_TARGETS} ${_t}_layout CACHE INTERNAL "")
+  endif()
+  list(REMOVE_DUPLICATES _every)
+  set(ZETON_ALL_CHARTS ${_every} CACHE INTERNAL "")
   if(NOT S_MANIFEST) # 後來才加的：開機檔裡的 state 清單沒有它
     set(ZETON_STATE_CHARTS ${ZETON_STATE_CHARTS} ${name}=${_main} CACHE INTERNAL "")
   endif()
@@ -114,6 +125,9 @@ endfunction()
 
 # 每支服務主圖的 state 和說明 → services/states.tbl。放在所有 zeton_service 之後
 function(zeton_state_table)
+  foreach(c z-init z-screen z-fix z-update z-add z-service) # z-init 自己的
+    list(APPEND ZETON_ALL_CHARTS ${CMAKE_SOURCE_DIR}/services/init/${c}.scxml)
+  endforeach()
   set(_out ${CMAKE_BINARY_DIR}/services/states.tbl)
   list(TRANSFORM ZETON_STATE_CHARTS REPLACE "^[^=]*=" "" OUTPUT_VARIABLE _files)
   add_custom_command(OUTPUT ${_out}
@@ -121,6 +135,12 @@ function(zeton_state_table)
     DEPENDS zeton-states ${ZETON_TOOLS_DIR}/states/cjk18.bin ${_files}
     COMMENT "產生 services/states.tbl")
   add_custom_target(zeton_states DEPENDS ${_out})
-  set(ZETON_SERVICE_FILES ${ZETON_SERVICE_FILES} ${_out} CACHE INTERNAL "")
-  set(ZETON_SERVICE_TARGETS ${ZETON_SERVICE_TARGETS} zeton_states CACHE INTERNAL "")
+  set(_charts ${CMAKE_BINARY_DIR}/services/charts.tbl)
+  add_custom_command(OUTPUT ${_charts}
+    COMMAND $<TARGET_FILE:zeton-charts> -o ${_charts} ${ZETON_ALL_CHARTS}
+    DEPENDS zeton-charts ${ZETON_ALL_CHARTS}
+    COMMENT "產生 services/charts.tbl")
+  add_custom_target(zeton_charts_tbl DEPENDS ${_charts})
+  set(ZETON_SERVICE_FILES ${ZETON_SERVICE_FILES} ${_out} ${_charts} CACHE INTERNAL "")
+  set(ZETON_SERVICE_TARGETS ${ZETON_SERVICE_TARGETS} zeton_states zeton_charts_tbl CACHE INTERNAL "")
 endfunction()

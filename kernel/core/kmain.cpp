@@ -43,6 +43,8 @@ extern "C" [[noreturn]] void kmain(const BootInfo* bi, uint64_t kernel_phys) {
     run_global_constructors();
     if (uint64_t box = find_logbox(*bi)) klog::attach(reinterpret_cast<LogBox*>(box), bi->platform.clock_hz); // 暫時頁表有對映它
     arch::early_console_init(&bi->platform);
+    if (bi->flags & kBootFlagHandedOver) klog::line("boot", "the firmware handed over by itself"); // 最先印：接著當掉也看得到
+    if (bi->flags & kBootFlagStopped) klog::line("boot", "the firmware did not come back, the watchdog went on without it");
     mark(bi, 3);             // 序列埠看過了；接著建正式頁表
     if (const char* err = mm::init(bi, kernel_phys)) {
         klog::puts("\n[mm] FATAL: ");

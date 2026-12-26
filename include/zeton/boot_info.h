@@ -77,6 +77,7 @@ struct PlatformInfo {
     uint32_t _pad;
 };
 
+constexpr uint32_t kBootFlagHandedOver = 1u << 1, kBootFlagStopped = 1u << 2; // 收日誌的開機：韌體自己交出控制權，或看門狗跳過它
 constexpr uint32_t kBootFlagMemoryMapTruncated = 1u << 0; // 記憶體地圖超過 kMaxMemoryRegions，後面的沒放進來
 
 struct BootInfo {

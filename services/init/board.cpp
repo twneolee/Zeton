@@ -56,14 +56,68 @@ void copy_last(int id, char (&out)[48]) {
 }
 
 // 現在列出哪一支：每支 3 秒（一次放不下的，一段一段各 3 秒），剛當掉的優先。沒啟動的不列
-uint32_t parts(int id, uint32_t rows) { const uint32_t n = g_states.chart(g_services[id].name)->count; return n ? (n + rows - 1) / rows : 1; }
+// 在跑的那張圖有哪些 state 是它自己說的（狀態頁）：後來加的、換過圖的也看得到。還沒跑起來就看建置時的表。說明都從表裡找
+struct StateList {
+    struct One { char id[32]; uint32_t depth; const char* note; } one[128];
+    uint32_t count = 0;
+};
+StateList g_list;
+template <class F> uint32_t each_state(int id, F f) {
+    const states::Chart* c = g_states.chart(g_services[id].name);
+    const volatile char* names = status_of(id).names;
+    constexpr uint32_t kEnd = sizeof status_of(id).names;
+    uint32_t n = 0, i = 0;
+    if (alive(table().e[id]))
+        while (i < kEnd - 2 && names[i] && n < 128) { // 服務寫的：不成名稱的字換掉
+            const uint32_t depth = uint8_t(names[i++]) - uint32_t('0');
+            char s[32];
+            uint32_t k = 0;
+            for (; i < kEnd && names[i]; ++i) if (k < 31) { const char ch = names[i]; s[k++] = ch > ' ' && ch < 127 ? ch : '?'; }
+            s[k] = 0;
+            ++i;
+            f(n++, s, depth < 9 ? depth : 0);
+        }
+    if (n || !c) return n;
+    for (; n < c->count && n < 128; ++n) f(n, g_states.state(c, n)->id, g_states.state(c, n)->depth);
+    return n;
+}
+// 每 0.1 秒都要用，所以記起來：重啟過、換過圖才重算
+uint64_t version_of(int id) {
+    const Entry& e = table().e[id];
+    const volatile auto& s = status_of(id);
+    return (uint64_t(e.generation) << 2 | uint64_t(alive(e)) << 1 | 1) * 0x9E3779B97F4A7C15ull ^ s.copy[0].sum;
+}
+uint32_t states_of(int id) {
+    static struct { uint64_t version; uint32_t count; } known[kMaxServices];
+    if (const uint64_t v = version_of(id); known[id].version != v) known[id] = {v, each_state(id, [](uint32_t, const char*, uint32_t) {})};
+    return known[id].count;
+}
+void list_states(int id) {
+    static uint64_t version = 0;
+    static int whose = -1;
+    const uint64_t v = version_of(id);
+    if (whose == id && version == v) return;
+    whose = id;
+    version = v;
+    const states::Chart* c = g_states.chart(g_services[id].name);
+    g_list.count = each_state(id, [&](uint32_t i, const char* s, uint32_t depth) {
+        auto& o = g_list.one[i];
+        for (uint32_t k = 0; k < 32; ++k) { o.id[k] = s[k]; if (!s[k]) break; }
+        o.id[31] = 0;
+        o.depth = depth;
+        o.note = "";
+        if (c && i < c->count && eq(g_states.state(c, i)->id, s)) o.note = g_states.note(g_states.state(c, i));
+        else for (uint32_t k = 0; c && k < c->count; ++k) if (eq(g_states.state(c, k)->id, s)) o.note = g_states.note(g_states.state(c, k));
+    });
+}
+uint32_t parts(int id, uint32_t rows) { const uint32_t n = states_of(id); return n ? (n + rows - 1) / rows : 1; }
 uint64_t g_since = 0; // 從什麼時候開始列這一支
 int choose(uint32_t rows) {
     static int shown = -1;
     uint64_t& since = g_since;
     static uint32_t restarts[kMaxServices];
     int next = -1;
-    auto listed = [&](int id) { return g_services[id].name[0] && table().e[id].state != State::Off && g_states.chart(g_services[id].name); };
+    auto listed = [&](int id) { return g_services[id].name[0] && table().e[id].state != State::Off && states_of(id); };
     for (int id = 0; id < g_count; ++id) {
         if (table().e[id].restarts == restarts[id]) continue;
         restarts[id] = table().e[id].restarts;
@@ -79,13 +133,14 @@ int choose(uint32_t rows) {
 void draw_states(uint32_t row, uint32_t rows) {
     uint32_t at = 0;
     if (const int id = choose(rows - 1); id >= 0) {
-        const states::Chart* c = g_states.chart(g_services[id].name);
+        list_states(id);
+        const StateList* c = &g_list;
         char state[64], event[48], last[48];
         copy_status(id, state, event);
         copy_last(id, last);
         if (!alive(table().e[id])) state[0] = 0;
         uint32_t current = c->count;
-        for (uint32_t i = 0; i < c->count; ++i) if (eq(g_states.state(c, i)->id, state)) current = i;
+        for (uint32_t i = 0; i < c->count; ++i) if (eq(c->one[i].id, state)) current = i;
         const uint32_t n = rows - 1 < c->count ? rows - 1 : c->count;
         static uint32_t begun = 0;
         static int whose = -1;
@@ -96,14 +151,14 @@ void draw_states(uint32_t row, uint32_t rows) {
         t.s(g_services[id].name).s(": ").s(state[0] ? state : life_state(id)).s(", last event ").s(event[0] ? event : last[0] ? last : "-");
         if (n < c->count) t.s(" (states ").d(first + 1).s("-").d(first + n).s(" of ").d(c->count).s(")");
         t.put(row + at++, kText);
-        uint32_t inside = current < c->count ? g_states.state(c, current)->depth : 0; // 包著它的那幾層也算在裡面
+        uint32_t inside = current < c->count ? c->one[current].depth : 0; // 包著它的那幾層也算在裡面
         bool parent[128] = {};
         for (uint32_t i = current; current < c->count && i-- > 0;)
-            if (const uint32_t d = g_states.state(c, i)->depth; d < inside) { inside = d; if (i < 128) parent[i] = true; }
+            if (const uint32_t d = c->one[i].depth; d < inside) { inside = d; if (i < 128) parent[i] = true; }
         for (uint32_t i = first; i < first + n; ++i) {
-            const states::State* s = g_states.state(c, i);
+            const auto* s = &c->one[i];
             Row l;
-            l.s(i == current ? "> " : "  ").pad(2 + 2 * (s->depth < 8 ? s->depth : 8)).s(s->id).pad(26).s(g_states.note(s));
+            l.s(i == current ? "> " : "  ").pad(2 + 2 * (s->depth < 8 ? s->depth : 8)).s(s->id).pad(26).s(s->note);
             l.put(row + at++, i == current ? kGood : i < 128 && parent[i] ? kText : kDim);
         }
     }
@@ -159,7 +214,8 @@ bool board_give(int id, Space& sp) {
         info = {fb_bytes(), g_info->fb_base - fb_low(), g_info->fb_width, g_info->fb_height, g_info->fb_stride, g_info->fb_format, 0};
         for (uint32_t i = 0; i < fb_frames(); ++i) if (const uint32_t f = fb_frame(i); !f || !copy(f, svc::kFbVa + (uint64_t(i) << 21), R | W, 1)) return false;
         for (uint32_t i = 0; i < kBoardPages; ++i) if (!copy(kBoard + i, svc::kTextVa + i * kPage, R) || !copy(kPane + i, svc::kPaneVa + i * kPage, R)) return false;
-        if (const FileInfo* f = states_file(); f && f->pages <= kScreenCopies - kFbFrames - kBoardPages - kPanePages) {
+        for (uint32_t i = 0; i < kPicturePages; ++i) if (!copy(kPicture + i, svc::kPictureVa + i * kPage, R)) return false;
+        if (const FileInfo* f = states_file(); f && f->pages <= kScreenCopies - kFbFrames - kBoardPages - kPanePages - kPicturePages) {
             info.states_size = f->size;
             for (uint32_t i = 0; i < f->pages; ++i) if (!copy(f->slot + i, svc::kStatesVa + i * kPage, R)) return false;
         }
@@ -243,8 +299,7 @@ void board_draw() {
     if (!board_open()) return draw_serial();
     share_screen();
     Page& p = board().page;
-    uint32_t row = 0;
-    put(row++, "Zeton", kText);
+    uint32_t row = 1; // 第一列最後寫：要知道分幾頁
     Row t;
     t.s("z-init #").d(uint64_t(g_me)).s(" primary, #").d(uint64_t(1 - g_me)).s(" standby, ").d(table().takeovers).s(" takeover(s)");
     t.put(row++, kDim);
@@ -254,10 +309,11 @@ void board_draw() {
     int show[kMaxServices];
     uint32_t page, pages;
     const uint32_t n = pick(fit, show, page, pages);
-    Row head;
-    head.s("service         status      state                   events  restarts");
-    if (pages > 1) head.s("  (").d(page + 1).s("/").d(pages).s(")");
-    head.put(row++, kDim);
+    Row title;
+    title.s("Zeton");
+    if (pages > 1) title.s("  (page ").d(page + 1).s("/").d(pages).s(")");
+    title.put(0, kText);
+    put(row++, "service         status      state                   events  restarts", kDim);
     for (uint32_t k = 0; k < n; ++k) {
         const int id = show[k];
         const Entry& e = table().e[id];
@@ -275,7 +331,7 @@ void board_draw() {
 
     // state 清單的高度固定（最多放得下最長的那一張），日誌才不會跟著上下跳；畫面小就少留幾行日誌
     uint32_t longest = 0;
-    for (int id = 0; id < g_count; ++id) if (auto* c = g_states.chart(g_services[id].name); c && c->count > longest) longest = c->count;
+    for (int id = 0; id < g_count; ++id) { if (!g_services[id].name[0]) continue; if (const uint32_t c = states_of(id); c > longest) longest = c; }
     uint32_t logs = kLogShown, room = p.rows > row + logs + 1 ? p.rows - row - logs - 1 : 0;
     if (room < 8) { logs = kLogLeast; room = p.rows > row + logs + 1 ? p.rows - row - logs - 1 : 0; }
     if (room > longest + 1) room = longest + 1;

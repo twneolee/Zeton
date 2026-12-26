@@ -20,7 +20,7 @@ constexpr Rule kRules[] = {
     {ManageOp::Ps, "ps", false, false, false},     {ManageOp::State, "state", false, false, true}, {ManageOp::Send, "send", true, true, true},
     {ManageOp::Kill, "kill", true, true, true},    {ManageOp::Restart, "restart", true, false, true}, {ManageOp::Gdb, "gdb", true, true, true},
     {ManageOp::Log, "log", true, false, false},    {ManageOp::Job, "job", false, false, false},    {ManageOp::Cancel, "cancel", false, false, false},
-    {ManageOp::Devices, "dev", false, false, false},
+    {ManageOp::Devices, "dev", false, false, false}, {ManageOp::Chart, "chart", true, false, false},
     {ManageOp::Stage, "stage", true, false, true}, {ManageOp::Reload, "reload", true, false, true}, {ManageOp::Update, "update", true, true, true}, {ManageOp::Rollback, "rollback", true, true, true},
     {ManageOp::Add, "add", true, true, false}, {ManageOp::Remove, "remove", true, true, true},
 };
@@ -256,6 +256,14 @@ ManageResult job_result(Text& t, uint8_t user, uint64_t number, bool cancel) {
     return ManageResult::NoJob;
 }
 
+ManageResult absent(Text& t, const char* name) {
+    words::Closest like(name);
+    for (int i = 0; i < g_count; ++i) if (g_services[i].name[0]) like.look(g_services[i].name);
+    t.s("沒有叫「").typed(name).s("」的服務");
+    if (like.best) t.s("，是不是要 ").s(like.best).s("？"); else t.s("。打 ps 看有哪些");
+    return ManageResult::Absent;
+}
+
 ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256], Text& t) {
     const uint8_t user = g_services[from].user;
     const auto op = ManageOp(what & 0xFF);
@@ -270,15 +278,19 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
     if (*more) *more++ = 0;
     int target = -1;
     if (op == ManageOp::Stage && eq(arg, "+")) target = kMaxServices; // add：還不知道是哪一支
+    if (op == ManageOp::Chart) { // z-shell 的 session 要知道編號：之後用 session.view 說給 z-chart
+        const uint8_t who = uint8_t(number);
+        const int from = who == svc::kInitNumber ? kInit : svc::index_of_number(who, uint32_t(g_count));
+        if (number >> 8) target = from < 0 ? kInit : number >> 8 == 1 ? chart_next(from, 1) : number >> 8 == 2 ? chart_next(from, -1) : from;
+        else if (!*arg) target = table().last_crash && int(table().last_crash) <= g_count && g_services[table().last_crash - 1].name[0] ? int(table().last_crash) - 1 : kInit;
+        else target = eq(arg, "z-init") ? kInit : find_service(arg);
+        if (target < 0) return absent(t, arg);
+        number = chart_number(target);
+        return ManageResult::Ok;
+    }
     if (rule->target && target < 0) {
         target = op == ManageOp::Kill && eq(arg, "z-init") ? kInit : find_service(arg);
-        if (target < 0) {
-            words::Closest like(arg);
-            for (int i = 0; i < g_count; ++i) if (g_services[i].name[0]) like.look(g_services[i].name);
-            t.s("沒有叫「").typed(arg).s("」的服務");
-            if (like.best) t.s("，是不是要 ").s(like.best).s("？"); else t.s("。打 ps 看有哪些");
-            return ManageResult::Absent;
-        }
+        if (target < 0) return absent(t, arg);
         const bool on = target == kInit ? role_in("supervise") : life_in(target, "running") || life_in(target, "held");
         if (!on && op != ManageOp::State && op != ManageOp::Restart && op != ManageOp::Stage && op != ManageOp::Rollback && op != ManageOp::Remove) { t.s(name_of(target)).s(" 沒有在跑（").s(target == kInit ? "?" : life_state(target)).s("）。打 restart ").s(name_of(target)).s(" 讓它重新啟動"); return ManageResult::Absent; }
         if (op == ManageOp::Restart && g_services[target].on_invoke && !table().e[target].owner) { t.s(name_of(target)).s(" 要由別的服務叫起來，不能自己啟動"); return ManageResult::Absent; }
@@ -295,7 +307,7 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
         }
     }
     if (op == ManageOp::Stage) {
-        const char* no = stage(*more == 'c' ? 'c' : *more == 'm' ? 'm' : 'e', uint32_t(number), t.p, uint32_t(number >> 32) < t.cap ? uint32_t(number >> 32) : t.cap);
+        const char* no = stage(*more == 'c' ? 'c' : *more == 'm' ? 'm' : *more == 'l' ? 'l' : 'e', uint32_t(number), t.p, uint32_t(number >> 32) < t.cap ? uint32_t(number >> 32) : t.cap);
         if (no) { t.s(no); return ManageResult::Busy; }
         return ManageResult::Ok;
     }
@@ -372,7 +384,7 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
     case ManageOp::Devices: devices(t); return ManageResult::Ok;
     case ManageOp::Job: return job_result(t, user, number, false);
     case ManageOp::Cancel: return job_result(t, user, number, true);
-    case ManageOp::Stage: case ManageOp::Add: break;
+    case ManageOp::Stage: case ManageOp::Add: case ManageOp::Chart: break;
     }
     return ManageResult::BadArgs;
 }

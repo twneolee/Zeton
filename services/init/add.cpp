@@ -140,6 +140,7 @@ class add {
     ZT_ENTER(add, trial) {
         note(Step::Trying);
         say_it(": added, trying it for 30 s");
+        layouts_changed();
         ready = left = 0;
         deadline = now() + (table().fix_ms ? table().fix_ms * ms() : 30 * g_info->clock_hz);
     }
@@ -169,6 +170,7 @@ class add {
             added_sync(false);
             if (!life_empty(id)) say_it(": its place cannot be used again: ", g_why);
             debug_show(id);
+            layouts_changed();
         }
         say_it(all().failed ? ": taken out again, nothing else was touched" : ": removed");
         result("done");
@@ -188,7 +190,9 @@ class add {
         arena = scxml::Arena{heap, sizeof heap, 0};
         g_why = "out of memory";
         chart = scxml::api().create(&arena);
-        return chart && scxml::api().load(chart, c.begin, size_t(c.end - c.begin), &arena, 0, &h, &g_why) && has_states(chart, kStates, &g_why);
+        if (!chart || !scxml::api().load(chart, c.begin, size_t(c.end - c.begin), &arena, 0, &h, &g_why) || !has_states(chart, kStates, &g_why)) return false;
+        own_chart(chart, c.begin, size_t(c.end - c.begin));
+        return true;
     }
     void event(const char* ev) {
         if (!chart || !scxml::api().running(chart)) return;

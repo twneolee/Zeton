@@ -12,7 +12,7 @@ namespace zeton::svc {
 constexpr uint8_t number_of_index(uint32_t index) { return uint8_t(index + 1); }
 constexpr int index_of_number(uint64_t number, uint32_t count) { return number >= 1 && number <= count ? int(number) - 1 : -1; } // -1 = 沒說，或沒有這支
 
-constexpr uint32_t kAbiVersion = 9;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last、6：服務編號從 1 算起、7：終端機、管理的呼叫、8：64 支服務、9：Boot::pane、鍵盤的終端機
+constexpr uint32_t kAbiVersion = 10;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last、6：服務編號從 1 算起、7：終端機、管理的呼叫、8：64 支服務、9：Boot::pane、鍵盤的終端機、10：Status::copy、#_parent 帶第幾個 invoke
 constexpr uint32_t kMaxServices = 64;
 constexpr uint32_t kRingVersion = 2;   // EventRing
 
@@ -43,6 +43,8 @@ constexpr uint64_t kSceneVa = 0x50020000; // Scene，唯讀（<need scene>）
 constexpr uint64_t kTermVa = 0x50030000;  // Term：第 k 個往來對象是終端機、或接我的終端機的（Peer::term），+ k × 0x1000
 constexpr uint64_t kManageVa = 0x50040000; // Manage（<manage>）
 constexpr uint64_t kPaneVa = 0x50018000;   // 螢幕下半的文字頁：<need pane> 的寫，z-gfx 讀
+constexpr uint64_t kPictureVa = 0x50080000, kChartsVa = 0x500A0000, kLayoutVa = 0x501E0000; // 圖形頁（picture::Side × 2，<need states> 的寫、z-gfx 讀）；charts.tbl；第 k 塊原檔的 .layout，+ k × 0x4000
+constexpr uint64_t kInitStatusVa = 0x51040000; // InitStatus，唯讀（<need states>）；大家的狀態頁在 kAllStatusVa
 constexpr uint64_t kScreenVa = 0x50000000, kTextVa = 0x50010000, kStatesVa = 0x50100000, kFbVa = 0x52000000;
 // <call>：每一對（誰叫誰）共用一個窗口：第一頁是請求和回覆的內容（zeton/rpc/*.proto），後面是資料
 constexpr uint32_t kMaxCalls = 4, kMaxClients = 8, kCallPages = 16;
@@ -126,7 +128,9 @@ constexpr uint32_t kManageCheck = 0x100;  // 只檢查能不能做、要不要�
 enum class ManageOp : uint8_t { Ps = 1, State, Send, Kill, Restart, Gdb, Log, Job, Cancel, Devices,
     Stage,     // 交檔案：arg = 服務 種類（elf、map、chart），MR2 = 從第幾個 byte | 幾個 << 32，內容在 text。從 0 開始就是重新交
     Reload, Update, Rollback,
-    Add, Remove }; // Add：檔案先用 Stage 交，服務寫「+」
+    Add, Remove, // Add：檔案先用 Stage 交，服務寫「+」
+    Chart };     // 看流程圖：這個名稱是第幾號（空的 = 最近當掉的，沒有就是 z-init）。MR2 = kChartNext／kChartBack | 編號：它的下一支、上一支；kChartThis | 編號：就是它。
+                 // 回覆 MR3 = 編號 | 有幾份圖 << 8 | 現在畫的從第幾行開始 << 16
 enum class ManageResult : uint8_t {
     Ok,        // 做了；text 是結果
     Confirm,   // 要先問：text 說會影響什麼，MR3 = 檢查碼，同意以後放在 MR2 再叫一次
@@ -134,6 +138,8 @@ enum class ManageResult : uint8_t {
     Running, Done, Failed, // Job、Cancel：工作現在怎樣
     Absent, Busy, Denied, BadArgs, NoJob, Changed, // text 是原因。Changed：和同意的時候不一樣了，要重問
 };
+constexpr uint64_t kChartNext = 1 << 8, kChartBack = 2 << 8, kChartThis = 3 << 8;
+constexpr uint8_t kInitNumber = 255; // z-init 自己：不在清單上，看流程圖時當成第 255 支
 struct Manage { char arg[256]; char text[3840]; };
 static_assert(sizeof(Manage) == 4096);
 
@@ -191,10 +197,29 @@ struct Status {
     char event[48];                       // 正在處理的事件；空的 = 沒有
     char note[96];                        // 給人看的一句話，例如為什麼退回內建的圖
     char last[48];                        // 最後一個處理完的事件
+    // 這支程式同時在跑的每一份圖：第 0 筆是主圖，其他是子圖（zt::open、<invoke type="scxml">）。放不下的不列，copies 照實說
+    static constexpr uint32_t kMaxCopies = 16;
+    uint32_t copies, _pad;
+    struct Copy {
+        uint64_t sum;                     // 原文的檢查碼（flow::sum）
+        char chart[32], state[32];        // 圖的名稱、現在最內層的 state；空的 = 這一格現在沒有在跑
+    } copy[kMaxCopies];
+    char names[1536];                     // 主圖所有的 state，照圖上的順序：一個字 '0' + 包在幾層裡面、名稱、0；最後多一個 0。放不下的不列
     uint64_t progress;                    // 做到哪裡（zt::progress）：意思由這支服務和 z-init 約定。z-gfx：畫到文字頁第幾次改變
+};
+// z-init 自己的圖，寫法和服務的一樣。life：每支服務那一份 z-service 在哪個 state
+enum class NoScreen : uint32_t { Fine, Absent, Logging };
+struct InitStatus {
+    Status st;
+    uint64_t life_sum;
+    char life[kMaxServices][20], name[kMaxServices][24]; // name：第幾號服務叫什麼
+    uint32_t width, height;               // 圖可以畫多大，點
+    NoScreen why;
+    uint32_t charts_size, layouts;        // charts.tbl 幾個 byte；layouts：哪幾塊原檔帶著 .layout（位元）
 };
 constexpr uint64_t kStatusMagic = 0x544154535F43565Aull; // "ZVC_STAT"
 
+static_assert(sizeof(Status) <= 4096 && sizeof(InitStatus) <= 2 * 4096);
 // z-init、z-debugd 寫，服務唯讀
 constexpr uint32_t kMaxStops = 16;
 struct StopAt {
@@ -247,7 +272,7 @@ struct EventRing {
         uint32_t seq;
         uint8_t len, size;                // 名稱多長、內容幾 bytes
         RingOp op;
-        uint8_t child;                    // ToChild：哪一個 invoke
+        uint8_t child;                    // ToChild：哪一個 invoke。z-init → 服務的 Event：是叫起的那支送的，第幾個 invoke + 1；0 = 不是
         char name[48];                    // 最長 47
         uint8_t body[kBodyMax];           // Event：照 msg/*.proto 的欄位；其他的 op：一個 uint64_t（number_of）
     } e[kEntries];

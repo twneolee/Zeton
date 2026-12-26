@@ -30,5 +30,6 @@ namespace zeton::scxml {
     [](const char* t) { return scxml::xml_local(t); },
     [](Chart* c, const char* ev) { c->raise(ev); },
     [](Chart* c) { c->cancel(); },
+    [](const Chart* c, int i) { return c->parent(i); },
 };
 } // namespace zeton::scxml

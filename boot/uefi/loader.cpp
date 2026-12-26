@@ -546,6 +546,7 @@ class loader {
         splash::off();
         log_boot_services_exited();
 #if ZETON_WATCH
+        if (C.box) C.bi->flags |= forced ? kBootFlagStopped : kBootFlagHandedOver; // 日誌檔已經寫好了：交給 kernel 印
         if (C.box) watch::note(forced ? "Going on without the firmware." : "The firmware has handed over.");
         if (C.box) caps_lock_led(); // 收日誌的開機：燈亮 = 韌體交出控制權了（還沒有字可以看）
 #endif

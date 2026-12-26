@@ -10,6 +10,7 @@
 namespace zeton::text {
 
 constexpr uint32_t kCols = 100, kRows = 52;
+constexpr int kGlyphW = 9, kGlyphH = 18;           // 英文一個字；中文兩倍寬
 constexpr uint16_t kWide = 0xFFFF;                 // 前一格是中文字，這格是它的右半邊
 enum Color : uint8_t { kText, kDim, kGood, kWarn, kBad, kColors };
 
@@ -23,6 +24,8 @@ struct Page {
     volatile uint8_t color[kRows];
     volatile uint16_t cell[kRows][kCols];          // Unicode；0 和空白一樣
 };
+constexpr uint32_t kPictureRows = 4;               // 看流程圖時命令列留幾行
+uint32_t picture_height(uint32_t height);          // 圖可以畫多高，點
 constexpr uint32_t kPages = 3;
 static_assert(sizeof(Page) <= kPages * 4096);
 
@@ -40,6 +43,9 @@ class States {
     const char* note(const states::State* s) const { return s->note ? reinterpret_cast<const char*>(at + s->note) : ""; }
     const uint8_t* glyph(uint16_t code) const;     // 沒有這個字 = nullptr
 };
+
+uint32_t decode(const char*& s);                   // UTF-8 的下一個字；壞掉的當成 '?'
+uint8_t alpha(uint16_t code, int x, int y, const States& font); // 一個字的第 x、y 點多濃（0–255）。英文 9×18、其他 18×18；沒有這個字是方框
 
 class Screen {
     volatile uint32_t* fb = nullptr;

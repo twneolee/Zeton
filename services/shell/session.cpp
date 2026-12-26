@@ -13,6 +13,7 @@ struct session::Command { const char* name; ManageOp op; uint8_t args; const cha
 const session::Command session::kCommands[] = {
     {"ps", ManageOp::Ps, 0, "看現在怎樣", "ps", "有哪些服務、在做什麼、重啟過幾次、用了多少記憶體", "ps", ""},
     {"state", ManageOp::State, 1, "", "state <服務>", "它現在在哪個 state、最近收到什麼 event", "state z-gfx", "要看哪一支服務"},
+    {"chart", ManageOp::Chart, 1, "", "chart [服務]", "在螢幕上看它的流程圖，現在的 state 會亮；不寫就看最近當掉的那支。按 q 離開", "chart z-fsd", "要看哪一支服務", lister::What::None, 0},
     {"dev", ManageOp::Devices, 0, "", "dev", "這台電腦有哪些裝置", "dev", ""},
     {"ls", ManageOp::Ps, 1, "看檔案", "ls [路徑]", "資料夾裡有什麼；不寫路徑就是有哪些磁碟", "ls /boot/Zeton", "", lister::What::Ls, 0},
     {"cat", ManageOp::Ps, 1, "", "cat <檔案>", "印出文字檔的內容", "cat /boot/Zeton/services.xml", "要看哪個檔案", lister::What::Cat},
@@ -154,9 +155,54 @@ bool session::tick() {
         } else if (used) show(prompt);
         return used != 0; // 等下一個字：z-debugd 會叫醒這裡
     }
+    if (zt::in(me, "charting")) { keys(); return true; }
     if (zt::in(me, "working") || zt::in(me, "cancelling")) { if (pump() && sys::now() >= next) ask(); }
     else if (zt::in(me, "printing") && pump()) zt::post_to(me, "done");
     return true;
+}
+
+// 看流程圖的時候按的鍵：← → 換一支服務，Tab 換它的另一份圖，↑ ↓（PageUp、PageDown）捲動，Home 回到跟著現在的 state，q、Esc 離開
+void session::aim(uint64_t how) { // 問 z-init 那一支是第幾號、有幾份圖、現在畫的從第幾行開始
+    const auto r = zt::manage(ManageOp::Chart, "", how | looking.service);
+    if (r.result != ManageResult::Ok) return;
+    looking.service = uint8_t(r.value);
+    copies = uint8_t(r.value >> 8);
+    first = uint16_t(r.value >> 16);
+}
+void session::keys() {
+    int by = 0;
+    bool moved = false;
+    auto turn = [&](uint64_t how) { aim(how); looking.copy = 1; looking.top = 0; by = 0; moved = true; };
+    const bool alone = escape == 1 && !waiting; // 上次最後是 ESC，後面沒有東西：真的按了 Esc
+    for (uint32_t i = 0; i < waiting && !alone; ++i) {
+        const char c = ahead[i];
+        if (!escape) {
+            if (c == 27) escape = 1;
+            else if (c == 'q' || c == 'Q') { waiting = 0; return zt::post_to(me, "key.cancel"); }
+            else if (c == '\t') { aim(svc::kChartThis); looking.copy = uint8_t(looking.copy < copies ? looking.copy + 1 : 1); looking.top = 0; by = 0; moved = true; }
+            continue;
+        }
+        if (escape == 1) { escape = c == '[' || c == 'O' ? 2 : 0; continue; }
+        if (c == 'A') by -= 3;
+        else if (c == 'B') by += 3;
+        else if (c == '5') by -= 20;
+        else if (c == '6') by += 20;
+        else if (c == 'C') turn(svc::kChartNext);
+        else if (c == 'D') turn(svc::kChartBack);
+        else if (c == 'H' || c == '1') { looking.top = 0; by = 0; moved = true; }
+        if (c >= '@' && c <= '~') escape = 0;
+    }
+    waiting = 0;
+    if (alone) { escape = 0; return zt::post_to(me, "key.cancel"); }
+    if (by) {
+        aim(svc::kChartThis);
+        int from = looking.top ? looking.top : first;
+        if (from > first + 45) from = first; // 已經到底了還一直按：從看得到的地方算
+        from += by;
+        looking.top = uint16_t(from < 1 ? 1 : from);
+        moved = true;
+    }
+    if (moved) zt::post_to(me, "view.moved");
 }
 
 // ---- 圖上的 state ----
@@ -253,6 +299,9 @@ bool session::fetch(char* const* word, uint32_t count) {
     n -= 4;
     add(".statemap"); // 有就一起帶：當掉時才說得出在哪個 state
     if (!files.send(word[1], "map", path, text, sizeof text, size)) size = 0;
+    n -= 9;
+    add(".layout"); // 流程圖排好的位置：有才看得到圖
+    if (!files.send(word[1], "layout", path, text, sizeof text, size)) size = 0;
     return true;
 }
 void session::confirming() {
@@ -276,6 +325,11 @@ void session::running() {
         return zt::post("job.started");
     }
     if (r.result != ManageResult::Ok) return fail(r);
+    if (command->op == ManageOp::Chart) {
+        looking = {.service = uint8_t(r.value), .copy = 1, .top = 0};
+        copies = uint8_t(r.value >> 8);
+        return zt::post("view.opened");
+    }
     if (command->op != ManageOp::Gdb) { keep(r); return zt::post("done"); }
     if (zt::send("z-debugd", msg::cmd::gdb{.service = uint8_t(r.value)})) return; // 成功的話序列埠交出去，先收到 term.gone
     say("z-debugd 現在不在，序列埠沒辦法借給 gdb。打 restart z-debugd 再試一次");
@@ -316,6 +370,15 @@ void session::cancelling() {
     else if (command->op != ManageOp::Log) return;
     size = sent = 0;
     zt::post("job.done");
+}
+void session::charting() {
+    zt::timeout(1000);
+    size = sent = escape = 0;
+    show("← → 換服務，Tab 換圖，↑ ↓ 捲動，Home 跟著現在的 state，q 離開");
+}
+void session::refused() { // z-chart 說不能畫
+    const bool logging = zt::get<msg::chart::failed>().reason == msg::chart::FAIL_REASON_LOGGING;
+    say(logging ? "畫面正在收日誌，沒辦法看圖。平常的開機（不收日誌）才看得到" : "這台沒有螢幕，看不到流程圖。打 state <服務> 看它現在在哪個 state");
 }
 void session::printing() { if (pump()) zt::post("done"); }
 void session::absent() {

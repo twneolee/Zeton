@@ -301,6 +301,13 @@ if __name__=='__main__':
         for j,(_,e,d,F) in enumerate(q,1): rs[f'r{j}']=dict(at=j,a=e,b=d,c='\n'.join(f'{n}：{x}' for n,_,x,_ in F) or '—')
         add(dict(page='p29',type='text',x=x0,y=y[c],text='**'+g+'**')); add(dict(page='p29',type='table',x=x0,y=y[c]+34,cols={'a':dict(at=1,w=150),'b':dict(at=2,w=250),'c':dict(at=3,w=440)},rows=rs))
         y[c]+=34+40+sum(max(1,len(F))*24+16 for *_,F in q)+56
+    # 每支服務用到哪些圖：直接讀流程圖文件 §3.1 的表，只在那裡改
+    pages['p58']=dict(at=58,name='每支服務的圖',parent='p12')
+    doc=open(D+'../Zeton-階段二-服務流程圖.md').read(); doc=doc[doc.index('### 3.1'):doc.index('### 3.2')]
+    tb=[[[c.strip().replace('`','') for c in l.strip('|').split('|')] for l in b.split('\n') if l and not l.startswith('|---')] for b in re.findall(r'(?:^\|.*\n)+',doc,re.M)]
+    T('p58',-150,'每支服務用到哪些圖',size='title'); T('p58',-76,'階段二做完共 24 支服務、52 張圖，一張圖一個 class。括號裡是跑幾份或做什麼。z-init 管的最多，因為啟動、重啟、換版、加入服務都是它的事。',wrap=1100)
+    tab58=lambda y,w,R:add(dict(page='p58',type='table',x=-24,y=y,cols={k:dict(at=i+1,w=v) for i,(k,v) in enumerate(zip('abcde',w))},rows={f'r{i}':dict(at=i,**dict(zip('abcde',q))) for i,q in enumerate(R)}))
+    tab58(20,(150,170,420,420,190),tb[0]); T('p58',1130,'**不屬於任何一支服務的**'); tab58(1170,(150,560,120),tb[1])
     # 多人使用
     pages['p32']=dict(at=32,name='多人使用',parent=None)
     T('p32',-150,'多人使用',size='title'); T('p32',-76,'**多人同時使用移到最後（階段五）**，在那以前都是一個人操作。三種都要：輪流用一台、同時從網路連進來、多人共用 AI。做法只有一套：先登入，再給每個人自己的一份程式，只拿得到他自己的東西。核心不用懂「使用者」。',wrap=1100)

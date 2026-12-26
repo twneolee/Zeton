@@ -63,7 +63,7 @@ void drop() { owner = nullptr; alive[Pic] = false; pic.c = nullptr; ring[Shell][
 void load(Box& b, const char* file, int host, int peer) {
     b.file = file; b.host = host; b.peer = peer; b.ask = b.gdb = b.job = false;
     string& s = texts[b.file];
-    if (s.empty()) { std::ifstream f(dir + "/next/" + b.file + ".scxml"); if (!f) f.open(dir + "/" + b.file + ".scxml"); std::stringstream q; q << f.rdbuf(); s = q.str(); }
+    if (s.empty()) { std::ifstream f(dir + "/next/" + b.file + ".scxml"); if (!f || b.file == "z-inputd") { f.close(); f.clear(); f.open(dir + "/" + b.file + ".scxml"); } std::stringstream q; q << f.rdbuf(); s = q.str(); }      // z-inputd 測現在的
     if (!b.mem) b.mem.reset(new uint64_t[1 << 13]);
     std::fill(b.mem.get(), b.mem.get() + (1 << 13), 0);
     b.arena = Arena{reinterpret_cast<uint8_t*>(b.mem.get()), size_t(8) << 13, 0};

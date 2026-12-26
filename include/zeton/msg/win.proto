@@ -1,0 +1,15 @@
+// z-win 送的：視窗服務
+syntax = "proto3";
+package win;
+
+// 有畫面了，鍵盤和滑鼠給我。每 30 秒說一次；90 秒沒說就還給文字的終端機
+message keys {}
+
+// 沒有畫面了，鍵盤還給文字的終端機
+message release {}
+
+// 請鎖定這個畫面
+message lock {}
+
+// 在真的畫面按了登出
+message logout {}

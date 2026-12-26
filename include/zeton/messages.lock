@@ -1,10 +1,22 @@
 # 由 tools/messages 維護，不要手改；和 zeton/msg/*.proto 一起 commit。已經有的欄位不能改
 agent.propose 1:u8:service
+app.ask 1:u32:request 2:u32:content 3:u32:app
+app.failed 1:u32:app 2:u8:reason
+app.quit
+app.withdraw 1:u32:request
+appd.kept 1:u32:round 2:u32:app
+appd.none 1:u32:round
+ask.accepted 1:u32:request 2:u32:content
+ask.refused 1:u32:request
 ball
 ball_back
 cap.added 1:u8:service
 chart.failed 1:u8:reason
 chart.want
+client.asking 1:u32:window
+client.closed 1:u32:window
+client.kept 1:u32:window
+client.picture 1:u32:window 2:u32:serial
 cmd.connect 1:u8:wire
 cmd.disconnect 1:u8:wire
 cmd.gdb 1:u8:service 2:u8:wire
@@ -16,6 +28,9 @@ cmd.restart 1:u8:service
 cmd.web_off
 cmd.web_on 1:u8:anyone
 dbgnet.query
+desk.open 1:u32:app 2:u32:item
+desk.quit 1:u32:round
+desk.stay 1:u32:round
 disk.gone 1:u16:disk 2:u32:times
 disk.lost 1:u16:disk 2:u32:times
 disk.none 1:u16:disk
@@ -30,6 +45,7 @@ errors
 finish
 fix.accepted 1:u8:service
 fix.rejected 1:u8:service
+fontd.ready 1:u32:generation
 gate.closed 1:u16:port
 gate.failed 1:u16:port 2:u8:reason
 gate.ready 1:u16:port
@@ -40,6 +56,7 @@ handover.freeze 1:u32:round
 handover.go 1:u32:round
 hello
 inputd.query
+inputd.ready
 link.query
 mapping.failed 1:u32:ticket 2:u8:reason
 mapping.kept
@@ -91,3 +108,9 @@ usbdev.found 1:u16:port 2:u32:times
 usbdev.gone 1:u16:port 2:u32:times
 webd.close 1:u16:port
 webd.open 1:u16:port 2:u8:who
+win.keys
+win.lock
+win.logout
+win.release
+window.close 1:u32:window
+window.kill 1:u32:app

@@ -1,0 +1,56 @@
+<!-- z-win：視窗服務的主圖；每個視窗一份 z-window，要你同意的一份 z-ask；#_terminal 是 z-login（階段三 §6.3，A11a）。移動滑鼠、打字、疊畫面都不經過圖 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-win" initial="connecting">
+  <state id="connecting"> <!-- 接上畫面：拿整張畫面那一頁、看螢幕多大；開始算 5 秒 -->
+    <transition event="done" target="restoring"/>
+    <transition event="error.screen" target="headless"/> <!-- 這台沒有螢幕，或畫面正在收日誌 -->
+    <transition event="error.*"/> <!-- error.absent：z-gfx 還沒好，等下面兩種再試，不馬上重來 -->
+    <transition event="peer.up.z-gfx timeout" target="connecting"/> <!-- z-gfx 起來了／5 秒了，再試 -->
+  </state>
+  <state id="restoring"> <!-- 接手：照服務外面的視窗清單，程式還在的每個開一份 z-window，請它重畫 -->
+    <transition event="done" target="running"/>
+    <transition event="error.*" target="running"/> <!-- error.damaged：清單壞了，從空的開始，向 z-appd 問有哪些程式 -->
+  </state>
+  <state id="running" initial="adopt"> <!-- 有畫面：鍵盤滑鼠歸我，告訴 z-login 這裡可以登入 -->
+    <onentry><send event="win.keys" target="#z-inputd"/><send event="term.ready" target="#_terminal"/></onentry>
+    <onexit><send event="win.release" target="#z-inputd"/><send event="term.gone" target="#_terminal"/></onexit>
+    <transition event="term.query"><send event="term.ready" target="#_terminal"/></transition> <!-- z-login 問能不能用 -->
+    <transition event="inputd.ready"><send event="win.keys" target="#z-inputd"/></transition> <!-- z-inputd 剛起來，還不知道要給我 -->
+    <transition event="timeout"><send event="win.keys" target="#z-inputd"/><send event="term.ready" target="#_terminal"/></transition> <!-- 每 30 秒再說一次，也再看一次登入頁，免得漏掉 -->
+    <transition event="app.ask"/> <!-- 有程式要問你，交給 z-ask 排隊；同一件只排一次 -->
+    <transition event="window.closed"/> <!-- 一個視窗結束了，收掉那一份，換下一個到最前面 -->
+    <transition event="fontd.ready peer.down.z-fontd"/> <!-- 有好看的字了，整個重畫／改用點陣字 -->
+    <transition type="internal" event="peer.down.z-gfx" target="blind"/> <!-- z-gfx 當掉，現在看不到 -->
+    <transition event="error.screen" target="headless"/> <!-- 螢幕不見了 -->
+    <state id="adopt"> <!-- 看是誰：看 z-logind 的登入頁，不自己記，也不聽別的程式說 -->
+      <transition event="user.known" target="using"/> <!-- 有人登入 -->
+      <transition event="user.unknown" target="locked"/> <!-- 沒有人登入，或 z-logind 不在 -->
+    </state>
+    <state id="locked"> <!-- 登入、鎖定的畫面：只畫自己的，視窗和 Dock 都不畫；按鍵只給 z-login -->
+      <transition event="user.known" target="using"/> <!-- 登入了 -->
+    </state>
+    <state id="using"> <!-- 使用中：桌面、視窗、Dock 一層一層疊起來；按鍵只給最前面那個視窗 -->
+      <transition event="user.unknown" target="locked"/> <!-- 登出、鎖定了，或 z-logind 當掉 -->
+      <transition event="key.lock user.idle" target="locking"/> <!-- 按了鎖定／10 分鐘沒有動 -->
+      <transition event="key.secure" target="secure"/> <!-- 按了 Ctrl+Alt+Del，程式攔不住 -->
+    </state>
+    <state id="secure"> <!-- 真的畫面：視窗全部收起來，只有系統畫的：等你同意的事、鎖定、登出、回去；1 分鐘 -->
+      <transition event="user.unknown" target="locked"/> <!-- 登出、鎖定了，或 z-logind 當掉 -->
+      <transition event="key.lock" target="locking"/> <!-- 按了鎖定 -->
+      <transition event="choice.logout" target="using"><send event="win.logout" target="#z-desk"/></transition> <!-- 按了登出，由 z-desk 先問要不要存 -->
+      <transition event="key.cancel limit" target="using"/> <!-- 按了回去／1 分鐘沒有動 -->
+    </state>
+    <state id="locking"> <!-- 馬上鎖住：先蓋住畫面，再請 z-login 登出這個畫面；1 秒沒有就再說 -->
+      <onentry><send event="win.lock" target="#_terminal"/></onentry>
+      <transition event="user.unknown" target="locked"/> <!-- 鎖好了 -->
+      <transition event="timeout" target="locking"/> <!-- 1 秒了，再說一次 -->
+    </state>
+    <state id="blind"> <!-- 看不到：不收按鍵，免得按到看不見的東西；程式照跑，不用重新登入 -->
+      <transition event="screen.back" target="adopt"/> <!-- z-gfx 回來了，整個重畫 -->
+    </state>
+  </state>
+  <state id="headless"> <!-- 沒有螢幕：不畫；序列埠和網路照樣能登入 -->
+    <onentry><send event="term.none" target="#_terminal"/></onentry>
+    <transition event="term.query"><send event="term.none" target="#_terminal"/></transition> <!-- z-login 問能不能用 -->
+    <transition event="peer.up.z-gfx timeout" target="connecting"/> <!-- z-gfx 起來了／每 30 秒再試一次 -->
+  </state>
+</scxml>

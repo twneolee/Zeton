@@ -1,0 +1,16 @@
+// z-appd 送的：開程式、收程式
+syntax = "proto3";
+package appd;
+
+import "zeton/options.proto";
+
+// 程式全部結束了
+message none {
+  uint32 round = 1 [(zeton.key) = true];  // 回答第幾次登出
+}
+
+// 有一支不關，所以不登出
+message kept {
+  uint32 round = 1 [(zeton.key) = true];  // 回答第幾次登出
+  uint32 app = 2;  // 哪一支
+}

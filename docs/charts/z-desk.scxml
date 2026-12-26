@@ -1,0 +1,38 @@
+<!-- z-desk：桌面、Dock、選單，登入成功才開，登出就收掉；#_terminal 是 z-login（階段三 §6.3，A11a）。它看不到視窗裡的內容；Dock 上的數字和小點看服務頁，不經過圖 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-desk" initial="waiting">
+  <state id="waiting"> <!-- 等畫面給我：還沒登入好，或正鎖著；什麼都不畫 -->
+    <onentry><send event="term.query" target="#_terminal"/></onentry>
+    <transition event="term.ready" target="loading"/> <!-- 給我了 -->
+    <transition event="timeout" target="waiting"/> <!-- 5 秒沒回答，再問一次 -->
+    <transition event="win.logout" target="leaving"/> <!-- 在真的畫面按了登出 -->
+  </state>
+  <state id="loading"> <!-- 準備桌面：讀設定、「桌面」資料夾、程式清單 -->
+    <transition event="done" target="active"/>
+    <transition event="error.*" target="active"/> <!-- error.absent：資料分區還沒掛上；error.damaged：設定壞了；都先用預設的 -->
+    <transition event="term.gone peer.down.z-logind" target="waiting"/> <!-- 鎖定了／z-logind 當掉 -->
+  </state>
+  <state id="active" initial="desktop"> <!-- 桌面好了：畫桌面和 Dock；時間和狀態每秒看一次 -->
+    <transition event="term.gone peer.down.z-logind" target="waiting"/> <!-- 鎖定了／z-logind 當掉 -->
+    <transition event="timeout"><send event="term.query" target="#_terminal"/></transition> <!-- 每 30 秒再問一次，免得漏掉鎖定 -->
+    <transition event="app.failed"/> <!-- 程式開不起來或當掉了，跳一張卡片說原因 -->
+    <transition event="folder.changed"/> <!-- 桌面資料夾有變，重畫有變的 -->
+    <transition event="item.opened"><send event="desk.open" target="#z-appd"/></transition> <!-- 按了 Dock 或桌面上的一個 -->
+    <transition event="win.logout choice.logout" target="leaving"/> <!-- 在真的畫面按了登出／在選單按了登出 -->
+    <state id="desktop"> <!-- 桌面：桌面上的檔案、Dock -->
+      <transition event="key.menu" target="finding"/> <!-- 按了無極鍵，或按了選單 -->
+    </state>
+    <state id="finding"> <!-- 選單和格子：打字找程式、檔案，也能打命令；助手開著才問它（A11b） -->
+      <transition event="item.chosen" target="desktop"><send event="desk.open" target="#z-appd"/></transition> <!-- 選了一個 -->
+      <transition event="key.cancel key.menu" target="desktop"/> <!-- 按了 Esc／又按一次 -->
+    </state>
+  </state>
+  <state id="leaving"> <!-- 登出：請每支程式結束，還沒存的程式會自己問；每 5 秒再說一次 -->
+    <onentry><send event="desk.quit" target="#z-appd"/></onentry>
+    <transition event="appd.none" target="end"/> <!-- 全部結束了 -->
+    <transition event="appd.kept" target="waiting"/> <!-- 有一支的人說「不關了」，不登出 -->
+    <transition event="choice.cancel" target="waiting"><send event="desk.stay" target="#z-appd"/></transition> <!-- 按了「不登出了」 -->
+    <transition event="timeout" target="leaving"/> <!-- 5 秒了，再說一次 -->
+    <transition event="peer.down.z-appd" target="end"/> <!-- z-appd 當掉，它管的程式都已經結束 -->
+  </state>
+  <final id="end"/> <!-- 結束：z-login 會收到 session.ended，回到登入畫面 -->
+</scxml>

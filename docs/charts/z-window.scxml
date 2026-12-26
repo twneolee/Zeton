@@ -1,0 +1,47 @@
+<!-- z-window：一個視窗，由 z-win 跑，每個一份；#_client 是開這個視窗的程式（階段三 §6.3，A11a）。第一版只有放到最大和左右並排 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-window" initial="opening">
+  <state id="opening"> <!-- 等第一張畫面：排好位置，給它一塊共用記憶體；開始算 5 秒 -->
+    <transition event="client.picture" target="shown"/> <!-- 畫好第一張 -->
+    <transition event="timeout" target="shown"/> <!-- 5 秒還沒好：先出現框和名稱，寫「還沒好」 -->
+    <transition event="client.closed client.gone" target="closed"/> <!-- 程式不要這個視窗了／程式結束了 -->
+  </state>
+  <state id="shown" initial="front"> <!-- 開著：有新的一張就換上去；每 5 秒看程式有沒有在收 -->
+    <transition event="window.shut" target="closing"/> <!-- 按了關閉 -->
+    <transition event="client.stuck" target="stuck"/> <!-- 5 秒都沒有收東西（停在停點不算） -->
+    <transition event="picture.bad"/> <!-- 畫面的大小或格式不對，留著上一張 -->
+    <transition event="client.closed client.gone" target="closed"/> <!-- 程式自己關的／程式結束了 -->
+    <state id="front"> <!-- 最前面：按鍵給它 -->
+      <transition event="window.lowered" target="back"/> <!-- 換別的視窗到最前面 -->
+      <transition event="window.shrunk" target="hidden"/> <!-- 按了縮小 -->
+    </state>
+    <state id="back"> <!-- 在後面：看得到的部分照畫，收不到按鍵 -->
+      <transition event="window.raised" target="front"/> <!-- 按了它，或從 Dock 選它 -->
+      <transition event="window.shrunk" target="hidden"/> <!-- 按了縮小 -->
+    </state>
+    <state id="hidden"> <!-- 縮到 Dock：不畫，請程式不用再送畫面 -->
+      <transition event="window.raised" target="front"/> <!-- 按了它，或從 Dock 選它 -->
+    </state>
+  </state>
+  <state id="closing"> <!-- 請程式關：視窗先留著，開始算 5 秒 -->
+    <onentry><send event="window.close" target="#_client"/></onentry>
+    <transition event="client.asking" target="saving"/> <!-- 有東西還沒存，程式正在問 -->
+    <transition event="client.kept" target="shown"/> <!-- 人說不關了 -->
+    <transition event="client.closed client.gone" target="closed"/> <!-- 關好了／程式結束了 -->
+    <transition event="timeout" target="stuck"/> <!-- 5 秒沒有回答 -->
+  </state>
+  <state id="saving"> <!-- 等人決定要不要存：不限時間，不會自己丟掉 -->
+    <transition event="client.kept" target="shown"/> <!-- 人說不關了 -->
+    <transition event="client.closed client.gone" target="closed"/> <!-- 關好了／程式結束了 -->
+    <transition event="client.stuck" target="stuck"/> <!-- 5 秒都沒有收東西 -->
+  </state>
+  <state id="stuck"> <!-- 沒有回應：框上寫「沒有回應」，多一個「強制結束」，由 z-win 畫，不用程式幫忙 -->
+    <transition event="client.answered" target="shown"/> <!-- 又動了 -->
+    <transition event="client.asking" target="saving"/> <!-- 只是慢，正在問要不要存 -->
+    <transition event="client.kept" target="shown"/> <!-- 只是慢，人說不關了 -->
+    <transition event="kill.chosen"><send event="window.kill" target="#z-appd"/></transition> <!-- 按了強制結束；沒有反應可以再按 -->
+    <transition event="client.closed client.gone" target="closed"/> <!-- 關好了／程式結束了 -->
+  </state>
+  <final id="closed"> <!-- 結束：收回那塊記憶體，收掉這一份 -->
+    <onentry><send event="window.closed" target="#_parent"/></onentry>
+  </final>
+</scxml>

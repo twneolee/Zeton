@@ -14,7 +14,7 @@ for n,r in R.items():
     for t in r.iter(N+'transition'):
         for e in t.get('event','').split(): recv.setdefault(e,set()).add(n)
     for l in open(F[n],encoding='utf-8'):
-        if m:=re.search(r'<transition event="([^"]+)"',l):
+        if m:=re.search(r'<transition (?:type="internal" )?event="([^"]+)"',l):
             ev=m[1].split(); d=desc(l).split('／'); d=d if len(d)==len(ev) else [desc(l)]+['']*(len(ev)-1)
             for e,x in zip(ev,d):
                 q=inner.setdefault(n,{}).setdefault(e,[]); x=x.strip()

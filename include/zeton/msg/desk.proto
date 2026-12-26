@@ -1,0 +1,21 @@
+// z-desk 送的：桌面和 Dock
+syntax = "proto3";
+package desk;
+
+import "zeton/options.proto";
+
+// 要開一支程式
+message open {
+  uint32 app = 1;  // 清單裡的第幾支
+  uint32 item = 2;  // 用它打開哪個檔案，z-desk 交出來的編號；沒說就是只開程式
+}
+
+// 要登出：全部結束。每 5 秒說一次；20 秒沒說就當成不登出了
+message quit {
+  uint32 round = 1 [(zeton.key) = true];  // 第幾次登出，分辨是不是同一次
+}
+
+// 不登出了
+message stay {
+  uint32 round = 1 [(zeton.key) = true];  // 第幾次登出
+}

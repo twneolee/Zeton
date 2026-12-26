@@ -1,0 +1,58 @@
+<!-- z-app：一支一般程式，由 z-appd 跑，每支一份；#_client 是那支程式（階段二 §4.5、階段三 §6.3，A11a） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-app" initial="checking">
+  <state id="checking"> <!-- 看清單：檔案對不對、要哪些權限、你同意過沒有 -->
+    <transition event="done" target="starting"/>
+    <transition event="rights.wanted" target="asking"/> <!-- 有還沒同意過的，或它換過版本要得更多 -->
+    <transition event="error.*" target="failed"/> <!-- error.absent：沒有這支；error.damaged：檔案和清單對不上 -->
+    <transition event="quit.wanted" target="ending"/> <!-- 要登出了 -->
+  </state>
+  <state id="asking"> <!-- 要你同意：由 z-win 問，不是程式自己問；每 5 秒再說一次 -->
+    <onentry><send event="app.ask" target="#z-win"/></onentry>
+    <transition event="ask.accepted" target="starting"/> <!-- 同意了，記下來，下次不再問 -->
+    <transition event="ask.refused" target="ending"/> <!-- 不同意 -->
+    <transition event="timeout" target="asking"/> <!-- 5 秒了，再說一次；z-win 記得是同一件 -->
+    <transition event="quit.wanted" target="ending"><send event="app.withdraw" target="#z-win"/></transition> <!-- 要登出了，不用問了 -->
+  </state>
+  <state id="starting"> <!-- 開起來：要記憶體、載入、只給同意過的權限；開始算 10 秒 -->
+    <transition event="client.ready" target="running"/> <!-- 它說好了 -->
+    <transition event="client.exit" target="ending"/> <!-- 一開就自己結束 -->
+    <transition event="client.fault error.* timeout" target="failed"/> <!-- 一開就當掉／error.memory：記憶體不夠；error.format：看不懂／10 秒沒好 -->
+    <transition event="window.kill quit.wanted" target="ending"/> <!-- 按了強制結束／要登出了 -->
+  </state>
+  <state id="running" initial="busy"> <!-- 開著：讀到還沒載入的地方由 z-paging 處理，不算當掉 -->
+    <transition event="client.exit" target="ending"/> <!-- 自己結束了 -->
+    <transition event="client.fault" target="failed"/> <!-- 當掉了，只有它自己停 -->
+    <transition event="window.kill" target="ending"/> <!-- 按了強制結束 -->
+    <state id="busy"> <!-- 執行中 -->
+      <transition event="quit.wanted" target="quitting"/> <!-- 要登出了 -->
+    </state>
+    <state id="quitting"> <!-- 請它結束：開始算 5 秒 -->
+      <onentry><send event="app.quit" target="#_client"/></onentry>
+      <transition event="client.asking" target="saving"/> <!-- 有東西還沒存，它正在問 -->
+      <transition event="client.kept" target="busy"><send event="app.kept" target="#_parent"/></transition> <!-- 人說不關了 -->
+      <transition event="timeout" target="unresponsive"/> <!-- 5 秒沒有回答 -->
+      <transition event="quit.cancelled" target="busy"/> <!-- 不登出了 -->
+    </state>
+    <state id="saving"> <!-- 等人決定要不要存：不限時間，不會自己丟掉 -->
+      <transition event="client.kept" target="busy"><send event="app.kept" target="#_parent"/></transition> <!-- 人說不關了 -->
+      <transition event="quit.cancelled" target="busy"/> <!-- 不登出了 -->
+    </state>
+    <state id="unresponsive"> <!-- 沒有回答：不自己殺掉，等人按「強制結束」或「不登出了」 -->
+      <transition event="client.asking" target="saving"/> <!-- 只是慢，現在在問了 -->
+      <transition event="client.kept" target="busy"><send event="app.kept" target="#_parent"/></transition> <!-- 只是慢，人說不關了 -->
+      <transition event="quit.cancelled" target="busy"/> <!-- 不登出了 -->
+    </state>
+  </state>
+  <state id="failed"> <!-- 開不起來或當掉：記下原因和最後做了什麼，告訴 z-desk -->
+    <onentry><send event="app.failed" target="#z-desk"/></onentry>
+    <transition event="done" target="ending"/>
+  </state>
+  <state id="ending"> <!-- 收掉：停下來，收回記憶體、檔案、視窗；開始算 5 秒 -->
+    <transition event="done" target="ended"/>
+    <transition event="error.*"/> <!-- error.busy：還有讀寫沒做完，等 5 秒再收 -->
+    <transition event="timeout" target="ending"/> <!-- 5 秒了，再收一次 -->
+  </state>
+  <final id="ended"> <!-- 結束：收掉這一份 -->
+    <onentry><send event="app.ended" target="#_parent"/></onentry>
+  </final>
+</scxml>

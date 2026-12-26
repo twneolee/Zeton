@@ -8,13 +8,36 @@
 
 ## 1. 服務之間的 event
 
-共 80 個。
+共 103 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `agent.propose` | 提案：換回內建的圖 | `service`：哪一支服務 | `z-agent` | `z-fix` |
+
+**`app`**：z-app 送的：一支一般程式（z-appd 跑的）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `app.ask` | 要你同意。內容放在共用記憶體，每 5 秒說一次 | `request`：哪一件，同一件用同一個編號<br>`content`：內容的檢查碼<br>`app`：哪一支程式 | `z-app` | `z-win` |
+| `app.withdraw` | 不用問了 | `request`：哪一件 | `z-app` | `z-ask` |
+| `app.quit` | 請這支程式結束 | — | `z-app` | 程式裡 |
+| `app.failed` | 開不起來，或當掉了 | `app`：哪一支程式<br>`reason`：為什麼 | `z-app` | `z-desk` |
+
+**`appd`**：z-appd 送的：開程式、收程式
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `appd.none` | 程式全部結束了 | `round`：回答第幾次登出 | `z-appd` | `z-desk` |
+| `appd.kept` | 有一支不關，所以不登出 | `round`：回答第幾次登出<br>`app`：哪一支 | `z-appd` | `z-desk` |
+
+**`ask`**：z-ask 送的：要你同意的結果（z-win 跑的）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `ask.accepted` | 同意 | `request`：哪一件<br>`content`：畫面上寫的那份內容的檢查碼；和現在要的不一樣就不算 | `z-ask` | `z-app` |
+| `ask.refused` | 不同意，或沒有人按 | `request`：哪一件 | `z-ask` | `z-app` |
 
 **`cap`**：權能變了（z-init 送給正在跑的服務）
 
@@ -28,6 +51,15 @@
 |---|---|---|---|---|
 | `chart.want` | 問要看哪一張 | — | `z-chart` | `z-session` |
 | `chart.failed` | 不能畫 | `reason`：為什麼 | `z-chart` | `z-session` |
+
+**`client`**：一般程式送給 z-win、z-appd 的。每支程式都會送，所以不照送的那支取名；內容一律不可信
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `client.picture` | 畫好一張 | `window`：哪個視窗<br>`serial`：第幾張 | 程式裡 | `z-window` |
+| `client.asking` | 有東西還沒存，正在問人 | `window`：哪個視窗；沒說就是整支程式 | 程式裡 | `z-app`、`z-window` |
+| `client.kept` | 人說不關了 | `window`：哪個視窗；沒說就是整支程式 | 程式裡 | `z-app`、`z-window` |
+| `client.closed` | 視窗關好了 | `window`：哪個視窗 | 程式裡 | `z-window` |
 
 **`cmd`**：命令：好幾支都能下（z-shell、gdb、z-fix……），所以不照送的那支取名
 
@@ -49,6 +81,14 @@
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `dbgnet.query` | 問網路通了沒 | — | `z-dbgnet` | `z-netd` |
+
+**`desk`**：z-desk 送的：桌面和 Dock
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `desk.open` | 要開一支程式 | `app`：清單裡的第幾支<br>`item`：用它打開哪個檔案，z-desk 交出來的編號；沒說就是只開程式 | `z-desk` | `z-appd` |
+| `desk.quit` | 要登出：全部結束。每 5 秒說一次；20 秒沒說就當成不登出了 | `round`：第幾次登出，分辨是不是同一次 | `z-desk` | `z-appd` |
+| `desk.stay` | 不登出了 | `round`：第幾次登出 | `z-desk` | `z-appd` |
 
 **`disk`**：z-disk 和驅動之間。驅動不只一種（z-blkd、z-usbblkd），說的話都一樣，所以不照送的那支取名
 
@@ -73,6 +113,12 @@
 |---|---|---|---|---|
 | `fix.accepted` | 提案撐過試用 | `service`：哪一支服務 | `z-fix` | `z-agent` |
 | `fix.rejected` | 提案不行 | `service`：哪一支服務 | `z-fix` | `z-agent` |
+
+**`fontd`**：z-fontd 送的：畫字
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `fontd.ready` | 可以畫字了 | `generation`：第幾次載入；變了就要重畫 | `z-fontd` | `z-win` |
 
 **`gate`**：z-gate 送的：讓別人連進來的那扇門（z-tlsd 跑的），送給要開門的那支
 
@@ -102,6 +148,7 @@
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `inputd.query` | 叫 z-usbd 把插著的再說一次 | — | `z-inputd` | `z-usbd` |
+| `inputd.ready` | 鍵盤可以用了，現在給文字的終端機；z-win 要就說一聲 | — | `z-inputd` | `z-win` |
 
 **`link`**：z-link 送的
 
@@ -205,10 +252,10 @@
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
-| `term.query` | 問終端機能不能用 | — | `z-login`、`z-session` | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login`、`z-visit`、`z-webd` |
-| `term.ready` | 可以打字 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login`、`z-visit` | `z-login`、`z-session`、`z-wire` |
-| `term.gone` | 暫時不行 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login`、`z-visit` | `z-login`、`z-session`、`z-wire` |
-| `term.none` | 這台沒有 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-webd` | `z-login`、`z-session`、`z-wire` |
+| `term.query` | 問終端機能不能用 | — | `z-desk`、`z-login`、`z-session` | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login`、`z-visit`、`z-webd`、`z-win` |
+| `term.ready` | 可以打字 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login`、`z-visit`、`z-win` | `z-desk`、`z-login`、`z-session`、`z-wire` |
+| `term.gone` | 暫時不行 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login`、`z-visit`、`z-win` | `z-desk`、`z-login`、`z-session`、`z-wire` |
+| `term.none` | 這台沒有 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-webd`、`z-win` | `z-login`、`z-session`、`z-wire` |
 
 **`tlsd`**：z-tlsd 送的
 
@@ -245,10 +292,27 @@
 | `webd.open` | 要開門。每 30 秒說一次，每次都說完整；90 秒沒說，門會自己關 | `port`：哪個埠<br>`who`：給誰用；沒說就當成只收區域網路 | `z-webd` | `z-gate` |
 | `webd.close` | 關門 | `port`：哪個埠 | `z-webd` | `z-gate` |
 
+**`win`**：z-win 送的：視窗服務
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `win.keys` | 有畫面了，鍵盤和滑鼠給我。每 30 秒說一次；90 秒沒說就還給文字的終端機 | — | `z-win` | `z-inputd` |
+| `win.release` | 沒有畫面了，鍵盤還給文字的終端機 | — | `z-win` | `z-inputd` |
+| `win.lock` | 請鎖定這個畫面 | — | `z-win` | `z-login` |
+| `win.logout` | 在真的畫面按了登出 | — | `z-win` | `z-desk` |
+
+**`window`**：z-window 送的：一個視窗（z-win 跑的）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `window.close` | 請程式關掉這個視窗 | `window`：哪個視窗 | `z-window` | 程式裡 |
+| `window.kill` | 人按了「強制結束」 | `app`：哪一支程式，z-appd 給的編號 | `z-window` | `z-app` |
+
 **代號的意思**
 
 | 代號 | 值 |
 |---|---|
+| `app.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_ABSENT`（沒有這支）、2 `FAIL_REASON_DAMAGED`（檔案和清單對不上）、3 `FAIL_REASON_MEMORY`（記憶體不夠）、4 `FAIL_REASON_FORMAT`（看不懂的程式）、5 `FAIL_REASON_TIMEOUT`（太久沒好）、6 `FAIL_REASON_FAULT`（當掉） |
 | `chart.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_NO_SCREEN`（這台沒有螢幕）、2 `FAIL_REASON_LOGGING`（畫面正在收日誌） |
 | `gate.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_BUSY`（埠有人用）、2 `FAIL_REASON_RANDOM`（沒有亂數）、3 `FAIL_REASON_CLOCK`（不知道時間）、4 `FAIL_REASON_WRITE`（憑證存不起來） |
 | `mapping.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_GONE`（磁碟拔掉了）、2 `FAIL_REASON_READ`（檔案壞了，讀不出來）、3 `FAIL_REASON_CHANGED`（z-fsd 重啟後，已經不是同一個檔案）、4 `FAIL_REASON_MEMORY`（沒有記憶體可以放） |
@@ -326,6 +390,43 @@
 | `agent.ready` | 有辦法 |
 | `agent.unknown` | 沒辦法，記到日誌 |
 
+**`z-app`**
+
+| event | 什麼時候 |
+|---|---|
+| `rights.wanted` | 有還沒同意過的，或它換過版本要得更多 |
+| `quit.wanted` | 要登出了；要登出了，不用問了 |
+| `client.ready` | 它說好了 |
+| `client.exit` | 一開就自己結束；自己結束了 |
+| `client.fault` | 一開就當掉；當掉了，只有它自己停 |
+| `quit.cancelled` | 不登出了 |
+
+**`z-appd`**
+
+| event | 什麼時候 |
+|---|---|
+| `quit.wanted` | 新的一次 |
+| `quit.kept` | 剛才那次已經說不關了 |
+| `app.ended` | 一支結束了，收掉那一份；一支結束了，數一數還剩幾支 |
+| `apps.none` | 一支都不剩 |
+| `app.kept` | 有一支的人說不關了，其他還沒結束的都留著 |
+
+**`z-ask`**
+
+| event | 什麼時候 |
+|---|---|
+| `request.new` | 新的一件 |
+| `request.accepted` | 剛才同意過，對方沒聽到 |
+| `request.refused` | 剛才不同意，對方沒聽到 |
+| `screen.seen` | 有人登入，也看得到 |
+| `request.gone` | 要問的那支不在了 |
+| `screen.hidden` | 鎖定了，或 z-gfx 當掉 |
+| `answer.yes` | 按了同意 |
+| `answer.no` | 按了不同意 |
+| `key.cancel` | 按了 Esc |
+| `request.same` | 一樣 |
+| `request.changed` | 中間改過，照新的重問 |
+
 **`z-blkd`**
 
 | event | 什麼時候 |
@@ -364,6 +465,18 @@
 | `console.ok` | 有序列埠 |
 | `console.none` | 沒有序列埠 |
 | `console.lost` | 核心收回序列埠 |
+
+**`z-desk`**
+
+| event | 什麼時候 |
+|---|---|
+| `folder.changed` | 桌面資料夾有變，重畫有變的 |
+| `item.opened` | 按了 Dock 或桌面上的一個 |
+| `choice.logout` | 在選單按了登出 |
+| `key.menu` | 按了無極鍵，或按了選單；又按一次 |
+| `item.chosen` | 選了一個 |
+| `key.cancel` | 按了 Esc |
+| `choice.cancel` | 按了「不登出了」 |
 
 **`z-devd`**
 
@@ -409,6 +522,14 @@
 | `fix.switching` | 換圖換到一半，重做一次 |
 | `fix.trying` | 試用到一半，重新算 30 秒；不用再重啟那支服務 |
 | `fix.undoing` | 退回到一半，重做一次 |
+
+**`z-fontd`**
+
+| event | 什麼時候 |
+|---|---|
+| `font.next` | 這個壞了，換下一個 |
+| `error.absent` | 還讀不到檔案 |
+| `file.changed` | 換了字型檔；檔案出現了 |
 
 **`z-fsd`**
 
@@ -478,10 +599,10 @@
 
 | event | 什麼時候 |
 |---|---|
-| `source.ready` | 有一個可以用了；插上鍵盤了 |
+| `source.ready` | 有一個可以用了；插上了 |
 | `sources.none` | 每一個都沒有，或都壞了；一個都不剩 |
 | `source.lost` | 少了一個，數一數還剩幾個 |
-| `source.none` | 有一個沒有鍵盤 |
+| `source.none` | 有一個沒有接東西 |
 | `sources.lost` | 都不能用，但有的還在重設 |
 
 **`z-keys`**
@@ -841,6 +962,35 @@
 | `web.wanted` | 設定寫要開 |
 | `visit.closed` | 少了一條連線，收掉那一份 |
 | `visit.arrived` | 有人連進來，開一份 z-visit |
+
+**`z-win`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.screen` | 這台沒有螢幕，或畫面正在收日誌；螢幕不見了 |
+| `window.closed` | 一個視窗結束了，收掉那一份，換下一個到最前面 |
+| `user.known` | 有人登入；登入了 |
+| `user.unknown` | 沒有人登入，或 z-logind 不在；登出、鎖定了，或 z-logind 當掉；鎖好了 |
+| `key.lock` | 按了鎖定 |
+| `user.idle` | 10 分鐘沒有動 |
+| `key.secure` | 按了 Ctrl+Alt+Del，程式攔不住 |
+| `choice.logout` | 按了登出，由 z-desk 先問要不要存 |
+| `key.cancel` | 按了回去 |
+| `screen.back` | z-gfx 回來了，整個重畫 |
+
+**`z-window`**
+
+| event | 什麼時候 |
+|---|---|
+| `client.gone` | 程式結束了 |
+| `window.shut` | 按了關閉 |
+| `client.stuck` | 5 秒都沒有收東西（停在停點不算）；5 秒都沒有收東西 |
+| `picture.bad` | 畫面的大小或格式不對，留著上一張 |
+| `window.lowered` | 換別的視窗到最前面 |
+| `window.shrunk` | 按了縮小 |
+| `window.raised` | 按了它，或從 Dock 選它 |
+| `client.answered` | 又動了 |
+| `kill.chosen` | 按了強制結束；沒有反應可以再按 |
 
 **`z-wire`**
 

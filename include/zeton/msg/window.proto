@@ -1,0 +1,15 @@
+// z-window 送的：一個視窗（z-win 跑的）
+syntax = "proto3";
+package window;
+
+import "zeton/options.proto";
+
+// 請程式關掉這個視窗
+message close {
+  uint32 window = 1 [(zeton.key) = true];  // 哪個視窗
+}
+
+// 人按了「強制結束」
+message kill {
+  uint32 app = 1 [(zeton.key) = true];  // 哪一支程式，z-appd 給的編號
+}

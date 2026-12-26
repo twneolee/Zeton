@@ -1,0 +1,16 @@
+// z-ask 送的：要你同意的結果（z-win 跑的）
+syntax = "proto3";
+package ask;
+
+import "zeton/options.proto";
+
+// 同意
+message accepted {
+  uint32 request = 1 [(zeton.key) = true];  // 哪一件
+  uint32 content = 2;  // 畫面上寫的那份內容的檢查碼；和現在要的不一樣就不算
+}
+
+// 不同意，或沒有人按
+message refused {
+  uint32 request = 1 [(zeton.key) = true];  // 哪一件
+}

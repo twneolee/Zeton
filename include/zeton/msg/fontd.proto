@@ -1,0 +1,10 @@
+// z-fontd 送的：畫字
+syntax = "proto3";
+package fontd;
+
+import "zeton/options.proto";
+
+// 可以畫字了
+message ready {
+  uint32 generation = 1;  // 第幾次載入；變了就要重畫
+}

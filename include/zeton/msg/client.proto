@@ -1,0 +1,26 @@
+// 一般程式送給 z-win、z-appd 的。每支程式都會送，所以不照送的那支取名；內容一律不可信
+syntax = "proto3";
+package client;
+
+import "zeton/options.proto";
+
+// 畫好一張
+message picture {
+  uint32 window = 1 [(zeton.key) = true];  // 哪個視窗
+  uint32 serial = 2;  // 第幾張
+}
+
+// 有東西還沒存，正在問人
+message asking {
+  uint32 window = 1 [(zeton.key) = true];  // 哪個視窗；沒說就是整支程式
+}
+
+// 人說不關了
+message kept {
+  uint32 window = 1 [(zeton.key) = true];  // 哪個視窗；沒說就是整支程式
+}
+
+// 視窗關好了
+message closed {
+  uint32 window = 1 [(zeton.key) = true];  // 哪個視窗
+}

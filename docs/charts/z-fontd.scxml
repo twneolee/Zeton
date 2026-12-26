@@ -1,0 +1,20 @@
+<!-- z-fontd：畫字，用 FreeType（階段三 §6.3，A11a）。只讀得到字型檔；問字、回字不經過圖，畫過的留著 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-fontd" initial="loading">
+  <state id="loading"> <!-- 讀字型檔：開之前先在服務外面記下是哪一個；上次開到一半當掉的那個就跳過 -->
+    <transition event="done" target="serving"/>
+    <transition event="font.next" target="loading"/> <!-- 這個壞了，換下一個 -->
+    <transition event="error.absent" target="waiting"/> <!-- 還讀不到檔案 -->
+    <transition event="error.*" target="broken"/> <!-- error.font：每一個都壞了；error.memory：記憶體不夠 -->
+  </state>
+  <state id="serving"> <!-- 可以畫字：告訴 z-win；一個字畫不出來就給一個方框，不影響別的字 -->
+    <onentry><send event="fontd.ready" target="#z-win"/></onentry>
+    <transition event="peer.up.z-win timeout"><send event="fontd.ready" target="#z-win"/></transition> <!-- z-win 起來了／每 30 秒再說一次，免得漏掉 -->
+    <transition event="file.changed" target="loading"/> <!-- 換了字型檔 -->
+  </state>
+  <state id="waiting"> <!-- 等檔案：z-win 先用點陣字，登入和同意照樣看得懂 -->
+    <transition event="file.changed timeout" target="loading"/> <!-- 檔案出現了／30 秒了，再試 -->
+  </state>
+  <state id="broken"> <!-- 沒有能用的：一直用點陣字，寫進日誌，等人換檔案 -->
+    <transition event="file.changed" target="loading"/> <!-- 換了字型檔 -->
+  </state>
+</scxml>

@@ -1,0 +1,22 @@
+<!-- z-appd：開程式、收程式的主圖；每支程式一份 z-app（階段二 §4.5、階段三 §6.3，A11a）。它很小，不解析程式的內容；它當掉，管的程式會跟著結束 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-appd" initial="loading">
+  <state id="loading"> <!-- 讀程式清單和你同意過的權限 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="serving"/> <!-- error.absent：資料分區還沒掛上；error.damaged：清單壞了；先只能開內建的 -->
+  </state>
+  <state id="serving"> <!-- 服務中：要開就開一份 z-app，不占 z-init 的位置 -->
+    <transition event="desk.open"/> <!-- 要開一支；已經開著的就換到最前面 -->
+    <transition event="desk.quit"/> <!-- 要登出：看是新的一次，還是剛才那次沒聽到回答 -->
+    <transition event="quit.wanted" target="closing"/> <!-- 新的一次 -->
+    <transition event="quit.kept"><send event="appd.kept" target="#z-desk"/></transition> <!-- 剛才那次已經說不關了 -->
+    <transition event="app.ended"/> <!-- 一支結束了，收掉那一份 -->
+    <transition event="timeout"/> <!-- 清單沒讀到的，每 30 秒再讀一次 -->
+  </state>
+  <state id="closing"> <!-- 全部結束：請每一份 z-app 結束，不再開新的 -->
+    <transition event="desk.quit"/> <!-- z-desk 還在等；重新算 20 秒 -->
+    <transition event="app.ended"/> <!-- 一支結束了，數一數還剩幾支 -->
+    <transition event="apps.none" target="serving"><send event="appd.none" target="#z-desk"/></transition> <!-- 一支都不剩 -->
+    <transition event="app.kept" target="serving"><send event="appd.kept" target="#z-desk"/></transition> <!-- 有一支的人說不關了，其他還沒結束的都留著 -->
+    <transition event="desk.stay timeout" target="serving"/> <!-- 不登出了／20 秒沒聽到 z-desk，它當掉了 -->
+  </state>
+</scxml>

@@ -80,7 +80,7 @@ Box* make(const string& host, const string& chart, const string& peer, int num, 
     if (chart == "z-usbdev") plug = port[num].plug;
     b.plug = plug;
     string& s = texts[chart];
-    if (s.empty()) { std::ifstream f(dir + "/next/" + chart + ".scxml"); if (!f) f.open(dir + "/" + chart + ".scxml"); std::stringstream q; q << f.rdbuf(); s = q.str(); }
+    if (s.empty()) { std::ifstream f(dir + "/next/" + chart + ".scxml"); if (!f || string(chart) == "z-inputd") { f.close(); f.clear(); f.open(dir + "/" + chart + ".scxml"); } std::stringstream q; q << f.rdbuf(); s = q.str(); }      // z-inputd 測現在的，桌面用的新版在 desktop.cpp
     b.mem.reset(new uint64_t[1 << 12]());
     b.arena = Arena{reinterpret_cast<uint8_t*>(b.mem.get()), size_t(8) << 12, 0};
     b.c = Chart::create(b.arena);

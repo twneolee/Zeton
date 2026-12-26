@@ -4,3 +4,6 @@ package inputd;
 
 // 叫 z-usbd 把插著的再說一次
 message query {}
+
+// 鍵盤可以用了，現在給文字的終端機；z-win 要就說一聲
+message ready {}

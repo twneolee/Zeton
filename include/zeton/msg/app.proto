@@ -1,0 +1,36 @@
+// z-app 送的：一支一般程式（z-appd 跑的）
+syntax = "proto3";
+package app;
+
+import "zeton/options.proto";
+
+enum fail_reason {
+  FAIL_REASON_UNSPECIFIED = 0;
+  FAIL_REASON_ABSENT = 1;  // 沒有這支
+  FAIL_REASON_DAMAGED = 2;  // 檔案和清單對不上
+  FAIL_REASON_MEMORY = 3;  // 記憶體不夠
+  FAIL_REASON_FORMAT = 4;  // 看不懂的程式
+  FAIL_REASON_TIMEOUT = 5;  // 太久沒好
+  FAIL_REASON_FAULT = 6;  // 當掉
+}
+
+// 要你同意。內容放在共用記憶體，每 5 秒說一次
+message ask {
+  uint32 request = 1 [(zeton.key) = true];  // 哪一件，同一件用同一個編號
+  uint32 content = 2;  // 內容的檢查碼
+  uint32 app = 3;  // 哪一支程式
+}
+
+// 不用問了
+message withdraw {
+  uint32 request = 1 [(zeton.key) = true];  // 哪一件
+}
+
+// 請這支程式結束
+message quit {}
+
+// 開不起來，或當掉了
+message failed {
+  uint32 app = 1 [(zeton.key) = true];  // 哪一支程式
+  fail_reason reason = 2 [(zeton.bits) = 8];  // 為什麼
+}

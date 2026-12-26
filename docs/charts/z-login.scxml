@@ -1,4 +1,4 @@
-<!-- z-login：一個終端機的登入，由 z-logind 跑，每個一份；#_peer 是送字的那支，#_session 是登入的那個人的 z-shell（多人使用設計 §4，P15） -->
+<!-- z-login：一個終端機的登入，由 z-logind 跑，每個一份；#_peer 是送字的那支，#_session 是登入的那個人的 z-shell，從桌面登入的是 z-desk（多人使用設計 §4，P15） -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-login" initial="offline">
   <state id="offline"> <!-- 還不能用：忘掉剛才是誰，問一次好了沒 -->
     <onentry><send event="term.query" target="#_peer"/></onentry>
@@ -38,7 +38,7 @@
       <onexit><send event="term.gone" target="#_session"/></onexit>
       <transition event="term.query"><send event="term.ready" target="#_session"/></transition> <!-- 他的 z-shell 問能不能用 -->
       <transition event="session.down" target="resuming"/> <!-- 他的 z-shell 當掉，z-init 會重啟 -->
-      <transition event="session.lock session.ended" target="asking"/> <!-- 鎖定，或換人用；工作照做／登出了 -->
+      <transition event="session.lock win.lock session.ended" target="asking"/> <!-- 鎖定，或換人用；工作照做／在桌面按了鎖定／登出了 -->
       <transition event="timeout"><send event="term.query" target="#_peer"/></transition> <!-- 每 30 秒再問一次，免得漏掉「不能用了」 -->
     </state>
     <state id="resuming"> <!-- 等他的 z-shell 重啟：同一個人，不用重新登入；開始算 10 秒 -->

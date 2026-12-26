@@ -1,0 +1,34 @@
+// z-turn 送的：輪到誰動手（libs/service 跑的），送給 z-init
+syntax = "proto3";
+package turn;
+
+import "zeton/options.proto";
+
+enum fail_reason {
+  FAIL_REASON_UNSPECIFIED = 0;
+  FAIL_REASON_FORMAT = 1;  // 看不懂舊版的格式
+  FAIL_REASON_STATE = 2;  // 新的圖沒有那個 state
+  FAIL_REASON_CHECKSUM = 3;  // 檢查碼不對
+  FAIL_REASON_BUSY = 4;  // 手上的那一筆做不完
+}
+
+// 新版備好了
+message ready {
+  uint32 round = 1;  // 第幾次交接；對不上的不理
+}
+
+// 收好、停住了
+message frozen {
+  uint32 round = 1;  // 第幾次交接；對不上的不理
+}
+
+// 我在做了
+message working {
+  uint32 round = 1;  // 第幾次交接；對不上的不理
+}
+
+// 接不了，或收不好
+message failed {
+  uint32 round = 1;  // 第幾次交接；對不上的不理
+  fail_reason reason = 2 [(zeton.bits) = 8];  // 為什麼
+}

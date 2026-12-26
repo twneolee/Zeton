@@ -1,0 +1,41 @@
+<!-- z-dbgnet：用網路除錯，管配對碼（階段二 §5.7，P7，只有開發版）。z-debugd 的 z-wire 用 <invoke> 叫起；封包和打的字不經過圖 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-dbgnet" initial="checking">
+  <state id="checking"> <!-- 看能不能開：之前猜錯太多次的話就不開；次數記在服務外面，當掉重來也還在 -->
+    <transition event="done" target="offline"/>
+    <transition event="error.*" target="locked"/> <!-- error.locked：已經鎖住 -->
+  </state>
+  <state id="offline"> <!-- 沒有網路：先問一次，可能早就通了；5 秒再問 -->
+    <onentry><send event="term.none" target="#_terminal"/><send event="term.none" target="#_parent"/><send event="dbgnet.query" target="#z-netd"/></onentry>
+    <transition event="netd.up" target="opening"/> <!-- 網路通了 -->
+    <transition event="peer.up.z-netd timeout" target="offline"/> <!-- 網路服務起來了／5 秒了，再問一次 -->
+    <transition event="term.query"><send event="term.none" target="#_terminal"/></transition> <!-- z-session 問能不能用 -->
+  </state>
+  <state id="opening"> <!-- 開埠：向 z-netd 要兩個 UDP 埠，一個打字、一個給 gdb -->
+    <transition event="done" target="pairing"/>
+    <transition event="error.*" target="waiting"/> <!-- error.busy：埠有人用，或 z-netd 不收 -->
+  </state>
+  <state id="waiting"> <!-- 開不了：說明原因，30 秒後再試 -->
+    <transition event="timeout" target="offline"/> <!-- 30 秒了 -->
+    <transition event="term.query"><send event="term.none" target="#_terminal"/></transition> <!-- z-session 問能不能用 -->
+  </state>
+  <state id="pairing"> <!-- 等配對：換一個新的 6 位數，只顯示在本機螢幕上；沒配對的封包都丟掉，不回答 -->
+    <onentry><send event="term.none" target="#_terminal"/><send event="term.none" target="#_parent"/></onentry>
+    <transition event="code.ok" target="paired"/> <!-- 猜對了，記住對方的位址 -->
+    <transition event="limit" target="locked"/> <!-- 猜錯第 5 次 -->
+    <transition event="netd.down peer.down.z-netd" target="offline"/> <!-- 網路斷了／網路服務當掉 -->
+    <transition event="timeout"><send event="dbgnet.query" target="#z-netd"/><send event="term.none" target="#_parent"/></transition> <!-- 每 30 秒再問一次、再說一次，免得漏掉 -->
+    <transition event="term.query"><send event="term.none" target="#_terminal"/></transition> <!-- z-session 問能不能用 -->
+  </state>
+  <state id="paired"> <!-- 連線中：只收那一個位址；打的字給 z-session，gdb 的封包給 z-wire -->
+    <onentry><send event="term.ready" target="#_terminal"/><send event="term.ready" target="#_parent"/></onentry>
+    <onexit><send event="term.gone" target="#_terminal"/><send event="term.gone" target="#_parent"/></onexit>
+    <transition event="client.gone" target="pairing"/> <!-- 對方說再見，或 10 分鐘沒有任何封包 -->
+    <transition event="netd.down peer.down.z-netd" target="offline"/> <!-- 網路斷了／網路服務當掉；接回來要重新配對 -->
+    <transition event="timeout"><send event="dbgnet.query" target="#z-netd"/><send event="term.ready" target="#_parent"/></transition> <!-- 每 30 秒再問一次、再說一次，免得漏掉 -->
+    <transition event="term.query"><send event="term.ready" target="#_terminal"/></transition> <!-- z-session 問能不能用 -->
+  </state>
+  <state id="locked"> <!-- 鎖住：關掉埠，直到有人在本機打 netdebug on，或重開機 -->
+    <onentry><send event="term.none" target="#_terminal"/><send event="term.none" target="#_parent"/></onentry>
+    <transition event="term.query"><send event="term.none" target="#_terminal"/></transition> <!-- z-session 問能不能用 -->
+  </state>
+</scxml>

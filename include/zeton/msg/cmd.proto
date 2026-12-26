@@ -7,9 +7,20 @@ import "zeton/options.proto";
 // 用 gdb 看一支服務
 message gdb {
   uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
+  uint32 wire = 2 [(zeton.key) = true, (zeton.bits) = 8];  // 走哪一條除錯線，1 是網路；沒說就是序列埠
 }
 
 // 重啟它
 message restart {
   uint32 service = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一支服務
+}
+
+// 打開一條除錯線（netdebug on）；已經開著就重新載入
+message connect {
+  uint32 wire = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一條，1 是網路
+}
+
+// 關掉一條除錯線（netdebug off）
+message disconnect {
+  uint32 wire = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪一條，1 是網路
 }

@@ -1,0 +1,15 @@
+// z-handover 送的：新舊交接，送給同一支服務的兩版
+syntax = "proto3";
+package handover;
+
+import "zeton/options.proto";
+
+// 停在乾淨的地方，把東西收好
+message freeze {
+  uint32 round = 1;  // 第幾次交接；對不上的不理
+}
+
+// 東西都在你這裡了，開始做
+message go {
+  uint32 round = 1;  // 第幾次交接；對不上的不理
+}

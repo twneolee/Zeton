@@ -1,0 +1,28 @@
+<!-- z-wire：序列埠以外的除錯線，由 z-debugd 跑，每種介面一份；現在只有網路，以後的 USB 除錯線也用這張（階段二 §5.7，P7，只有開發版） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-wire" initial="off">
+  <state id="off"> <!-- 沒打開：平常都關著；隨身碟上有 \Zeton\netdebug 這個檔才自己打開 -->
+    <transition event="wire.wanted cmd.connect" target="open"/> <!-- 有那個檔／在本機打了 netdebug on -->
+  </state>
+  <state id="open" initial="waiting"> <!-- 打開：載入那支介面服務；離開就收掉 -->
+    <invoke id="link" type="zeton:service" src="z-dbgnet"/>
+    <transition event="cmd.connect" target="open"/> <!-- 再打一次 netdebug on：猜錯的次數歸零，重新載入 -->
+    <transition event="cmd.disconnect" target="off"/> <!-- 打了 netdebug off -->
+    <transition event="error.invoke.link" target="failed"/> <!-- 叫不起來，或一直當掉被放棄 -->
+    <state id="waiting"> <!-- 等人連上：日誌和命令走 z-session，這裡只管 gdb -->
+      <transition event="term.ready" target="ready"/> <!-- 有人配對好了 -->
+    </state>
+    <state id="ready"> <!-- 有人連著：可以叫 gdb -->
+      <transition event="cmd.gdb" target="gdb"/> <!-- 那個終端機下了 gdb 命令 -->
+      <transition event="term.gone term.none peer.down.z-dbgnet" target="waiting"/> <!-- 連線斷了／漏聽了，其實早就沒有人／介面服務當掉 -->
+    </state>
+    <state id="gdb"> <!-- 用 gdb：走另一個埠，所以日誌和命令照常；斷線時 z-gdb 會放開服務 -->
+      <invoke id="gdb" type="scxml" src="z-gdb.scxml"/>
+      <transition event="done.invoke.gdb error.invoke.gdb" target="ready"/> <!-- GDB 結束了／叫不起來 -->
+      <transition event="term.gone term.none peer.down.z-dbgnet" target="waiting"/> <!-- 連線斷了／漏聽了，其實早就沒有人／介面服務當掉 -->
+    </state>
+  </state>
+  <state id="failed"> <!-- 不能用：日誌寫原因；序列埠和螢幕照常 -->
+    <transition event="cmd.connect" target="open"/> <!-- 再試一次 -->
+    <transition event="cmd.disconnect" target="off"/> <!-- 不用了 -->
+  </state>
+</scxml>

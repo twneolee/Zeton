@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 45 個。
+共 54 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -33,8 +33,16 @@
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
-| `cmd.gdb` | 用 gdb 看一支服務 | `service`：哪一支服務 | 程式裡 | `z-debugd` |
-| `cmd.restart` | 重啟它 | `service`：哪一支服務 | `z-fix`、`z-gdb`、`z-screen`、`z-target`、`z-update` | `z-service`、`z-target` |
+| `cmd.gdb` | 用 gdb 看一支服務 | `service`：哪一支服務<br>`wire`：走哪一條除錯線，1 是網路；沒說就是序列埠 | 程式裡 | `z-debugd`、`z-wire` |
+| `cmd.restart` | 重啟它 | `service`：哪一支服務 | `z-fix`、`z-gdb`、`z-handover`、`z-screen`、`z-target`、`z-update` | `z-service`、`z-target` |
+| `cmd.connect` | 打開一條除錯線（netdebug on）；已經開著就重新載入 | `wire`：哪一條，1 是網路 | 程式裡 | `z-wire` |
+| `cmd.disconnect` | 關掉一條除錯線（netdebug off） | `wire`：哪一條，1 是網路 | 程式裡 | `z-wire` |
+
+**`dbgnet`**：z-dbgnet 送的：用網路除錯
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `dbgnet.query` | 問網路通了沒 | — | `z-dbgnet` | `z-netd` |
 
 **`disk`**：z-disk 和驅動之間。驅動不只一種（z-blkd、z-usbblkd），說的話都一樣，所以不照送的那支取名
 
@@ -60,6 +68,13 @@
 | `gfx.want` | z-gfx 要畫 | — | `z-gfx` | `z-screen` |
 | `gfx.back` | z-gfx 還回來 | — | `z-gfx` | `z-screen` |
 
+**`handover`**：z-handover 送的：新舊交接，送給同一支服務的兩版
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `handover.freeze` | 停在乾淨的地方，把東西收好 | `round`：第幾次交接；對不上的不理 | `z-handover` | `z-turn` |
+| `handover.go` | 東西都在你這裡了，開始做 | `round`：第幾次交接；對不上的不理 | `z-handover` | `z-turn` |
+
 **`inputd`**：z-inputd 送的
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
@@ -76,8 +91,8 @@
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
-| `netd.up` | 網路通了 | — | `z-netd` | `z-tlsd` |
-| `netd.down` | 網路斷了 | — | `z-netd` | `z-tlsd` |
+| `netd.up` | 網路通了 | — | `z-netd` | `z-dbgnet`、`z-tlsd` |
+| `netd.down` | 網路斷了 | — | `z-netd` | `z-dbgnet`、`z-tlsd` |
 
 **`nicd`**：z-nicd 送的：網路線。哪張卡看是誰送的，不用帶
 
@@ -131,16 +146,25 @@
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
-| `term.query` | 問終端機能不能用 | — | `z-login`、`z-session` | `z-debugd`、`z-inputd`、`z-login` |
-| `term.ready` | 可以打字 | — | `z-debugd`、`z-inputd`、`z-login` | `z-login`、`z-session` |
-| `term.gone` | 暫時不行 | — | `z-debugd`、`z-inputd`、`z-login` | `z-login`、`z-session` |
-| `term.none` | 這台沒有 | — | `z-debugd`、`z-inputd` | `z-login`、`z-session` |
+| `term.query` | 問終端機能不能用 | — | `z-login`、`z-session` | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login` |
+| `term.ready` | 可以打字 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login` | `z-login`、`z-session`、`z-wire` |
+| `term.gone` | 暫時不行 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login` | `z-login`、`z-session`、`z-wire` |
+| `term.none` | 這台沒有 | — | `z-dbgnet`、`z-debugd`、`z-inputd` | `z-login`、`z-session`、`z-wire` |
 
 **`tlsd`**：z-tlsd 送的
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `tlsd.query` | 問網路通了沒 | — | `z-tlsd` | `z-netd` |
+
+**`turn`**：z-turn 送的：輪到誰動手（libs/service 跑的），送給 z-init
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `turn.ready` | 新版備好了 | `round`：第幾次交接；對不上的不理 | `z-turn` | `z-handover` |
+| `turn.frozen` | 收好、停住了 | `round`：第幾次交接；對不上的不理 | `z-turn` | `z-handover` |
+| `turn.working` | 我在做了 | `round`：第幾次交接；對不上的不理 | `z-turn` | `z-handover` |
+| `turn.failed` | 接不了，或收不好 | `round`：第幾次交接；對不上的不理<br>`reason`：為什麼 | `z-turn` | `z-handover` |
 
 **`usbblkd`**：z-usbblkd 送的
 
@@ -161,6 +185,7 @@
 |---|---|
 | `chart.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_NO_SCREEN`（這台沒有螢幕）、2 `FAIL_REASON_LOGGING`（畫面正在收日誌） |
 | `service.fault_kind` | 0 `FAULT_KIND_UNSPECIFIED`（不是故障訊息來的，例如卡住）、1 `FAULT_KIND_PAGE`（讀寫到不該碰的地方）、2 `FAULT_KIND_ILLEGAL`（不認得的指令）、3 `FAULT_KIND_BREAK`（停點、中斷點、單步）、4 `FAULT_KIND_ARITH`（除以 0 之類的）、5 `FAULT_KIND_FPU`（用了浮點）、6 `FAULT_KIND_OTHER`（其他） |
+| `turn.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_FORMAT`（看不懂舊版的格式）、2 `FAIL_REASON_STATE`（新的圖沒有那個 state）、3 `FAIL_REASON_CHECKSUM`（檢查碼不對）、4 `FAIL_REASON_BUSY`（手上的那一筆做不完） |
 
 ## 2. 每張圖都可能收到的
 
@@ -237,6 +262,13 @@
 | `view.changed` | 要看另一張 |
 | `file.changed` | 那支服務換了圖（reload、update、AI 的修正）；那支服務換了圖，再試一次 |
 
+**`z-dbgnet`**
+
+| event | 什麼時候 |
+|---|---|
+| `code.ok` | 猜對了，記住對方的位址 |
+| `client.gone` | 對方說再見，或 10 分鐘沒有任何封包 |
+
 **`z-debugd`**
 
 | event | 什麼時候 |
@@ -296,6 +328,19 @@
 | `display.found` | 找到顯示卡（之後做） |
 | `driver.ready` | 驅動可以用 |
 | `driver.lost` | 驅動不能用；驅動當掉，退回基本畫面 |
+
+**`z-handover`**
+
+| event | 什麼時候 |
+|---|---|
+| `handover.none` | 新的一次 |
+| `handover.undoing` | 還沒輪到新版：都還給舊版 |
+| `handover.starting` | 已經交給新版，叫它開始或試用中 |
+| `handover.returning` | 正要還給舊版 |
+| `handover.cold` | 正要從頭啟動 |
+| `new.fault` | 新版當掉；新版當掉，狀態不能信 |
+| `cmd.rollback` | 使用者不換了；使用者不滿意，反過來交接 |
+| `old.fault` | 舊版剛好當掉；舊版當掉 |
 
 **`z-init`**
 
@@ -500,6 +545,13 @@
 | `undrain` | 新版不行，換回來 |
 | `connections.none` | 沒有連線了 |
 
+**`z-turn`**
+
+| event | 什麼時候 |
+|---|---|
+| `turn.mine` | 平常啟動，或當掉重來：從頭開始 |
+| `turn.later` | 新版，來接手的 |
+
 **`z-update`**
 
 | event | 什麼時候 |
@@ -508,8 +560,10 @@
 | `update.swapping` | 換到一半 |
 | `update.undoing` | 退回到一半：一律用舊檔 |
 | `update.trying` | 試用到一半，重新算 30 秒 |
+| `update.handing` | 交接到一半，由 z-handover 接著做 |
 | `cmd.update` | 使用者同意換 |
-| `cmd.rollback` | 使用者要退回上一版；使用者不等了 |
+| `cmd.rollback` | 使用者要退回上一版；使用者不換了；使用者不等了 |
+| `update.handover` | 清單寫 handover，而且沒有加 now |
 | `error.start` | 5 秒內沒有準備好，或建不起來 |
 
 **`z-usbblkd`**
@@ -558,6 +612,12 @@
 | `cmd.umount` | 要求卸載 |
 | `error.write` | 寫不進去：從現在起只給讀 |
 | `cmd.mount` | 要求掛載；要求再試一次 |
+
+**`z-wire`**
+
+| event | 什麼時候 |
+|---|---|
+| `wire.wanted` | 有那個檔 |
 
 ## 4. 測試用的
 

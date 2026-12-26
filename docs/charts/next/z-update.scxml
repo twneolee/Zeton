@@ -1,0 +1,41 @@
+<!-- z-update：服務換版，由 z-init 跑一份，一次處理一支（階段二 §4.4，P5）。z-init 換人接手時接著做完 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-update" initial="adopt">
+  <state id="adopt"> <!-- 看紀錄：上一隻 z-init 有沒有換到一半 -->
+    <transition event="update.none" target="idle"/> <!-- 沒有，或第一次開機 -->
+    <transition event="update.swapping update.undoing" target="rollback"/> <!-- 換到一半／退回到一半：一律用舊檔 -->
+    <transition event="update.trying" target="trial"/> <!-- 試用到一半，重新算 30 秒 -->
+    <transition event="update.handing" target="handing"/> <!-- 交接到一半，由 z-handover 接著做 -->
+  </state>
+  <state id="idle"> <!-- 等命令：新版的檔案已經整份在記憶體裡 -->
+    <transition event="cmd.update" target="check"/> <!-- 使用者同意換 -->
+    <transition event="cmd.rollback" target="rollback"/> <!-- 使用者要退回上一版 -->
+  </state>
+  <state id="check"> <!-- 檢查：架構、每一段的範圍、名稱、介面版本、內建的圖；舊的一直在跑 -->
+    <transition event="done" target="swap"/>
+    <transition event="update.handover" target="handing"/> <!-- 清單寫 handover，而且沒有加 now -->
+    <transition event="error.*" target="idle"/> <!-- error.file：不合格，什麼都沒變 -->
+  </state>
+  <state id="handing"> <!-- 新舊交接：先記「交接中」，全程由 z-handover 做，包括試用和退回 -->
+    <invoke id="handover" type="scxml" src="z-handover.scxml"/>
+    <transition event="cmd.rollback"><send event="cmd.rollback" target="#_handover"/></transition> <!-- 使用者不換了 -->
+    <transition event="done.invoke.handover" target="idle"/> <!-- 做完了，不管留下哪一版 -->
+    <transition event="error.invoke.handover" target="rollback"/> <!-- 叫不起來 -->
+  </state>
+  <state id="swap"> <!-- 換上去：先記「換到一半」和舊檔是哪一份，再換原檔，重啟那支服務 -->
+    <onentry><send event="cmd.restart" target="#_service"/></onentry>
+    <transition event="done" target="trial"/>
+  </state>
+  <state id="trial"> <!-- 試用 30 秒：當掉照常重啟，數次數；有人停著看的時間不算 -->
+    <transition event="error.start" target="rollback"/> <!-- 5 秒內沒有準備好，或建不起來 -->
+    <transition event="limit" target="rollback"/> <!-- 30 秒內第 3 次當掉 -->
+    <transition event="cmd.rollback" target="rollback"/> <!-- 使用者不等了 -->
+    <transition event="timeout" target="keep"/> <!-- 撐過 30 秒 -->
+  </state>
+  <state id="keep"> <!-- 留著用；舊檔也留著，直到下一次換版 -->
+    <transition event="done" target="idle"/>
+  </state>
+  <state id="rollback"> <!-- 退回舊檔：先記「退回中」，換回來，重啟那支服務，次數歸零 -->
+    <onentry><send event="cmd.restart" target="#_service"/></onentry>
+    <transition event="done" target="idle"/>
+  </state>
+</scxml>

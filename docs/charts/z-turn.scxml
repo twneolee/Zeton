@@ -1,0 +1,39 @@
+<!-- z-turn：輪到誰動手，由 libs/service 跑，只有清單寫 replace="handover" 的服務有（階段二 §4.4，P7b）。
+     working 以外，這支服務自己的圖都停在兩個 event 之間；它們的 state 也放在交接區，所以各服務的圖不用改 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-turn" initial="deciding">
+  <state id="deciding"> <!-- 看我是哪一種：平常啟動的，還是來接手的 -->
+    <transition event="turn.mine" target="working"/> <!-- 平常啟動，或當掉重來：從頭開始 -->
+    <transition event="turn.later" target="checking"/> <!-- 新版，來接手的 -->
+  </state>
+  <state id="checking"> <!-- 看得懂嗎：交接區只能讀，核對格式版本、大小；舊版照常工作 -->
+    <transition event="done" target="standby"/>
+    <transition event="error.*" target="unfit"/> <!-- error.format：看不懂舊版的格式 -->
+  </state>
+  <state id="standby"> <!-- 備好了：等輪到我 -->
+    <onentry><send event="turn.ready" target="#z-init"/></onentry>
+    <transition event="handover.go" target="restoring"/> <!-- 東西都交給你了 -->
+  </state>
+  <state id="restoring"> <!-- 接上去：核對檢查碼，每張圖放回原本的 state，計時接著算；不重設裝置，好了以前不能寫 -->
+    <transition event="done" target="working"/>
+    <transition event="error.*" target="unfit"/> <!-- error.state：新的圖沒有那個 state，或檢查碼不對 -->
+  </state>
+  <state id="working"> <!-- 我在動手：服務自己的圖照常跑 -->
+    <onentry><send event="turn.working" target="#z-init"/></onentry>
+    <transition event="handover.go"><send event="turn.working" target="#z-init"/></transition> <!-- 剛才那句漏了，再說一次 -->
+    <transition event="handover.freeze" target="settling"/> <!-- 要換人了 -->
+  </state>
+  <state id="settling"> <!-- 收好：圖停在兩個 event 之間，做完手上那一筆，寫下檢查碼；最多 1 秒 -->
+    <transition event="done" target="frozen"/>
+    <transition event="error.* timeout" target="working"><send event="turn.failed" target="#z-init"/></transition> <!-- 收不好／1 秒還沒做完，我繼續做 -->
+    <transition event="handover.go" target="working"/> <!-- 不換了，你繼續 -->
+  </state>
+  <state id="frozen"> <!-- 停住：不動手，也收不到中斷；新的請求在端點和佇列裡等 -->
+    <onentry><send event="turn.frozen" target="#z-init"/></onentry>
+    <transition event="handover.freeze"><send event="turn.frozen" target="#z-init"/></transition> <!-- 剛才那句漏了，再說一次 -->
+    <transition event="handover.go" target="restoring"/> <!-- 還是你做：照交接區接回去 -->
+  </state>
+  <state id="unfit"> <!-- 接不了：說明原因，等 z-init 收掉 -->
+    <onentry><send event="turn.failed" target="#z-init"/></onentry>
+    <transition event="handover.go handover.freeze"><send event="turn.failed" target="#z-init"/></transition> <!-- 漏聽了才會再叫我／同左 -->
+  </state>
+</scxml>

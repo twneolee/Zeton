@@ -1,0 +1,8 @@
+// z-dbgnet 送的：用網路除錯
+syntax = "proto3";
+package dbgnet;
+
+import "zeton/options.proto";
+
+// 問網路通了沒
+message query {}

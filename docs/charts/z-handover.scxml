@@ -1,0 +1,58 @@
+<!-- z-handover：新舊交接，由 z-init 跑，z-update 用 <invoke> 叫起（階段二 §4.4，P7b）。#_old、#_new 是同一支服務的兩版。
+     每一步先記進服務表再動手；z-init 換人接手時從 adopt 接著做 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-handover" initial="adopt">
+  <state id="adopt"> <!-- 看紀錄：上一隻 z-init 做到哪一步 -->
+    <transition event="handover.none" target="preparing"/> <!-- 新的一次 -->
+    <transition event="handover.undoing" target="undoing"/> <!-- 還沒輪到新版：都還給舊版 -->
+    <transition event="handover.starting" target="starting"/> <!-- 已經交給新版，叫它開始或試用中 -->
+    <transition event="handover.returning" target="returning"/> <!-- 正要還給舊版 -->
+    <transition event="handover.cold" target="restarting"/> <!-- 正要從頭啟動 -->
+  </state>
+  <state id="preparing"> <!-- 準備：另外啟動新版，交接區只給它讀；最多 5 秒，舊版照常工作 -->
+    <transition event="turn.ready" target="freezing"/> <!-- 新版看得懂，備好了 -->
+    <transition event="turn.failed new.fault timeout error.*" target="undoing"/> <!-- 新版看不懂／新版當掉／5 秒沒好／啟動不了 -->
+    <transition event="cmd.rollback" target="undoing"/> <!-- 使用者不換了 -->
+    <transition event="old.fault" target="restarting"/> <!-- 舊版剛好當掉 -->
+  </state>
+  <state id="freezing"> <!-- 請舊版停：從這裡開始算停頓的時間 -->
+    <onentry><send event="handover.freeze" target="#_old"/></onentry>
+    <transition event="turn.frozen" target="switching"/> <!-- 舊版收好了 -->
+    <transition event="turn.failed new.fault timeout" target="undoing"/> <!-- 舊版收不好／新版當掉／2 秒沒回答 -->
+    <transition event="old.fault" target="restarting"/> <!-- 舊版當掉 -->
+  </state>
+  <state id="switching"> <!-- 換手：先收回舊版的寫入權、裝置、中斷，確定收回了，再交給新版 -->
+    <transition event="done" target="starting"/>
+    <transition event="error.*" target="undoing"/> <!-- error.cap：交不過去 -->
+  </state>
+  <state id="starting"> <!-- 叫新版開始：1 秒沒回答再說一次；到這裡停頓結束 -->
+    <onentry><send event="handover.go" target="#_new"/></onentry>
+    <transition event="turn.working" target="trial"/> <!-- 新版接著做了 -->
+    <transition event="turn.failed" target="undoing"/> <!-- 接不上去；它還沒寫過東西，可以還給舊版 -->
+    <transition event="timeout" target="starting"/> <!-- 1 秒了，再說一次 -->
+    <transition event="limit new.fault" target="restarting"/> <!-- 說了 3 次都沒回答／新版當掉，狀態不能信 -->
+  </state>
+  <state id="trial"> <!-- 試用 30 秒：舊版停著不動，沒有寫入權 -->
+    <transition event="timeout" target="keeping"/> <!-- 撐過 30 秒 -->
+    <transition event="new.fault" target="restarting"/> <!-- 新版當掉，狀態不能信 -->
+    <transition event="cmd.rollback" target="returning"/> <!-- 使用者不滿意，反過來交接 -->
+  </state>
+  <state id="keeping"> <!-- 留下新版：收掉舊版；舊檔留著，直到下一次換版 -->
+    <transition event="done" target="end"/>
+  </state>
+  <state id="returning"> <!-- 還給舊版：請新版停 -->
+    <onentry><send event="handover.freeze" target="#_new"/></onentry>
+    <transition event="turn.frozen" target="undoing"/> <!-- 新版收好了 -->
+    <transition event="turn.failed timeout new.fault" target="restarting"/> <!-- 新版收不好／2 秒沒回答／新版當掉 -->
+  </state>
+  <state id="undoing"> <!-- 給舊版做：收回新版的東西並收掉它，交給舊版，叫舊版繼續；1 秒沒回答再說一次 -->
+    <onentry><send event="handover.go" target="#_old"/></onentry>
+    <transition event="turn.working" target="end"/> <!-- 舊版接著做了 -->
+    <transition event="timeout" target="undoing"/> <!-- 1 秒了，再說一次 -->
+    <transition event="limit turn.failed old.fault error.*" target="restarting"/> <!-- 說了 3 次都沒回答／舊版接不回去／舊版當掉／交不回去 -->
+  </state>
+  <state id="restarting"> <!-- 從頭啟動：兩版都收掉，用舊檔；連線會斷，說明原因 -->
+    <onentry><send event="cmd.restart" target="#_service"/></onentry>
+    <transition event="done" target="end"/>
+  </state>
+  <final id="end"/> <!-- 結束：清掉紀錄，說結果 -->
+</scxml>

@@ -8,6 +8,8 @@ appd.kept 1:u32:round 2:u32:app
 appd.none 1:u32:round
 ask.accepted 1:u32:request 2:u32:content
 ask.refused 1:u32:request
+assistd.none
+assistd.written 1:u32:notice
 ball
 ball_back
 cap.added 1:u8:service
@@ -29,7 +31,7 @@ cmd.web_off
 cmd.web_on 1:u8:anyone
 dbgnet.query
 desk.kept 1:u32:round
-desk.open 1:u32:app 2:u32:item
+desk.open 1:u32:app 2:u32:item 3:u32:talk
 desk.power 1:u8:kind
 desk.quit 1:u32:round
 desk.stay 1:u32:round
@@ -44,6 +46,10 @@ drain.undo 1:u32:round
 echo.ready
 echo.reply
 engine.query
+errand.ask 1:u32:request 2:u32:content
+errand.result 1:u32:errand 2:u8:kind
+errand.review 1:u32:errand 2:u32:content
+errand.withdraw 1:u32:request
 errors
 finish
 fix.accepted 1:u8:service
@@ -87,6 +93,13 @@ paging.wanted 1:u32:mapping 2:u32:block 3:u32:ticket
 power.quit 1:u32:round
 power.stay 1:u32:round
 power.unmount
+question.asked 1:u32:talk 2:u32:question
+question.cancel 1:u32:talk 2:u32:question
+question.close 1:u32:talk
+question.query 1:u32:talk
+report.write 1:u32:notice
+review.passed 1:u32:errand 2:u32:content
+review.refused 1:u32:errand 2:u32:content 3:u8:reason
 screen.booted
 screen.none
 screen.trouble
@@ -102,6 +115,13 @@ session.view 1:u8:service 2:u8:copy 3:u16:top
 splash.query
 taiji.monitor
 taiji.train
+talk.answered 1:u32:talk 2:u32:question 3:u8:kind
+talk.errand 1:u32:errand 2:u32:times
+talk.failed 1:u32:talk 2:u32:question 3:u8:reason
+talk.ready 1:u32:talk
+talk.received 1:u32:errand
+talk.withdraw 1:u32:errand
+talk.working 1:u32:talk 2:u32:question
 target.done 1:u8:service
 target.hold 1:u8:service
 target.resume 1:u8:service

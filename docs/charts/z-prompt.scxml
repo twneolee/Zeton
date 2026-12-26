@@ -1,0 +1,35 @@
+<!-- z-prompt：桌面上問助手的那一格和它的卡片，由 z-desk 跑一份（階段三 §6.3，A11b）。找得到的程式、命令在 z-desk 的選單就選走了，到這裡的都是要問助手的 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-prompt" initial="looking">
+  <state id="looking"> <!-- 接上桌面的對話：z-desk 重啟過的話，看剛才問到哪裡；每 1 秒再問一次 -->
+    <onentry><send event="question.query" target="#z-assistd"/></onentry>
+    <transition event="talk.ready" target="idle"/> <!-- 沒有問到一半的；它回的是更早的題目也算這個 -->
+    <transition event="talk.working" target="asking"/> <!-- 還在做剛才那題 -->
+    <transition event="talk.answered" target="showing"/> <!-- 剛才那題已經有答案 -->
+    <transition event="talk.failed assistd.none" target="idle"/> <!-- 剛才那題答不出來／助手關著 -->
+    <transition event="timeout" target="looking"/> <!-- 1 秒了，再問一次 -->
+    <transition event="limit" target="idle"/> <!-- 3 次都沒有回答，先照常用 -->
+    <transition event="prompt.wanted" target="asking"/> <!-- 你先問了 -->
+  </state>
+  <state id="idle"> <!-- 沒有卡片 -->
+    <transition event="prompt.wanted" target="asking"/> <!-- 你問了一句，或選了一段東西再問 -->
+  </state>
+  <state id="asking"> <!-- 問助手：卡片寫「在想」和做到哪裡；每 5 秒再說一次，同一個號碼 -->
+    <onentry><send event="question.asked" target="#z-assistd"/></onentry>
+    <transition event="talk.working"/> <!-- 還在做，重新算 3 次 -->
+    <transition event="talk.answered" target="showing"/> <!-- 有答案了，或它反問你一句 -->
+    <transition event="talk.failed assistd.none peer.down.z-assistd" target="falling"/> <!-- 答不出來／助手關著／助手當掉 -->
+    <transition event="timeout" target="asking"/> <!-- 5 秒了，再說一次 -->
+    <transition event="limit" target="falling"><send event="question.cancel" target="#z-assistd"/></transition> <!-- 3 次都沒有回答，它卡住了；也叫它別做了 -->
+    <transition event="prompt.wanted" target="asking"/> <!-- 改問別的 -->
+    <transition event="key.cancel" target="idle"><send event="question.cancel" target="#z-assistd"/></transition> <!-- 按了 Esc，不問了 -->
+  </state>
+  <state id="falling"> <!-- 自己找：照字找程式、檔案、命令，並說明助手為什麼不能用 -->
+    <transition event="done error.*" target="showing"/> <!-- 找到了，或找不到／error.absent：資料分區不在，只找得到程式和命令 -->
+    <transition event="prompt.wanted" target="asking"/> <!-- 又問一句 -->
+  </state>
+  <state id="showing"> <!-- 卡片：回答、縮圖、表格、按鈕；內容當成不可信的字，不會自己執行 -->
+    <transition event="prompt.wanted" target="asking"/> <!-- 接著問 -->
+    <transition event="card.closed key.cancel timeout" target="idle"/> <!-- 按了關掉／按了 Esc／10 分鐘沒有動，自己收起來 -->
+    <transition event="choice.chat" target="idle"><send event="prompt.chat" target="#_parent"/></transition> <!-- 按了「開成對話」：這個對話交給 chat，桌面換一個新的 -->
+  </state>
+</scxml>

@@ -1,0 +1,44 @@
+<!-- chat：和助手說話的視窗程式，一個視窗一個對話（階段三 §6.3，A11b）。它是一般程式，由 z-appd 開；只能跟 z-assistd、z-win 說話，碰不到檔案和網路。對話存在 z-assistd 那邊，所以當掉、關掉都不會不見 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="chat" initial="connecting">
+  <state id="connecting"> <!-- 接上這個對話：是新的，還是之前的；每 1 秒再問一次 -->
+    <onentry><send event="question.query" target="#z-assistd"/></onentry>
+    <transition event="talk.ready talk.answered talk.failed" target="ready"/> <!-- 接上了／接上了，最後一題有答案；它沒聽到的那幾題標「沒有送出」／接上了，最後一題答不出來 -->
+    <transition event="talk.working" target="asking"/> <!-- 接上了，還在做剛才那題 -->
+    <transition event="assistd.none limit" target="offline"/> <!-- 助手關著／3 次都沒有回答 -->
+    <transition event="timeout" target="connecting"/> <!-- 1 秒了，再問一次 -->
+    <transition event="window.close app.quit" target="closing"/> <!-- 按了關閉／要登出了 -->
+  </state>
+  <state id="ready"> <!-- 等你說：打字、用說的都一樣；前面說過的可以往上捲 -->
+    <transition event="question.entered" target="asking"/> <!-- 說完一句 -->
+    <transition event="peer.down.z-assistd" target="connecting"/> <!-- 助手當掉，z-init 會重啟 -->
+    <transition event="window.close app.quit" target="closing"/> <!-- 按了關閉／要登出了 -->
+  </state>
+  <state id="asking"> <!-- 問助手：邊寫邊顯示；每 5 秒再說一次，同一個號碼 -->
+    <onentry><send event="question.asked" target="#z-assistd"/></onentry>
+    <transition event="talk.working"/> <!-- 還在做，重新算 3 次 -->
+    <transition event="talk.answered talk.failed" target="ready"/> <!-- 有答案了，或它反問你一句／答不出來，寫明原因 -->
+    <transition event="question.entered" target="asking"/> <!-- 改問別的 -->
+    <transition event="key.cancel" target="ready"><send event="question.cancel" target="#z-assistd"/></transition> <!-- 按了停止 -->
+    <transition event="timeout" target="asking"/> <!-- 5 秒了，再說一次 -->
+    <transition event="limit" target="offline"><send event="question.cancel" target="#z-assistd"/></transition> <!-- 3 次都沒有回答，它卡住了；也叫它別做了 -->
+    <transition event="assistd.none" target="offline"/> <!-- 助手關著 -->
+    <transition event="peer.down.z-assistd" target="connecting"/> <!-- 助手當掉；重啟後看這題還在不在 -->
+    <transition event="window.close app.quit" target="confirming"/> <!-- 按了關閉／要登出了 -->
+  </state>
+  <state id="confirming"> <!-- 問你：還在做，關掉就會停下來；每 5 秒再說一次「在問人」 -->
+    <onentry><send event="client.asking" target="#z-win"/><send event="client.asking" target="#z-appd"/></onentry>
+    <transition event="answer.yes" target="closing"/> <!-- 關掉 -->
+    <transition event="answer.no" target="asking"><send event="client.kept" target="#z-win"/><send event="client.kept" target="#z-appd"/></transition> <!-- 不關了 -->
+    <transition event="talk.answered talk.failed assistd.none peer.down.z-assistd" target="closing"/> <!-- 剛好做完了，不用問了／答不出來，也不用等了／助手關了／助手當掉 -->
+    <transition event="timeout" target="confirming"/> <!-- 5 秒了，再說一次 -->
+  </state>
+  <state id="offline"> <!-- 助手不能用：說明原因，打到一半的字留著 -->
+    <transition event="peer.up.z-assistd timeout" target="connecting"/> <!-- 它起來了／每 30 秒再試一次 -->
+    <transition event="window.close app.quit" target="closing"/> <!-- 按了關閉／要登出了 -->
+  </state>
+  <state id="closing"> <!-- 關掉：打到一半的字交給 z-assistd 存著 -->
+    <onentry><send event="question.close" target="#z-assistd"/><send event="client.closed" target="#z-win"/></onentry>
+    <transition event="done error.*" target="end"/> <!-- 好了／error.absent：助手不在，字存不了 -->
+  </state>
+  <final id="end"/> <!-- 結束：z-app 會收到 client.exit -->
+</scxml>

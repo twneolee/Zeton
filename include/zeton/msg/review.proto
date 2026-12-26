@@ -1,0 +1,26 @@
+// z-review 送的：太極看完一件事（z-taiji 跑的）。說可以的，照樣要問你
+syntax = "proto3";
+package review;
+
+import "zeton/options.proto";
+
+enum refuse_reason {
+  REFUSE_REASON_UNSPECIFIED = 0;
+  REFUSE_REASON_TRICKED = 1;  // 像是被網頁或檔案裡的字騙的
+  REFUSE_REASON_HARM = 2;  // 會弄壞東西或害人
+  REFUSE_REASON_REASON = 3;  // 和你說的對不上
+  REFUSE_REASON_MODEL = 4;  // 沒辦法判斷：模型不在，或太久
+}
+
+// 看不出問題
+message passed {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件
+  uint32 content = 2;  // 看的是哪一份內容；和現在的不一樣就不算
+}
+
+// 不行
+message refused {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件
+  uint32 content = 2;  // 看的是哪一份內容
+  refuse_reason reason = 3 [(zeton.bits) = 8];  // 哪一條
+}

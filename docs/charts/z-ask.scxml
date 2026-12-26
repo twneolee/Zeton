@@ -7,18 +7,18 @@
   </state>
   <state id="held"> <!-- 等看得到：沒登入、鎖定、z-gfx 不在的時候都不問 -->
     <transition event="screen.seen" target="showing"/> <!-- 有人登入，也看得到 -->
-    <transition event="app.withdraw request.gone" target="idle"/> <!-- 不問了／要問的那支不在了 -->
+    <transition event="app.withdraw errand.withdraw request.gone" target="idle"/> <!-- 不問了／助手那件不做了／要問的那支不在了 -->
   </state>
   <state id="showing"> <!-- 剛跳出來：畫出是誰、要做什麼、會多給什麼；1 秒內不收按鍵，免得正在打字按到 -->
     <transition event="timeout" target="listening"/> <!-- 1 秒了 -->
     <transition event="screen.hidden" target="held"/> <!-- 鎖定了，或 z-gfx 當掉 -->
-    <transition event="app.withdraw request.gone" target="idle"/> <!-- 不問了／要問的那支不在了 -->
+    <transition event="app.withdraw errand.withdraw request.gone" target="idle"/> <!-- 不問了／助手那件不做了／要問的那支不在了 -->
   </state>
   <state id="listening"> <!-- 等你按：預設停在「不同意」；最多 2 分鐘 -->
     <transition event="answer.yes" target="checking"/> <!-- 按了同意 -->
     <transition event="answer.no key.cancel timeout" target="refused"/> <!-- 按了不同意／按了 Esc／2 分鐘沒有人按，當成不同意 -->
     <transition event="screen.hidden" target="held"/> <!-- 鎖定了，或 z-gfx 當掉 -->
-    <transition event="app.withdraw request.gone" target="idle"/> <!-- 不問了／要問的那支不在了 -->
+    <transition event="app.withdraw errand.withdraw request.gone" target="idle"/> <!-- 不問了／助手那件不做了／要問的那支不在了 -->
   </state>
   <state id="checking"> <!-- 再看一次：它現在要的，和畫面上寫的是不是同一件 -->
     <transition event="request.same" target="accepted"/> <!-- 一樣 -->

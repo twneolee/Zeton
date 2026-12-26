@@ -1,4 +1,4 @@
-<!-- z-desk：桌面、Dock、選單，登入成功才開，登出就收掉；#_terminal 是 z-login（階段三 §6.3，A11a）。它看不到視窗裡的內容；Dock 上的數字和小點看服務頁，不經過圖 -->
+<!-- z-desk：桌面、Dock、選單；問助手的 z-prompt、報告通知的 z-report 各一份。登入成功才開，登出就收掉；#_terminal 是 z-login（階段三 §6.3，A11a）。它看不到視窗裡的內容；Dock 上的數字和小點看服務頁，不經過圖 -->
 <scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-desk" initial="waiting">
   <state id="waiting"> <!-- 等畫面給我：還沒登入好，或正鎖著；什麼都不畫 -->
     <onentry><send event="term.query" target="#_terminal"/></onentry>
@@ -16,14 +16,16 @@
     <transition event="timeout"><send event="term.query" target="#_terminal"/></transition> <!-- 每 30 秒再問一次，免得漏掉鎖定 -->
     <transition event="app.failed"/> <!-- 程式開不起來或當掉了，跳一張卡片說原因 -->
     <transition event="folder.changed"/> <!-- 桌面資料夾有變，重畫有變的 -->
+    <transition event="prompt.chat"><send event="desk.open" target="#z-appd"/></transition> <!-- 按了卡片上的「開成對話」：開一個 chat，接著同一個對話 -->
     <transition event="item.opened"><send event="desk.open" target="#z-appd"/></transition> <!-- 按了 Dock 或桌面上的一個 -->
     <transition event="win.logout choice.logout power.quit" target="leaving"/> <!-- 在真的畫面按了登出／在選單按了登出／要關機了 -->
     <transition event="choice.power"><send event="desk.power" target="#z-init"/></transition> <!-- 在選單按了關機或重開機；z-init 會回頭叫我登出 -->
     <state id="desktop"> <!-- 桌面：桌面上的檔案、Dock -->
       <transition event="key.menu" target="finding"/> <!-- 按了無極鍵，或按了選單 -->
     </state>
-    <state id="finding"> <!-- 選單和格子：打字找程式、檔案，也能打命令；助手開著才問它（A11b） -->
+    <state id="finding"> <!-- 選單和格子：打字找程式、檔案，也能打命令；都不是，才問助手 -->
       <transition event="item.chosen" target="desktop"><send event="desk.open" target="#z-appd"/></transition> <!-- 選了一個 -->
+      <transition event="question.entered" target="desktop"><send event="prompt.wanted" target="#_prompt"/></transition> <!-- 是一句話，交給 z-prompt（A11b） -->
       <transition event="key.cancel key.menu" target="desktop"/> <!-- 按了 Esc／又按一次 -->
     </state>
   </state>
@@ -37,5 +39,7 @@
     <transition event="timeout" target="leaving"/> <!-- 5 秒了，再說一次 -->
     <transition event="peer.down.z-appd" target="end"/> <!-- z-appd 當掉，它管的程式都已經結束 -->
   </state>
-  <final id="end"/> <!-- 結束：z-login 會收到 session.ended，回到登入畫面 -->
+  <final id="end"> <!-- 結束：桌面的對話存起來；z-login 會收到 session.ended，回到登入畫面 -->
+    <onentry><send event="question.close" target="#z-assistd"/></onentry>
+  </final>
 </scxml>

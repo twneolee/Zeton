@@ -1,0 +1,27 @@
+// 問助手的。桌面（z-desk）和每個 chat 都會問，所以不照送的那支取名；問的字放在共用記憶體
+syntax = "proto3";
+package question;
+
+import "zeton/options.proto";
+
+// 問助手在不在、這個對話做到哪裡
+message query {
+  uint32 talk = 1 [(zeton.key) = true];  // 哪一個對話；沒說就是要一個新的
+}
+
+// 問一句。每 5 秒再說一次，直到有回答
+message asked {
+  uint32 talk = 1 [(zeton.key) = true];  // 哪一個對話；沒說就是要一個新的
+  uint32 question = 2;  // 第幾題；再說一次用同一個，不會答兩次
+}
+
+// 不問了，正在做的也停下來
+message cancel {
+  uint32 talk = 1 [(zeton.key) = true];  // 哪一個對話；沒說就是要一個新的
+  uint32 question = 2;  // 第幾題
+}
+
+// 視窗關了，對話存起來
+message close {
+  uint32 talk = 1 [(zeton.key) = true];  // 哪一個對話；沒說就是要一個新的
+}

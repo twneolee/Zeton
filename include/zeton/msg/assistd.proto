@@ -1,0 +1,13 @@
+// z-assistd 送的：助手的主圖
+syntax = "proto3";
+package assistd;
+
+import "zeton/options.proto";
+
+// 助手關著，現在不能問
+message none {}
+
+// 通知寫好了，內容在共用記憶體；只能顯示
+message written {
+  uint32 notice = 1;  // 哪一則；對不上的不理
+}

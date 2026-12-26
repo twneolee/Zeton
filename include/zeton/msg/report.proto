@@ -1,0 +1,10 @@
+// z-report 送的：在桌面報告通知（z-desk 跑的）
+syntax = "proto3";
+package report;
+
+import "zeton/options.proto";
+
+// 請把這則通知寫成人話；5 秒內沒寫好就用原文
+message write {
+  uint32 notice = 1;  // 哪一則
+}

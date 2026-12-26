@@ -1,0 +1,60 @@
+// z-talk 送的：一個對話（z-assistd 跑的）。ready、working、answered、failed 送給說話的那一邊，其他送給 z-shell
+syntax = "proto3";
+package talk;
+
+import "zeton/options.proto";
+
+enum answer_kind {
+  ANSWER_KIND_UNSPECIFIED = 0;
+  ANSWER_KIND_DONE = 1;  // 回答
+  ANSWER_KIND_ASK = 2;  // 反問你一句
+}
+
+enum fail_reason {
+  FAIL_REASON_UNSPECIFIED = 0;
+  FAIL_REASON_MODEL = 1;  // 模型不在，或記憶體不夠載入
+  FAIL_REASON_FORMAT = 2;  // 看不懂模型的答案
+  FAIL_REASON_TIMEOUT = 3;  // 太久了
+  FAIL_REASON_STEPS = 4;  // 做了 8 步還沒完
+}
+
+// 可以問
+message ready {
+  uint32 talk = 1 [(zeton.key) = true];  // 哪一個對話；沒說就是要一個新的
+}
+
+// 還在做
+message working {
+  uint32 talk = 1 [(zeton.key) = true];  // 哪一個對話；沒說就是要一個新的
+  uint32 question = 2;  // 第幾題
+}
+
+// 有答案了，內容在共用記憶體
+message answered {
+  uint32 talk = 1 [(zeton.key) = true];  // 哪一個對話；沒說就是要一個新的
+  uint32 question = 2;  // 第幾題
+  answer_kind kind = 3 [(zeton.bits) = 8];  // 是回答還是反問
+}
+
+// 答不出來
+message failed {
+  uint32 talk = 1 [(zeton.key) = true];  // 哪一個對話；沒說就是要一個新的
+  uint32 question = 2;  // 第幾題
+  fail_reason reason = 3 [(zeton.bits) = 8];  // 為什麼
+}
+
+// 請做一件事；命令放在共用記憶體。每 5 秒再說一次
+message errand {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件，一直往上加，重啟也不重來；做過的號碼不再做
+  uint32 times = 2;  // 開口時 z-shell 是第幾次起來；對不上就不做，回「不確定」
+}
+
+// 不做了
+message withdraw {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件
+}
+
+// 結果收到了
+message received {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件
+}

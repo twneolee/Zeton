@@ -8,6 +8,7 @@ import "zeton/options.proto";
 message open {
   uint32 app = 1;  // 清單裡的第幾支
   uint32 item = 2;  // 用它打開哪個檔案，z-desk 交出來的編號；沒說就是只開程式
+  uint32 talk = 3;  // 接著哪一個對話（chat 用）；沒說就是新的
 }
 
 // 要登出：全部結束。每 5 秒說一次；20 秒沒說就當成不登出了

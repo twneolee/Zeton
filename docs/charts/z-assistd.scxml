@@ -1,0 +1,27 @@
+<!-- z-assistd：助手的主圖；每個對話一份 z-talk（階段三 §6、§6.3，A5、A11b）。它只會想和說：要做事一律交給 z-shell 的 z-errand，自己不能執行，也不能替你同意 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-assistd" initial="loading">
+  <state id="loading"> <!-- 讀設定和對話清單；模型用到才由 z-npud 載入 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="serving"/> <!-- error.absent：資料分區還沒掛上；error.damaged：清單壞了；先從空的開始 -->
+    <transition event="ai.off" target="off"/> <!-- 設定寫關著 -->
+  </state>
+  <state id="serving"> <!-- 服務中：桌面和每個 chat 各有自己的對話，內容不會混在一起 -->
+    <transition event="talk.wanted"/> <!-- 有人來問，這個對話還沒有開：開一份 z-talk，再把話交給它 -->
+    <transition event="talk.closed"/> <!-- 一個對話收起來了，收掉那一份 -->
+    <transition event="report.write"/> <!-- 把一則通知寫成人話：每次都用空白的上下文，寫出來的只能顯示 -->
+    <transition event="report.written"><send event="assistd.written" target="#z-desk"/></transition> <!-- 寫好了 -->
+    <transition event="ai.off" target="closing"/> <!-- 使用者把 AI 關掉 -->
+  </state>
+  <state id="closing"> <!-- 收起來：請每個 z-talk 停下來、存好；每 1 秒再說一次 -->
+    <transition event="talk.closed"/> <!-- 一個對話收起來了，數一數還剩幾個 -->
+    <transition event="question.query question.asked"><send event="assistd.none" target="#_window"/></transition> <!-- 有人來問在不在／有人來問事情 -->
+    <transition event="report.write"><send event="assistd.none" target="#z-desk"/></transition> <!-- 不寫了，請用原文 -->
+    <transition event="timeout" target="closing"/> <!-- 1 秒了，剛開的可能沒聽到，再說一次 -->
+    <transition event="talks.none limit" target="off"/> <!-- 都收好了／10 秒了，不等了 -->
+  </state>
+  <state id="off"> <!-- 關著：模型的記憶體還回去；桌面照樣能找程式、找檔案、打命令 -->
+    <transition event="question.query question.asked"><send event="assistd.none" target="#_window"/></transition> <!-- 有人來問在不在／有人來問事情 -->
+    <transition event="report.write"><send event="assistd.none" target="#z-desk"/></transition> <!-- 不寫，請用原文 -->
+    <transition event="ai.on" target="loading"/> <!-- 使用者打開了 -->
+  </state>
+</scxml>

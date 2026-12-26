@@ -1,0 +1,24 @@
+<!-- z-review：太極看一件事能不能做，由 z-taiji 跑，每件一份（階段三 §5「限制由誰把關」，A4b）。只看固定格式：誰要做什麼、對誰、為什麼、資料從哪裡來；看不到原始的網頁和檔案。它說可以，照樣要問你 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-review" initial="weighing">
+  <state id="weighing"> <!-- 想：合不合理、是不是被騙的、會不會弄壞東西；最多 4 秒 -->
+    <transition event="plan.fine" target="passed"/> <!-- 看不出問題 -->
+    <transition event="plan.bad" target="refused"/> <!-- 不行，說是哪一條、怎麼改就可以 -->
+    <transition event="error.* timeout" target="refused"/> <!-- error.model：模型不在；error.format：看不懂它的答案／4 秒了；都當成不行 -->
+    <transition event="errand.review"/> <!-- 還在想，再說一次沒關係 -->
+  </state>
+  <state id="passed"> <!-- 可以 -->
+    <onentry><send event="review.passed" target="#z-shell"/></onentry>
+    <transition event="errand.review"><send event="review.passed" target="#z-shell"/></transition> <!-- 它沒聽到；帶著內容的檢查碼，不是同一份它不會收 -->
+    <transition event="review.changed" target="weighing"/> <!-- 內容改過，重新想 -->
+    <transition event="timeout" target="end"/> <!-- 1 分鐘了 -->
+  </state>
+  <state id="refused"> <!-- 不行：記成案例 -->
+    <onentry><send event="review.refused" target="#z-shell"/></onentry>
+    <transition event="errand.review"><send event="review.refused" target="#z-shell"/></transition> <!-- 它沒聽到 -->
+    <transition event="review.changed" target="weighing"/> <!-- 內容改過，重新想 -->
+    <transition event="timeout" target="end"/> <!-- 1 分鐘了 -->
+  </state>
+  <final id="end"> <!-- 結束：收掉這一份 -->
+    <onentry><send event="review.closed" target="#_parent"/></onentry>
+  </final>
+</scxml>

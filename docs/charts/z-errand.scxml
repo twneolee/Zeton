@@ -1,0 +1,46 @@
+<!-- z-errand：替助手做一件事，由 z-shell 跑，每件一份（階段三 §6、§6.3，A11b）。助手說的一律不可信：命令要在命令表裡，權限是使用者的，會改東西的先給太極看、再由 z-win 問你 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-errand" initial="checking">
+  <state id="checking"> <!-- 看命令：命令表有沒有、範圍對不對、會不會改東西；做過的號碼不再做 -->
+    <transition event="errand.look" target="running"/> <!-- 只是查看或打開，直接做 -->
+    <transition event="errand.change" target="reviewing"/> <!-- 會改東西 -->
+    <transition event="error.*" target="answered"/> <!-- error.unknown：命令表沒有；error.denied：你自己也沒有這個權限；error.stale：做過了，或我重啟過，不知道做了沒；error.stopped：還沒聽到要做什麼就先叫停 -->
+    <transition event="talk.withdraw peer.down.z-assistd" target="answered"/> <!-- 不做了／助手當掉，還沒做的都不做 -->
+  </state>
+  <state id="reviewing"> <!-- 給太極看：合不合理、是不是被騙的；每 1 秒再說一次 -->
+    <onentry><send event="errand.review" target="#z-taiji"/></onentry>
+    <transition event="review.passed" target="asking"/> <!-- 可以；還是要問你 -->
+    <transition event="review.refused" target="answered"/> <!-- 不行，寫明是哪一條；你可以自己在命令列下 -->
+    <transition event="timeout" target="reviewing"/> <!-- 1 秒了，再說一次 -->
+    <transition event="limit peer.down.z-taiji" target="answered"/> <!-- 5 秒沒有回答，先不做／太極不在，先不做 -->
+    <transition event="talk.withdraw peer.down.z-assistd" target="answered"/> <!-- 不做了／助手當掉，還沒做的都不做 -->
+  </state>
+  <state id="asking"> <!-- 要你同意：由 z-win 問，寫的是真正要執行的命令、影響幾個檔案，不是助手的說法；每 5 秒再說一次 -->
+    <onentry><send event="errand.ask" target="#z-win"/></onentry>
+    <transition event="ask.accepted" target="verifying"/> <!-- 你按了同意 -->
+    <transition event="ask.refused" target="answered"/> <!-- 你不同意，或 2 分鐘沒有按 -->
+    <transition event="timeout" target="asking"/> <!-- 5 秒了，再說一次；z-win 記得是同一件 -->
+    <transition event="limit talk.withdraw peer.down.z-assistd" target="answered"><send event="errand.withdraw" target="#z-win"/></transition> <!-- 10 分鐘都沒有問到，例如鎖著／不做了／助手當掉，還沒做的都不做 -->
+  </state>
+  <state id="verifying"> <!-- 動手前再看一次：太極看的、你按的、現在要做的，三份要一樣 -->
+    <transition event="errand.same" target="running"/> <!-- 一樣 -->
+    <transition event="errand.changed" target="checking"/> <!-- 檔案變了，影響的不一樣，從頭再問 -->
+    <transition event="error.*" target="answered"/> <!-- error.denied：z-init 說不准；error.absent：東西不在了 -->
+    <transition event="talk.withdraw peer.down.z-assistd" target="answered"/> <!-- 不做了／助手當掉，還沒做的都不做 -->
+  </state>
+  <state id="running"> <!-- 執行：一步一步做，每一步記下來；先記「開始做」再動手 -->
+    <transition event="done error.*" target="answered"/> <!-- 做完了／做不成，有原因 -->
+    <transition event="talk.withdraw" target="stopping"/> <!-- 不做了 -->
+  </state>
+  <state id="stopping"> <!-- 停：停在完整的一步，不留一半 -->
+    <transition event="job.stopped" target="answered"/> <!-- 停好了，寫明做到哪裡 -->
+    <transition event="done error.*" target="answered"/> <!-- 來不及，已經做完了／剛好也做不成 -->
+  </state>
+  <state id="answered"> <!-- 有結果：做好、不准、做不成、不確定；留 10 分鐘，助手重啟後還問得到 -->
+    <onentry><send event="errand.result" target="#z-assistd"/></onentry>
+    <transition event="talk.errand talk.withdraw"><send event="errand.result" target="#z-assistd"/></transition> <!-- 它沒聽到，又問一次／同上 -->
+    <transition event="talk.received timeout" target="end"/> <!-- 它收到了／10 分鐘了 -->
+  </state>
+  <final id="end"> <!-- 結束：號碼留著，收掉這一份 -->
+    <onentry><send event="errand.closed" target="#_parent"/></onentry>
+  </final>
+</scxml>

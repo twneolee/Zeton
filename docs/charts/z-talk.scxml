@@ -1,0 +1,69 @@
+<!-- z-talk：一個對話，由 z-assistd 跑，每個一份；#_window 是說話的那一邊：桌面的 z-prompt 或一個 chat（階段三 §6.3，A11b）。回答的內容放在共用記憶體，圖只說「好了沒」 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-talk" initial="loading">
+  <state id="loading"> <!-- 讀這個對話以前說過的 -->
+    <transition event="done error.*" target="idle"/> <!-- 讀好了，或是新的／error.damaged：壞了，留著給人看，從空的開始 -->
+    <transition event="errand.pending" target="doing"/> <!-- 當掉前有一件交出去了，還不知道結果；用原本的號碼再問，不會做兩次 -->
+  </state>
+  <state id="idle"> <!-- 等你說 -->
+    <transition event="question.query"><send event="talk.ready" target="#_window"/></transition> <!-- 問在不在 -->
+    <transition event="question.asked" target="thinking"/> <!-- 問了一句 -->
+    <transition event="question.close talk.unused ai.off" target="saving"/> <!-- 視窗關了／10 分鐘沒有人用／使用者把 AI 關掉 -->
+  </state>
+  <state id="busy" initial="thinking"> <!-- 忙著：對方每 5 秒會再說一次，回「還在做」，它才知道我沒有卡住 -->
+    <transition event="question.query question.asked"><send event="talk.working" target="#_window"/></transition> <!-- 問在不在／再說一次；不是同一題就送 question.changed -->
+    <state id="thinking"> <!-- 看懂、想下一步：問模型，只收固定格式的答案；最多 1 分鐘 -->
+      <transition event="plan.answer plan.unclear" target="writing"/> <!-- 可以回答了／有兩種意思，反問一句，不猜 -->
+      <transition event="plan.errand" target="doing"/> <!-- 要查東西或做事 -->
+      <transition event="error.* timeout limit" target="failed"/> <!-- error.model：模型不在或載不下；error.format：看不懂它的答案／1 分鐘了／同一題做了 8 步還沒完 -->
+      <transition event="question.changed" target="thinking"/> <!-- 改問別的 -->
+      <transition event="question.cancel" target="idle"/> <!-- 不問了 -->
+      <transition event="question.close ai.off" target="saving"/> <!-- 視窗關了／使用者把 AI 關掉 -->
+    </state>
+    <state id="doing"> <!-- 請 z-shell 做一件：要不要你同意由它決定，不是我；每 5 秒再說一次，同一個號碼 -->
+      <onentry><send event="talk.errand" target="#z-shell"/></onentry>
+      <transition event="errand.result" target="thinking"><send event="talk.received" target="#z-shell"/></transition> <!-- 有結果了：做好、不准、做不成都算，帶著它想下一步 -->
+      <transition event="peer.down.z-shell" target="thinking"/> <!-- z-shell 當掉：不知道做了沒，照實說，不重做 -->
+      <transition event="timeout" target="doing"/> <!-- 5 秒了，再說一次 -->
+      <transition event="question.changed question.cancel question.close ai.off" target="stopping"/> <!-- 改問別的／不問了／視窗關了／使用者把 AI 關掉 -->
+    </state>
+    <state id="stopping"> <!-- 請它停：等它說停在哪裡，才做別的 -->
+      <onentry><send event="talk.withdraw" target="#z-shell"/></onentry>
+      <transition event="errand.result" target="sorting"><send event="talk.received" target="#z-shell"/></transition> <!-- 停好了，或來不及、已經做完 -->
+      <transition event="peer.down.z-shell" target="sorting"/> <!-- z-shell 當掉，當然也停了 -->
+      <transition event="timeout" target="stopping"/> <!-- 5 秒了，再說一次 -->
+      <transition event="question.changed question.cancel question.close ai.off"/> <!-- 又改問別的，先記下來／不問了，先記下來／視窗關了，先記下來／AI 關掉，先記下來 -->
+    </state>
+    <state id="writing"> <!-- 寫回答：邊寫邊顯示；說了做到什麼、沒做到什麼，查來的附來源 -->
+      <transition event="done" target="answered"/>
+      <transition event="error.* timeout" target="failed"/> <!-- error.model：寫到一半模型不在了／1 分鐘沒有新的字 -->
+      <transition event="question.changed" target="thinking"/> <!-- 改問別的 -->
+      <transition event="question.cancel" target="idle"/> <!-- 不用寫了 -->
+      <transition event="question.close ai.off" target="saving"/> <!-- 視窗關了／使用者把 AI 關掉 -->
+    </state>
+  </state>
+  <state id="answered"> <!-- 回答好了：這一輪存起來 -->
+    <onentry><send event="talk.answered" target="#_window"/></onentry>
+    <transition event="question.query"><send event="talk.answered" target="#_window"/></transition> <!-- 問在不在 -->
+    <transition event="question.asked" target="sorting"/> <!-- 又問了，或剛才的沒聽到 -->
+    <transition event="question.close talk.unused ai.off" target="saving"/> <!-- 視窗關了／10 分鐘沒有人用／使用者把 AI 關掉 -->
+  </state>
+  <state id="failed"> <!-- 答不出來：說明原因，不硬答；桌面會改用自己找的 -->
+    <onentry><send event="talk.failed" target="#_window"/></onentry>
+    <transition event="question.query"><send event="talk.failed" target="#_window"/></transition> <!-- 問在不在 -->
+    <transition event="question.asked" target="sorting"/> <!-- 又問了，或剛才的沒聽到 -->
+    <transition event="question.close talk.unused ai.off" target="saving"/> <!-- 視窗關了／10 分鐘沒有人用／使用者把 AI 關掉 -->
+  </state>
+  <state id="sorting"> <!-- 看接下來做什麼：照記下來的，和題目的號碼 -->
+    <transition event="question.fresh" target="thinking"/> <!-- 是新的一題 -->
+    <transition event="question.none" target="idle"/> <!-- 沒有要問的了 -->
+    <transition event="answer.kept" target="answered"/> <!-- 就是剛才那題，再說一次答案 -->
+    <transition event="answer.none" target="failed"/> <!-- 就是剛才那題，答不出來 -->
+    <transition event="talk.over" target="saving"/> <!-- 視窗關了，或 AI 關掉了 -->
+  </state>
+  <state id="saving"> <!-- 存好就收起來；下次打開接著說 -->
+    <transition event="done error.*" target="end"/> <!-- 存好了／error.write：存不進去，說一聲 -->
+  </state>
+  <final id="end"> <!-- 結束：收掉這一份 -->
+    <onentry><send event="talk.closed" target="#_parent"/></onentry>
+  </final>
+</scxml>

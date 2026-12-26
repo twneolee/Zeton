@@ -1,0 +1,37 @@
+<!-- z-report：在桌面報告通知，由 z-desk 跑一份（階段三 §6.3「通知看狀況直接報告」，A11b）。多急、什麼時候說都照固定的規則；助手只負責寫成人話，它不在就顯示原文 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-report" initial="here">
+  <state id="here" initial="looking"> <!-- 看得到桌面 -->
+    <transition event="screen.hidden" target="away"/> <!-- 鎖定了，或 z-gfx 當掉 -->
+    <state id="looking"> <!-- 看 z-noticed 的清單，挑最急、還沒報告的；離開一陣子回來的合成一則 -->
+      <transition event="notice.found" target="timing"/> <!-- 有一則 -->
+      <transition event="notice.none error.*" target="quiet"/> <!-- 都報告過了／error.absent：z-noticed 不在 -->
+    </state>
+    <state id="quiet"> <!-- 沒有要說的 -->
+      <transition event="notice.changed timeout" target="looking"/> <!-- 清單變了／每 30 秒再看一次，免得漏掉 -->
+    </state>
+    <state id="timing"> <!-- 現在能不能說：緊急的一定馬上說；其他的看你是不是在打字、全螢幕、用麥克風、開了勿擾 -->
+      <transition event="time.now" target="writing"/> <!-- 可以說 -->
+      <transition event="time.later" target="holding"/> <!-- 你在忙 -->
+    </state>
+    <state id="holding"> <!-- 等你有空：Dock 標數字，不打斷 -->
+      <transition event="user.free notice.changed timeout" target="looking"/> <!-- 停下來了／清單變了，可能有更急的／每 30 秒再看一次 -->
+    </state>
+    <state id="writing"> <!-- 請助手寫成人話：最多等 5 秒 -->
+      <onentry><send event="report.write" target="#z-assistd"/></onentry>
+      <transition event="assistd.written" target="showing"/> <!-- 寫好了 -->
+      <transition event="assistd.none timeout peer.down.z-assistd" target="showing"/> <!-- 助手關著，用原文／5 秒了，用原文／助手當掉，用原文 -->
+      <transition event="user.busy" target="holding"/> <!-- 這時候你又忙起來了，等一下再說；緊急的不送這個 -->
+      <transition event="notice.cleared" target="looking"/> <!-- 已經好了，或別的地方處理了 -->
+    </state>
+    <state id="showing"> <!-- 顯示：一定看得到原文和多急；要處理的按鈕是固定的，按了照 z-notice 的規則做 -->
+      <transition event="choice.made card.closed" target="looking"/> <!-- 選了怎麼處理／按了關掉，留在紀錄裡 -->
+      <transition event="card.asked" target="looking"><send event="prompt.wanted" target="#_prompt"/></transition> <!-- 接著問「為什麼」 -->
+      <transition event="notice.cleared" target="looking"/> <!-- 已經好了，或別的地方處理了 -->
+      <transition event="notice.worse" target="timing"/> <!-- 變嚴重了，或來了更急的 -->
+      <transition event="timeout" target="looking"/> <!-- 1 分鐘沒有動，收進 Dock 的數字；緊急的不收 -->
+    </state>
+  </state>
+  <state id="away"> <!-- 看不到：不報告，z-win 只顯示有幾件；很急的由 z-noticed 往外送 -->
+    <transition event="screen.seen" target="here"/> <!-- 看得到了 -->
+  </state>
+</scxml>

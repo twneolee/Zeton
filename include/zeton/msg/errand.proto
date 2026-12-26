@@ -1,0 +1,40 @@
+// z-errand 送的：替助手做一件事（z-shell 跑的）
+syntax = "proto3";
+package errand;
+
+import "zeton/options.proto";
+
+enum result_kind {
+  RESULT_KIND_UNSPECIFIED = 0;
+  RESULT_KIND_DONE = 1;  // 做好了
+  RESULT_KIND_FAILED = 2;  // 做不成
+  RESULT_KIND_UNKNOWN = 3;  // 命令表沒有
+  RESULT_KIND_DENIED = 4;  // 沒有權限
+  RESULT_KIND_REVIEW = 5;  // 太極說不行，或太極不在
+  RESULT_KIND_REFUSED = 6;  // 你不同意，或沒有人按
+  RESULT_KIND_STOPPED = 7;  // 叫停了
+  RESULT_KIND_UNSURE = 8;  // 不知道做了沒，不重做
+}
+
+// 請太極看一件會改東西的事；內容放在共用記憶體，固定格式
+message review {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件
+  uint32 content = 2;  // 內容的檢查碼
+}
+
+// 要你同意。內容是真正要執行的命令，每 5 秒說一次
+message ask {
+  uint32 request = 1 [(zeton.key) = true];  // 第幾次問；內容改過就換一個新的，不然會拿到上次的答案
+  uint32 content = 2;  // 內容的檢查碼
+}
+
+// 不用問了
+message withdraw {
+  uint32 request = 1 [(zeton.key) = true];  // 哪一件
+}
+
+// 有結果了，細節在共用記憶體
+message result {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件
+  result_kind kind = 2 [(zeton.bits) = 8];  // 怎麼樣了
+}

@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 116 個。
+共 136 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -22,7 +22,7 @@
 |---|---|---|---|---|
 | `app.ask` | 要你同意。內容放在共用記憶體，每 5 秒說一次 | `request`：哪一件，同一件用同一個編號<br>`content`：內容的檢查碼<br>`app`：哪一支程式 | `z-app` | `z-win` |
 | `app.withdraw` | 不用問了 | `request`：哪一件 | `z-app` | `z-ask` |
-| `app.quit` | 請這支程式結束 | — | `z-app` | 程式裡 |
+| `app.quit` | 請這支程式結束 | — | `z-app` | `chat` |
 | `app.failed` | 開不起來，或當掉了 | `app`：哪一支程式<br>`reason`：為什麼 | `z-app` | `z-desk` |
 
 **`appd`**：z-appd 送的：開程式、收程式
@@ -36,8 +36,15 @@
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
-| `ask.accepted` | 同意 | `request`：哪一件<br>`content`：畫面上寫的那份內容的檢查碼；和現在要的不一樣就不算 | `z-ask` | `z-app` |
-| `ask.refused` | 不同意，或沒有人按 | `request`：哪一件 | `z-ask` | `z-app` |
+| `ask.accepted` | 同意 | `request`：哪一件<br>`content`：畫面上寫的那份內容的檢查碼；和現在要的不一樣就不算 | `z-ask` | `z-app`、`z-errand` |
+| `ask.refused` | 不同意，或沒有人按 | `request`：哪一件 | `z-ask` | `z-app`、`z-errand` |
+
+**`assistd`**：z-assistd 送的：助手的主圖
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `assistd.none` | 助手關著，現在不能問 | — | `z-assistd` | `chat`、`z-prompt`、`z-report` |
+| `assistd.written` | 通知寫好了，內容在共用記憶體；只能顯示 | `notice`：哪一則；對不上的不理 | `z-assistd` | `z-report` |
 
 **`cap`**：權能變了（z-init 送給正在跑的服務）
 
@@ -57,9 +64,9 @@
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `client.picture` | 畫好一張 | `window`：哪個視窗<br>`serial`：第幾張 | 程式裡 | `z-window` |
-| `client.asking` | 有東西還沒存，正在問人 | `window`：哪個視窗；沒說就是整支程式 | 程式裡 | `z-app`、`z-window` |
-| `client.kept` | 人說不關了 | `window`：哪個視窗；沒說就是整支程式 | 程式裡 | `z-app`、`z-window` |
-| `client.closed` | 視窗關好了 | `window`：哪個視窗 | 程式裡 | `z-window` |
+| `client.asking` | 有東西還沒存，正在問人 | `window`：哪個視窗；沒說就是整支程式 | `chat` | `z-app`、`z-window` |
+| `client.kept` | 人說不關了 | `window`：哪個視窗；沒說就是整支程式 | `chat` | `z-app`、`z-window` |
+| `client.closed` | 視窗關好了 | `window`：哪個視窗 | `chat` | `z-window` |
 
 **`cmd`**：命令：好幾支都能下（z-shell、gdb、z-fix……），所以不照送的那支取名
 
@@ -86,7 +93,7 @@
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
-| `desk.open` | 要開一支程式 | `app`：清單裡的第幾支<br>`item`：用它打開哪個檔案，z-desk 交出來的編號；沒說就是只開程式 | `z-desk` | `z-appd` |
+| `desk.open` | 要開一支程式 | `app`：清單裡的第幾支<br>`item`：用它打開哪個檔案，z-desk 交出來的編號；沒說就是只開程式<br>`talk`：接著哪一個對話（chat 用）；沒說就是新的 | `z-desk` | `z-appd` |
 | `desk.quit` | 要登出：全部結束。每 5 秒說一次；20 秒沒說就當成不登出了 | `round`：第幾次登出，分辨是不是同一次 | `z-desk` | `z-appd` |
 | `desk.stay` | 不登出了 | `round`：第幾次登出 | `z-desk` | `z-appd` |
 | `desk.power` | 在選單按了關機或重開機 | `kind`：關機還是重開機；沒說就不做 | `z-desk` | `z-power` |
@@ -114,6 +121,15 @@
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `engine.query` | 問那支輸入法好了沒 | — | `z-engine` | `z-ime` |
+
+**`errand`**：z-errand 送的：替助手做一件事（z-shell 跑的）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `errand.review` | 請太極看一件會改東西的事；內容放在共用記憶體，固定格式 | `errand`：哪一件<br>`content`：內容的檢查碼 | `z-errand` | `z-review` |
+| `errand.ask` | 要你同意。內容是真正要執行的命令，每 5 秒說一次 | `request`：第幾次問；內容改過就換一個新的，不然會拿到上次的答案<br>`content`：內容的檢查碼 | `z-errand` | `z-win` |
+| `errand.withdraw` | 不用問了 | `request`：哪一件 | `z-errand` | `z-ask` |
+| `errand.result` | 有結果了，細節在共用記憶體 | `errand`：哪一件<br>`kind`：怎麼樣了 | `z-errand` | `z-talk` |
 
 **`fix`**：z-fix 送的：提案的結果
 
@@ -241,6 +257,28 @@
 | `power.stay` | 不關機了 | `round`：第幾次關機 | `z-power` | `z-desk` |
 | `power.unmount` | 每個分區都卸載，不再開檔 | — | `z-power` | `z-fsd` |
 
+**`question`**：問助手的。桌面（z-desk）和每個 chat 都會問，所以不照送的那支取名；問的字放在共用記憶體
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `question.query` | 問助手在不在、這個對話做到哪裡 | `talk`：哪一個對話；沒說就是要一個新的 | `chat`、`z-prompt` | `z-assistd`、`z-talk` |
+| `question.asked` | 問一句。每 5 秒再說一次，直到有回答 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題；再說一次用同一個，不會答兩次 | `chat`、`z-prompt` | `z-assistd`、`z-talk` |
+| `question.cancel` | 不問了，正在做的也停下來 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題 | `chat`、`z-prompt` | `z-talk` |
+| `question.close` | 視窗關了，對話存起來 | `talk`：哪一個對話；沒說就是要一個新的 | `chat`、`z-desk` | `z-talk` |
+
+**`report`**：z-report 送的：在桌面報告通知（z-desk 跑的）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `report.write` | 請把這則通知寫成人話；5 秒內沒寫好就用原文 | `notice`：哪一則 | `z-report` | `z-assistd` |
+
+**`review`**：z-review 送的：太極看完一件事（z-taiji 跑的）。說可以的，照樣要問你
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `review.passed` | 看不出問題 | `errand`：哪一件<br>`content`：看的是哪一份內容；和現在的不一樣就不算 | `z-review` | `z-errand` |
+| `review.refused` | 不行 | `errand`：哪一件<br>`content`：看的是哪一份內容<br>`reason`：哪一條 | `z-review` | `z-errand` |
+
 **`screen`**：z-screen 送的：畫面歸誰畫
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
@@ -280,6 +318,18 @@
 |---|---|---|---|---|
 | `taiji.monitor` | 你值班 | — | `z-taiji` | `z-agent` |
 | `taiji.train` | 你去訓練 | — | `z-taiji` | `z-agent` |
+
+**`talk`**：z-talk 送的：一個對話（z-assistd 跑的）。ready、working、answered、failed 送給說話的那一邊，其他送給 z-shell
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `talk.ready` | 可以問 | `talk`：哪一個對話；沒說就是要一個新的 | `z-talk` | `chat`、`z-prompt` |
+| `talk.working` | 還在做 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題 | `z-talk` | `chat`、`z-prompt` |
+| `talk.answered` | 有答案了，內容在共用記憶體 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題<br>`kind`：是回答還是反問 | `z-talk` | `chat`、`z-prompt` |
+| `talk.failed` | 答不出來 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題<br>`reason`：為什麼 | `z-talk` | `chat`、`z-prompt` |
+| `talk.errand` | 請做一件事；命令放在共用記憶體。每 5 秒再說一次 | `errand`：哪一件，一直往上加，重啟也不重來；做過的號碼不再做<br>`times`：開口時 z-shell 是第幾次起來；對不上就不做，回「不確定」 | `z-talk` | `z-errand` |
+| `talk.withdraw` | 不做了 | `errand`：哪一件 | `z-talk` | `z-errand` |
+| `talk.received` | 結果收到了 | `errand`：哪一件 | `z-talk` | `z-errand` |
 
 **`target`**：z-target 送的：除錯時要服務停住、繼續
 
@@ -348,7 +398,7 @@
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
-| `window.close` | 請程式關掉這個視窗 | `window`：哪個視窗 | `z-window` | 程式裡 |
+| `window.close` | 請程式關掉這個視窗 | `window`：哪個視窗 | `z-window` | `chat` |
 | `window.kill` | 人按了「強制結束」 | `app`：哪一支程式，z-appd 給的編號 | `z-window` | `z-app` |
 
 **代號的意思**
@@ -358,10 +408,14 @@
 | `app.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_ABSENT`（沒有這支）、2 `FAIL_REASON_DAMAGED`（檔案和清單對不上）、3 `FAIL_REASON_MEMORY`（記憶體不夠）、4 `FAIL_REASON_FORMAT`（看不懂的程式）、5 `FAIL_REASON_TIMEOUT`（太久沒好）、6 `FAIL_REASON_FAULT`（當掉） |
 | `chart.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_NO_SCREEN`（這台沒有螢幕）、2 `FAIL_REASON_LOGGING`（畫面正在收日誌） |
 | `desk.power_kind` | 0 `POWER_KIND_UNSPECIFIED`、1 `POWER_KIND_OFF`（關機）、2 `POWER_KIND_REBOOT`（重開機） |
+| `errand.result_kind` | 0 `RESULT_KIND_UNSPECIFIED`、1 `RESULT_KIND_DONE`（做好了）、2 `RESULT_KIND_FAILED`（做不成）、3 `RESULT_KIND_UNKNOWN`（命令表沒有）、4 `RESULT_KIND_DENIED`（沒有權限）、5 `RESULT_KIND_REVIEW`（太極說不行，或太極不在）、6 `RESULT_KIND_REFUSED`（你不同意，或沒有人按）、7 `RESULT_KIND_STOPPED`（叫停了）、8 `RESULT_KIND_UNSURE`（不知道做了沒，不重做） |
 | `gate.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_BUSY`（埠有人用）、2 `FAIL_REASON_RANDOM`（沒有亂數）、3 `FAIL_REASON_CLOCK`（不知道時間）、4 `FAIL_REASON_WRITE`（憑證存不起來） |
 | `ime.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_ABSENT`（沒有這個檔）、2 `FAIL_REASON_FORMAT`（看不懂）、3 `FAIL_REASON_BIG`（太大） |
 | `mapping.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_GONE`（磁碟拔掉了）、2 `FAIL_REASON_READ`（檔案壞了，讀不出來）、3 `FAIL_REASON_CHANGED`（z-fsd 重啟後，已經不是同一個檔案）、4 `FAIL_REASON_MEMORY`（沒有記憶體可以放） |
+| `review.refuse_reason` | 0 `REFUSE_REASON_UNSPECIFIED`、1 `REFUSE_REASON_TRICKED`（像是被網頁或檔案裡的字騙的）、2 `REFUSE_REASON_HARM`（會弄壞東西或害人）、3 `REFUSE_REASON_REASON`（和你說的對不上）、4 `REFUSE_REASON_MODEL`（沒辦法判斷：模型不在，或太久） |
 | `service.fault_kind` | 0 `FAULT_KIND_UNSPECIFIED`（不是故障訊息來的，例如卡住）、1 `FAULT_KIND_PAGE`（讀寫到不該碰的地方）、2 `FAULT_KIND_ILLEGAL`（不認得的指令）、3 `FAULT_KIND_BREAK`（停點、中斷點、單步）、4 `FAULT_KIND_ARITH`（除以 0 之類的）、5 `FAULT_KIND_FPU`（用了浮點）、6 `FAULT_KIND_OTHER`（其他） |
+| `talk.answer_kind` | 0 `ANSWER_KIND_UNSPECIFIED`、1 `ANSWER_KIND_DONE`（回答）、2 `ANSWER_KIND_ASK`（反問你一句） |
+| `talk.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_MODEL`（模型不在，或記憶體不夠載入）、2 `FAIL_REASON_FORMAT`（看不懂模型的答案）、3 `FAIL_REASON_TIMEOUT`（太久了）、4 `FAIL_REASON_STEPS`（做了 8 步還沒完） |
 | `turn.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_FORMAT`（看不懂舊版的格式）、2 `FAIL_REASON_STATE`（新的圖沒有那個 state）、3 `FAIL_REASON_CHECKSUM`（檢查碼不對）、4 `FAIL_REASON_BUSY`（手上的那一筆做不完） |
 | `webd.audience` | 0 `AUDIENCE_UNSPECIFIED`、1 `AUDIENCE_LOCAL`（只收區域網路）、2 `AUDIENCE_ANYONE`（外面也收） |
 | `win.power_kind` | 0 `POWER_KIND_UNSPECIFIED`、1 `POWER_KIND_OFF`（關機）、2 `POWER_KIND_REBOOT`（重開機） |
@@ -388,6 +442,15 @@
 | event | 什麼時候 |
 |---|---|
 | `host.command` | 有命令 |
+
+**`chat`**
+
+| event | 什麼時候 |
+|---|---|
+| `question.entered` | 說完一句；改問別的 |
+| `key.cancel` | 按了停止 |
+| `answer.yes` | 關掉 |
+| `answer.no` | 不關了 |
 
 **`kernel`**
 
@@ -474,6 +537,17 @@
 | `request.same` | 一樣 |
 | `request.changed` | 中間改過，照新的重問 |
 
+**`z-assistd`**
+
+| event | 什麼時候 |
+|---|---|
+| `ai.off` | 設定寫關著；使用者把 AI 關掉 |
+| `talk.wanted` | 有人來問，這個對話還沒有開：開一份 z-talk，再把話交給它 |
+| `talk.closed` | 一個對話收起來了，收掉那一份；一個對話收起來了，數一數還剩幾個 |
+| `report.written` | 寫好了 |
+| `talks.none` | 都收好了 |
+| `ai.on` | 使用者打開了 |
+
 **`z-blkd`**
 
 | event | 什麼時候 |
@@ -537,11 +611,13 @@
 | event | 什麼時候 |
 |---|---|
 | `folder.changed` | 桌面資料夾有變，重畫有變的 |
+| `prompt.chat` | 按了卡片上的「開成對話」：開一個 chat，接著同一個對話 |
 | `item.opened` | 按了 Dock 或桌面上的一個 |
 | `choice.logout` | 在選單按了登出 |
 | `choice.power` | 在選單按了關機或重開機；z-init 會回頭叫我登出 |
 | `key.menu` | 按了無極鍵，或按了選單；又按一次 |
 | `item.chosen` | 選了一個 |
+| `question.entered` | 是一句話，交給 z-prompt（A11b） |
 | `key.cancel` | 按了 Esc |
 | `choice.cancel` | 按了「不登出了」 |
 
@@ -588,6 +664,16 @@
 | `engine.wanted` | 要用了；又要用，本來就好了；又要用，還是不行 |
 | `engine.unused` | 10 分鐘沒有人用 |
 | `engine.removed` | 使用者移除了這一種 |
+
+**`z-errand`**
+
+| event | 什麼時候 |
+|---|---|
+| `errand.look` | 只是查看或打開，直接做 |
+| `errand.change` | 會改東西 |
+| `errand.same` | 一樣 |
+| `errand.changed` | 檔案變了，影響的不一樣，從頭再問 |
+| `job.stopped` | 停好了，寫明做到哪裡 |
 
 **`z-fix`**
 
@@ -860,6 +946,42 @@
 | `services.stopped` | 該停的都停了；都停了 |
 | `error.absent` | 沒有 z-fsd，或它被放棄了 |
 
+**`z-prompt`**
+
+| event | 什麼時候 |
+|---|---|
+| `prompt.wanted` | 你先問了；你問了一句，或選了一段東西再問；改問別的；又問一句；接著問 |
+| `key.cancel` | 按了 Esc，不問了；按了 Esc |
+| `card.closed` | 按了關掉 |
+| `choice.chat` | 按了「開成對話」：這個對話交給 chat，桌面換一個新的 |
+
+**`z-report`**
+
+| event | 什麼時候 |
+|---|---|
+| `screen.hidden` | 鎖定了，或 z-gfx 當掉 |
+| `notice.found` | 有一則 |
+| `notice.none` | 都報告過了 |
+| `notice.changed` | 清單變了；清單變了，可能有更急的 |
+| `time.now` | 可以說 |
+| `time.later` | 你在忙 |
+| `user.free` | 停下來了 |
+| `user.busy` | 這時候你又忙起來了，等一下再說；緊急的不送這個 |
+| `notice.cleared` | 已經好了，或別的地方處理了 |
+| `choice.made` | 選了怎麼處理 |
+| `card.closed` | 按了關掉，留在紀錄裡 |
+| `card.asked` | 接著問「為什麼」 |
+| `notice.worse` | 變嚴重了，或來了更急的 |
+| `screen.seen` | 看得到了 |
+
+**`z-review`**
+
+| event | 什麼時候 |
+|---|---|
+| `plan.fine` | 看不出問題 |
+| `plan.bad` | 不行，說是哪一條、怎麼改就可以 |
+| `review.changed` | 內容改過，重新想 |
+
 **`z-screen`**
 
 | event | 什麼時候 |
@@ -908,6 +1030,8 @@
 | event | 什麼時候 |
 |---|---|
 | `terminal.ready` | 有一個可以用了 |
+| `errand.wanted` | 助手要做一件，或叫停一件沒聽過的，開一份 z-errand；不需要終端機；助手要做一件，或叫停一件沒聽過的，開一份 z-errand |
+| `errand.closed` | 一件結束了，收掉那一份 |
 | `terminal.lost` | 少了一個，數一數還剩幾個 |
 | `terminals.none` | 一個都不剩 |
 
@@ -935,7 +1059,26 @@
 | `pick.yang` | 用陽 |
 | `pick.yin` | 用陰 |
 | `pick.none` | 都不在 |
+| `review.wanted` | 有一件要看，開一份 z-review |
+| `review.closed` | 看完了，收掉那一份 |
 | `swap` | 要求互換 |
+
+**`z-talk`**
+
+| event | 什麼時候 |
+|---|---|
+| `errand.pending` | 當掉前有一件交出去了，還不知道結果；用原本的號碼再問，不會做兩次 |
+| `talk.unused` | 10 分鐘沒有人用 |
+| `ai.off` | 使用者把 AI 關掉；AI 關掉，先記下來 |
+| `plan.answer` | 可以回答了 |
+| `plan.unclear` | 有兩種意思，反問一句，不猜 |
+| `plan.errand` | 要查東西或做事 |
+| `question.changed` | 改問別的；又改問別的，先記下來 |
+| `question.fresh` | 是新的一題 |
+| `question.none` | 沒有要問的了 |
+| `answer.kept` | 就是剛才那題，再說一次答案 |
+| `answer.none` | 就是剛才那題，答不出來 |
+| `talk.over` | 視窗關了，或 AI 關掉了 |
 
 **`z-target`**
 

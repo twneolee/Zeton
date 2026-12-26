@@ -120,6 +120,50 @@
 
 ## 3. 圖的清單
 
+### 3.1 每支服務用到哪些圖
+
+2026-12-27 整理。24 支服務、52 張圖；另外 6 張不屬於任何一支服務，在下面。
+
+| 服務 | 進度 | 已經在跑的圖 | 還沒寫程式的圖 | 白板頁 |
+|---|---|---|---|---|
+| `z-init` | ✅ | `z-init`、`z-service`（每支服務一份）、`z-screen`（畫面歸誰）、`z-fix`（試 AI 的修正）、`z-update`（換版）、`z-add`（加入、移除） | `z-paging`（等載入，P8b）、`z-handover`（交接，P7b）、`z-drain`（新舊並存，P11） | 4、5、17、28、43、48、51、53、55 |
+| `z-debugd` | ✅ | `z-debugd`、`z-gdb`、`z-target`（每支被看的服務一份）、`z-mailbox` | `z-wire`（網路除錯線，P7） | 25、26、27、50 |
+| `z-devd` | ✅ | `z-devd` | — | 13 |
+| `z-blkd` | ✅ | `z-blkd` | — | 14 |
+| `z-fsd` | ✅ 讀；寫等 P12 | `z-fsd`、`z-disk`（每顆磁碟）、`z-volume`（每個分區） | — | 15 |
+| `z-inputd` | ✅ USB 等 P13 | `z-inputd`、`z-keys`（每個鍵盤） | — | 16 |
+| `z-gfx` | ✅ | `z-gfx` | `z-splash`（正常開機畫面，之後） | 17、52 |
+| `z-shell` | ✅ | `z-shell`、`z-session`（每個終端機） | — | 18 |
+| `z-taiji` | ✅ | `z-taiji` | — | 28 |
+| `z-yang`、`z-yin` | ✅ | `z-agent`（兩支共用同一張） | — | 28 |
+| `z-chart` | P6 | — | `z-chart` | 49 |
+| `z-usbd` | P13 | — | `z-usbd`、`z-usbdev`（每個裝置） | 23 |
+| `z-usbblkd` | P13 | — | `z-usbblkd`、`z-stick`（每支隨身碟） | 24 |
+| `z-nicd` | P7 | — | `z-nicd` | 19 |
+| `z-netd` | P7、P11 | — | `z-netd`、`z-link`（每張網路卡）、`z-tcp`（每條連線） | 20 |
+| `z-dbgnet` | P7，只有開發版 | — | `z-dbgnet` | 50 |
+| `z-tensor-pool` | P8 | — | `z-tensor-pool` | 22 |
+| `z-memd` | P8b | — | `z-memd`、`z-mapping`（每個檔案）、`z-memcheck`（對帳、測記憶體） | 53 |
+| `z-tlsd` | P11、P16 | — | `z-tlsd`、`z-tls`（每條連線）、`z-gate`（讓人連進來的門，P16） | 21、56 |
+| `z-logind` | P15 | — | `z-logind`、`z-login`（每個終端機） | 30 |
+| `z-userd` | P15 | — | `z-userd` | 31 |
+| `z-webd` | P16 | — | `z-webd`、`z-visit`（每條連線） | 56 |
+| `z-noticed` | P16b | — | `z-noticed`、`z-notice`（每件事）、`z-courier`（往外送） | 57 |
+
+不屬於任何一支服務的：
+
+| 圖 | 誰用 | 白板頁 |
+|---|---|---|
+| `loader` | 開機的第一段（檢查記憶體那三格是 P8b） | 54 |
+| `kernel`、`bdm` | 核心開機；`bdm` 只有開發版 | 6 |
+| `trap` | 核心平常在做什麼。是規格，用來對答案，不由直譯器跑 | 7 |
+| `thread` | 一條執行緒的狀態。也是規格，核心的測試用它對答案 | — |
+| `z-turn` | 共用的框架 `libs/service`：要交接換版的服務，每一版跑一份（P7b） | 51 |
+
+`charting`（`z-session`）、`handing` 和 `sharing`（`z-update`）、`splash` 那幾行（`z-gfx`、`z-screen`）是同一張圖之後多的幾格，不另外算。
+
+### 3.2 照步驟看
+
 標 ✅ 的、P2 的和 `trap` 已經做好，其他等寫程式：
 
 | 服務 | 圖 | 步驟 |

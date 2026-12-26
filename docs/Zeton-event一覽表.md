@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 78 個。
+共 80 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -41,6 +41,8 @@
 | `cmd.memtest_off` | 不測了（mem test off） | — | 程式裡 | `z-memcheck` |
 | `cmd.web_on` | 讓瀏覽器連進來（web on）；已經開著就改成新的設定 | `anyone`：1 是外面也收；沒說就只收區域網路 | 程式裡 | `z-webd` |
 | `cmd.web_off` | 不讓人連進來（web off），連著的都斷掉 | — | 程式裡 | `z-webd` |
+| `cmd.notify_on` | 打開往外送通知（notify on）；網址另外存在設定裡，不放在這裡 | — | 程式裡 | `z-courier` |
+| `cmd.notify_off` | 不往外送（notify off） | — | 程式裡 | `z-courier` |
 
 **`dbgnet`**：z-dbgnet 送的：用網路除錯
 
@@ -339,6 +341,15 @@
 | `view.changed` | 要看另一張 |
 | `file.changed` | 那支服務換了圖（reload、update、AI 的修正）；那支服務換了圖，再試一次 |
 
+**`z-courier`**
+
+| event | 什麼時候 |
+|---|---|
+| `courier.wanted` | 設定裡有網址 |
+| `mail.wanted` | 不往外送，只有本機和網頁看得到；又多一則，先排著；有一則很急的 |
+| `mail.pending` | 還有排著的 |
+| `error.rejected` | 網址不對、憑證不對，或對方不收 |
+
 **`z-dbgnet`**
 
 | event | 什麼時候 |
@@ -582,6 +593,37 @@
 | `wire.up` | 線接上了 |
 | `device.error` | 裝置出錯；裝置出錯，或送不出去 5 秒 |
 | `wire.down` | 線拔掉了 |
+
+**`z-notice`**
+
+| event | 什麼時候 |
+|---|---|
+| `notice.new` | 新的一件 |
+| `notice.waiting` | 在等人決定 |
+| `notice.acting` | 決定了，正在做 |
+| `notice.watching` | 做完了，在看有沒有再發生 |
+| `notice.quiet` | 只記下來的 |
+| `level.quiet` | 小事，或已經自己好了 |
+| `level.show` | 要讓人知道 |
+| `level.urgent` | 很急，也往外送 |
+| `alert.again` | 又一次，次數加一；又一次：更新在同一則，不另外通知；還在做，先記下來；又發生了：重新定多急，附上之前怎麼處理的 |
+| `alert.worse` | 變嚴重了；變嚴重了：重新定多急，很急的也往外送；變嚴重了，先記下來；做完或做不成再看；更嚴重了 |
+| `choice.made` | 登入的管理者選了怎麼做；之後別的終端機再按會說「已經有人在處理」 |
+| `choice.ignore` | 選「先不管」 |
+| `alert.cleared` | 自己好了：記「沒有回答」，不算同意；已經好了，不做 |
+| `alert.standing` | 還沒好 |
+| `alert.changed` | 和他看到的不一樣了，要重新看過再按 |
+| `job.done` | 做完了 |
+| `job.failed` | 做不成，寫上原因 |
+
+**`z-noticed`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.damaged` | 紀錄壞了：壞的留著給人看，從空的開始；還在出事的下面會再找到 |
+| `alert.found` | 新的一件，開一份 z-notice；同一件事就交給原本那份 |
+| `notice.closed` | 一件結束了，收掉那一份 |
+| `error.write` | 存不進去 |
 
 **`z-screen`**
 

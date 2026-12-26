@@ -1,0 +1,30 @@
+<!-- z-courier：把通知往外送到手機，由 z-noticed 跑一份（階段二 §9.7，P16b）。只送一句話，不含日誌、檔名、使用者名稱；要走 z-tlsd -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-courier" initial="off">
+  <state id="off"> <!-- 關著：預設就是這樣；看設定有沒有填網址 -->
+    <transition event="courier.wanted cmd.notify_on" target="idle"/> <!-- 設定裡有網址／管理者打開了 -->
+    <transition event="mail.wanted"/> <!-- 不往外送，只有本機和網頁看得到 -->
+  </state>
+  <state id="on" initial="idle"> <!-- 打開 -->
+    <transition event="cmd.notify_off" target="off"/> <!-- 管理者關掉：還沒送的丟掉 -->
+    <transition event="cmd.notify_on" target="idle"/> <!-- 換了網址，從頭來 -->
+    <transition event="mail.wanted"/> <!-- 又多一則，先排著 -->
+    <state id="idle"> <!-- 等要送的；進來先看有沒有排著的 -->
+      <transition event="mail.wanted mail.pending" target="sending"/> <!-- 有一則很急的／還有排著的 -->
+    </state>
+    <state id="sending"> <!-- 送一則：已經處理好的就不送了；每則有編號，重送時對方認得出來 -->
+      <transition event="done" target="idle"/>
+      <transition event="limit" target="resting"/> <!-- 一小時已經送了 10 則 -->
+      <transition event="error.rejected" target="broken"/> <!-- 網址不對、憑證不對，或對方不收 -->
+      <transition event="error.* timeout" target="retrying"/> <!-- error.offline：沒有網路；error.lost：斷線／30 秒沒回答 -->
+    </state>
+    <state id="retrying"> <!-- 送不出去：留著，一分鐘後再試 -->
+      <transition event="timeout" target="sending"/> <!-- 一分鐘了 -->
+    </state>
+    <state id="resting"> <!-- 送太多了：等到這一小時過完，把排著的合成一則 -->
+      <transition event="timeout" target="sending"/> <!-- 可以再送了 -->
+    </state>
+    <state id="broken"> <!-- 不能送：本機的 notices 寫明原因；每小時再試一次 -->
+      <transition event="timeout" target="sending"/> <!-- 一小時了 -->
+    </state>
+  </state>
+</scxml>

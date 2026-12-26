@@ -38,3 +38,9 @@ message web_on {
 
 // 不讓人連進來（web off），連著的都斷掉
 message web_off {}
+
+// 打開往外送通知（notify on）；網址另外存在設定裡，不放在這裡
+message notify_on {}
+
+// 不往外送（notify off）
+message notify_off {}

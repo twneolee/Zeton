@@ -1,0 +1,45 @@
+<!-- z-notice：一件要管理者知道的事，由 z-noticed 跑，每件一份（階段二 §9.7，P16b）。每換一格先存起來；真的去做的是 z-init -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-notice" initial="adopt">
+  <state id="adopt"> <!-- 從哪裡開始：新的，還是重啟以前就有的 -->
+    <transition event="notice.new" target="judging"/> <!-- 新的一件 -->
+    <transition event="notice.waiting" target="waiting"/> <!-- 在等人決定 -->
+    <transition event="notice.acting" target="acting"/> <!-- 決定了，正在做 -->
+    <transition event="notice.watching" target="watching"/> <!-- 做完了，在看有沒有再發生 -->
+    <transition event="notice.quiet" target="quiet"/> <!-- 只記下來的 -->
+  </state>
+  <state id="judging"> <!-- 定多急：照固定的規則，不靠 AI；說過「以後這種不用通知」的只記下來 -->
+    <transition event="level.quiet" target="quiet"/> <!-- 小事，或已經自己好了 -->
+    <transition event="level.show" target="waiting"/> <!-- 要讓人知道 -->
+    <transition event="level.urgent" target="waiting"><send event="mail.wanted" target="#_courier"/></transition> <!-- 很急，也往外送 -->
+  </state>
+  <state id="quiet"> <!-- 只記下來：不打擾人；數同樣的事一天幾次 -->
+    <transition event="alert.again"/> <!-- 又一次，次數加一 -->
+    <transition event="limit alert.worse" target="judging"/> <!-- 一天超過 5 次，重新定多急／變嚴重了 -->
+    <transition event="timeout" target="filed"/> <!-- 一天過了 -->
+  </state>
+  <state id="waiting"> <!-- 等人決定：列在 notices，終端機跳一行；沒有人處理就維持現狀 -->
+    <transition event="alert.again"/> <!-- 又一次：更新在同一則，不另外通知 -->
+    <transition event="alert.worse" target="judging"/> <!-- 變嚴重了：重新定多急，很急的也往外送 -->
+    <transition event="choice.made" target="checking"/> <!-- 登入的管理者選了怎麼做；之後別的終端機再按會說「已經有人在處理」 -->
+    <transition event="choice.ignore" target="watching"/> <!-- 選「先不管」 -->
+    <transition event="alert.cleared" target="filed"/> <!-- 自己好了：記「沒有回答」，不算同意 -->
+  </state>
+  <state id="checking"> <!-- 動手前再看一次現在的狀況 -->
+    <transition event="alert.standing" target="acting"/> <!-- 還沒好 -->
+    <transition event="alert.cleared" target="filed"/> <!-- 已經好了，不做 -->
+    <transition event="alert.changed" target="waiting"/> <!-- 和他看到的不一樣了，要重新看過再按 -->
+  </state>
+  <state id="acting"> <!-- 請按的那個人自己的 z-shell 帶著他的權限，交給 z-init 做；這裡只記工作編號，每秒問結果 -->
+    <transition event="job.done" target="watching"/> <!-- 做完了 -->
+    <transition event="job.failed error.*" target="waiting"/> <!-- 做不成，寫上原因／error.job：查不到這個工作，沒有做；不自己重做，讓人再決定 -->
+    <transition event="alert.again"/> <!-- 還在做，先記下來 -->
+    <transition event="alert.worse"/> <!-- 變嚴重了，先記下來；做完或做不成再看 -->
+  </state>
+  <state id="watching"> <!-- 看 7 天有沒有再發生，案例上寫「後來怎麼樣」 -->
+    <transition event="alert.again alert.worse" target="judging"/> <!-- 又發生了：重新定多急，附上之前怎麼處理的／更嚴重了 -->
+    <transition event="timeout" target="filed"/> <!-- 7 天沒有再發生 -->
+  </state>
+  <final id="filed"> <!-- 存成案例，收掉這一份 -->
+    <onentry><send event="notice.closed" target="#_parent"/></onentry>
+  </final>
+</scxml>

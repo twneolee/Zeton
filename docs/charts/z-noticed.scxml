@@ -1,0 +1,24 @@
+<!-- z-noticed：通知管理者的主圖；每件事一份 z-notice，往外送的一份 z-courier（階段二 §9.7，P16b）。它只記、只轉達，沒有權限重啟或改任何東西 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-noticed" initial="loading">
+  <state id="loading"> <!-- 讀之前還沒處理完的，每件開一份 z-notice -->
+    <transition event="done" target="serving"/>
+    <transition event="error.damaged" target="serving"/> <!-- 紀錄壞了：壞的留著給人看，從空的開始；還在出事的下面會再找到 -->
+    <transition event="error.*" target="unsaved"/> <!-- error.absent：資料分區還沒掛上 -->
+  </state>
+  <state id="serving"> <!-- 服務中：每支服務出事時寫在自己的出事頁，這裡去看，所以不會漏 -->
+    <transition event="alert.found"/> <!-- 新的一件，開一份 z-notice；同一件事就交給原本那份 -->
+    <transition event="notice.closed"/> <!-- 一件結束了，收掉那一份 -->
+    <transition event="timeout"/> <!-- 每 30 秒把出事頁全部再看一次，免得漏掉「有新的」 -->
+    <transition event="error.write" target="unsaved"/> <!-- 存不進去 -->
+  </state>
+  <state id="unsaved"> <!-- 存不了：照樣通知，先放在記憶體，畫面說明；重開機會不見 -->
+    <transition event="alert.found"/> <!-- 新的一件，開一份 z-notice；同一件事就交給原本那份 -->
+    <transition event="notice.closed"/> <!-- 一件結束了，收掉那一份 -->
+    <transition event="timeout" target="saving"/> <!-- 30 秒了，再試 -->
+  </state>
+  <state id="saving"> <!-- 補存：磁碟上有上次留下的就先合起來，再全部存一次 -->
+    <transition event="done" target="serving"/>
+    <transition event="error.*" target="unsaved"/> <!-- error.absent：還是沒有；error.write：存不進去 -->
+    <transition event="notice.closed"/> <!-- 一件結束了，收掉那一份 -->
+  </state>
+</scxml>

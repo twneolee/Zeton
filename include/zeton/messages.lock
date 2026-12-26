@@ -10,6 +10,8 @@ cmd.disconnect 1:u8:wire
 cmd.gdb 1:u8:service 2:u8:wire
 cmd.memtest
 cmd.memtest_off
+cmd.notify_off
+cmd.notify_on
 cmd.restart 1:u8:service
 cmd.web_off
 cmd.web_on 1:u8:anyone

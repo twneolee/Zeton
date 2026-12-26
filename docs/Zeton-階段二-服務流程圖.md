@@ -147,7 +147,7 @@
 | `z-shell` | ✅ | `z-shell`、`z-session`（每個終端機） | — | 18 |
 | `z-taiji` | ✅ | `z-taiji` | — | 28 |
 | `z-yang`、`z-yin` | ✅ | `z-agent`（兩支共用同一張） | — | 28 |
-| `z-chart` | P6 | — | `z-chart` | 49 |
+| `z-chart` | ✅ | `z-chart` | — | 49 |
 | `z-usbd` | P13 | — | `z-usbd`、`z-usbdev`（每個裝置） | 23 |
 | `z-usbblkd` | P13 | — | `z-usbblkd`、`z-stick`（每支隨身碟） | 24 |
 | `z-nicd` | P7 | — | `z-nicd` | 19 |
@@ -171,7 +171,7 @@
 | `thread` | 一條執行緒的狀態。也是規格，核心的測試用它對答案 | — |
 | `z-turn` | 共用的框架 `libs/service`：要交接換版的服務，每一版跑一份（P7b） | 51 |
 
-`charting`（`z-session`）、`handing` 和 `sharing`（`z-update`）、`splash` 那幾行（`z-gfx`、`z-screen`）是同一張圖之後多的幾格，不另外算。
+`handing` 和 `sharing`（`z-update`）、`splash` 那幾行（`z-gfx`、`z-screen`）是同一張圖之後多的幾格，不另外算。
 
 ### 3.2 照步驟看
 
@@ -184,14 +184,14 @@
 | z-gfx | `z-gfx`，和 z-init 跑的 `z-screen` | ✅ P3-3 已做，說明在階段二 §9.1 |
 | 正常開機畫面 | `z-splash`，由 `z-gfx` 叫起 | 之後，設計摘要 §8.3 |
 | z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-agent`；z-init 跑的 `z-fix` | ✅ P3-4、P3-6 已做，說明在階段二 §6.1 |
-| z-shell | `z-shell`，和每個終端機一份的 `z-session` | ✅ P4、P6-1 已做（`charting` 等 P6 做完），說明在階段二 §7 |
+| z-shell | `z-shell`，和每個終端機一份的 `z-session` | ✅ P4、P6 已做，說明在階段二 §7 |
 | z-devd | `z-devd` | ✅ P5-2 已做，說明在階段二 §8.1 |
 | z-blkd | `z-blkd` | ✅ P5-3 已做，§8.6 |
 | z-fsd | `z-fsd`；每顆磁碟 `z-disk`、每個分區 `z-volume` | ✅ P5-3 能讀了；寫入、卸載等 P12，§9.2 |
 | z-init 的服務換版 | `z-update` | ✅ P5-4 已做，§4.4 |
 | z-init 的加入、移除服務 | `z-add` | ✅ P5b 已做，§4.5 |
 | z-inputd | `z-inputd`；每個鍵盤 `z-keys` | ✅ P6-1 已做（USB 鍵盤等 P13），§8.6 |
-| 看流程圖 | `z-chart`，由 `z-session` 叫起 | P6，§9.1 |
+| 看流程圖 | `z-chart`，由 `z-session` 叫起 | ✅ P6-2 已做，§9.1 |
 | z-nicd | `z-nicd`，每張卡一份 | P7，§8.6 |
 | 用網路除錯 | `z-dbgnet`；z-debugd 跑的 `z-wire` | P7，§5.7，只有開發版 |
 | 新舊交接 | z-init 的 `z-handover`；`libs/service` 的 `z-turn` | P7b，§4.4 |
@@ -209,7 +209,7 @@
 | z-noticed | `z-noticed`；每件事 `z-notice`、往外送 `z-courier` | P16b，§9.7 |
 | z-init | `z-init`、`z-service` | ✅ P3-2 已換上 |
 
-**`docs/charts/next/`**（現在有 P6 的 `z-session`：多了 `charting`；P7b 的 `z-update`：多了 `handing`，P11 再用到 `sharing`；開機畫面的 `z-gfx`、`z-screen`，做開機動畫時才換；P8b 的 `loader`：多了檢查記憶體；A11a 的 `z-inputd`：多了給 `z-win`）：已經做好的圖在 `docs/charts/` 裡是連結，指到程式旁邊的正本，直接改會動到程式的測試。所以下一步要換的新版先放 `next/`；檢查時用新版。開發換上後，把 `next/` 裡那一張刪掉。
+**`docs/charts/next/`**（現在有 P7b 的 `z-update`：多了 `handing`，P11 再用到 `sharing`；開機畫面的 `z-gfx`、`z-screen`，做開機動畫時才換；P8b 的 `loader`：多了檢查記憶體；A11a 的 `z-inputd`：多了給 `z-win`）：已經做好的圖在 `docs/charts/` 裡是連結，指到程式旁邊的正本，直接改會動到程式的測試。所以下一步要換的新版先放 `next/`；檢查時用新版。開發換上後，把 `next/` 裡那一張刪掉。
 
 **階段二要用的都畫完了**（2026-12-27）。
 

@@ -1,8 +1,10 @@
 // z-shell 的兩個檔案共用的（設計：階段二 §7）
 //   shell.cpp     class shell     主圖 z-shell.scxml：還有沒有終端機可以用
 //   session.cpp   class session   z-session.scxml：一個終端機，每個一份
+//   pane.cpp      class pane      鍵盤那個終端機的畫面：螢幕下半
 //   files.cpp     class lister    ls、cat、find：問 z-fsd，一次做一點，session 每次醒來叫一次；不送 event
 #pragma once
+#include "../../libs/text/text.h"
 #include <zeton/service.h>
 #include <zeton/service_abi.h>
 #include <zeton/sys.h>
@@ -26,6 +28,21 @@ class lister {
     uint64_t at = 0, total = 0;
     struct Level { uint32_t index; uint16_t length; } level[16] = {}; // find：每一層看到第幾個、那一層的路徑多長
     int depth = 0;
+};
+
+class pane {
+    static constexpr uint32_t kLines = text::kRows;
+    svc::Term* term = nullptr;        // nullptr：這個終端機不用我們畫，或沒有畫面
+    char lines[kLines][text::kCols * 3 + 4] = {}; // 一行最多 kCols 格
+    uint32_t at = 0, n = 0, width = 0; // 正在寫第幾行、寫到第幾個 byte、第幾格
+    uint32_t seen = 0;                // 正在打的那一行，上次看到第幾版
+    bool dirty = true;
+    words::Utf8 coming;
+    void newline();
+    void put(const char* s, uint32_t bytes, uint32_t w);
+  public:
+    bool open(svc::Term* t);
+    void draw(bool usable);           // 每次醒來
 };
 
 class session {

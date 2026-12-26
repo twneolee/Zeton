@@ -88,6 +88,11 @@ void check_invokes(const scxml::XmlElement* e, const std::vector<Loaded>& charts
 }
 // services.xml，或一支後來才加的服務自己帶的那一筆 <service>
 const scxml::XmlElement* entries(const scxml::XmlElement* list) { return std::strcmp(scxml::xml_local(list->tag), "service") ? list->first_child : list; }
+// <services later="z-a z-b">：之後的步驟才做的服務，圖上可以先寫
+bool later(const scxml::XmlElement* list, const char* name) {
+    const char* all = scxml::xml_attr(list, "later");
+    return all && (" " + std::string(all) + " ").find(" " + std::string(name) + " ") != std::string::npos;
+}
 // 清單裡這支服務有沒有 <tag to="x">
 bool listed(const scxml::XmlElement* list, const std::string& service, const char* tag, const char* to) {
     for (auto* s = entries(list); s; s = s->next_sibling) {
@@ -114,7 +119,7 @@ void check_list(const scxml::XmlElement* e, const scxml::XmlElement* list, const
             if (!ev || (std::strncmp(ev, "gfx.", 4) && std::strncmp(ev, "agent.", 6))) error(std::string("<send event=\"") + (ev ? ev : "") + "\" target=\"#z-init\">: z-init only takes gfx.* and agent.*");
         } else if (!std::strcmp(tag, "send") && target && !std::strcmp(target, "#_terminal")) {
             if (!has_terminal(list, service)) error("<send target=\"#_terminal\">: services.xml has no <send … as=\"terminal\"/> for " + service);
-        } else if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && !listed(list, service, "send", target + 1))
+        } else if (!std::strcmp(tag, "send") && target && !std::strncmp(target, "#z-", 3) && !later(list, target + 1) && !listed(list, service, "send", target + 1))
             error(std::string("<send target=\"") + target + "\">: services.xml has no <send to=\"" + (target + 1) + "\"/> for " + service);
         if (!std::strcmp(tag, "invoke") && type && !std::strcmp(type, "zeton:service") && src && !listed(list, service, "invoke", src))
             error(std::string("<invoke src=\"") + src + "\">: services.xml has no <invoke to=\"" + src + "\"/> for " + service);

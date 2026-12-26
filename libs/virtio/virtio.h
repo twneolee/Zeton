@@ -22,6 +22,7 @@ class Device {
     void give_up();                               // 告訴它我們不用它了（FAILED）
     bool broken() { const uint8_t s = status(), on = legacy_ ? 7 : 15; return s & 0xC0 || (s & on) != on; } // 它說要重設，或自己重設過。舊版沒有 8（FEATURES_OK）
     uint8_t config8(uint32_t at);
+    void config8(uint32_t at, uint8_t v);
     uint32_t config32(uint32_t at);
     uint64_t config64(uint32_t at);
     uint32_t interrupt();                         // 線的中斷：讀掉原因（讀了線才會放開）

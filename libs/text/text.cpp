@@ -117,20 +117,24 @@ void Screen::cell(uint32_t row, uint32_t col, uint16_t code, const uint32_t (&in
     }
 }
 
-void Screen::draw(const Page& p, const States& font) {
+void Screen::draw(const Page& p, const Page* low, const States& font) {
     if (!fb || p.magic != Page::kMagic) return;
-    const uint32_t now = p.changes; // 先看這個再讀內容：讀的時候又變了，下一次會再來
+    const uint32_t now = p.changes + (low ? low->changes : 0); // 先看這個再讀內容：讀的時候又變了，下一次會再來
     if (!fresh && now == seen) return;
     fresh = false;
     seen = now;
     __atomic_thread_fence(__ATOMIC_SEQ_CST);
+    uint32_t split = p.lower;
+    if (!split || split >= rows || !low || low->magic != Page::kMagic) split = rows;
     for (uint32_t r = 0; r < rows; ++r) {
-        const uint8_t want = p.color[r] < kColors ? p.color[r] : uint8_t(kText);
+        const Page& from = r < split ? p : *low;
+        const uint32_t at = r < split ? r : r - split;
+        const uint8_t had = from.color[at], want = had < kColors ? had : uint8_t(kText);
         const bool recolor = color[r] != want;
         color[r] = want;
         // 先把這一行抄出來、整理成一定畫得出來的樣子：對方可能正在改
         uint16_t line[kCols];
-        for (uint32_t c = 0; c < cols; ++c) { const uint16_t v = p.cell[r][c]; line[c] = v < ' ' || v == 127 ? uint16_t(' ') : v; }
+        for (uint32_t c = 0; c < cols; ++c) { const uint16_t v = from.cell[at][c]; line[c] = v < ' ' || v == 127 ? uint16_t(' ') : v; }
         for (uint32_t c = 0; c < cols; ++c) {
             if (line[c] < 0x80) continue;
             if (line[c] != kWide && c + 1 < cols && line[c + 1] == kWide) ++c;

@@ -117,7 +117,7 @@ function(zeton_state_table)
   set(_out ${CMAKE_BINARY_DIR}/services/states.tbl)
   list(TRANSFORM ZETON_STATE_CHARTS REPLACE "^[^=]*=" "" OUTPUT_VARIABLE _files)
   add_custom_command(OUTPUT ${_out}
-    COMMAND $<TARGET_FILE:zeton-states> ${ZETON_TOOLS_DIR}/states/cjk18.bin -o ${_out} ${ZETON_STATE_CHARTS}
+    COMMAND $<TARGET_FILE:zeton-states> ${ZETON_TOOLS_DIR}/states/cjk18.bin -o ${_out} --all ${ZETON_STATE_CHARTS}
     DEPENDS zeton-states ${ZETON_TOOLS_DIR}/states/cjk18.bin ${_files}
     COMMENT "產生 services/states.tbl")
   add_custom_target(zeton_states DEPENDS ${_out})

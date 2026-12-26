@@ -296,7 +296,7 @@ const char* zh(const char* why) {
         // 清單（table.cpp）
         {"the manifest is not one <service>", "它帶的清單不是一筆 <service>"}, {"a service needs a z- name shorter than 32 and a priority from 1 to 60", "名稱要 z- 開頭、最長 31 個字，優先權是 1 到 59"},
         {"the name is in use", "已經有同名的服務"}, {"start is \"boot\" or \"invoke\"", "start 只能是 boot 或 invoke"}, {"<need device=… dma=…> is one device like \"virtio:2\" and 4K to 1M", "它要的裝置或 DMA 寫錯了"},
-        {"<need> knows console, trace, klog, debug, screen and devices, for one service each, and scene", "它要的東西不認得，或已經給了別支服務"}, {"<manage user=…> is \"admin\" or \"guest\"", "<manage> 寫錯了"},
+        {"<need> knows console, trace, klog, debug, screen, devices, pane and ps2, for one service each, and scene", "它要的東西不認得，或已經給了別支服務"}, {"<manage user=…> is \"admin\" or \"guest\"", "<manage> 寫錯了"},
         {"<call to=…> must name another service", "它要叫（call）的服務不存在"}, {"<send to=…> must name another service", "它要送 event 的對象不存在"}, {"<send as=…> knows \"terminal\", once for one service", "<send as=…> 寫錯了"},
         {"<invoke to=…> must name a service with start=\"invoke\"", "它要叫起（invoke）的服務不存在，或不是用到才啟動的"}, {"only <need>, <invoke>, <send>, <call> and <manage> are supported inside <service>", "它帶的清單裡有看不懂的東西"},
         {"after=… must name services that start at boot", "after 寫的服務不存在"}, {"after=… goes in a circle", "after 繞了一圈"}, {"too many <send> (128 in all, 8 partners for one service)", "往來的對象太多（一支最多 8 個）"},

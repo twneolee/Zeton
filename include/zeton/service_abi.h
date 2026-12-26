@@ -12,7 +12,7 @@ namespace zeton::svc {
 constexpr uint8_t number_of_index(uint32_t index) { return uint8_t(index + 1); }
 constexpr int index_of_number(uint64_t number, uint32_t count) { return number >= 1 && number <= count ? int(number) - 1 : -1; } // -1 = 沒說，或沒有這支
 
-constexpr uint32_t kAbiVersion = 8;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last、6：服務編號從 1 算起、7：終端機、管理的呼叫、8：64 支服務
+constexpr uint32_t kAbiVersion = 9;    // 這個檔案＋zeton/abi.h。2：服務之間直接的通道、3：飛行紀錄、4：好幾個停點、除錯的呼叫、5：Status::last、6：服務編號從 1 算起、7：終端機、管理的呼叫、8：64 支服務、9：Boot::pane、鍵盤的終端機
 constexpr uint32_t kMaxServices = 64;
 constexpr uint32_t kRingVersion = 2;   // EventRing
 
@@ -42,6 +42,7 @@ constexpr uint32_t kScenePages = 4;
 constexpr uint64_t kSceneVa = 0x50020000; // Scene，唯讀（<need scene>）
 constexpr uint64_t kTermVa = 0x50030000;  // Term：第 k 個往來對象是終端機、或接我的終端機的（Peer::term），+ k × 0x1000
 constexpr uint64_t kManageVa = 0x50040000; // Manage（<manage>）
+constexpr uint64_t kPaneVa = 0x50018000;   // 螢幕下半的文字頁：<need pane> 的寫，z-gfx 讀
 constexpr uint64_t kScreenVa = 0x50000000, kTextVa = 0x50010000, kStatesVa = 0x50100000, kFbVa = 0x52000000;
 // <call>：每一對（誰叫誰）共用一個窗口：第一頁是請求和回覆的內容（zeton/rpc/*.proto），後面是資料
 constexpr uint32_t kMaxCalls = 4, kMaxClients = 8, kCallPages = 16;
@@ -62,6 +63,7 @@ constexpr uint32_t kSlotIrq = 14;         // 驅動：裝置的中斷，只用�
 // 請求和回覆（services.xml 的 <call to="…"/>）
 constexpr uint32_t kSlotServe = 16;       // 別人叫我的端點（只能收）；沒有人會叫就沒有
 constexpr uint32_t kSlotCall = 17;        // 我可以叫的第 k 支（只能送）：17–20
+constexpr uint32_t kSlotPs2Data = 21, kSlotPs2Command = 22, kSlotPs2Irq = 23; // <need ps2>：port 0x60、0x64、IRQ 1
 constexpr uint32_t kSlotReply = 24;       // 等一下才回覆的：24–39
 constexpr uint32_t kSlotFree = 40;        // 這格起自己用
 constexpr uint32_t kSlotTarget = 64;      // z-debugd：+ 服務編號，那支服務的執行緒（DebugOp::Attach 給的，它重啟後要再要一次）
@@ -92,7 +94,8 @@ struct Term {
     volatile uint32_t out_head, out_tail; // 要印的字：接的寫 head、送字的寫 tail
     volatile uint32_t line_seq;           // 奇數 = 正在改
     volatile uint32_t line_len;
-    volatile uint32_t shows_log, _pad;    // 送字的寫：1 = 日誌本來就會印在這個終端機上（序列埠）
+    volatile uint32_t shows_log;          // 送字的寫：1 = 日誌本來就會印在這個終端機上（序列埠）
+    volatile uint32_t input_only;         // 送字的寫：1 = 它只有輸入（鍵盤），要印的字由接的那支自己畫到螢幕上
     volatile char line[232];              // 正在打的那一行（含提示字）：送字的那支要印別的東西時，清掉、印完再畫回來
     volatile uint8_t in[256], out[2048];
 };
@@ -166,6 +169,7 @@ struct Boot {
         uint8_t in, out;                  // 有沒有對方送來的、送過去的通道
         uint8_t term, _pad;               // 1：它接我的終端機（圖上的 #_terminal）；2：它是一個終端機，由我接。兩邊共用 kTermVa 那一頁
     } peer[kMaxPeers];
+    uint32_t pane, _pad;                  // pane：1 = 有螢幕下半的文字頁（kPaneVa）
     uint32_t call_count, client_count;
     struct Call { char name[32]; } call[kMaxCalls];                   // 我可以叫的
     struct Client { char name[32]; uint32_t id, _pad; } client[kMaxClients]; // 可以叫我的

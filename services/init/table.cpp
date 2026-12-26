@@ -49,7 +49,7 @@ bool head(const Element* e, Service& s, const char** why) { // name、priority�
     return !start || s.on_invoke || eq(start, "boot");
 }
 bool need(const Element* c, int id, const char** why) {
-    static const struct { const char* name; uint8_t bit; } known[] = {{"console", kNeedConsole}, {"trace", kNeedTrace}, {"klog", kNeedKlog}, {"debug", kNeedDebug}, {"screen", kNeedScreen}, {"scene", kNeedScene}, {"devices", kNeedDevices}};
+    static const struct { const char* name; uint16_t bit; } known[] = {{"console", kNeedConsole}, {"trace", kNeedTrace}, {"klog", kNeedKlog}, {"debug", kNeedDebug}, {"screen", kNeedScreen}, {"scene", kNeedScene}, {"devices", kNeedDevices}, {"pane", kNeedPane}, {"ps2", kNeedPs2}};
     Service& s = g_services[id];
     for (const auto* at = c->attrs; at; at = at->next) {
         *why = "<need device=… dma=…> is one device like \"virtio:2\" and 4K to 1M";
@@ -69,8 +69,8 @@ bool need(const Element* c, int id, const char** why) {
             s.dma = uint16_t(v);
             continue;
         }
-        *why = "<need> knows console, trace, klog, debug, screen and devices, for one service each, and scene";
-        uint8_t bit = 0;
+        *why = "<need> knows console, trace, klog, debug, screen, devices, pane and ps2, for one service each, and scene";
+        uint16_t bit = 0;
         for (const auto& k : known) if (eq(at->name, k.name)) bit = k.bit;
         for (int i = 0; i < g_count && bit != kNeedScene; ++i) if (g_services[i].need & bit) return false;
         if (!bit || !eq(at->value, "1")) return false;
@@ -170,7 +170,7 @@ bool driver_index(int id, uint32_t taken, const char** why) { // taken：這幾�
     Service& s = g_services[id];
     if (!s.dma && !s.device[0]) return true;
     *why = "at most 5 drivers, and <need device> goes with dma";
-    if (!s.dma || !s.device[0]) return false;
+    if (!s.dma || !s.device[0] || s.need & kNeedPane) return false; // pane 的頁和驅動的暫存器放在同一段格子
     for (int i = 0; i < g_count; ++i) if (g_services[i].dma_index >= 0) taken |= 1u << g_services[i].dma_index;
     for (uint32_t k = 0; k < kMaxDma; ++k) if (!(taken >> k & 1)) { s.dma_index = int8_t(k); return true; }
     return false;

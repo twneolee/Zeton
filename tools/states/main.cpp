@@ -1,5 +1,5 @@
 // zeton-states — 建置時產生 services/states.tbl（格式：include/zeton/states.h）
-//   zeton-states cjk18.bin -o states.tbl <服務>=<主圖.scxml>…
+//   zeton-states cjk18.bin -o states.tbl [--all] <服務>=<主圖.scxml>…     --all：整套中文字都放進去（螢幕上的命令列什麼字都可能印），不然只放說明用到的
 // 說明：和 state 的開頭標籤同一行、緊接在後面的註解 <!-- 中文名稱：做什麼 -->。直譯器不看註解，所以自己掃一遍原文。
 // 字型裡沒有的字提醒一次，畫面上是方框。
 #include <cstdint>
@@ -92,7 +92,9 @@ int main(int argc, char** argv) {
     std::string text(1, '\0'); // 位移 0 留給「沒有」
     std::map<uint32_t, const char*> used;
     std::string missing;
-    for (int a = 4; a < argc; ++a) {
+    const bool all = !std::strcmp(argv[4], "--all");
+    if (all) used = glyphs;
+    for (int a = 4 + all; a < argc; ++a) {
         const char* eq = std::strchr(argv[a], '=');
         std::string s;
         std::vector<Found> f;

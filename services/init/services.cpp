@@ -51,14 +51,14 @@ uint32_t service_pages(int id) {
 static uint32_t* where_of(int id) { return reinterpret_cast<uint32_t*>(kWhereVa) + uint32_t(id) * kSlotsPer; }
 
 // ---- z-debugd 要的：序列埠、核心日誌、trace 裝置、大家的狀態頁和飛行紀錄 ----
-int service_needing(uint8_t need) {
+int service_needing(uint16_t need) {
     for (int i = 0; i < g_count; ++i) {
         const Entry& e = entry(i);
         if (g_services[i].need & need && e.phase == Phase::None && (e.state == State::Starting || e.state == State::Running || e.state == State::Held)) return i;
     }
     return -1;
 }
-int find_need(uint8_t need) {
+int find_need(uint16_t need) {
     for (int i = 0; i < g_count; ++i) if (g_services[i].need & need) return i;
     return -1;
 }
@@ -148,7 +148,7 @@ static void dir_entry(svc::DebugDir::Entry& e, int i) {
     else if (s.chart) { e.text[1] = s.chart->phys; e.size[1] = uint32_t(s.chart->size); }
 }
 static constexpr uint32_t kDebugEach = 2 + svc::kFlightPages, kDebugRest = kDebugCopies - kDebugEach * kMaxServices; // 前面 kDebugRest 格是窗口和只有一份的，後面每支服務一段
-static bool debug_pages(Space& sp, uint8_t need, int i) {
+static bool debug_pages(Space& sp, uint16_t need, int i) {
     const uint32_t slot = kDebugCopy + kDebugRest + uint32_t(i) * kDebugEach;
     if (!map_copy(sp, slot, kOutside + uint32_t(i) * 4, svc::kAllStatusVa + uint64_t(i) * kPage, R)) return false;
     if (need & kNeedDebug && !map_copy(sp, slot + 1, kOutside + uint32_t(i) * 4 + 1, svc::kAllDebugVa + uint64_t(i) * kPage, R | W)) return false;
@@ -157,7 +157,7 @@ static bool debug_pages(Space& sp, uint8_t need, int i) {
     return true;
 }
 static bool debug_give(int id, Space& sp) {
-    const uint8_t need = g_services[id].need;
+    const uint16_t need = g_services[id].need;
     if (!(need & kNeedDebugd)) return true;
     uint32_t next = kDebugCopy + svc::kWindows; // 前面留給窗口（debug_page）
     auto copy = [&](uint32_t frame, uint64_t va, uint8_t rights) { return next < kDebugCopy + kDebugRest && map_copy(sp, next++, frame, va, rights); };
@@ -303,6 +303,7 @@ bool build(int id, uint32_t generation, bool invoked) {
     boot.generation = generation;
     boot.invoked = invoked;
     boot.manage = s.user != kNobody;
+    boot.pane = s.need & kNeedPane && board_open();
     if (s.user && !map_copy(sp, b + kManageCopy, kManage + uint32_t(id), svc::kManageVa, R | W)) return false;
     boot.clock_hz = g_info->clock_hz;
     for (int i = 0; i < 32; ++i) boot.name[i] = s.name[i];
@@ -325,7 +326,7 @@ bool build(int id, uint32_t generation, bool invoked) {
         if (!map_copy(sp, b + kOutsideCopy + i, kOutside + uint32_t(id) * 4 + i, svc::kStatusVa + i * kPage, rights[i])) return false;
     for (uint32_t i = 0; i < svc::kFlightPages; ++i)
         if (!map_copy(sp, b + kFlightCopy + i, kFlight + uint32_t(id) * svc::kFlightPages + i, svc::kFlightVa + i * kPage, R | W)) return false;
-    if (!debug_give(id, sp) || !board_give(id, sp) || !devices_give(id, sp) || !driver_give(id, sp)) return false;
+    if (!debug_give(id, sp) || !board_give(id, sp) || !devices_give(id, sp) || !driver_give(id, sp) || !ps2_give(id)) return false;
     for (uint32_t i = 0; s.need & kNeedScene && i < kScenePages; ++i) if (!map_copy(sp, b + kSceneCopy + i, kScenePage + i, svc::kSceneVa + i * kPage, R)) return false;
     if (!map_lib(sp, b + kLibCopy)) return false;
     uint64_t top = svc::kStackTop;

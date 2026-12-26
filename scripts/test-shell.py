@@ -10,7 +10,7 @@ spec = importlib.util.spec_from_file_location('test_gdb', f'{ROOT}/scripts/test-
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 Fail = base.Fail
-SERVICES = ['z-debugd', 'z-devd', 'z-blkd', 'z-fsd', 'z-gfx', 'z-shell', 'z-taiji', 'z-yang', 'z-yin', 'z-demo', 'z-echo', 'z-old', 'z-peer']
+SERVICES = ['z-debugd', 'z-devd', 'z-blkd', 'z-fsd', 'z-gfx', 'z-inputd', 'z-shell', 'z-taiji', 'z-yang', 'z-yin', 'z-demo', 'z-echo', 'z-old', 'z-peer']
 
 
 def screen(raw):  # 終端機上看到的樣子：\r 加 ESC[K 是把那一行清掉

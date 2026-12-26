@@ -17,6 +17,7 @@
 #         x86_64-usblog、x86_64-usblog-crash、x86_64-usblog-noserial   用 mkusb.sh 的映像從 USB 開機（docs/實機測試.md）：20 秒後自己重開機，
 #             loader 把日誌寫進隨身碟；-crash 是 kernel 故意讀空指標；-noserial 是沒有序列埠的 PC。最後從映像裡把日誌讀出來檢查
 #         <架構>-gdb          用真的 gdb 接上 z-debugd 除錯 z-demo（scripts/test-gdb.py）：停在某一行、單步、開著一分鐘、不說再見就關掉
+#         x86_64-keyboard     鍵盤和螢幕上的 z-shell（scripts/test-keyboard.py，要 numpy）
 #         <架構>-shell        從序列埠用 z-shell（scripts/test-shell.py；單獨跑不加 --quick 時 gdb 進出 100 次）
 #         <架構>-disk         從 virtio 磁碟（GPT＋FAT32）開機、讀檔、重設磁碟、弄死驅動、換一顆磁碟；每個架構三種傳輸（scripts/test-disk.py）
 #     -dtb：QEMU 加 acpi=off，韌體改給 DTB；-max：-cpu max（打開 SMAP、PAN…；TCG 沒有 PCID，那要跑 scripts/test-bochs.sh）
@@ -229,6 +230,11 @@ shell() { # 情境：從序列埠用 z-shell
   echo "通過 $1（z-shell，$(echo "$out" | grep -c '^  ') 段）"
 }
 
+keyboard() { # 情境：鍵盤（virtio、PS/2）和螢幕上的 z-shell
+  local out; out=$(python3 "$ROOT/scripts/test-keyboard.py" ${REL:+--release}) || { echo "失敗 $1"; echo "$out" | tail -n 60; return 1; }
+  echo "通過 $1（鍵盤，$(($(echo "$out" | grep -c '^  ') - 1)) 段）"
+}
+
 disk() { # 情境：從 virtio 磁碟開機、讀檔、重設、換一顆
   command -v node >/dev/null || { echo "略過 $1：沒有 node"; return 2; }
   local out; out=$(python3 "$ROOT/scripts/test-disk.py" "${1%%-*}" ${REL:+--release}) || { echo "失敗 $1"; echo "$out" | tail -n 40; return 1; }
@@ -242,7 +248,7 @@ if [ $# -eq 0 ]; then
     for t in write_text write_rodata write_alias exec_data null guard stack illegal helper; do set -- "$@" "$a-test_$t"; done
   done
   [ -n "$REL" ] || set -- "$@" x86_64-gdb aarch64-gdb riscv64-gdb
-  set -- "$@" x86_64-shell aarch64-shell riscv64-shell x86_64-disk aarch64-disk riscv64-disk
+  set -- "$@" x86_64-shell aarch64-shell riscv64-shell x86_64-keyboard x86_64-disk aarch64-disk riscv64-disk
   set -- "$@" x86_64-usblog x86_64-usblog-crash x86_64-usblog-noserial
 fi
 bad=0; skip=0
@@ -252,6 +258,6 @@ if [ -n "$REL" ]; then # 編譯時就拿掉，不是用設定關掉
     if grep -aqE 'bdm\.|N5zeton5trace|N5zeton3abi8HostMail|host\.command' "$k/kernel.elf" || grep -q '<invoke' "$k/esp/Zeton/modules/kernel.scxml" || ! grep -q 'kernel' "$k/kernel.statemap.txt"; then echo "失敗 出貨版 $a：核心裡還有 bdm、trace 或命令信箱"; bad=$((bad + 1)); fi
   done
 fi
-for s in "$@"; do case "$s" in *-usblog*) usblog "$s" ;; *-gdb) debug "$s" ;; *-shell) shell "$s" ;; *-disk) disk "$s" ;; *) run "$s" ;; esac; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
+for s in "$@"; do case "$s" in *-usblog*) usblog "$s" ;; *-gdb) debug "$s" ;; *-shell) shell "$s" ;; *-keyboard) keyboard "$s" ;; *-disk) disk "$s" ;; *) run "$s" ;; esac; case $? in 0) ;; 2) skip=$((skip + 1)) ;; *) bad=$((bad + 1)) ;; esac; done
 echo "QEMU${REL:+（出貨版）}：$(($# - bad - skip)) 個通過、$bad 個失敗、$skip 個略過"
 [ $bad -eq 0 ]

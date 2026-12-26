@@ -247,6 +247,16 @@ bool drivers_init() {
     }
     return true;
 }
+// PS/2 鍵盤（x86）：兩個 port 分開給，中間的 0x61–0x63 碰不到。沒有中斷線也照給：它每秒會看一次
+bool ps2_give(int id) {
+    if (!(g_services[id].need & kNeedPs2) || g_info->arch != 0) return true;
+    const uint32_t cn = base(id) + kCNode;
+    if (call(cn, Method::Mint, svc::kSlotPs2Data, kSelf, abi::kSlotIoPort, R | W, 0x60 | 0x60 << 16) != Status::Ok || call(cn, Method::Mint, svc::kSlotPs2Command, kSelf, abi::kSlotIoPort, R | W, 0x64 | 0x64 << 16) != Status::Ok)
+        return g_why = "cannot give the keyboard ports", false;
+    const Status s = call(abi::kSlotIrqControl, Method::IrqGet, 1, kPs2Irq);
+    if ((s == Status::Ok || s == Status::SlotBusy) && call(kPs2Irq, Method::IrqBind, base(id) + kServiceNote, svc::kBitDevice) == Status::Ok) call(cn, Method::Copy, svc::kSlotPs2Irq, kSelf, kPs2Irq);
+    return true;
+}
 bool driver_memory(int id) { // 這一塊以前可能給過別支，大小也不同：整塊 1 MB 留著，重新切
     const Service& s = g_services[id];
     if (s.dma_index < 0) return true;

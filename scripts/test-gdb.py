@@ -37,7 +37,7 @@ class Vm:
                  'riscv64': ['-machine', 'virt,acpi=off,pflash0=fwc,pflash1=fwv', '-device', 'ramfb', '-blockdev', f'node-name=fwc,driver=file,filename={code},read-only=on',
                              '-blockdev', f'node-name=fwv,driver=file,filename={vars_fd}']}[arch] + block + list(extra)
         elif arch == 'x86_64':
-            a = ['-machine', 'q35', '-drive', disk]
+            a = ['-machine', 'q35', '-drive', disk, *extra]
         elif arch == 'aarch64':
             a = ['-machine', 'virt,gic-version=3', '-cpu', 'cortex-a72', '-device', 'ramfb', '-drive', 'if=none,id=esp,' + disk, '-device', 'virtio-blk-pci,drive=esp']
         else:  # acpi=off：韌體的表格才有 UART，SBI 主控台不能交給 z-debugd

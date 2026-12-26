@@ -18,7 +18,8 @@ struct Page {
     volatile uint64_t magic;
     volatile uint32_t changes;                     // 字變了就加一：看得出畫的人有沒有跟上
     volatile uint32_t cols, rows;                  // 畫面放得下幾個字（最多 kCols × kRows）
-    uint32_t _pad;
+    // 畫面分上下兩半。看板那一頁：下半從第幾列開始，0 = 沒有下半。下半那一頁：1 = 有人在用
+    volatile uint32_t lower;
     volatile uint8_t color[kRows];
     volatile uint16_t cell[kRows][kCols];          // Unicode；0 和空白一樣
 };
@@ -56,7 +57,7 @@ class Screen {
     void open(volatile uint32_t* pixels, uint32_t width, uint32_t height, uint32_t stride, uint32_t format); // 整個畫面塗成底色，接著的 draw 會全部重畫
     void close() { fb = nullptr; }
     explicit operator bool() const { return fb; }
-    void draw(const Page& p, const States& font);
+    void draw(const Page& p, const Page* low, const States& font); // low：下半的那一頁，看 p.lower 要不要畫
 };
 
 } // namespace zeton::text

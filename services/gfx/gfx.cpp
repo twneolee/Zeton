@@ -15,6 +15,7 @@ class gfx {
     text::States states;
     bool drawing = false;
     static const svc::ScreenInfo& info() { return *reinterpret_cast<const svc::ScreenInfo*>(svc::kScreenVa); }
+    static const text::Page& pane() { return *reinterpret_cast<const text::Page*>(svc::kPaneVa); } // 下半：z-shell 寫的
     static const text::Page& page() { return *reinterpret_cast<const text::Page*>(svc::kTextVa); }
 
   public:
@@ -36,8 +37,8 @@ class gfx {
     }
 
     void draw() {
-        const uint32_t now = page().changes;
-        screen.draw(page(), states);
+        const uint32_t now = page().changes + pane().changes;
+        screen.draw(page(), &pane(), states);
         zt::progress(now);                  // z-init 看這個知道我有沒有跟上
     }
     void look() { if (drawing) draw(); }

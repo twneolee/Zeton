@@ -109,6 +109,12 @@ uint8_t Device::config8(uint32_t at) {
     if (at >= info().device.part[svc::Device::Config].length) return 0;
     return *reinterpret_cast<volatile uint8_t*>(part(svc::Device::Config) + at);
 }
+void Device::config8(uint32_t at, uint8_t v) {
+    if (!pci_) *reinterpret_cast<volatile uint8_t*>(base_ + kMmioConfig + at) = v;
+    else if (port_) wr((info().device.msix_count ? 24 : 20) + at, 1, v);
+    else if (at < info().device.part[svc::Device::Config].length) *reinterpret_cast<volatile uint8_t*>(part(svc::Device::Config) + at) = v;
+    fence();
+}
 uint32_t Device::config32(uint32_t at) { // 一個 byte 一個 byte：不管對齊、不管哪一種傳輸
     if (!pci_) return *reinterpret_cast<volatile uint32_t*>(base_ + kMmioConfig + at);
     uint32_t v = 0;

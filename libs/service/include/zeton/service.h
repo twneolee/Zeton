@@ -67,6 +67,7 @@ int acting();                                    // 正在執行第幾份的動�
 struct Terminal { const char* peer; zeton::svc::Term* page; }; // page = nullptr：沒有
 Terminal terminal();                             // 接我的終端機的那支
 Terminal terminal(int n);                        // 由我接的第 n 個終端機
+bool has_pane();                                 // 有螢幕下半的文字頁（<need pane>，而且有畫面）：在 svc::kPaneVa
 void wake(const char* peer);                     // 叫醒它（共用頁裡放了東西）
 // ---- 請 z-init 做（<manage>）。結果的字在 text，下一次呼叫就會蓋掉 ----
 struct Managed { zeton::svc::ManageResult result; uint64_t value; const char* text; uint32_t size; };

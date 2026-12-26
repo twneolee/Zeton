@@ -577,6 +577,7 @@ void timeout(uint32_t ms) {
     g_s[g_acting].timeout_at = g_entering ? sys::now() + g_boot.clock_hz / 1000 * ms : 0;
 }
 static svc::Term* term_page(uint32_t k) { return reinterpret_cast<svc::Term*>(svc::kTermVa + k * 0x1000); }
+bool has_pane() { return g_boot.pane; }
 Terminal terminal() {
     for (uint32_t k = 0; k < peers(); ++k) if (g_boot.peer[k].term == 1) return {g_boot.peer[k].name, term_page(k)};
     return {"", nullptr};

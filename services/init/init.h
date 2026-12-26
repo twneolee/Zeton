@@ -45,7 +45,7 @@ constexpr uint32_t kSelf = abi::kSlotCNode;
 constexpr int kMaxServices = 64;
 static_assert(kMaxServices == int(svc::kMaxServices));
 
-// ---- 權能格（32768 格）：800 以前是核心給的（Untyped）和自我檢查用的，1024–4095 是開機檔，4096 起是核心日誌、序列埠 ----
+// ---- 權能格（65536 格，用到 36864）：800 以前是核心給的（Untyped）和自我檢查用的，1024–4095 是開機檔，4096 起是核心日誌、序列埠 ----
 constexpr uint32_t kSharedUt = 800;       // 4 MB：下面這些東西的記憶體，不屬於任何一隻 z-init
 constexpr uint32_t kEp = 801;             // 主的在這裡收：服務的請求、故障
 constexpr uint32_t kNote = 802;           // 主的訊號：計時器、主控台、服務有事
@@ -55,6 +55,8 @@ constexpr uint32_t kIrq = 805;            // 主控台的中斷線
 constexpr uint32_t kSpareThread = 807;    // 第 0 隻以後用的執行緒物件（見 instance.cpp）
 constexpr uint32_t kLib = 808, kLibPages = 8;    // 共用的直譯器
 constexpr uint32_t kBoard = 816, kBoardPages = 3;    // 看板的文字頁和日誌（board.cpp）
+constexpr uint32_t kPane = kBoard + kBoardPages, kPanePages = kBoardPages; // 螢幕下半的文字頁（<need pane> 的服務寫）
+constexpr uint32_t kPs2Irq = 829;         // PS/2 鍵盤的中斷線（IRQ 1）
 constexpr uint32_t kFbFrames = 16;        // 畫面最多幾格，2 MB 一格
 constexpr uint32_t kDevicePages = 830, kDevicePageCount = 11; // 裝置表 6 頁、切裝置記憶體的紀錄 4 頁、z-devd 回報用的 1 頁（devices.cpp）
 // 裝置的實體位址：要哪一頁才從 Untyped 一路對半切出來（devices.cpp）。第 i 筆紀錄用這兩段的第 i 格
@@ -71,7 +73,7 @@ constexpr uint32_t kOutside = kReply + kMaxServices;            // 每支服務 
 constexpr uint32_t kFlight = kOutside + 4 * kMaxServices;       // 每支服務 svc::kFlightPages 頁：飛行紀錄
 constexpr uint32_t kChannel = kFlight + svc::kFlightPages * kMaxServices, kMaxChannels = 128; // 服務之間的事件通道，一對一個方向一頁
 constexpr uint32_t kDebugCopy = kChannel + kMaxChannels, kDebugCopies = (2 + svc::kFlightPages) * kMaxServices + 64; // 只給 z-debugd 的對映
-constexpr uint32_t kScreenCopy = kDebugCopy + kDebugCopies, kScreenCopies = 64; // 只給 z-gfx 的對映
+constexpr uint32_t kScreenCopy = kDebugCopy + kDebugCopies, kScreenCopies = 160; // 只給 z-gfx 的對映
 constexpr uint32_t kLive = kScreenCopy + kScreenCopies, kLiveEach = 1 + svc::kStagePages; // 除錯工具換上的狀態圖，每支服務一份：一塊 Untyped、切成連續的頁
 constexpr uint32_t kStage = kLive + kMaxServices * kLiveEach;   // z-debugd 交圖過來的地方
 constexpr uint32_t kManage = kStage + svc::kStagePages;         // 每支 <manage> 的服務一頁（svc::Manage）
@@ -87,12 +89,12 @@ constexpr uint32_t kEditCopy = kAddedPage + 1;                    // 改正在�
 constexpr uint32_t kSharedEnd = kEditCopy + 1;
 constexpr uint32_t kServiceSlots = 12288, kSlotsPer = 256;      // 每支服務自己的，到 28672
 static_assert(kSharedEnd <= kServiceSlots && kServiceSlots + kMaxServices * kSlotsPer <= abi::kSlotImage);
-constexpr uint32_t kSlotsPerInstance = 2048;
+constexpr uint32_t kSlotsPerInstance = 4096;
 constexpr uint32_t instance_slots(int me) { return abi::kSlotImage + uint32_t(me) * kSlotsPerInstance; } // 第 0 隻的位置是核心定的
 
 // 每支服務的 256 格
 constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kSceneCopy = 46, kManageCopy = kSceneCopy + svc::kScenePages, kTermCopy = kManageCopy + 1, kOwn = 60; // kTermCopy：每個往來對象一格
-constexpr uint32_t kRegionCopy = 232;     // 驅動：裝置的暫存器（最後 24 格）
+constexpr uint32_t kRegionCopy = 232;     // 驅動：裝置的暫存器（最後 24 格）。<need pane> 的不是驅動，用同一段
 static_assert(kTermCopy + svc::kMaxPeers <= kOwn && kRegionCopy + 24 == kSlotsPer);
 // kServiceNote 不是從它的記憶體切的，重啟時不換：往來對象手上叫醒它的權能才會一直有效
 constexpr uint32_t base(int id) { return kServiceSlots + uint32_t(id) * kSlotsPer; }
@@ -115,6 +117,7 @@ constexpr uint64_t kFbVa = 0x28000000;
 constexpr uint64_t kKlogCtlVa = 0x2A000000;    // 核心日誌環的第一頁
 constexpr uint64_t kStageVa = 0x2A200000;
 constexpr uint64_t kBoardVa = 0x2A100000;
+constexpr uint64_t kPaneVa = 0x2A108000;
 constexpr uint64_t kSceneVa = 0x2A110000;
 constexpr uint64_t kKlogTextVa = 0x2A010000;   // 核心日誌環的內容
 constexpr uint64_t kDevicesVa = 0x2A380000; // 裝置表那 11 頁
@@ -188,12 +191,12 @@ struct Service {                  // services.xml 的一筆
     uint16_t dma;                 // 要幾頁 DMA 記憶體
     int8_t dma_index;             // 第幾支要 DMA 的（kDma）；-1 = 不要
     uint64_t after;               // 這些跑起來以後才啟動
-    uint8_t need;                 // kNeed…
+    uint16_t need;                 // kNeed…
     uint8_t user;                 // <manage user=…>：替誰下命令（User）；0 = 不能用管理端點
     int8_t terminal;              // <send … as="terminal">：誰接它的終端機；-1 = 它不是終端機
     const FileInfo *elf, *statemap, *chart;
 };
-constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedScene = 32, kNeedDevices = 64, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
+constexpr uint16_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedScene = 32, kNeedDevices = 64, kNeedPane = 128, kNeedPs2 = 256, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
 enum User : uint8_t { kNobody, kAdmin, kGuest }; // P15 起由 z-userd 決定有誰；現在固定兩個
 extern Service g_services[kMaxServices];
 extern int g_count;
@@ -323,8 +326,8 @@ void service_forget(int id);      // 移除以後：和沒用過一樣
 uint32_t biggest_ram();           // 最大的一塊 RAM 在哪一格：大塊的東西都從這裡切
 void console_init();
 void take_console();              // 接手以後
-int find_need(uint8_t need);       // 清單上拿這樣東西的服務，不管有沒有在跑；-1 = 沒有
-int service_needing(uint8_t need); // 拿到這樣東西、而且在跑的服務；-1 = 沒有
+int find_need(uint16_t need);       // 清單上拿這樣東西的服務，不管有沒有在跑；-1 = 沒有
+int service_needing(uint16_t need); // 拿到這樣東西、而且在跑的服務；-1 = 沒有
 int console_owner();              // 序列埠交給了哪支服務；-1 = 在自己手上
 inline abi::KlogCtl& klog() { return *reinterpret_cast<abi::KlogCtl*>(kKlogCtlVa); }
 inline abi::HostMail& host_mail() { return *reinterpret_cast<abi::HostMail*>(kKlogCtlVa + abi::HostMail::kOffset); }
@@ -384,6 +387,7 @@ bool devices_finished();          // 找完一輪了
 uint32_t device_rounds();
 // 驅動：替它找裝置、停裝置（§8.5）
 bool drivers_init();              // DMA 記憶體，只切一次
+bool ps2_give(int id);            // <need ps2>
 bool driver_give(int id, Space& sp);
 bool driver_memory(int id);       // 執行中加入的驅動：準備好 DMA 記憶體
 bool driver_free(int id);         // 移除：裝置還給大家。false = 停不下來，那塊記憶體以後都不用
@@ -407,7 +411,7 @@ void board_pen(bool mine);        // true：從現在起自己畫，先整個重
 bool board_drawing();
 uint32_t board_changes();         // 文字頁變到第幾次了
 void board_draw();
-bool board_give(int id, Space& sp); // <need screen>：畫面、文字頁、states.tbl
+bool board_give(int id, Space& sp); // <need screen>：畫面、文字頁、states.tbl；<need pane>：下半的文字頁
 void board_log(const char* s);
 
 // ---- screen.cpp：class screen，畫面現在歸誰 z-screen.scxml ----

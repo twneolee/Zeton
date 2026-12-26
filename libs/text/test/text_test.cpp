@@ -63,23 +63,23 @@ int main(int, char** argv) {
     put(p, 2, "\xE5\xA4z\xFF", kText);           // 壞掉的 UTF-8
     CHECK(p.cell[2][0] == '?' && p.cell[2][1] == 'z' && p.cell[2][2] == '?');
 
-    s.draw(p, t);
+    s.draw(p, nullptr, t);
     auto snapshot = fb;
     auto lit = [&](uint32_t row, uint32_t col) { int n = 0; for (uint32_t y = 0; y < 18; ++y) for (uint32_t x = 0; x < 9; ++x) n += fb[(8 + row * 18 + y) * S + 8 + col * 9 + x] != 0x101418; return n; };
     CHECK(lit(0, 0) && lit(0, 2) && lit(0, 3) && !lit(0, 5) && fb[S * H] == 0xDEADBEEF && fb[W] == 0xDEADBEEF);
     // 只畫有變的字：把畫面塗掉，再畫一次，沒變的不會回來
     std::fill(fb.begin(), fb.end(), 0x101418);
-    s.draw(p, t);
+    s.draw(p, nullptr, t);
     CHECK(!lit(0, 0) && !lit(0, 2));
     put(p, 0, "ab外d", kGood);
-    s.draw(p, t);
+    s.draw(p, nullptr, t);
     CHECK(!lit(0, 0) && !lit(0, 2) && lit(0, 4));
     // 換人畫：重新打開就整個重畫，和一路畫下來的一樣
-    auto fresh = [&] { static Screen n; std::fill(fb.begin(), fb.end(), 0); n.open(fb.data(), W, H, S, 1); n.draw(p, t); };
+    auto fresh = [&] { static Screen n; std::fill(fb.begin(), fb.end(), 0); n.open(fb.data(), W, H, S, 1); n.draw(p, nullptr, t); };
     fresh();
     snapshot = fb;
     s.open(fb.data(), W, H, S, 1);
-    s.draw(p, t);
+    s.draw(p, nullptr, t);
     CHECK(fb == snapshot);
     // 一直亂改內容（含讀到一半的）：一路只畫有變的，最後要和整個重畫一樣，也不能寫到外面
     const char* const bits[] = {"a", "外", " ", "說明", "z-", "→"};
@@ -93,7 +93,7 @@ int main(int, char** argv) {
             p.color[std::rand() % 4] = uint8_t(std::rand());
             p.changes = p.changes + 1;
         }
-        s.draw(p, t);
+        s.draw(p, nullptr, t);
         if (round % 50) continue;
         snapshot = fb;
         fresh();
@@ -104,7 +104,7 @@ int main(int, char** argv) {
     s.open(fb.data(), W, H, S, 0);
     CHECK(fb[0] == 0x181410);
     p.magic = 0; // 還沒準備好的頁：不畫
-    s.draw(p, t);
+    s.draw(p, nullptr, t);
     CHECK(!lit(0, 0) || fb[0] == 0x181410);
     std::printf("text: %d checks ok\n", g_n);
 }

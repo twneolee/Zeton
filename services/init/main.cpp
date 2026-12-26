@@ -54,7 +54,7 @@ bool carve() {
     bool ok = make(s, Type::Untyped, kInstanceBits, kInstance[1].ut) && make(s, Type::Untyped, 22, kSharedUt);
     const Space shared{0, kSharedUt, 0, 0};
     for (uint32_t i = 0; ok && i < kWhereCount; ++i) ok = make(shared, Type::Frame, 12, kWherePages + i);
-    for (uint32_t i = 0; ok && i < kBoardPages; ++i) ok = make(shared, Type::Frame, 12, kBoard + i);
+    for (uint32_t i = 0; ok && i < kBoardPages; ++i) ok = make(shared, Type::Frame, 12, kBoard + i) && make(shared, Type::Frame, 12, kPane + i);
     ok = ok && make(shared, Type::Frame, 12, kImageTable) && make(shared, Type::Frame, 12, kLinksPage) && make(shared, Type::Frame, 12, kAddedPage);
     for (uint32_t i = 0; ok && i < kDevicePageCount; ++i) ok = make(shared, Type::Frame, 12, kDevicePages + i);
     for (uint32_t i = 0; ok && i < kScenePages; ++i) ok = make(shared, Type::Frame, 12, kScenePage + i);

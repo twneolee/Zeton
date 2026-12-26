@@ -634,6 +634,17 @@ void run_irq_caps() {
              call(h2, Method::IrqAck) == Status::BadCap;
     }
     check("interrupt lines are handed out once", ok);
+    // 給 MSI 用的（只有 x86 有）：每次都是不同的；port 的範圍縮小以後就只有那幾個
+    Msg a, b;
+    const uint32_t m1 = g_slot++, m2 = g_slot++, p1 = g_slot++, p2 = g_slot++;
+    if (g_info->arch) ok = call(kControl, Method::GetMsi, m1) == Status::BadOp;
+    else {
+        ok = invoke(&a, kControl, Method::GetMsi, m1) == Status::Ok && invoke(&b, kControl, Method::GetMsi, m2) == Status::Ok && a.mr[0] >> 20 == 0xFEE && a.mr[1] != b.mr[1] && call(kControl, Method::GetMsi, m1) == Status::SlotBusy;
+        ok = ok && call(m1, Method::IrqBind, n, 1) == Status::Ok && call(m1, Method::IrqAck) == Status::Ok && call(kSelfCNode, Method::Delete, m1) == Status::Ok && call(kSelfCNode, Method::Delete, m2) == Status::Ok;
+        ok = ok && call(kSelfCNode, Method::Mint, p1, 0, abi::kSlotIoPort, R, 0x70 | 0x71 << 16) == Status::Ok && call(p1, Method::PortIn, 0x71, 1) == Status::Ok && call(p1, Method::PortIn, 0x71, 2) == Status::BadArg &&
+             call(p1, Method::PortIn, 0x80, 1) == Status::BadArg && call(p1, Method::PortOut, 0x70, 1, 0) == Status::BadRights && call(kSelfCNode, Method::Mint, p2, 0, p1, R, 0x71 | 0x72 << 16) == Status::BadArg;
+    }
+    check("message interrupts and port ranges", ok);
 }
 
 // 優先權降下去就升不回來（不能給比自己高的），所以請另一條執行緒來試，我睡著等它的結果

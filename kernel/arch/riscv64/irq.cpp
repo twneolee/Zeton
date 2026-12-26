@@ -61,6 +61,7 @@ void irq_unmask(uint32_t n) {
     g_enable[n / 32] = g_enable[n / 32] | 1u << (n & 31);
 }
 
+bool msi_message(uint32_t, uint64_t&, uint32_t&) { return false; } // 用 DTB 寫的線
 bool irq_usable(uint32_t n) { return g_prio && n && n < g_sources; }
 
 void irq_enable() { asm volatile("csrsi sstatus, 2"); }

@@ -79,6 +79,15 @@ void irq_unmask(uint32_t gsi) {
 }
 
 bool irq_usable(uint32_t gsi) { return gsi < g_gsis; }
+// I/O APIC 沒用到的向量給 MSI：裝置直接寫 local APIC，沒有線可以遮（irq_mask 什麼都不做），每次都是上緣觸發
+bool msi_message(uint32_t n, uint64_t& addr, uint32_t& data) {
+    if (n < g_gsis || n >= kMaxGsi) return false;
+    const uint32_t id = g_lapic ? lapic_rd(LAPIC_ID) >> 24 : lapic_rd(LAPIC_ID);
+    if (id > 0xFF) return false; // 要中斷重新對映才寫得下
+    addr = 0xFEE00000 | id << 12;
+    data = kGsiBase + n;
+    return true;
+}
 
 void irq_enable() { asm volatile("sti"); }
 void irq_disable() { asm volatile("cli"); }
@@ -100,7 +109,7 @@ void zeton_arch_irq(uint32_t vector) {
     if (vector == kSpurious) return trap::spurious(); // 假中斷不能送 EOI
     if (vector == kTimerVec) trap::timer();
     else {
-        trap::irq(vector >= kGsiBase && vector < kGsiBase + g_gsis ? vector - kGsiBase : kStrayIrq); // 沒有對應的線：韌體留下來、還沒送出的
+        trap::irq(vector >= kGsiBase && vector < kTimerVec ? vector - kGsiBase : kStrayIrq); // 沒有對應的線：韌體留下來、還沒送出的
         trap::irq_done();
     }
     lapic_wr(EOI, 0);

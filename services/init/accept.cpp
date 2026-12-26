@@ -205,8 +205,26 @@ void check_reload() {
     check("a new statechart is checked, swapped in, and kept", ok && until([] { return in(peer, "together"); }, 3000) && status_of(peer).chart_from == 0);
 }
 
+// 找裝置：重找一次不會多出來；每一個都停得下來、也打得開（現在還沒有驅動在用）
+void check_devices() {
+    const int devd = find_service("z-devd");
+    if (devd < 0) return;
+    bool ok = until([] { return devices_finished(); }, 10000);
+    const uint32_t found = device_count();
+    const uint32_t times = device_rounds();
+    restart(devd);
+    ok = ok && until([&] { return device_rounds() > times && in(find_service("z-devd"), "idle"); }, 10000) && device_count() == found;
+    for (uint32_t i = 0; ok && i < found; ++i) {
+        const auto& d = device_at(i);
+        const char* why = "";
+        ok = device_steps(d.stop, d.stops, &why) && device_steps(d.start, d.starts, &why) && device_steps(d.stop, d.stops, &why);
+        if (!ok) Line().s("[z-init] ").s(d.kind).s(": ").s(why).end();
+    }
+    check("devices are found once, and every one of them can be stopped", ok);
+}
+
 void run_services() {
-    table().tried = ~0u; // 前面故意弄壞很多次：先不要讓 AI 換圖，check_ai 才開
+    table().tried = ~0ull; // 前面故意弄壞很多次：先不要讓 AI 換圖，check_ai 才開
     check("a service runs its own statechart in its own address space", idle() && status_of(demo).configuration == 2);
     bool ok = true;
     for (int i = 0; i < 5; ++i) ok = ok && goes(demo, "work", "work") && goes(demo, "back", "idle");
@@ -346,6 +364,7 @@ void run_services() {
     if (dbg >= 0) check_stops();
     check_reload();
     if (gfx >= 0) check_screen();
+    check_devices();
     if (taiji >= 0 && yang >= 0 && yin >= 0) check_ai();
     table().tried = 0;
 }

@@ -192,6 +192,7 @@ void service_teardown(int id) {
     const uint32_t b = base(id);
     call(b + kThread, Method::Suspend);
     debug_take_back(id);
+    devices_take_back(id);
     call(kSelf, Method::Delete, kReply + uint32_t(id));
     for (uint32_t i = kOutsideCopy; i < kServiceNote; ++i) call(kSelf, Method::Delete, b + i); // 不是從它的記憶體切的：一格一格刪
     for (uint32_t i = kSceneCopy; i < kOwn; ++i) call(kSelf, Method::Delete, b + i);
@@ -282,7 +283,7 @@ bool build(int id, uint32_t generation, bool invoked) {
         if (!map_copy(sp, b + kOutsideCopy + i, kOutside + uint32_t(id) * 4 + i, svc::kStatusVa + i * kPage, rights[i])) return false;
     for (uint32_t i = 0; i < svc::kFlightPages; ++i)
         if (!map_copy(sp, b + kFlightCopy + i, kFlight + uint32_t(id) * svc::kFlightPages + i, svc::kFlightVa + i * kPage, R | W)) return false;
-    if (!debug_give(id, sp) || !board_give(id, sp)) return false;
+    if (!debug_give(id, sp) || !board_give(id, sp) || !devices_give(id, sp)) return false;
     for (uint32_t i = 0; s.need & kNeedScene && i < kScenePages; ++i) if (!map_copy(sp, b + kSceneCopy + i, kScenePage + i, svc::kSceneVa + i * kPage, R)) return false;
     if (!map_lib(sp, b + kLibCopy)) return false;
     uint64_t top = svc::kStackTop;
@@ -660,6 +661,7 @@ void step() {
     else if (label == svc::kCallReady) on_ready(id, m);
     else if (label == svc::kCallDebug) on_debug(id, m);
     else if (label == svc::kCallManage) on_manage(id, m);
+    else if (label == svc::kCallDevice) on_device(id, m);
     else { Msg r; r.tag = uint64_t(1) << 32; ipc(Op::Reply, 0, r); }
 }
 

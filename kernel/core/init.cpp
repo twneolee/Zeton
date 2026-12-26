@@ -167,6 +167,26 @@ void give_files(const BootInfo& bi, uint32_t slot, abi::FileInfo* out) {
             at(slot++)->rights = cap::kRead | cap::kGrant;
         }
     }
+    // DTB 也當成一個開機檔，給找裝置的服務看。loader 沒有替它留下來的（還在空的記憶體裡）就不給：內容可能已經被蓋掉
+    uint64_t size = 0;
+    for (uint32_t i = 0; i < bi.memory_region_count; ++i)
+        if (const MemoryRegion& r = bi.memory[i]; r.type == MemoryType::BootModules && bi.dtb >= r.base && bi.dtb < r.base + r.pages * kPageSize) {
+            const auto* p = static_cast<const uint8_t*>(mm::p2v(bi.dtb));
+            size = uint64_t(p[4]) << 24 | uint64_t(p[5]) << 16 | uint64_t(p[6]) << 8 | p[7];
+            if (size > r.base + r.pages * kPageSize - bi.dtb) size = 0;
+        }
+    const uint64_t pages = (size + kPageSize - 1) / kPageSize;
+    if (!pages || pages > 64 || bi.dtb & (kPageSize - 1) || n == abi::kMaxFiles || slot + pages > abi::kSlotFilesEnd) return;
+    abi::FileInfo& f = out[n];
+    for (int k = 0; k < 4; ++k) f.name[k] = "dtb"[k];
+    f.size = size;
+    f.phys = bi.dtb;
+    f.slot = slot;
+    f.pages = uint32_t(pages);
+    for (uint64_t p = 0; p < pages; ++p) {
+        cap::put_root(at(slot), Type::Frame, bi.dtb + p * kPageSize, 12);
+        at(slot++)->rights = cap::kRead | cap::kGrant;
+    }
 }
 // 核心日誌、序列埠、trace 裝置：z-init 轉給 z-debugd。序列埠核心自己也留著，沒有人接手時照樣印
 void give_debug(const BootInfo& bi, abi::InitInfo* info) {

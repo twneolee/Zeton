@@ -20,6 +20,7 @@ constexpr Rule kRules[] = {
     {ManageOp::Ps, "ps", false, false, false},     {ManageOp::State, "state", false, false, true}, {ManageOp::Send, "send", true, true, true},
     {ManageOp::Kill, "kill", true, true, true},    {ManageOp::Restart, "restart", true, false, true}, {ManageOp::Gdb, "gdb", true, true, true},
     {ManageOp::Log, "log", true, false, false},    {ManageOp::Job, "job", false, false, false},    {ManageOp::Cancel, "cancel", false, false, false},
+    {ManageOp::Devices, "dev", false, false, false},
 };
 constexpr int kInit = kMaxServices;  // kill z-init：不是服務，但測試要弄得死
 bool g_die = false;                  // 回覆以後再死
@@ -102,6 +103,45 @@ void show_state(Text& t, int id) {
         t.s(type == scxml::Trace::Event ? "! " : type == scxml::Trace::Error ? "錯誤 " : "> ").safe(e.name, 56);
         const auto* def = type == scxml::Trace::Event && e.body.size ? svc::find_message(msg::kDefs, e.name) : nullptr;
         if (char x[200]; def && svc::format(*def, e.body.b, x, sizeof x)) t.s(" (").s(x).s(")");
+        t.c('\n');
+    }
+}
+const char* class_name(const svc::Device& d) {
+    if (d.kind[0] == 'v') {
+        static const char* const names[] = {"", "網路卡", "磁碟", "序列埠", "亂數", "記憶體調整", "", "", "SCSI 磁碟", "檔案共用", "", "", "", "", "", "", "顯示卡", "", "鍵盤、滑鼠"};
+        uint32_t n = 0;
+        for (const char* p = d.kind + 7; *p; ++p) n = n * 10 + uint32_t(*p - '0');
+        return n < sizeof names / sizeof *names && *names[n] ? names[n] : "virtio";
+    }
+    switch (d.class_code >> 8) {
+    case 0x0101: case 0x0106: case 0x0108: return "磁碟";
+    case 0x0200: case 0x0280: return "網路卡";
+    case 0x0300: case 0x0380: return "顯示卡";
+    case 0x0403: return "音效";
+    case 0x0600: case 0x0601: case 0x0604: return "橋接";
+    case 0x0C03: return "USB 控制器";
+    default: return "其他";
+    }
+}
+void devices(Text& t) { // 不認得的也列：之後要靠這個找驅動
+    if (!devices_finished()) t.s(service_needing(kNeedDevices) < 0 ? "還沒找過：負責找裝置的服務沒有在跑\n" : "還在找……\n");
+    if (!device_count()) { t.s("沒有找到裝置\n"); return; }
+    t.s("種類        在哪裡        編號            中斷\n");
+    for (uint32_t i = 0; i < device_count(); ++i) {
+        const auto& d = device_at(i);
+        auto hex = [&](uint64_t v, int digits) { for (int k = digits; k--;) t.c("0123456789ABCDEF"[v >> (4 * k) & 15]); };
+        Row r(t);
+        const char* what = class_name(d);
+        uint32_t over = 0; // 中文一個字 3 個 byte、2 格寬
+        while (what[over]) ++over;
+        over -= words::width(what);
+        t.s(what); r.pad(12 + over);
+        if (d.bus == svc::Bus::Pci) { t.s("PCI "); hex(d.where >> 16, 2); t.c(':'); hex(d.where >> 11 & 31, 2); t.c('.').d(d.where >> 8 & 7); }
+        else hex(d.where, 9);
+        r.pad(26 + over);
+        t.s(d.kind); r.pad(42 + over);
+        if (d.msix_count) t.s("MSI-X"); else if (d.irq_known) t.d(d.irq); else t.s("不知道");
+        if (!d.stops) t.s("  （沒有驅動）");
         t.c('\n');
     }
 }
@@ -226,6 +266,7 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
     case ManageOp::Restart: return start_restart(t, user, target, number);
     case ManageOp::Gdb: number = svc::number_of_index(uint32_t(target)); return ManageResult::Ok;
     case ManageOp::Log: number = log_text(t, number); return ManageResult::Ok;
+    case ManageOp::Devices: devices(t); return ManageResult::Ok;
     case ManageOp::Job: return job_result(t, user, number, false);
     case ManageOp::Cancel: return job_result(t, user, number, true);
     }

@@ -103,7 +103,10 @@ Status derive(CapSlot* dst, CapSlot* src, uint8_t rights, uint32_t badge, unsign
     if (!src || !dst || src->type == Type::Null) return Status::BadCap;
     // Untyped 有兩份的話，兩邊會切出重疊的物件；PageTable 只能裝在一個地方；Reply 只能用一次；IrqControl 只有一個
     if (src->type == Type::Untyped || src->type == Type::PageTable || src->type == Type::Reply || src->type == Type::IrqControl || src->type == Type::Power) return Status::BadOp;
-    if (badge && (src->badge || (src->type != Type::Endpoint && src->type != Type::Notification))) return Status::BadArg;
+    const uint32_t lo = badge & 0xFFFF, hi = badge >> 16;
+    const bool ports = src->type == Type::IoPort && badge; // 縮小範圍，不是 badge
+    if (ports && (lo > hi || lo < src->object || hi > src->extra)) return Status::BadArg;
+    if (badge && !ports && (src->badge || (src->type != Type::Endpoint && src->type != Type::Notification))) return Status::BadArg;
     if (dst->type != Type::Null) return Status::SlotBusy;
     if (src->depth >= kMaxDepth) return Status::NoMemory;
     dst->object = src->object;
@@ -111,8 +114,9 @@ Status derive(CapSlot* dst, CapSlot* src, uint8_t rights, uint32_t badge, unsign
     dst->rights = src->rights & rights;
     dst->size_bits = src->size_bits;
     dst->flags = src->flags;
-    dst->badge = badge ? badge : src->badge;
+    dst->badge = badge && !ports ? badge : src->badge;
     dst->extra = src->type == Type::Frame ? 0 : src->extra; // 新的 Frame 權能還沒有對映
+    if (ports) { dst->object = lo; dst->extra = hi; }
     dst->aspace = 0;
     insert_child(src, dst);
     return Status::Ok;

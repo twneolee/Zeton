@@ -20,6 +20,7 @@
 #include <stddef.h>
 #include <zeton/fill.h>
 #include <zeton/scxml/api.h>
+#include <zeton/device.h>
 #include <zeton/service_abi.h>
 #include <zeton/state_action.h>
 #include <zeton/statemap.h>
@@ -48,8 +49,12 @@ constexpr uint32_t kIrq = 805;            // 主控台的中斷線
 constexpr uint32_t kSpareThread = 807;    // 第 0 隻以後用的執行緒物件（見 instance.cpp）
 constexpr uint32_t kLib = 808, kLibPages = 8;    // 共用的直譯器
 constexpr uint32_t kBoard = 816, kBoardPages = 3;    // 看板的文字頁和日誌（board.cpp）
-constexpr uint32_t kFb = 830, kFbFrames = 16;    // 畫面，2 MB 一格
-constexpr uint32_t kSplit = 846, kSplitEnd = 900;
+constexpr uint32_t kFbFrames = 16;        // 畫面最多幾格，2 MB 一格
+constexpr uint32_t kDevicePages = 830, kDevicePageCount = 11; // 裝置表 6 頁、切裝置記憶體的紀錄 4 頁、z-devd 回報用的 1 頁（devices.cpp）
+// 裝置的實體位址：要哪一頁才從 Untyped 一路對半切出來（devices.cpp）。第 i 筆紀錄用這兩段的第 i 格
+constexpr uint32_t kMaxSplits = 680;
+constexpr uint32_t kDeviceSplit = 4128, kDeviceFrame = kDeviceSplit + kMaxSplits, kDeviceWindow = kDeviceFrame + kMaxSplits; // 最後 12 格：z-devd 的窗口
+static_assert(kDeviceWindow + svc::kBigWindows + svc::kSmallWindows + 1 <= 8192);
 // 跟服務數量有關的，每一段接著上一段。都不屬於服務自己：它死了還在
 constexpr uint32_t kReply = 8192;                               // 停在停點的服務，它的回覆先存著
 constexpr uint32_t kOutside = kReply + kMaxServices;            // 每支服務 4 頁：狀態、除錯、進、出
@@ -96,6 +101,8 @@ constexpr uint64_t kStageVa = 0x2A200000;
 constexpr uint64_t kBoardVa = 0x2A100000;
 constexpr uint64_t kSceneVa = 0x2A110000;
 constexpr uint64_t kKlogTextVa = 0x2A010000;   // 核心日誌環的內容
+constexpr uint64_t kDevicesVa = 0x2A380000; // 裝置表那 11 頁
+constexpr uint64_t kStepVa = 0x2AA00000;       // 照 Step 做事時，裝置暫存器暫時對映在這裡（小的）；大的在後面 2 MB
 constexpr uint64_t kManageVa = 0x2A300000;     // + 服務編號 × 0x1000
 constexpr uint64_t kFlightVa = 0x2A400000;     // 要看哪支服務的飛行紀錄才對映
 
@@ -164,7 +171,7 @@ struct Service {                  // services.xml 的一筆
     int8_t terminal;              // <send … as="terminal">：誰接它的終端機；-1 = 它不是終端機
     const FileInfo *elf, *statemap, *chart;
 };
-constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedScene = 32, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
+constexpr uint8_t kNeedConsole = 1, kNeedTrace = 2, kNeedKlog = 4, kNeedDebug = 8, kNeedScreen = 16, kNeedScene = 32, kNeedDevices = 64, kNeedDebugd = kNeedConsole | kNeedTrace | kNeedKlog | kNeedDebug;
 enum User : uint8_t { kNobody, kAdmin, kGuest }; // P15 起由 z-userd 決定有誰；現在固定兩個
 extern Service g_services[kMaxServices];
 extern int g_count;
@@ -311,6 +318,18 @@ Where show_where(const char* name, const char* state); // 正在替哪支服務�
 extern "C" [[noreturn]] void zi_spin(uint64_t); // 測試「卡住」用
 
 // ---- board.cpp ----
+// devices.cpp：裝置
+bool devices_map();               // 裝置表的頁，兩隻共用
+struct DeviceFrame { uint32_t slot; unsigned bits; uint64_t base; };
+bool device_frame(uint64_t phys, unsigned bits, DeviceFrame& out); // 蓋住 phys 的那一格；早就切成比較大的，就給大的
+bool devices_give(int id, Space& sp); // <need devices>：z-devd 要的
+void devices_take_back(int id);
+void on_device(int id, const Msg& m);
+uint32_t device_count();
+const svc::Device& device_at(uint32_t i);
+bool devices_finished();          // 找完一輪了
+uint32_t device_rounds();
+bool device_steps(const svc::Step* s, uint32_t n, const char** why); // 照著做；false = 100 ms 內沒停好
 bool board_map();                 // 文字頁。之後 say 的字才會留在看板上
 bool board_open();               // 有畫面可以用嗎（沒有，或核心在用畫面收日誌 = false）
 void board_pen(bool mine);        // true：從現在起自己畫，先整個重畫；false：停筆，只寫文字頁

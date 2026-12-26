@@ -113,6 +113,7 @@ void irq_unmask(uint32_t n) {
     r32(n < 32 && g_sgi ? g_sgi : g_dist, 0x100 + n / 32 * 4) = 1u << (n & 31);
 }
 
+bool msi_message(uint32_t, uint64_t&, uint32_t&) { return false; } // 用 DTB 寫的線
 bool irq_usable(uint32_t n) { return n >= 32 && n < g_lines; } // 0–31 是每顆 CPU 自己的（含計時器）
 
 void irq_enable() { asm volatile("msr daifclr, #2"); }

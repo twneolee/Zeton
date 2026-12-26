@@ -61,6 +61,7 @@ static bool g_step_mode = false;
 void step_mode(bool on) { g_step_mode = on; }
 void irq_mask(uint32_t) {}
 void irq_unmask(uint32_t) {}
+bool msi_message(uint32_t n, uint64_t& a, uint32_t& d) { a = 0xFEE00000; d = n; return n >= 64 && n < 66; }
 bool irq_usable(uint32_t) { return true; }
 void activate_aspace(uint64_t root, uint32_t id) {
     g_active_root = root;

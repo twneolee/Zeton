@@ -10,7 +10,7 @@ spec = importlib.util.spec_from_file_location('test_gdb', f'{ROOT}/scripts/test-
 base = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(base)
 Fail = base.Fail
-SERVICES = ['z-debugd', 'z-gfx', 'z-shell', 'z-taiji', 'z-yang', 'z-yin', 'z-demo', 'z-echo', 'z-old', 'z-peer']
+SERVICES = ['z-debugd', 'z-devd', 'z-gfx', 'z-shell', 'z-taiji', 'z-yang', 'z-yin', 'z-demo', 'z-echo', 'z-old', 'z-peer']
 
 
 def screen(raw):  # 終端機上看到的樣子：\r 加 ESC[K 是把那一行清掉
@@ -55,6 +55,8 @@ def run(arch, out, quick, release):
         got = cmd('help', r'restart <服務>')
         if not got.index('看現在怎樣') < got.index('出問題的時候') < got.index('測試'):
             raise Fail(f'help 沒有分類：\n{got}')
+        # 找到的裝置：x86 有 PCI；ARM 這裡只給 ACPI，本來就找不到；RISC-V 給的是 DTB
+        cmd('dev', r'PCI 00:00\.0 +pci:8086:' if arch.endswith('x86_64') else r'沒有找到裝置' if arch.endswith('aarch64') else r'virtio:2 ')
         cmd('help restart', r'例如：zeton> restart z-gfx')
         # 打錯的命令：提示最像的，不替人執行
         for typo, right in (('resart z-demo', 'restart'), ('sned', 'send'), ('PS', 'ps'), ('hlep', 'help'), ('stat z-demo', 'state'), ('help kil', 'kill')):

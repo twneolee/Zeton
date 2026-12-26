@@ -97,7 +97,7 @@ class loader {
         EFI_FILE_PROTOCOL* root = nullptr;
         BootInfo* bi = nullptr;
         uint64_t entry = 0;
-        Range ranges[2 + kMaxBootModules] = {};
+        Range ranges[3 + kMaxBootModules] = {};
         uint32_t nranges = 0;
         int ebs_attempts = 0;
         LogBox* box = nullptr; // 這次開機的日誌
@@ -222,6 +222,7 @@ class loader {
 #endif
         platform_from_acpi(C.bi->acpi_rsdp, kArchId, p, hart);
         platform_from_dtb(C.bi->dtb, kArchId, p, hart);
+        keep_dtb();
         if (p.console == ConsoleKind::None) { // 表格沒寫：x86 的 COM1 是慣例位址；RISC-V 可以請 SBI 韌體代印
             if constexpr (kArchId == 0) { p.console = ConsoleKind::Pc16550; p.console_base = 0x3F8; p.console_irq = 4; }
             if constexpr (kArchId == 2) p.console = ConsoleKind::Sbi;
@@ -323,6 +324,24 @@ class loader {
         m.name[k] = 0;
         add_range(base, size);
         return &m;
+    }
+
+    // 韌體的 DTB 可能在交出控制權以後就當成空的記憶體：抄一份到 loader 自己的地方。只抄用到的部分（QEMU 的有 1 MB，大半是空的）
+    // 抄不到就留著原來的位址：平台資訊已經讀好了，只是使用者空間不能再看
+    void keep_dtb() {
+        auto* from = reinterpret_cast<const uint8_t*>(C.bi->dtb);
+        auto word = [](const uint8_t* p, uint32_t i) { p += i * 4; return uint64_t(p[0]) << 24 | uint64_t(p[1]) << 16 | uint64_t(p[2]) << 8 | p[3]; };
+        if (!from || word(from, 0) != 0xD00DFEED) return;
+        const uint64_t total = word(from, 1), st = word(from, 2) + word(from, 9), str = word(from, 3) + word(from, 8);
+        const uint64_t size = align_up(st > str ? st : str, 8);
+        if (size < 40 || size > total || size > 256u << 10) return;
+        EFI_PHYSICAL_ADDRESS to = 0;
+        if (EFI_ERROR(C.bs->AllocatePages(AllocateAnyPages, EfiLoaderData, (size + 0xFFF) / 0x1000, &to))) return;
+        auto* d = reinterpret_cast<uint8_t*>(to);
+        for (uint64_t i = 0; i < size; ++i) d[i] = from[i];
+        for (int i = 0; i < 4; ++i) d[4 + i] = uint8_t(size >> (24 - 8 * i)); // 總長改成抄的長度
+        add_range(to, size);
+        C.bi->dtb = to;
     }
 
     // ---------- 上次開機的日誌 ----------

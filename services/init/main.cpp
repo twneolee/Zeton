@@ -55,6 +55,7 @@ bool carve() {
     const Space shared{0, kSharedUt, 0, 0};
     for (uint32_t i = 0; ok && i < kWhereCount; ++i) ok = make(shared, Type::Frame, 12, kWherePages + i);
     for (uint32_t i = 0; ok && i < kBoardPages; ++i) ok = make(shared, Type::Frame, 12, kBoard + i);
+    for (uint32_t i = 0; ok && i < kDevicePageCount; ++i) ok = make(shared, Type::Frame, 12, kDevicePages + i);
     for (uint32_t i = 0; ok && i < kScenePages; ++i) ok = make(shared, Type::Frame, 12, kScenePage + i);
     for (uint32_t i = 0; ok && i < kTablePages; ++i) ok = make(shared, Type::Frame, 12, kTablePage + i);
     for (uint32_t i = 0; ok && i < svc::kStagePages; ++i) ok = make(shared, Type::Frame, 12, kStage + i);
@@ -64,6 +65,7 @@ bool carve() {
 
 bool share_table() {
     if (!map_copy(g_own, 0, abi::kSlotKlog, kKlogCtlVa, R | W)) return false;
+    if (!devices_map()) return false;
     for (uint32_t i = 0; i < kTablePages; ++i) if (!map_copy(g_own, 0, kTablePage + i, kTableVa + i * kPage, R | W)) return false;
     for (uint32_t i = 0; i < kScenePages; ++i) if (!map_copy(g_own, 0, kScenePage + i, kSceneVa + i * kPage, R | W)) return false;
     for (uint32_t i = 0; i < svc::kStagePages; ++i)

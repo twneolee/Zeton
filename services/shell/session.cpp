@@ -13,6 +13,7 @@ struct session::Command { const char* name; ManageOp op; uint8_t args; const cha
 const session::Command session::kCommands[] = {
     {"ps", ManageOp::Ps, 0, "看現在怎樣", "ps", "有哪些服務、在做什麼、重啟過幾次、用了多少記憶體", "ps", ""},
     {"state", ManageOp::State, 1, "", "state <服務>", "它現在在哪個 state、最近收到什麼 event", "state z-gfx", "要看哪一支服務"},
+    {"dev", ManageOp::Devices, 0, "", "dev", "這台電腦有哪些裝置", "dev", ""},
     {"log", ManageOp::Log, 0, "", "log", "最近的日誌，一直印到按 Ctrl+C", "log", ""},
     {"restart", ManageOp::Restart, 1, "出問題的時候", "restart <服務>", "重新啟動；已經放棄的也救得回來", "restart z-gfx", "要重新啟動哪一支服務"},
     {"gdb", ManageOp::Gdb, 1, "", "gdb <服務>", "把這條序列埠借給 gdb 用（只有開發版）", "gdb z-demo", "要看哪一支服務"},

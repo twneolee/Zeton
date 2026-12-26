@@ -12,6 +12,7 @@ namespace zeton::irq {
 constexpr uint32_t kMax = 1024;
 
 cap::Status get(cap::CapSlot* control, uint64_t irq, cap::CapSlot* dst);
+cap::Status get_msi(cap::CapSlot* control, cap::CapSlot* dst, uint64_t& addr, uint32_t& data); // 找一個沒人用的
 cap::Status bind(uint32_t irq, cap::CapSlot* ntfn, uint64_t bits);
 cap::Status ack(uint32_t irq);
 bool fired(uint32_t irq);       // trap::irq 呼叫；false = 沒有交給使用者空間

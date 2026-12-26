@@ -110,7 +110,7 @@ template <uint32_t N> int term_get(const volatile uint8_t (&ring)[N], const vola
 // 回覆 MR1 = ManageResult、MR2 = Manage::text 有幾個字、MR3 = 數字
 constexpr uint32_t kCallManage = 3;
 constexpr uint32_t kManageCheck = 0x100;  // 只檢查能不能做、要不要先問，不做
-enum class ManageOp : uint8_t { Ps = 1, State, Send, Kill, Restart, Gdb, Log, Job, Cancel };
+enum class ManageOp : uint8_t { Ps = 1, State, Send, Kill, Restart, Gdb, Log, Job, Cancel, Devices };
 enum class ManageResult : uint8_t {
     Ok,        // 做了；text 是結果
     Confirm,   // 要先問：text 說會影響什麼，MR3 = 檢查碼，同意以後放在 MR2 再叫一次

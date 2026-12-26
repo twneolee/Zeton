@@ -57,7 +57,7 @@ enum class Method : uint32_t {
     Retype = 1,           // 型別, size_bits, 目的 CNode 的格, 起始格, 個數
     // CNode（被呼叫的是目的那張；要有 W）
     Copy = 16,            // 目的格, 來源 CNode 的格（0 = 自己這張）, 來源格
-    Mint,                 // 同上, 權利, badge
+    Mint,                 // 同上, 權利, badge。IoPort 的 badge 是「第一個 port | 最後一個 << 16」：縮小範圍
     Move,                 // 目的格, 來源 CNode 的格（0 = 自己這張）, 來源格
     Delete,               // 格
     Revoke,               // 格
@@ -91,6 +91,8 @@ enum class Method : uint32_t {
     GetPhys,              // → 實體位址。給模擬器讀 SCXML 原文、之後的驅動做 DMA
     // Power
     Reboot = 88,          // 把日誌收尾（收日誌的開機：整份顯示一遍、記成「正常結束」），然後重開機。會回來就是沒辦法重開
+    // IrqControl
+    GetMsi = 90,          // 目的格 → 要寫進裝置的位址、值。核心分一個沒人用的中斷給 MSI／MSI-X；只有 x86 有，其他回 BadOp
 };
 
 enum class MapKind : uint8_t { Default = 0, WriteCombine = 1 }; // Default：RAM 可快取、裝置不快取

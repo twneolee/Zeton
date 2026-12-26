@@ -66,6 +66,7 @@ int early_console_getc() { return -1; }
 static bool g_line_open[64];
 void irq_mask(uint32_t n) { g_line_open[n] = false; }
 void irq_unmask(uint32_t n) { g_line_open[n] = true; }
+bool msi_message(uint32_t n, uint64_t& a, uint32_t& d) { a = 0xFEE00000; d = n; return n >= 64 && n < 66; }
 bool irq_usable(uint32_t n) { return n && n < 64; }
 void ctx_print(const Context&) {}
 void halt_forever() { std::abort(); }

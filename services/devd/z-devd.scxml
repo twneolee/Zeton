@@ -1,0 +1,18 @@
+<!-- z-devd：找裝置，回報給 z-init；只探測，不給東西（階段二 §8.1，P5） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-devd" initial="tables">
+  <state id="tables"> <!-- 讀表：ACPI 或 DTB 寫了哪些裝置 -->
+    <transition event="done" target="pci"/>
+    <transition event="error.*" target="pci"/> <!-- error.table：表壞了或沒有，只靠 PCI 找 -->
+  </state>
+  <state id="pci"> <!-- 找 PCI：逐一看每個插槽 -->
+    <transition event="done" target="reporting"/>
+    <transition event="error.*" target="reporting"/> <!-- error.pci：沒有 PCI，只報表上的 -->
+  </state>
+  <state id="reporting"> <!-- 回報：種類、位址、中斷、怎麼停下來；一個一個 Call，z-init 收下才報下一個 -->
+    <transition event="done" target="idle"/>
+    <transition event="error.*" target="idle"/> <!-- error.full：z-init 的裝置表滿了，剩下的只寫日誌 -->
+  </state>
+  <state id="idle"> <!-- 睡著：找完了就沒事 -->
+    <transition event="cmd.rescan" target="tables"/> <!-- 要求重找 -->
+  </state>
+</scxml>

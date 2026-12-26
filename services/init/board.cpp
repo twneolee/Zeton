@@ -30,16 +30,9 @@ uint32_t fb_frames() { // 0 = 沒有畫面，或畫面不能用
     return n <= kFbFrames ? n : 0;
 }
 
-// 從裝置的 Untyped 一路對半切，切出蓋住 [lo, hi) 的 2 MB 頁框
-bool cover(uint32_t slot, uint64_t at, unsigned bits, uint64_t lo, uint64_t hi, uint32_t& next, uint32_t& frames) {
-    if (at >= hi || at + (1ull << bits) <= lo) return true;
-    const Space s{0, slot, 0, 0};
-    if (bits == 21) return frames < kFbFrames && make(s, Type::Frame, 21, kFb + frames++);
-    if (next + 2 > kSplitEnd) return false;
-    const uint32_t half = next;
-    next += 2;
-    if (call(slot, Method::Retype, Type::Untyped, bits - 1, kSelf, half, 2) != Status::Ok) return false;
-    return cover(half, at, bits - 1, lo, hi, next, frames) && cover(half + 1, at + (1ull << (bits - 1)), bits - 1, lo, hi, next, frames);
+uint32_t fb_frame(uint32_t i) { // 第 i 格的頁框，第一次用到時才切；0 = 不行
+    DeviceFrame f;
+    return device_frame(fb_low() + (uint64_t(i) << 21), 21, f) && f.bits == 21 ? f.slot : 0;
 }
 
 // 寫一行。每秒 10 次，大多沒變：和上次一樣就不用再拆成字、逐格比
@@ -124,19 +117,10 @@ bool board_open() {
     if (done) return ok;
     done = true;
     if (const FileInfo* f = states_file(); f && !g_states.open(file_data(f), f->size)) say("[z-init] services/states.tbl: damaged, no state list\n");
-    const uint64_t lo = fb_low();
     const uint32_t frames = fb_frames();
     if (!frames) return false;
-    if (table().takeovers == 0) {
-        uint32_t next = kSplit, n = 0;
-        for (uint32_t i = 0; i < g_info->untyped_count; ++i) {
-            const auto& u = g_info->untyped[i];
-            if (u.device && u.size_bits >= 21 && u.base <= g_info->fb_base && g_info->fb_base - u.base < 1ull << u.size_bits) cover(u.slot, u.base, u.size_bits, lo, g_info->fb_base + fb_bytes(), next, n);
-        }
-        if (n != frames) return false;
-    }
     for (uint32_t i = 0; i < frames; ++i)
-        if (!map_copy(g_own, 0, kFb + i, kFbVa + (uint64_t(i) << 21), R | W, 1)) return false;
+        if (const uint32_t f = fb_frame(i); !f || !map_copy(g_own, 0, f, kFbVa + (uint64_t(i) << 21), R | W, 1)) return false;
     Page& p = board().page;
     p.cols = Screen::fit_cols(g_info->fb_width);
     p.rows = Screen::fit_rows(g_info->fb_height);
@@ -158,7 +142,7 @@ bool board_give(int id, Space& sp) {
     svc::ScreenInfo info{};
     if (board_open()) {
         info = {fb_bytes(), g_info->fb_base - fb_low(), g_info->fb_width, g_info->fb_height, g_info->fb_stride, g_info->fb_format, 0};
-        for (uint32_t i = 0; i < fb_frames(); ++i) if (!copy(kFb + i, svc::kFbVa + (uint64_t(i) << 21), R | W, 1)) return false;
+        for (uint32_t i = 0; i < fb_frames(); ++i) if (const uint32_t f = fb_frame(i); !f || !copy(f, svc::kFbVa + (uint64_t(i) << 21), R | W, 1)) return false;
         for (uint32_t i = 0; i < kBoardPages; ++i) if (!copy(kBoard + i, svc::kTextVa + i * kPage, R)) return false;
         if (const FileInfo* f = states_file(); f && f->pages <= kScreenCopies - kFbFrames - kBoardPages) {
             info.states_size = f->size;

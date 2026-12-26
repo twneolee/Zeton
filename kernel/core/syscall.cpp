@@ -137,6 +137,14 @@ Status io_port(const Call& k, Method m) {
 Status irq_op(const Call& k, Method m) {
     if (!(k.target->rights & cap::kWrite)) return Status::BadRights;
     if (k.target->type == Type::IrqControl) {
+        if (m == Method::GetMsi) {
+            uint64_t addr = 0;
+            uint32_t data = 0;
+            CapSlot* to = k.at(k.arg(1));
+            const Status r = to ? irq::get_msi(k.target, to, addr, data) : Status::BadArg;
+            if (r == Status::Ok) { k.ret(1, addr); k.ret(2, data); }
+            return r;
+        }
         CapSlot* dst = k.at(k.arg(2));
         if (m != Method::IrqGet) return Status::BadOp;
         return dst ? irq::get(k.target, k.arg(1), dst) : Status::BadArg;

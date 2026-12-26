@@ -33,6 +33,7 @@ const char* irq_init(const PlatformInfo& p);
 const char* irq_name();                 // 中斷控制器／計時器的名稱（日誌用）
 void irq_mask(uint32_t irq);
 void irq_unmask(uint32_t irq);
+bool msi_message(uint32_t irq, uint64_t& addr, uint32_t& data); // 這個編號可以給 MSI 用：裝置要往哪裡寫什麼。false = 不行
 bool irq_usable(uint32_t irq);          // 有這條線，而且可以交給驅動（不是核心自己的計時器）
 void irq_enable();
 void irq_disable();

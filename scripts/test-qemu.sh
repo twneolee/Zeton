@@ -10,7 +10,7 @@
 #         <架構>-stress       服務重啟 1000 次、<invoke> 1000 次、在隨機的位置弄死主 z-init 300 次（平常是 50、50、20）
 #         <架構>-bothdead     主、備 z-init 都死：kernel 印出兩隻的故障、停住（出貨版重開機）
 #         <架構>-chart        開機檔換一份 z-demo.scxml：用新的；-badchart：缺了程式要的 state，退回內建的；-badxml：services.xml 壞掉，用內建清單
-#         <架構>-many         多 30 支服務，排在最前面（一共 40 支，z-demo 是第 37 支）：編號超過 32 也要一樣對
+#         <架構>-many         多 30 支服務，排在最前面（z-demo 是第 38 支）：編號超過 32 也要一樣對
 #         <架構>-initchart    z-init 自己的兩張圖換成開機檔的；-badinit：換成壞掉的，要退回內建的
 #         <架構>-nokernelchart、-badkernelchart   開機檔沒有 kernel.scxml、讀不懂：用映像裡內建的，一樣開到 idle
 #     init 會從使用者空間印出「ok 編號 - 名稱」，正常開機的情境都要全部通過
@@ -34,7 +34,7 @@ BREW="$(brew --prefix 2>/dev/null || echo /usr/local)/share/qemu"
 fw() { for f in "$@"; do [ -f "$f" ] && { echo "$f"; return; }; done; }
 
 KERNEL_OK='\[kern\] init complete, idle'
-CHECKS=87   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
+CHECKS=89   # z-init 總共檢查幾項：少一項也算失敗（可能是半路換人時漏掉的）
 run() { # 情境
   local name=$1 arch=${1%%-*} log="$OUT/$1.log" esp code vars args want
   esp="$OUT/$name-esp"; rm -rf "$esp" "$log"; cp -r "$ROOT/build/$REL$arch/esp" "$esp" 2>/dev/null || { echo "失敗 $name：沒有 build/$REL$arch/esp"; return 1; }
@@ -163,7 +163,7 @@ PY
   case "$name" in
     *-bothdead) grep -aq 'z-init is gone' "$log" && { [ -n "$REL" ] && [ -n "$gone" ] || grep -aq '\[kern\] halted' "$log"; } && [ "$(grep -ac '\[fault\] thread .*exec\|\[fault\] thread .*write' "$log")" -ge 2 ] || { echo "失敗 $name：兩隻 z-init 都死了，kernel 沒有停住（出貨版：重開機）或沒印出原因"; tail -n 8 "$log"; return 1; } ;;
     *-chart) grep -aq 'z-demo chart: replaced' "$log" && grep -aq '\[z-demo\] replaced chart' "$log" || { echo "失敗 $name：沒有用替換的圖"; return 1; } ;;
-    *-many) grep -aq '\[z-init\] 40 services' "$log" && ! grep -aq 'z-m0.*\(fault\|refused\|no memory\)' "$log" || { echo "失敗 $name：不是 40 支服務，或多的那幾支起不來"; return 1; } ;;
+    *-many) grep -aq '\[z-init\] 41 services' "$log" && ! grep -aq 'z-m0.*\(fault\|refused\|no memory\)' "$log" || { echo "失敗 $name：不是 41 支服務，或多的那幾支起不來"; return 1; } ;;
     *-badchart) grep -aq 'z-demo chart: built-in (missing state: crash)' "$log" || { echo "失敗 $name：缺 state 的圖應該退回內建的"; return 1; } ;;
     *-initchart) grep -aq 'using services/z-init.scxml' "$log" && grep -aq 'using services/z-service.scxml' "$log" || { echo "失敗 $name：z-init 沒有用替換的圖"; return 1; } ;;
     *-badinit) grep -aq 'services/z-init.scxml: .*built-in' "$log" && grep -aq 'services/z-service.scxml: missing state: held; using the built-in' "$log" || { echo "失敗 $name：壞掉的圖應該退回內建的"; return 1; } ;;
@@ -176,6 +176,8 @@ PY
   case "$name" in *-noinit) ;; *)
     if ! grep -aq '\[z-init\] all ok' "$log" || grep -aqE '^not ok|WARNING: running without a standby' "$log" || [ "$(grep -acE '^ok [0-9]+ - ' "$log")" -ne $CHECKS ]; then echo "失敗 $name：init 的自我檢查沒有全過（$log）"; grep -aE '^not ok|WARNING|init' "$log" | tail -n 5; return 1; fi ;;
   esac
+  case "$name" in # 找到幾個裝置：只有 ACPI 的 ARM、RISC-V 找不到（階段二 §8.2）
+    x86_64*|*-dtb*) grep -aqE '\[z-init\] [1-9][0-9]* devices' "$log" || [ "${name#*-}" = noinit ] || { echo "失敗 $name：一個裝置都沒找到"; return 1; } ;; esac
   if ! grep -aqE "$want" "$log"; then echo "失敗 $name：硬體資訊不對"; grep -aE '\[plat\]|platform:' "$log"; echo "  應該符合：$want"; return 1; fi
   [ $keys = bad ] && { echo "失敗 $name：按鍵的中斷沒有走到 z-debugd 或 z-init"; return 1; }
   [ -n "$busy" ] && [ "$busy" -gt 25 ] && { echo "失敗 $name：idle 時還用掉 $busy% CPU，沒有真的睡"; return 1; }

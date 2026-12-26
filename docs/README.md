@@ -17,7 +17,7 @@
 | `實機測試.md` | 用 USB 在真的 PC 上開機、把日誌收回來 |
 | `architecture.md` | 目前程式的架構摘要 |
 | `開發回報.md` | 開發對話回報進度和差異的地方，由討論對話併進設計文件 |
-| `logo/` | logo 的原圖、做好的素材、兩種開機畫面的預覽；`gen_logo.py` 從原圖產生 |
+| `logo/` | logo 的原圖、做好的素材、兩種開機畫面的預覽、開機動畫 `boot.mp4`；`gen_logo.py` 從原圖產生 |
 | `rust-prototype/` | Google AI 對話裡的 Rust 原型，照對話的檔案結構匯出；只供對照（只在這裡） |
 | `diagrams/` | 推演時的流程圖、架構圖（原圖 `.mmd`＋轉成的 `.scxml`） |
 

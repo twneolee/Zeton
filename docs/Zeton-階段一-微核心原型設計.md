@@ -208,7 +208,7 @@ struct PlatformInfo {            // 64 bytes
 - 核心映像 1,572 KB：程式 84、唯讀 28、可寫 1,456。可寫的最大幾項是狀態圖用的 1 MB、頁表 168（暫時 72、正式 96）、`g_root` 81、堆疊 80、日誌 36、畫面上的字 32。
 - 0–640 KB 是空的，但不用：以前 BIOS 放資料的地方。
 - 開機檔一直留著：重啟服務要用原檔。
-- **量的時候發現**：loader 自己的程式（172 KB）沒有還回來，因為 `EfiLoaderCode` 一律標成 `KernelImage`。應該只有核心那一段標 `KernelImage`，其他標 `BootloaderReclaim`。
+- **量的時候發現**：loader 自己的程式（172 KB）沒有還回來，因為 `EfiLoaderCode` 一律標成 `KernelImage`。✅ 已改成只有核心那一段標 `KernelImage`，其他標 `BootloaderReclaim`（`3642ecc`）。Acer 實機改之前也是一樣，172 KB 在 `0x1_4000_0000`。
 
 ## 5. 位址空間
 

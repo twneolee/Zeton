@@ -4,10 +4,10 @@ package chart;
 
 import "zeton/options.proto";
 
-enum Reason {
-  REASON_UNSPECIFIED = 0;
-  REASON_NO_SCREEN = 1;  // 這台沒有螢幕
-  REASON_LOGGING = 2;  // 畫面正在收日誌
+enum fail_reason {
+  FAIL_REASON_UNSPECIFIED = 0;
+  FAIL_REASON_NO_SCREEN = 1;  // 這台沒有螢幕
+  FAIL_REASON_LOGGING = 2;  // 畫面正在收日誌
 }
 
 // 問要看哪一張
@@ -15,5 +15,5 @@ message want {}
 
 // 不能畫
 message failed {
-  Reason reason = 1 [(zeton.bits) = 8];  // 為什麼
+  fail_reason reason = 1 [(zeton.bits) = 8];  // 為什麼
 }

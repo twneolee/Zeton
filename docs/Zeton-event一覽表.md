@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 136 個。
+共 139 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -43,7 +43,7 @@
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
-| `assistd.none` | 助手關著，現在不能問 | — | `z-assistd` | `chat`、`z-prompt`、`z-report` |
+| `assistd.none` | 助手關著，現在不能問 | — | `z-assistd` | `chat`、`z-prompt`、`z-report`、`z-work` |
 | `assistd.written` | 通知寫好了，內容在共用記憶體；只能顯示 | `notice`：哪一則；對不上的不理 | `z-assistd` | `z-report` |
 
 **`cap`**：權能變了（z-init 送給正在跑的服務）
@@ -129,7 +129,7 @@
 | `errand.review` | 請太極看一件會改東西的事；內容放在共用記憶體，固定格式 | `errand`：哪一件<br>`content`：內容的檢查碼 | `z-errand` | `z-review` |
 | `errand.ask` | 要你同意。內容是真正要執行的命令，每 5 秒說一次 | `request`：第幾次問；內容改過就換一個新的，不然會拿到上次的答案<br>`content`：內容的檢查碼 | `z-errand` | `z-win` |
 | `errand.withdraw` | 不用問了 | `request`：哪一件 | `z-errand` | `z-ask` |
-| `errand.result` | 有結果了，細節在共用記憶體 | `errand`：哪一件<br>`kind`：怎麼樣了 | `z-errand` | `z-talk` |
+| `errand.result` | 有結果了，細節在共用記憶體 | `errand`：哪一件<br>`kind`：怎麼樣了 | `z-errand` | `z-talk`、`z-work` |
 
 **`fix`**：z-fix 送的：提案的結果
 
@@ -262,8 +262,8 @@
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `question.query` | 問助手在不在、這個對話做到哪裡 | `talk`：哪一個對話；沒說就是要一個新的 | `chat`、`z-prompt` | `z-assistd`、`z-talk` |
-| `question.asked` | 問一句。每 5 秒再說一次，直到有回答 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題；再說一次用同一個，不會答兩次 | `chat`、`z-prompt` | `z-assistd`、`z-talk` |
-| `question.cancel` | 不問了，正在做的也停下來 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題 | `chat`、`z-prompt` | `z-talk` |
+| `question.asked` | 問一句。每 5 秒再說一次，直到有回答 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題；再說一次用同一個，不會答兩次 | `chat`、`z-prompt`、`z-work` | `z-assistd`、`z-talk` |
+| `question.cancel` | 不問了，正在做的也停下來 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題 | `chat`、`z-prompt`、`z-work` | `z-talk` |
 | `question.close` | 視窗關了，對話存起來 | `talk`：哪一個對話；沒說就是要一個新的 | `chat`、`z-desk` | `z-talk` |
 
 **`report`**：z-report 送的：在桌面報告通知（z-desk 跑的）
@@ -324,9 +324,9 @@
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `talk.ready` | 可以問 | `talk`：哪一個對話；沒說就是要一個新的 | `z-talk` | `chat`、`z-prompt` |
-| `talk.working` | 還在做 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題 | `z-talk` | `chat`、`z-prompt` |
-| `talk.answered` | 有答案了，內容在共用記憶體 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題<br>`kind`：是回答還是反問 | `z-talk` | `chat`、`z-prompt` |
-| `talk.failed` | 答不出來 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題<br>`reason`：為什麼 | `z-talk` | `chat`、`z-prompt` |
+| `talk.working` | 還在做 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題 | `z-talk` | `chat`、`z-prompt`、`z-work` |
+| `talk.answered` | 有答案了，內容在共用記憶體 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題<br>`kind`：是回答還是反問 | `z-talk` | `chat`、`z-prompt`、`z-work` |
+| `talk.failed` | 答不出來 | `talk`：哪一個對話；沒說就是要一個新的<br>`question`：第幾題<br>`reason`：為什麼 | `z-talk` | `chat`、`z-prompt`、`z-work` |
 | `talk.errand` | 請做一件事；命令放在共用記憶體。每 5 秒再說一次 | `errand`：哪一件，一直往上加，重啟也不重來；做過的號碼不再做<br>`times`：開口時 z-shell 是第幾次起來；對不上就不做，回「不確定」 | `z-talk` | `z-errand` |
 | `talk.withdraw` | 不做了 | `errand`：哪一件 | `z-talk` | `z-errand` |
 | `talk.received` | 結果收到了 | `errand`：哪一件 | `z-talk` | `z-errand` |
@@ -400,6 +400,14 @@
 |---|---|---|---|---|
 | `window.close` | 請程式關掉這個視窗 | `window`：哪個視窗 | `z-window` | `chat` |
 | `window.kill` | 人按了「強制結束」 | `app`：哪一支程式，z-appd 給的編號 | `z-window` | `z-app` |
+
+**`work`**：z-work 送的：一件背景工作（z-pland 跑的）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `work.errand` | 請做一步；命令和同意過的是哪一份，放在共用記憶體。每 5 秒再說一次 | `errand`：哪一件，一直往上加，重啟也不重來；做過的號碼不再做<br>`times`：開口時 z-shell 是第幾次起來；對不上就不做，回「不確定」 | `z-work` | `z-errand` |
+| `work.withdraw` | 不做了 | `errand`：哪一件 | `z-work` | `z-errand` |
+| `work.received` | 結果收到了 | `errand`：哪一件 | `z-work` | `z-errand` |
 
 **代號的意思**
 
@@ -670,7 +678,9 @@
 | event | 什麼時候 |
 |---|---|
 | `errand.look` | 只是查看或打開，直接做 |
+| `errand.granted` | 是背景工作，而且在你同意過的那份範圍裡；由 z-init 核對 |
 | `errand.change` | 會改東西 |
+| `owner.gone` | 交代的那支當掉，還沒做的都不做 |
 | `errand.same` | 一樣 |
 | `errand.changed` | 檔案變了，影響的不一樣，從頭再問 |
 | `job.stopped` | 停好了，寫明做到哪裡 |
@@ -930,6 +940,43 @@
 | `error.damaged` | 紀錄壞了：壞的留著給人看，從空的開始；還在出事的下面會再找到 |
 | `alert.found` | 新的一件，開一份 z-notice；同一件事就交給原本那份 |
 | `notice.closed` | 一件結束了，收掉那一份 |
+| `error.write` | 存不進去 |
+
+**`z-plan`**
+
+| event | 什麼時候 |
+|---|---|
+| `plan.waiting` | 新的，或還在等時間 |
+| `plan.ringing` | 響了，你還沒看到；用原本的號碼，不會變成兩則 |
+| `plan.paused` | 暫停中 |
+| `time.later` | 還沒到 |
+| `time.passed` | 已經過了：關機、當掉時錯過的；好幾次的合成一次 |
+| `time.none` | 沒有下一次了 |
+| `error.clock` | 不知道現在幾點 |
+| `clock.changed` | 對好時間了；時鐘被調過，或換了時區 |
+| `plan.removed` | 你刪掉了 |
+| `plan.due` | 時間到了 |
+| `plan.changed` | 你改了時間 |
+| `plan.held` | 你先暫停它 |
+| `plan.resumed` | 你又打開了，從現在往後算 |
+| `plan.remind` | 是提醒；晚了就寫晚多久 |
+| `plan.work` | 是排程的工作 |
+| `plan.skip` | 是錯過的，而且設定寫「錯過就算了」 |
+| `error.write` | 存不進去：工作先不做，等一下再試；提醒照響，不走這條 |
+| `plan.seen` | 你看到了 |
+| `plan.snoozed` | 「晚半小時再說」：多記一次 |
+| `work.started` | 開了，它自己做 |
+| `work.busy` | 上一次的還沒做完，這次跳過，記下來 |
+
+**`z-pland`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.damaged` | 紀錄壞了：壞的留著給人看，讀得懂的照用，跳一則通知說明 |
+| `plan.wanted` | 新的提醒或排程：存好才說「記下了」，開一份 z-plan |
+| `plan.closed` | 一個結束了，收掉那一份 |
+| `work.wanted` | 要做一件工作：同一個排程上次的還沒做完就不再開；不然開一份 z-work |
+| `work.closed` | 一件結束了，收掉那一份，換下一件排隊的；一件結束了，收掉那一份 |
 | `error.write` | 存不進去 |
 
 **`z-power`**
@@ -1256,6 +1303,32 @@
 | event | 什麼時候 |
 |---|---|
 | `wire.wanted` | 有那個檔 |
+
+**`z-work`**
+
+| event | 什麼時候 |
+|---|---|
+| `work.new` | 新的 |
+| `work.doing` | 有一步交出去了，還不知道結果；用原本的號碼再問，不會做兩次 |
+| `work.between` | 上一步做完了，下一步還沒開始；重新排隊 |
+| `work.held` | 暫停中；剛才記下「暫停」；剛才按的是暫停 |
+| `work.asking` | 正在等你決定 |
+| `work.over` | 做完了，還沒報告 |
+| `work.pause` | 剛好按了暫停，先記下來，挑下一步時看；你按了暫停 |
+| `work.cancel` | 不要了，同上；你不要了；本來要暫停，改成不要了，先記下來 |
+| `turn.mine` | 輪到我了 |
+| `step.next` | 有一步可以做 |
+| `step.judge` | 這一步要靠 AI 判斷 |
+| `step.blocked` | 剩下的都要等你決定 |
+| `step.none` | 都做完了 |
+| `error.write` | 存不進去，先不做，等一下再輪；存不進去，等下面那條再試 |
+| `work.dropped` | 剛才記下「不要了」；剛才按的是不要了 |
+| `step.done` | 做好了 |
+| `step.again` | 做不成，而且確定沒做到；換新的號碼再試，最多 3 次 |
+| `step.stuck` | 卡住了：同名、空間不夠、超出範圍、不知道做了沒、試了 3 次；標起來要問你 |
+| `answer.go` | 照你說的做；要多給範圍的，由 z-errand 另外問你同意 |
+| `answer.skip` | 跳過這一步 |
+| `work.resume` | 你按了繼續 |
 
 ## 4. 測試用的
 

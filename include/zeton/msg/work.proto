@@ -1,0 +1,21 @@
+// z-work 送的：一件背景工作（z-pland 跑的）
+syntax = "proto3";
+package work;
+
+import "zeton/options.proto";
+
+// 請做一步；命令和同意過的是哪一份，放在共用記憶體。每 5 秒再說一次
+message errand {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件，一直往上加，重啟也不重來；做過的號碼不再做
+  uint32 times = 2;  // 開口時 z-shell 是第幾次起來；對不上就不做，回「不確定」
+}
+
+// 不做了
+message withdraw {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件
+}
+
+// 結果收到了
+message received {
+  uint32 errand = 1 [(zeton.key) = true];  // 哪一件
+}

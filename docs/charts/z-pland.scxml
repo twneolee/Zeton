@@ -1,0 +1,25 @@
+<!-- z-pland：提醒、排程、背景工作的主圖；每個提醒或排程一份 z-plan，每件背景工作一份 z-work（階段三 §6.4、§6.5，A12a、A13）。不靠 AI；做事一律交給 z-shell 的 z-errand -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-pland" initial="loading">
+  <state id="loading"> <!-- 讀之前設的，每個開一份 z-plan；做到一半的工作每件開一份 z-work -->
+    <transition event="done" target="serving"/>
+    <transition event="error.damaged" target="serving"/> <!-- 紀錄壞了：壞的留著給人看，讀得懂的照用，跳一則通知說明 -->
+    <transition event="error.*" target="unsaved"/> <!-- error.absent：資料分區還沒掛上 -->
+  </state>
+  <state id="serving"> <!-- 服務中：每一步先存好再做 -->
+    <transition event="plan.wanted"/> <!-- 新的提醒或排程：存好才說「記下了」，開一份 z-plan -->
+    <transition event="plan.closed"/> <!-- 一個結束了，收掉那一份 -->
+    <transition event="work.wanted"/> <!-- 要做一件工作：同一個排程上次的還沒做完就不再開；不然開一份 z-work -->
+    <transition event="work.closed"/> <!-- 一件結束了，收掉那一份，換下一件排隊的 -->
+    <transition event="error.write" target="unsaved"/> <!-- 存不進去 -->
+  </state>
+  <state id="unsaved"> <!-- 存不了：設好的提醒照響；不收新的，也不開始新的工作，免得當掉後不見或做兩次 -->
+    <transition event="plan.closed"/> <!-- 一個結束了，收掉那一份 -->
+    <transition event="work.closed"/> <!-- 一件結束了，收掉那一份 -->
+    <transition event="timeout" target="saving"/> <!-- 30 秒了，再試 -->
+  </state>
+  <state id="saving"> <!-- 補存：磁碟上有上次留下的就先合起來，再全部存一次 -->
+    <transition event="done" target="serving"/>
+    <transition event="plan.closed work.closed"/> <!-- 一個結束了，收掉那一份／一件結束了，收掉那一份 -->
+    <transition event="error.*" target="unsaved"/> <!-- error.absent：還是沒有；error.write：存不進去 -->
+  </state>
+</scxml>

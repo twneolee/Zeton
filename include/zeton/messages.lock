@@ -147,3 +147,6 @@ win.power 1:u8:kind
 win.release
 window.close 1:u32:window
 window.kill 1:u32:app
+work.errand 1:u32:errand 2:u32:times
+work.received 1:u32:errand
+work.withdraw 1:u32:errand

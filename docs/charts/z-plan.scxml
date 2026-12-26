@@ -1,0 +1,48 @@
+<!-- z-plan：一個提醒或排程，由 z-pland 跑，每個一份（階段三 §6.4，A12a）。提醒寫在自己的出事頁，由 z-noticed 收、z-report 說，所以 AI 關掉也會響 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-plan" initial="adopt">
+  <state id="adopt"> <!-- 從哪裡開始：新的，還是重啟以前就有的 -->
+    <transition event="plan.waiting" target="aiming"/> <!-- 新的，或還在等時間 -->
+    <transition event="plan.ringing" target="ringing"/> <!-- 響了，你還沒看到；用原本的號碼，不會變成兩則 -->
+    <transition event="plan.paused" target="paused"/> <!-- 暫停中 -->
+  </state>
+  <state id="aiming"> <!-- 算下一次是什麼時候：照當地時間和日曆，不是「再過幾秒」 -->
+    <transition event="time.later" target="waiting"/> <!-- 還沒到 -->
+    <transition event="time.passed" target="firing"/> <!-- 已經過了：關機、當掉時錯過的；好幾次的合成一次 -->
+    <transition event="time.none" target="ended"/> <!-- 沒有下一次了 -->
+    <transition event="error.clock" target="unsure"/> <!-- 不知道現在幾點 -->
+  </state>
+  <state id="unsure"> <!-- 時鐘不能信：Dock 標出來，先不響，也不當成錯過 -->
+    <transition event="clock.changed timeout" target="aiming"/> <!-- 對好時間了／每 30 秒再看一次 -->
+    <transition event="plan.removed" target="ended"/> <!-- 你刪掉了 -->
+  </state>
+  <state id="waiting"> <!-- 等時間到 -->
+    <transition event="plan.due" target="firing"/> <!-- 時間到了 -->
+    <transition event="clock.changed plan.changed" target="aiming"/> <!-- 時鐘被調過，或換了時區／你改了時間 -->
+    <transition event="plan.held" target="paused"/> <!-- 你先暫停它 -->
+    <transition event="plan.removed" target="ended"/> <!-- 你刪掉了 -->
+  </state>
+  <state id="paused"> <!-- 暫停：到了也不響，不算錯過 -->
+    <transition event="plan.resumed" target="aiming"/> <!-- 你又打開了，從現在往後算 -->
+    <transition event="plan.removed" target="ended"/> <!-- 你刪掉了 -->
+  </state>
+  <state id="firing"> <!-- 到了：先存「這一次處理了」，再看是哪一種 -->
+    <transition event="plan.remind" target="ringing"/> <!-- 是提醒；晚了就寫晚多久 -->
+    <transition event="plan.work" target="starting"/> <!-- 是排程的工作 -->
+    <transition event="plan.skip" target="aiming"/> <!-- 是錯過的，而且設定寫「錯過就算了」 -->
+    <transition event="error.write" target="waiting"/> <!-- 存不進去：工作先不做，等一下再試；提醒照響，不走這條 -->
+  </state>
+  <state id="ringing"> <!-- 響：一直留著，直到你看到；要不要打斷你照 z-report 的規則 -->
+    <transition event="plan.seen" target="aiming"/> <!-- 你看到了 -->
+    <transition event="plan.snoozed" target="aiming"/> <!-- 「晚半小時再說」：多記一次 -->
+    <transition event="plan.changed" target="aiming"/> <!-- 你改了時間 -->
+    <transition event="plan.removed" target="ended"/> <!-- 你刪掉了 -->
+  </state>
+  <state id="starting"> <!-- 交給主圖開一份 z-work；要做什麼、准做到哪裡，在你設的時候就同意過 -->
+    <onentry><send event="work.wanted" target="#_parent"/></onentry>
+    <transition event="work.started" target="aiming"/> <!-- 開了，它自己做 -->
+    <transition event="work.busy" target="aiming"/> <!-- 上一次的還沒做完，這次跳過，記下來 -->
+  </state>
+  <final id="ended"> <!-- 結束：收掉這一份 -->
+    <onentry><send event="plan.closed" target="#_parent"/></onentry>
+  </final>
+</scxml>

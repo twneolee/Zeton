@@ -1,0 +1,80 @@
+<!-- z-work：一件背景工作，由 z-pland 跑，每件一份（階段三 §6.5，A13）。整份步驟和範圍在開始前你同意過；這裡只照著一步一步交給 z-errand，超出範圍的它會擋 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-work" initial="adopt">
+  <state id="adopt"> <!-- 從哪裡開始：新的，還是重啟以前做到一半的 -->
+    <transition event="work.new" target="queued"/> <!-- 新的 -->
+    <transition event="work.doing" target="doing"/> <!-- 有一步交出去了，還不知道結果；用原本的號碼再問，不會做兩次 -->
+    <transition event="work.between" target="queued"/> <!-- 上一步做完了，下一步還沒開始；重新排隊 -->
+    <transition event="work.held" target="paused"/> <!-- 暫停中 -->
+    <transition event="work.asking" target="asking"/> <!-- 正在等你決定 -->
+    <transition event="work.over" target="reporting"/> <!-- 做完了，還沒報告 -->
+    <transition event="work.pause work.cancel"/> <!-- 剛好按了暫停，先記下來，挑下一步時看／不要了，同上 -->
+  </state>
+  <state id="queued"> <!-- 排隊：同時最多做 3 件，重啟後先讓做到一半的歸位；用電池時大的先等 -->
+    <transition event="turn.mine" target="stepping"/> <!-- 輪到我了 -->
+    <transition event="work.pause" target="paused"/> <!-- 你按了暫停 -->
+    <transition event="work.cancel" target="reporting"/> <!-- 你不要了 -->
+  </state>
+  <state id="stepping"> <!-- 先看有沒有按暫停或不要了，再挑下一步：跳過卡住的，先做不相關的；先存好是哪一步、什麼號碼 -->
+    <transition event="step.next" target="doing"/> <!-- 有一步可以做 -->
+    <transition event="step.judge" target="judging"/> <!-- 這一步要靠 AI 判斷 -->
+    <transition event="step.blocked" target="asking"/> <!-- 剩下的都要等你決定 -->
+    <transition event="step.none" target="reporting"/> <!-- 都做完了 -->
+    <transition event="limit" target="asking"/> <!-- 時間或花費到上限了 -->
+    <transition event="error.write" target="queued"/> <!-- 存不進去，先不做，等一下再輪 -->
+    <transition event="work.held" target="paused"/> <!-- 剛才記下「暫停」 -->
+    <transition event="work.dropped" target="reporting"/> <!-- 剛才記下「不要了」 -->
+    <transition event="work.pause work.cancel"/> <!-- 剛好按了暫停，先記下來，挑下一步時看／不要了，同上 -->
+  </state>
+  <state id="doing"> <!-- 請 z-shell 做這一步，優先權最低；每 5 秒再說一次，同一個號碼 -->
+    <onentry><send event="work.errand" target="#z-shell"/></onentry>
+    <transition event="errand.result" target="checking"><send event="work.received" target="#z-shell"/></transition> <!-- 有結果了 -->
+    <transition event="peer.down.z-shell" target="checking"/> <!-- z-shell 當掉：這一步不知道做了沒 -->
+    <transition event="timeout" target="doing"/> <!-- 5 秒了，再說一次 -->
+    <transition event="work.pause work.cancel" target="stopping"/> <!-- 你按了暫停／你不要了 -->
+  </state>
+  <state id="judging"> <!-- 請助手判斷：它的回答只當這一步的答案，不能多加步驟；每 5 秒再說一次 -->
+    <onentry><send event="question.asked" target="#z-assistd"/></onentry>
+    <transition event="talk.answered" target="checking"/> <!-- 判斷好了 -->
+    <transition event="talk.working assistd.none talk.failed"/> <!-- 還在想／助手關著，停在這一步等／答不出來，記一次；3 次就送 limit -->
+    <transition event="limit" target="checking"/> <!-- 3 次都答不出來，當成卡住 -->
+    <transition event="timeout" target="judging"/> <!-- 5 秒了，再說一次；助手關著時改成 1 分鐘 -->
+    <transition event="work.pause" target="paused"><send event="question.cancel" target="#z-assistd"/></transition> <!-- 你按了暫停 -->
+    <transition event="work.cancel" target="reporting"><send event="question.cancel" target="#z-assistd"/></transition> <!-- 你不要了 -->
+  </state>
+  <state id="checking"> <!-- 看結果，存起來 -->
+    <transition event="step.done" target="stepping"/> <!-- 做好了 -->
+    <transition event="step.again" target="stepping"/> <!-- 做不成，而且確定沒做到；換新的號碼再試，最多 3 次 -->
+    <transition event="step.stuck" target="stepping"/> <!-- 卡住了：同名、空間不夠、超出範圍、不知道做了沒、試了 3 次；標起來要問你 -->
+    <transition event="work.pause work.cancel"/> <!-- 剛好按了暫停，先記下來，挑下一步時看／不要了，同上 -->
+  </state>
+  <state id="asking"> <!-- 等你決定：寫一則通知，時機照 z-report 的規則；不催，也不自己決定；等的時候位置讓給別件 -->
+    <transition event="answer.go" target="queued"/> <!-- 照你說的做；要多給範圍的，由 z-errand 另外問你同意 -->
+    <transition event="answer.skip" target="queued"/> <!-- 跳過這一步 -->
+    <transition event="work.pause" target="paused"/> <!-- 你按了暫停 -->
+    <transition event="work.cancel" target="reporting"/> <!-- 你不要了 -->
+  </state>
+  <state id="stopping"> <!-- 請它停在完整的一步 -->
+    <onentry><send event="work.withdraw" target="#z-shell"/></onentry>
+    <transition event="errand.result" target="parking"><send event="work.received" target="#z-shell"/></transition> <!-- 停好了，或來不及、已經做完 -->
+    <transition event="peer.down.z-shell" target="parking"/> <!-- z-shell 當掉，當然也停了 -->
+    <transition event="timeout" target="stopping"/> <!-- 5 秒了，再說一次 -->
+    <transition event="work.cancel"/> <!-- 本來要暫停，改成不要了，先記下來 -->
+  </state>
+  <state id="parking"> <!-- 停好了：記下這一步做到哪裡 -->
+    <transition event="work.held" target="paused"/> <!-- 剛才按的是暫停 -->
+    <transition event="work.dropped" target="reporting"/> <!-- 剛才按的是不要了 -->
+    <transition event="work.pause work.cancel"/> <!-- 剛好按了暫停，先記下來，挑下一步時看／不要了，同上 -->
+  </state>
+  <state id="paused"> <!-- 暫停：不占那 3 個位置；重開機也還是暫停 -->
+    <transition event="work.resume" target="queued"/> <!-- 你按了繼續 -->
+    <transition event="work.cancel" target="reporting"/> <!-- 你不要了 -->
+  </state>
+  <state id="reporting"> <!-- 報告：做了什麼、幾個成功、幾個失敗、結果在哪裡；範圍馬上收回 -->
+    <transition event="done" target="ended"/>
+    <transition event="error.write"/> <!-- 存不進去，等下面那條再試 -->
+    <transition event="timeout" target="reporting"/> <!-- 30 秒了，再試 -->
+  </state>
+  <final id="ended"> <!-- 結束：紀錄留 30 天，收掉這一份 -->
+    <onentry><send event="work.closed" target="#_parent"/></onentry>
+  </final>
+</scxml>

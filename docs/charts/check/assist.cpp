@@ -57,7 +57,7 @@ P& pane(int w) { return w == 1 ? prompt : chat[w]; }
 Job* jobof(int request) { for (auto& [n, j] : jobs) if (j.request == request && errands.count(n)) return &j; return nullptr; }
 void out(void* x, int, const char* e, const char* t) {
     Box& b = *static_cast<Box*>(x); const string to = t, ev = e;
-    if (to == "#z-assistd") {
+    if (to == "#z-assistd" || to == "#_owner") {
         if (b.file == "z-report") return lossy(assistd, ev, note);
         if (b.file == "z-errand") { for (auto& [i, p] : talks) if (book[i].pending == b.id) return lossy(p, ev, b.id); return; }
         const int w = b.file == "chat" ? b.id : 1; return lossy(assistd, ev, talkof[w], book[talkof[w]].asked);
@@ -162,7 +162,7 @@ void look() { if (ask) ask->fresh = true; if (report) { if (!visible == in(repor
 void fire(const P& b, const string& e) { if (!b) return; story.push_back(b->name + " <- " + e); post(b, e, -2); sweep(); check(); }
 void crash(int k) {
     static const char* N[] = {"z-assistd", "z-shell", "z-taiji", "z-desk", "chat", "z-win"}; story.push_back(string(N[k]) + " 當掉"); ++total[4];
-    if (k == 0) { assistd.reset(); talks.clear(); hung = false; for (int w = 1; w < 4; ++w) post(pane(w), "peer.down.z-assistd"); post(report, "peer.down.z-assistd"); for (auto& [i, p] : errands) post(p, "peer.down.z-assistd"); }
+    if (k == 0) { assistd.reset(); talks.clear(); hung = false; for (int w = 1; w < 4; ++w) post(pane(w), "peer.down.z-assistd"); post(report, "peer.down.z-assistd"); for (auto& [i, p] : errands) post(p, "owner.gone"); }
     if (k == 1) { shell.reset(); errands.clear(); ++gen; high = 0; for (auto& [i, p] : talks) post(p, "peer.down.z-shell"); }
     if (k == 2) { taiji.reset(); reviews.clear(); for (auto& [i, p] : errands) post(p, "peer.down.z-taiji"); }
     if (k == 3) { prompt.reset(); report.reset(); } if (k == 4) for (int w : {2, 3}) if (chat[w]) { chat[w].reset(); break; }

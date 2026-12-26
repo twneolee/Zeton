@@ -1,6 +1,7 @@
 // z-debugd 的工具：各服務的飛行紀錄，轉進 trace 裝置（模擬器的 SCXML 面板），故障時印出最後幾筆
 #include "debugd.h"
 #include <zeton/flight.h>
+#include <zeton/message_table.h>
 
 namespace {
 // ---- trace 裝置：格式見 zeton/trace.h。核心開機時也寫它，但插不進來：它的那一方是最低優先權；開到 idle 就不寫了 ----
@@ -61,6 +62,15 @@ Next next(uint32_t id, uint64_t& at, Rec& e) { return svc::flight_next(flight(id
 
 } // namespace
 
+static const svc::MessageDef* definition(uint32_t from, const char* event) { // 照送的那支自己說的；出貨版只認得建置時的
+#ifndef ZETON_RELEASE
+    static svc::MessageInfo m;
+    return svc::find_message(msg::kDefs, reinterpret_cast<const uint8_t*>(svc::kAllMessagesVa), kMaxServices, from, event, m);
+#else
+    (void)from;
+    return svc::find_message(msg::kDefs, event);
+#endif
+}
 void trace_chart(uint32_t id, uint64_t phys, uint32_t size) { g_live[id] = {phys, size}; }
 bool forward(uint32_t id) { // true = 還有
     for (int n = 0; n < 256; ++n) { // 一次最多這麼多，別的服務和日誌才輪得到
@@ -80,7 +90,7 @@ bool forward(uint32_t id) { // true = 還有
         else if (type != trace::Type::Error) put(e.r.a, 2);
         if (type == trace::Type::Transition) put(e.r.b, 2);
         if (type == trace::Type::Event || type == trace::Type::Transition || type == trace::Type::Error) puts(e.name, 56);
-        const auto* def = type == trace::Type::Event && e.body.size ? svc::find_message(msg::kDefs, e.name) : nullptr;
+        const auto* def = type == trace::Type::Event && e.body.size ? definition(e.r.b, e.name) : nullptr;
         if (char text[256]; def && svc::format(*def, e.body.b, text, sizeof text)) { put(0, 1); puts(text, sizeof text); } // 帶的內容，照 zeton/msg/*.proto 寫成文字
         commit();
     }

@@ -108,7 +108,7 @@ void show_state(Text& t, int id) {
         t.s(e.r.chart ? "    " : "  ");
         if (e.r.type == svc::kFlightStart) { t.s("（啟動）\n"); continue; }
         t.s(type == scxml::Trace::Event ? "! " : type == scxml::Trace::Error ? "錯誤 " : "> ").safe(e.name, 56);
-        const auto* def = type == scxml::Trace::Event && e.body.size ? svc::find_message(msg::kDefs, e.name) : nullptr;
+        const auto* def = type == scxml::Trace::Event && e.body.size ? message_of(e.r.b, e.name) : nullptr; // 照送的那支自己說的
         if (char x[200]; def && svc::format(*def, e.body.b, x, sizeof x)) t.s(" (").s(x).s(")");
         t.c('\n');
     }

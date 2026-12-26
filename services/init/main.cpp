@@ -57,6 +57,9 @@ bool carve() {
     for (uint32_t i = 0; ok && i < kBoardPages; ++i) ok = make(shared, Type::Frame, 12, kBoard + i) && make(shared, Type::Frame, 12, kPane + i);
     ok = ok && make(shared, Type::Frame, 12, kImageTable) && make(shared, Type::Frame, 12, kLinksPage) && make(shared, Type::Frame, 12, kAddedPage);
     for (uint32_t i = 0; ok && i < kPicturePages + kInitStatusPages; ++i) ok = make(shared, Type::Frame, 12, kPicture + i);
+#ifndef ZETON_RELEASE
+    for (uint32_t i = 0; ok && i < kMessagesPages; ++i) ok = make(shared, Type::Frame, 12, kMessages + i);
+#endif
     for (uint32_t i = 0; ok && i < kDevicePageCount; ++i) ok = make(shared, Type::Frame, 12, kDevicePages + i);
     for (uint32_t i = 0; ok && i < kScenePages; ++i) ok = make(shared, Type::Frame, 12, kScenePage + i);
     for (uint32_t i = 0; ok && i < kTablePages; ++i) ok = make(shared, Type::Frame, 12, kTablePage + i);
@@ -67,7 +70,7 @@ bool carve() {
 
 bool share_table() {
     if (!map_copy(g_own, 0, abi::kSlotKlog, kKlogCtlVa, R | W)) return false;
-    if (!devices_map() || !images_map() || !links_map() || !added_map() || !picture_map()) return false;
+    if (!devices_map() || !images_map() || !links_map() || !added_map() || !picture_map() || !messages_map()) return false;
     for (uint32_t i = 0; i < kTablePages; ++i) if (!map_copy(g_own, 0, kTablePage + i, kTableVa + i * kPage, R | W)) return false;
     for (uint32_t i = 0; i < kScenePages; ++i) if (!map_copy(g_own, 0, kScenePage + i, kSceneVa + i * kPage, R | W)) return false;
     for (uint32_t i = 0; i < svc::kStagePages; ++i)

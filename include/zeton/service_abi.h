@@ -32,6 +32,7 @@ constexpr uint32_t kFlightPages = 4;
 constexpr uint64_t kDebugDirVa = 0x180000, kKlogVa = 0x181000, kConsoleVa = 0x18E000, kTraceVa = 0x18F000;
 constexpr uint64_t kAllStatusVa = 0x51000000;  // + 服務編號 × 0x1000：大家的狀態頁，唯讀
 constexpr uint64_t kAllFlightVa = 0x51100000;  // + 服務編號 × 0x4000：大家的飛行紀錄，唯讀
+constexpr uint64_t kAllMessagesVa = 0x51050000; // + 服務編號 × kMessagesRoom：大家會送的 event（zeton/message_table.h），唯讀，只有開發版
 constexpr uint64_t kAllDebugVa = 0x51200000;  // + 服務編號 × 0x1000：大家的除錯設定頁，可寫
 constexpr uint64_t kWindowVa = 0x1F0000;     // 看目標記憶體的窗口，一格一頁
 constexpr uint32_t kWindows = 2;
@@ -345,7 +346,7 @@ inline void skip_all(EventRing& r) { r.tail = r.head; fence(); }
 struct FlightRec {                    // 後面接 len 個 byte 的名稱，補到 8 的倍數；再接 size 個 byte 的內容（只有 event），也補到 8 的倍數
     uint8_t type;                     // kFlightStart，或 scxml::Trace 的值（2–7）
     uint8_t chart, len, size;         // chart：0 = 主圖，其他是子圖
-    uint16_t a, b;                    // 意思和 scxml::Hooks::trace 相同；Start：a = 1 用替換的圖
+    uint16_t a, b;                    // 意思和 scxml::Hooks::trace 相同；Start：a = 1 用替換的圖；Event：b = 誰送的（服務編號），0 = 自己、z-init 或不知道
     uint64_t time;
 };
 static_assert(sizeof(FlightRec) == 16);

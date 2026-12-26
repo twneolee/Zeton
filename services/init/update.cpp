@@ -74,7 +74,7 @@ const char* unfit(const char* name, Elf e) {
     scxml::Chart* c = scxml::api().create(&arena);
     if (!c || !scxml::api().load(c, reinterpret_cast<const char*>(e.p) + at, size_t(size), &arena, 0, &hooks, &why)) return "裡面的狀態圖讀不懂";
     if (missing_state(e, c)) return "裡面的狀態圖和程式對不起來";
-    return nullptr;
+    return messages_unfit(e);
 }
 } // namespace
 

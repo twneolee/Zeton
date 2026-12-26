@@ -14,6 +14,9 @@ clang++ -std=c++20 -O1 -I"$S/include" "$S/tools/messages/main.cpp" -o "$T/messag
 cmp -s "$L" "$ROOT/include/zeton/messages.lock" || fail "messages.lock 沒有跟著 zeton/msg 更新：建置一次，再一起 commit"
 CXX=clang++; echo 'int main(){}' | clang++ -x c++ -fsanitize=address - -o "$T/probe" 2>/dev/null || CXX=g++ # 有些環境的 clang 沒有附 ASan 執行庫
 $CXX -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$S/include" -I"$T/gen" "$S/tools/messages/test/ring.cpp" -o "$T/ring" && "$T/ring" || fail 通道
+# 每支服務帶的那張表（.zeton.messages）：讀得回來；隨便改壞，讀的一邊都不能讀到外面
+"$T/messages" "$X" --extend "$S/services/extra/newer" --table "$S"/services/*/*.scxml "$S"/services/*/*.cpp "$S"/services/*/*.h -o "$T/all.messages" || fail "產生全部服務的表"
+$CXX -std=c++20 -O1 -g -fsanitize=address,undefined -fno-sanitize-recover=all -I"$S/include" -I"$T/gen" "$S/tools/messages/test/table.cpp" -o "$T/table" && "$T/table" "$T/all.messages" || fail 執行檔帶的定義
 # 有官方的 protoc 就也讀一次（pip install grpcio-tools）：網頁面板、Python 工具以後要用同一份
 if PC=$(command -v protoc) || python3 -c 'import grpc_tools' 2>/dev/null; then
   mkdir "$T/py"; ${PC:-python3 -m grpc_tools.protoc} -I"$S/include" ${PC:+} $([ -n "$PC" ] || python3 -c 'import grpc_tools,os;print("-I"+os.path.dirname(grpc_tools.__file__)+"/_proto")') --python_out="$T/py" "$S"/include/zeton/options.proto "$X"/*.proto && echo "官方 protoc 讀得過" || fail "官方 protoc 讀不過"

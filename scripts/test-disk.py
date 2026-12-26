@@ -336,6 +336,13 @@ def add(arch, out):  # 執行中加入、移除服務（§4.5）
     write('greedy.elf', manifest('<from service="z-peer" send="1"/>', '<manage user="admin"/>'))
     write('device.elf', manifest('<from service="z-demo" send="1" call="1"/>', '<need device="virtio:2" dma="64K"/>'))
     write('driver.elf', manifest('<from service="z-demo" send="1" call="1"/>', '<need device="virtio:4" dma="64K"/>'))  # 亂數裝置：平常沒有人用
+    def events(name, at, *b):  # 改它帶的 event 定義（zeton/message_table.h）：從 name 後面第 at 個 byte 起
+        i = good.index(b'ZMSG\x01')
+        i = good.index(name, i) + len(name) + at
+        return good[:i] + bytes(b) + good[i + len(b):]
+    write('events-long.elf', events(b'ZMSG\x01', 1, 0xFF, 0x07))  # 說自己比較長
+    write('events-over.elf', events(b'number\0', 3, 36))  # 8 bytes 的欄位放在第 36 個 byte：超過 40
+    write('events-old.elf', events(b'number\0', 2, 2))  # 原本的 u64 改成 u32
     image(esp, f'{out}/u.img', b'x' * 1000)
     vm = base.Vm(arch, out, image=f'{out}/u.img', device=KINDS[arch][0][1], extra=[*KINDS[arch][0][2], '-device', 'virtio-rng-pci'])
     try:
@@ -369,12 +376,16 @@ def add(arch, out):  # 執行中加入、移除服務（§4.5）
             for who, ev, there in (('z-extra', 'count', 'heard'), ('z-extra', 'look', 'heard'), ('z-demo', 'ask', 'caught')):
                 cmd(f'send {who} {ev}', r'送出去了')
                 time.sleep(0.2)
-                cmd(f'state {who}', f'在 {there}')
+                got = cmd(f'state {who}', f'在 {there}')
+                if ev == 'count' and 'number_back (value=42, twice=84)' not in got:  # z-peer 的定義比較新：照送的那支印
+                    raise Fail(f'沒有照送的那支的定義印：{got}')
+                if (who, ev) == ('z-extra', 'count') and 'extra.report (step=7, good=1)' not in (got := cmd('state z-peer', r'第 \d+ 代')):
+                    raise Fail(f'z-extra 才有的 event 印不出來：{got}')
                 cmd(f'send {who} back', r'送出去了')
 
         before = restarts()
         for line, want in (('add /boot/new/cut.elf', '不能加：檔案不完整'), ('add /boot/new/none.elf', '沒有這個檔案'), ('add /boot/Zeton/services/z-demo.elf', '沒有帶清單'), ('add /boot/new/high.elf', '優先權太高'),
-                           ('add /boot/new/who.elf', '要叫（call）的服務不存在'), ('add /boot/new/circle.elf', '繞了一圈'), ('add /boot/new/greedy.elf', '只有開機清單能給'), ('add /boot/new/device.elf', '已經給別支服務用了'),
+                           ('add /boot/new/who.elf', '要叫（call）的服務不存在'), ('add /boot/new/events-long.elf', '定義壞掉了'), ('add /boot/new/events-over.elf', '定義壞掉了'), ('add /boot/new/events-old.elf', '它改了 event「number」原本就有的欄位'), ('add /boot/new/circle.elf', '繞了一圈'), ('add /boot/new/greedy.elf', '只有開機清單能給'), ('add /boot/new/device.elf', '已經給別支服務用了'),
                            ('add', '後面要說要加哪個檔案'), ('remove z-gfx', '開機清單裡的，不能移除'), ('remove z-extra', '沒有叫「z-extra」的服務')):
             cmd(line, want)
         cmd('add /boot/new/good.elf', r'要做的話打 yes> ', prompt=False)

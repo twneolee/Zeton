@@ -33,6 +33,9 @@ extern "C" void* memcpy(void* d, const void* s, size_t n) {
 #ifdef ZT_MANIFEST // 不在開機清單裡的服務：要哪些權限，用 add 加入時給使用者看
 asm(".section .zeton.manifest, \"a\"\n .incbin \"" ZT_MANIFEST "\"\n .previous\n");
 #endif
+#ifdef ZT_MESSAGES // 自己會送的 event 長什麼樣子（zeton/message_table.h）；出貨版沒有
+asm(".section .zeton.messages, \"a\"\n .incbin \"" ZT_MESSAGES "\"\n .previous\n");
+#endif
 
 namespace {
 const svc::Boot& g_boot = *reinterpret_cast<const svc::Boot*>(svc::kBootVa);
@@ -290,6 +293,7 @@ void on_trace(void* ctx, int, Trace t, uint16_t a, uint16_t b, const char* text)
     const int s = which(ctx);
     const char* id = t == Trace::Event || t == Trace::Error ? nullptr : scxml::api().state_id(g_s[s].chart, a);
     if (t == Trace::Event) g_now = text >= g_names[0] && text < g_names[0] + sizeof g_names ? g_origin[(text - g_names[0]) / 64] : Origin{};
+    if (t == Trace::Event && g_now.peer >= 0) b = uint16_t(g_boot.peer[g_now.peer].id);
     if (t <= Trace::Exec) fly(uint8_t(t), s, a, b, t == Trace::Enter ? id : text, t == Trace::Event ? g_now.body : Body{}); // 進入的 state 也記名稱：給人看的
     switch (t) {
     case Trace::Event:

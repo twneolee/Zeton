@@ -192,6 +192,10 @@ static bool debug_give(int id, Space& sp) {
             call(kIrq, Method::IrqBind, base(id) + kServiceNote, svc::kBitConsole);
         }
     }
+#ifndef ZETON_RELEASE
+    if (need & kNeedDebug)
+        for (uint32_t k = 0; k < kMessagesPages; ++k) if (!copy(kMessages + k, svc::kAllMessagesVa + k * kPage, R)) return false;
+#endif
     return new_page(sp, svc::kDebugDirVa, R, reinterpret_cast<const uint8_t*>(&dir), sizeof dir);
 }
 
@@ -280,6 +284,7 @@ template <class T, class F> bool edit(int id, uint64_t va, F&& fn) {
 
 bool build(int id, uint32_t generation, bool invoked) {
     const Service& s = g_services[id];
+    messages_publish(id);
     const uint32_t b = base(id);
     Space sp{b + kSpace, b + kUt, b + kOwn, b + kRegionCopy, where_of(id), b};
     if (!make(sp, Type::Thread, 0, b + kThread) || !make(sp, Type::AddressSpace, 0, b + kSpace) || !make(sp, Type::CNode, svc::kSlotBits, b + kCNode)) return false;
@@ -721,6 +726,7 @@ void service_forget(int id) {
         memset(reinterpret_cast<uint8_t*>(kTempVa) + skip, 0, kPage - skip);
         call(g_own.space, Method::Unmap, frame);
     }
+    messages_forget(id);
     entry(id) = Entry{};
     seal(entry(id));
     memset(&scene().e[id], 0, sizeof scene().e[id]);

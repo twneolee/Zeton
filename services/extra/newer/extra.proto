@@ -1,0 +1,9 @@
+// 測試用：只有 z-extra 自己知道的 event。別的服務建置時還沒有它，要靠 z-extra 的執行檔帶著的定義才印得出來（階段二 §4.2）
+syntax = "proto3";
+package extra;
+
+// 做到第幾步
+message report {
+  uint32 step = 1;  // 第幾步
+  bool good = 2;  // 順不順利
+}

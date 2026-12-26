@@ -9,7 +9,10 @@ using namespace zeton;
 class extra {
   public:
     ZT_ENTER(extra, idle) {}
-    ZT_ON(extra, idle, count) { zt::send("z-peer", msg::number{.value = 41}); }
+    ZT_ON(extra, idle, count) {
+        zt::send("z-peer", msg::number{.value = 41});
+        zt::send("z-peer", msg::extra::report{.step = 7, .good = true}); // 別人都沒見過的 event：看面板和 state 印不印得出來
+    }
     ZT_ON(extra, idle, number_back) { if (zt::get<msg::number_back>().value == 42 && zt::same(zt::from(), "z-peer")) zt::post("right"); }
     ZT_ON(extra, idle, look) { // 沒有磁碟也會回答：沒有東西
         static rpc::fsd::list_request q;

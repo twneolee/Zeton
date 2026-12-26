@@ -9,4 +9,7 @@ cmake -S "$ROOT" -B "$OUT" -G Ninja \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_ASM_COMPILER=clang \
   -DZETON_ARCH="$ARCH" -DZETON_RELEASE=$REL
 cmake --build "$OUT"
+if [ $REL = ON ] && grep -rla '\.zeton\.messages' "$OUT/esp" "$OUT/services"; then
+  echo "失敗：出貨版不能帶 event 的定義（.zeton.messages），上面這些有"; exit 1
+fi
 echo "完成：$OUT"

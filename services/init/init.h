@@ -72,7 +72,7 @@ constexpr uint32_t kReply = 8192;                               // 停在停點�
 constexpr uint32_t kOutside = kReply + kMaxServices;            // 每支服務 4 頁：狀態、除錯、進、出
 constexpr uint32_t kFlight = kOutside + 4 * kMaxServices;       // 每支服務 svc::kFlightPages 頁：飛行紀錄
 constexpr uint32_t kChannel = kFlight + svc::kFlightPages * kMaxServices, kMaxChannels = 128; // 服務之間的事件通道，一對一個方向一頁
-constexpr uint32_t kDebugCopy = kChannel + kMaxChannels, kDebugCopies = (2 + svc::kFlightPages) * kMaxServices + 64; // 只給 z-debugd 的對映
+constexpr uint32_t kDebugCopy = kChannel + kMaxChannels, kDebugCopies = (2 + svc::kFlightPages) * kMaxServices + 96; // 只給 z-debugd 的對映
 constexpr uint32_t kScreenCopy = kDebugCopy + kDebugCopies, kScreenCopies = 160; // 只給 z-gfx 的對映
 constexpr uint32_t kLive = kScreenCopy + kScreenCopies, kLiveEach = 1 + svc::kStagePages; // 除錯工具換上的狀態圖，每支服務一份：一塊 Untyped、切成連續的頁
 constexpr uint32_t kStage = kLive + kMaxServices * kLiveEach;   // z-debugd 交圖過來的地方
@@ -89,7 +89,8 @@ constexpr uint32_t kEditCopy = kAddedPage + 1;                    // 改正在�
 constexpr uint32_t kPicture = kEditCopy + 1, kPicturePages = 16;  // 圖形頁（chart.cpp）
 constexpr uint32_t kInitStatusPage = kPicture + kPicturePages, kInitStatusPages = 2; // 自己的圖在哪個 state（svc::InitStatus）
 constexpr uint32_t kStatesCopy = kInitStatusPage + kInitStatusPages, kStatesCopies = 160; // 只給 z-chart 的對映
-constexpr uint32_t kSharedEnd = kStatesCopy + kStatesCopies;
+constexpr uint32_t kMessages = kStatesCopy + kStatesCopies, kMessagesPages = 32; // 每支服務會送的 event（messages.cpp，只有開發版）
+constexpr uint32_t kSharedEnd = kMessages + kMessagesPages;
 constexpr uint32_t kServiceSlots = 12288, kSlotsPer = 256;      // 每支服務自己的，到 28672
 static_assert(kSharedEnd <= kServiceSlots && kServiceSlots + kMaxServices * kSlotsPer <= abi::kSlotImage);
 constexpr uint32_t kSlotsPerInstance = 4096;
@@ -122,6 +123,7 @@ constexpr uint64_t kStageVa = 0x2A200000;
 constexpr uint64_t kBoardVa = 0x2A100000;
 constexpr uint64_t kPaneVa = 0x2A108000;
 constexpr uint64_t kSceneVa = 0x2A110000;
+constexpr uint64_t kMessagesVa = 0x2A180000;   // + 服務編號 × svc::kMessagesRoom
 constexpr uint64_t kKlogTextVa = 0x2A010000;   // 核心日誌環的內容
 constexpr uint64_t kDevicesVa = 0x2A380000; // 裝置表那 11 頁
 constexpr uint64_t kImageTableVa = 0x2A3F0000, kImageVa = 0x2B000000; // 換上去的原檔（update.cpp）
@@ -494,6 +496,20 @@ void life_chart(const char* text, size_t size); // 每支服務那一份 z-servi
 void chart_tick();                // 每 100 ms：寫自己的狀態頁
 uint64_t chart_number(int id);    // 回給 z-shell 的（ManageOp::Chart）；id = kMaxServices 是 z-init
 int chart_next(int from, int by);
+
+// ---- messages.cpp：每支服務自己會送的 event 長什麼樣子，只給人看（開發版才有）----
+#ifndef ZETON_RELEASE
+bool messages_map();
+const char* messages_unfit(Elf e);
+void messages_publish(int id);
+void messages_forget(int id);
+#else
+inline bool messages_map() { return true; }
+inline const char* messages_unfit(Elf) { return nullptr; }
+inline void messages_publish(int) {}
+inline void messages_forget(int) {}
+#endif
+const svc::MessageDef* message_of(uint32_t from, const char* event); // from：誰送的（服務編號），0 = 不知道；沒有 = nullptr
 
 // ---- manage.cpp ----
 void on_manage(int id, const Msg& m); // <manage> 的服務送來的 Call

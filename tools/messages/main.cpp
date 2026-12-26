@@ -2,11 +2,15 @@
 //   zeton-messages <zeton/msg 目錄> --lock <messages.lock> [或 --extend <目錄>] -o <messages.h>
 // messages.lock 進 git，記著已經有的欄位。和它比對：編號、型別、順序不能改，也不能刪，只能在最後面加；加了就把它更新。
 //   event 從定義拿掉可以，但 lock 留著那一行：以後同名的還是要相容。改名（欄位的 name）不影響格式，可以。
+// --table：<zeton/msg 目錄> [--extend <目錄>] --table <一支服務的圖和程式…> -o <表>：它自己會送的 event，放進 ELF 的 .zeton.messages（開發版）
 // --rpc：讀 zeton/rpc/（請求和回覆，Call 用的），產生 rpc.h。可以用 string、repeated、optional，要有 (zeton.max)
-// --extend：測試用。那個目錄裡把已經有的 event 整個重寫一次，最後面多幾個欄位（一支服務用新的定義、另一支用舊的），不看 lock
+// --extend：測試用。那個目錄裡把已經有的 event 整個重寫一次，最後面多幾個欄位（一支服務用新的定義、另一支用舊的），或加全新的 event，不看 lock
 #include "proto.h"
+#include <zeton/message_table.h>
 #include <cstdio>
 #include <map>
+#include <regex>
+#include <set>
 #include <sstream>
 #include <unistd.h>
 
@@ -27,7 +31,11 @@ proto::File parse(const std::string& dir, bool rpc = false) {
 void extend(std::vector<Message>& all, const std::string& dir) {
     for (const auto& m : parse(dir).messages) {
         auto old = std::find_if(all.begin(), all.end(), [&](const Message& o) { return o.event() == m.event(); });
-        if (old == all.end()) { error(m.event() + ": nothing to extend"); continue; }
+        if (old == all.end()) { // 全新的：只有這一支會送
+            if (std::any_of(m.fields.begin(), m.fields.end(), [](const auto& f) { return f.list >= 0; })) error(m.event() + ": a new event here cannot use an enum");
+            all.push_back(m);
+            continue;
+        }
         if (m.fields.size() <= old->fields.size()) { error(m.event() + ": no new field"); continue; }
         for (size_t i = 0; i < old->fields.size(); ++i)
             if (old->fields[i].type != m.fields[i].type || old->fields[i].name != m.fields[i].name || old->fields[i].key != m.fields[i].key || m.fields[i].list >= 0) error(m.event() + ": field " + std::to_string(i + 1) + " is not the same as before");
@@ -154,19 +162,74 @@ std::string generate_rpc(const proto::File& f) {
     o << "} // namespace rpc\n";
     return o.str();
 }
+// 一支服務自己會送的，放進 ELF 的 .zeton.messages（格式見 zeton/message_table.h）。files：它的圖和程式
+//   圖上的 <send event="…">，程式裡寫的 msg::x{…}、fill(msg::x&)。多列了沒關係，只是給人看的
+std::string generate_table(const proto::File& f, const std::vector<std::string>& files) {
+    std::set<std::string> sent; // event 名稱
+    for (const auto& path : files) {
+        std::string s = read(path);
+        if (s.empty()) error(path + ": cannot read it");
+        if (path.ends_with(".scxml")) {
+            for (size_t a; (a = s.find("<!--")) != std::string::npos;) { const size_t e = s.find("-->", a); s.erase(a, e == std::string::npos ? std::string::npos : e + 3 - a); }
+            static const std::regex send("<send\\s[^>]*event\\s*=\\s*\"([^\"]+)\"");
+            for (std::sregex_iterator i(s.begin(), s.end(), send), end; i != end; ++i) sent.insert((*i)[1]);
+        } else {
+            static const std::regex code("msg::([a-z0-9_]+(?:::[a-z0-9_]+)?)\\s*[{&]");
+            for (std::sregex_iterator i(s.begin(), s.end(), code), end; i != end; ++i) {
+                std::string n = (*i)[1];
+                if (const auto c = n.find("::"); c != std::string::npos) n.replace(c, 2, ".");
+                sent.insert(n);
+            }
+        }
+    }
+    std::string out = std::string("ZMSG") + char(zeton::svc::kMessagesVersion);
+    std::string body;
+    int count = 0;
+    static const std::map<std::string, int> types = {{"U8", 0}, {"U16", 1}, {"U32", 2}, {"U64", 3}, {"I32", 4}, {"I64", 5}, {"Bool", 6}}; // zeton::svc::FieldType
+    for (const auto& m : f.messages) {
+        if (m.fields.empty() || !sent.count(m.event())) continue;
+        ++count;
+        int key = 255;
+        for (size_t i = 0; i < m.fields.size(); ++i) if (m.fields[i].key) key = int(i);
+        body += m.event() + '\0' + char(key) + char(m.fields.size());
+        for (const auto& k : m.fields) {
+            const auto* list = k.list < 0 ? nullptr : &f.enums[size_t(k.list)];
+            body += std::string(1, char(types.at(k.type->id))) + char(k.at) + char(list ? list->values.size() : 0) + k.name + '\0';
+            if (list) for (const auto& [n, v] : list->values) body += std::string(1, char(v)) + n.substr(list->name.size() + 1) + '\0';
+        }
+    }
+    const size_t size = body.size() + 8;
+    out += std::string(1, char(count)) + char(size & 255) + char(size >> 8) + body;
+    static zeton::svc::MessageInfo info; // 讀得回來才算
+    zeton::svc::MessageTable t(out.data(), out.size());
+    int read_back = 0;
+    while (t.next(info)) ++read_back;
+    if (!t.good() || read_back != count) error("the table of events cannot be read back (" + std::to_string(size) + " bytes, at most " + std::to_string(zeton::svc::kMessagesRoom) + ")");
+    return out;
+}
 } // namespace
 
 int main(int argc, char** argv) {
     std::string dir, lock, more, out;
-    bool rpc = false;
+    std::vector<std::string> files;
+    bool rpc = false, table = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
         if (a == "--rpc") { rpc = true; continue; }
+        if (a == "--table") { table = true; continue; }
         std::string* to = a == "--lock" ? &lock : a == "--extend" ? &more : a == "-o" ? &out : nullptr;
-        if (!to) dir = a;
+        if (!to) { if (dir.empty()) dir = a; else files.push_back(a); }
         else if (++i < argc) *to = argv[i];
     }
-    if (dir.empty() || out.empty() || lock.empty() == more.empty()) { std::fprintf(stderr, "usage: zeton-messages include/zeton/msg (--lock messages.lock | --extend directory) -o messages.h\n"); return 2; }
+    if (table && !dir.empty() && !out.empty() && lock.empty()) {
+        auto all = parse(dir);
+        if (!more.empty()) extend(all.messages, more);
+        const std::string t = generate_table(all, files);
+        if (g_errors) return 1;
+        std::ofstream(out, std::ios::binary) << t;
+        return 0;
+    }
+    if (dir.empty() || out.empty() || lock.empty() == more.empty() || !files.empty()) { std::fprintf(stderr, "usage: zeton-messages include/zeton/msg (--lock messages.lock | --extend directory) -o messages.h\n"); return 2; }
     if (rpc) {
         const auto f = parse(dir, true);
         if (!g_errors) check_lock(lock, f.messages, "zeton/rpc", f.rpcs);

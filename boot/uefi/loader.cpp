@@ -66,7 +66,7 @@ MemoryType map_type(uint32_t t) {
     case EfiConventionalMemory:
     case EfiBootServicesCode:
     case EfiBootServicesData: return MemoryType::Usable;
-    case EfiLoaderCode: return MemoryType::KernelImage;
+    case EfiLoaderCode: // loader 自己的程式也是這一種；核心那一段看 C.ranges（exit_boot_services）
     case EfiLoaderData: return MemoryType::BootloaderReclaim;
     case EfiACPIReclaimMemory: return MemoryType::AcpiReclaim;
     case EfiACPIMemoryNVS: return MemoryType::AcpiNvs;
@@ -563,15 +563,15 @@ class loader {
             auto* d = reinterpret_cast<EFI_MEMORY_DESCRIPTOR*>(reinterpret_cast<uint8_t*>(map) + off);
             const MemoryType t = map_type(d->Type);
             const uint64_t end = d->PhysicalStart + d->NumberOfPages * 0x1000;
-            for (uint64_t at = d->PhysicalStart; at < end;) { // loader 的資料裡，kernel 要留著的（BootInfo、開機檔）切出來
+            for (uint64_t at = d->PhysicalStart; at < end;) { // loader 要來的記憶體裡，kernel 要留著的（核心、BootInfo、開機檔）切出來
                 uint64_t stop = end;
                 bool keep = false;
-                for (uint32_t i = 0; i < C.nranges && d->Type == EfiLoaderData; ++i) {
+                for (uint32_t i = 0; i < C.nranges && t == MemoryType::BootloaderReclaim; ++i) {
                     const uint64_t from = C.ranges[i].base & ~0xFFFull, to = align_up(C.ranges[i].base + C.ranges[i].size, 0x1000);
                     if (from <= at && at < to) { keep = true; stop = to < end ? to : end; break; }
                     if (from > at && from < stop) stop = from;
                 }
-                put(at, stop, keep ? MemoryType::BootModules : t);
+                put(at, stop, !keep ? t : d->Type == EfiLoaderCode ? MemoryType::KernelImage : MemoryType::BootModules);
                 at = stop;
             }
         }

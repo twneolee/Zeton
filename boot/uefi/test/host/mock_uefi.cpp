@@ -140,6 +140,7 @@ EFI_STATUS EFIAPI GetMemoryMap(UINTN* size, EFI_MEMORY_DESCRIPTOR* map, UINTN* k
     std::vector<D> ds = {{EfiConventionalMemory, 0x1000, 0x9F},
                          {EfiBootServicesData, 0x100000, 0x10},
                          {EfiBootServicesCode, 0x110000, 0x10},
+                         {EfiLoaderCode, 0x7E00000, 0x2B}, // loader 自己的程式
                          {EfiACPIReclaimMemory, 0x7F00000, 0x20},
                          {EfiMemoryMappedIO, 0xFEC00000, 0x1}};
     for (auto& a : g_allocs) ds.push_back({a.type, a.base, a.pages});
@@ -533,6 +534,10 @@ void check_kernel() {
     for (auto& al : g_allocs)
         if (al.type == EfiLoaderCode) kernel_pages += al.pages;
     if (kernel_pages != (hi - lo) / 4096) die("kernel 占 %llu 頁，留下的 EfiLoaderCode 有 %llu 頁", (unsigned long long)(hi - lo) / 4096, (unsigned long long)kernel_pages);
+    uint64_t marked = 0; // loader 自己的程式要還回去：標成 KernelImage 的剛好是核心那一段
+    for (uint32_t i = 0; i < g_bi->memory_region_count; ++i) if (g_bi->memory[i].type == zeton::MemoryType::KernelImage) marked += g_bi->memory[i].pages;
+    if (marked != kernel_pages) die("核心占 %llu 頁，標成 KernelImage 的有 %llu 頁", (unsigned long long)kernel_pages, (unsigned long long)marked);
+    if (!covered(0x7E00000, 0x2B000, zeton::MemoryType::BootloaderReclaim)) die("loader 自己的程式沒有標成 BootloaderReclaim");
     // 韌體表格是空的：x86 用 COM1 慣例位址、RISC-V 退到 SBI、ARM 沒有主控台
     static const zeton::ConsoleKind want[] = {zeton::ConsoleKind::Pc16550, zeton::ConsoleKind::None, zeton::ConsoleKind::Sbi};
     if (g_bi->platform.console != want[ZETON_LOADER_ARCH]) die("主控台種類 %u", unsigned(g_bi->platform.console));

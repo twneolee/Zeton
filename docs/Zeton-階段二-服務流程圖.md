@@ -87,9 +87,10 @@
 | z-gfx | `z-gfx`，和 z-init 跑的 `z-screen` | ✅ P3-3 已做，說明在階段二 §9.1 |
 | z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-agent`；z-init 跑的 `z-fix` | ✅ P3-4、P3-6 已做，說明在階段二 §6.1 |
 | z-shell | `z-shell`，和每個終端機一份的 `z-session` | ✅ P4 已做（鍵盤那一份等 P6），說明在階段二 §7 |
-| z-devd | `z-devd` | P5，說明在階段二 §8.1 |
-| z-blkd | `z-blkd` | P5，§8.6 |
-| z-fsd | `z-fsd`；每顆磁碟 `z-disk`、每個分區 `z-volume` | P5、P12，§9.2 |
+| z-devd | `z-devd` | ✅ P5-2 已做，說明在階段二 §8.1 |
+| z-blkd | `z-blkd` | ✅ P5-3 已做，§8.6 |
+| z-fsd | `z-fsd`；每顆磁碟 `z-disk`、每個分區 `z-volume` | ✅ P5-3 能讀了；寫入、卸載等 P12，§9.2 |
+| z-init 的服務換版 | `z-update` | ✅ P5-4 已做，§4.4 |
 | z-inputd | `z-inputd`；每個鍵盤 `z-keys` | P6，§8.6 |
 | z-nicd | `z-nicd`，每張卡一份 | P7，§8.6 |
 | z-netd | `z-netd`；每張卡 `z-link`、每條連線 `z-tcp` | P7、P11，§9.3、§9.5 |

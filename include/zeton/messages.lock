@@ -39,7 +39,9 @@ noise
 nothing
 number 1:u64:value
 number_back 1:u64:value
+screen.booted
 screen.none
+screen.trouble
 screen.yours
 service.fault 1:u8:service 2:u8:kind
 service.gone 1:u8:service
@@ -48,6 +50,7 @@ service.trap 1:u8:service 2:u8:kind
 service.up 1:u8:service
 session.lock 1:u8:terminal
 session.view 1:u8:service 2:u8:copy 3:u16:top
+splash.query
 taiji.monitor
 taiji.train
 target.done 1:u8:service

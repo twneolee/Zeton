@@ -1,0 +1,8 @@
+// z-splash 送的：正常開機畫面
+syntax = "proto3";
+package splash;
+
+import "zeton/options.proto";
+
+// 問系統開好了沒
+message query {}

@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 54 個。
+共 57 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -109,6 +109,8 @@
 |---|---|---|---|---|
 | `screen.yours` | 給 z-gfx 畫 | — | `z-screen` | `z-gfx` |
 | `screen.none` | 這台沒有螢幕 | — | `z-screen` | `z-gfx` |
+| `screen.booted` | 系統開好了，開機畫面可以收了 | — | `z-gfx`、`z-screen` | `z-gfx`、`z-splash` |
+| `screen.trouble` | 開機出錯，開機畫面要切到訊息模式 | — | `z-gfx`、`z-screen` | `z-gfx`、`z-splash` |
 
 **`service`**：z-service 送的：一支服務的狀況。service.fault 由 z-taiji 轉給值班的
 
@@ -126,6 +128,12 @@
 |---|---|---|---|---|
 | `session.lock` | 鎖定，或換人用 | `terminal`：哪個終端機 | 程式裡 | `z-login` |
 | `session.view` | 要看哪一張流程圖。每次都說完整，漏掉一次沒關係 | `service`：哪一支服務<br>`copy`：它的第幾份圖，1 是主圖<br>`top`：從第幾行開始畫；沒說就跟著現在的 state 捲 | `z-session` | `z-chart` |
+
+**`splash`**：z-splash 送的：正常開機畫面
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `splash.query` | 問系統開好了沒 | — | `z-splash` | `z-screen` |
 
 **`taiji`**：z-taiji 送的：誰值班
 
@@ -440,6 +448,8 @@
 |---|---|
 | `screen.free` | 沒有借出去，或借的那支已經不在 |
 | `screen.busy` | 借給 z-gfx 了，它還在 |
+| `boot.done` | 該起來的服務都起來了 |
+| `boot.failed` | 有服務被放棄，或 30 秒還沒好 |
 | `screen.stalled` | 字變了，1 秒都沒畫（停在停點不算） |
 
 **`z-service`**
@@ -482,6 +492,15 @@
 | `terminal.ready` | 有一個可以用了 |
 | `terminal.lost` | 少了一個，數一數還剩幾個 |
 | `terminals.none` | 一個都不剩 |
+
+**`z-splash`**
+
+| event | 什麼時候 |
+|---|---|
+| `mode.normal` | 正常模式 |
+| `mode.messages` | 選了訊息模式，或已經開完，或 z-gfx 當掉過 |
+| `movie.end` | 播完了 |
+| `key.pressed` | 按了任何鍵，跳過 |
 
 **`z-stick`**
 

@@ -7,3 +7,9 @@ message yours {}
 
 // 這台沒有螢幕
 message none {}
+
+// 系統開好了，開機畫面可以收了
+message booted {}
+
+// 開機出錯，開機畫面要切到訊息模式
+message trouble {}

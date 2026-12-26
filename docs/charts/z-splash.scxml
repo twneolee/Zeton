@@ -1,0 +1,25 @@
+<!-- z-splash：正常開機畫面，由 z-gfx 跑，進 showing 就叫起（設計摘要 §8.3）。動畫的每一格不經過圖 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-splash" initial="choosing">
+  <state id="choosing"> <!-- 看用哪一種：開機選項、z-gfx 是不是第一次啟動 -->
+    <transition event="mode.normal" target="playing"/> <!-- 正常模式 -->
+    <transition event="mode.messages" target="messages"/> <!-- 選了訊息模式，或已經開完，或 z-gfx 當掉過 -->
+  </state>
+  <state id="playing"> <!-- 播動畫：從 loader 畫的那顆星開始；日誌照記，只是不顯示 -->
+    <onentry><send event="splash.query" target="#z-init"/></onentry>
+    <transition event="movie.end key.pressed error.*" target="holding"/> <!-- 播完了／按了任何鍵，跳過／error.movie：沒有動畫檔，或讀不懂 -->
+    <transition event="screen.booted" target="fading"/> <!-- 系統好了，不等播完 -->
+    <transition event="screen.trouble" target="messages"/> <!-- 開機出錯：有服務被放棄，或 30 秒還沒好 -->
+    <transition event="timeout"><send event="splash.query" target="#z-init"/></transition> <!-- 每 1 秒再問一次，免得漏掉 -->
+  </state>
+  <state id="holding"> <!-- 停在 logo：圓一直轉，等系統好 -->
+    <transition event="screen.booted" target="fading"/> <!-- 系統好了 -->
+    <transition event="screen.trouble" target="messages"/> <!-- 開機出錯：有服務被放棄，或 30 秒還沒好 -->
+    <transition event="timeout"><send event="splash.query" target="#z-init"/></transition> <!-- 每 1 秒再問一次，免得漏掉 -->
+  </state>
+  <state id="fading"> <!-- 收尾：半秒內淡到 logo，再淡出 -->
+    <transition event="done" target="finished"/>
+    <transition event="screen.trouble" target="messages"/> <!-- 剛好這時候出錯 -->
+  </state>
+  <state id="finished"/> <!-- 開完了：交給下一個畫面；現在是看板和命令列，以後是登入、桌面 -->
+  <state id="messages"/> <!-- 訊息模式：畫看板和日誌，前面的也看得到；不自己切回動畫 -->
+</scxml>

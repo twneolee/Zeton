@@ -55,4 +55,19 @@ struct Device {
 static_assert(sizeof(Device) % 8 == 0 && sizeof(Device) <= 512);
 struct DevicePage { Device device; };
 
+// ---- 給驅動的（services.xml 的 <need device="…" dma="…"/>）：唯讀的一頁 ----
+enum class IrqKind : uint32_t { Poll, Message, Line }; // Poll：沒有中斷，自己每 10 ms 看一次。Message：把 irq_addr、irq_data 寫進 MSI-X 的那一格
+struct Driver {
+    uint64_t magic;                       // kDriverMagic
+    uint32_t present;                     // 0 = 沒有這種裝置，下面都沒有
+    IrqKind irq;
+    uint64_t irq_addr;
+    uint32_t irq_data, dma_size;
+    uint64_t dma_phys;                    // DMA 記憶體的實體位址（連續的），對映在 kDmaVa
+    uint64_t region_va[kMaxRegions];      // 每一塊暫存器對映在哪裡；0 = 沒有，或是 port（用 kSlotPorts，port 號碼照 Device）
+    Device device;
+};
+constexpr uint64_t kDriverMagic = 0x564952445F54455Aull; // "ZET_DRIV"
+constexpr uint64_t kDriverVa = 0x58000000, kDmaVa = 0x58200000, kRegionVa = 0x59000000; // 暫存器：第 r 塊在 kRegionVa + r × 1 MB
+
 } // namespace zeton::svc

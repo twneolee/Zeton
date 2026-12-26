@@ -16,6 +16,7 @@
 #pragma once
 #include <stdint.h>
 #include <zeton/fill.h>
+#include <zeton/rpc.h>
 #include <zeton/service_abi.h>
 #include <zeton/state_action.h>
 
@@ -36,6 +37,7 @@ void log(const char* text);
 void progress(uint64_t n);            // 告訴 z-init 做到哪裡（Status::progress）
 uint32_t id();                       // 自己的服務編號：從 1 算起，0 是「沒說」。event 裡的 service 也是這個號碼
 uint64_t clock_hz();                 // sys::now() 一秒走多少
+uint32_t generation();               // 第幾次啟動
 const char* event();                 // 正在處理的事件
 // 直接送給別的服務（圖上寫 <send event="…" target="#z-…"/> 也一樣），services.xml 要有 <send to="…"/>。
 // 不等對方；false = 清單上沒有這條、對方來不及收（滿了），或名稱是 done、error、peer 這類結果（只有自己和框架能送）
@@ -69,6 +71,36 @@ void wake(const char* peer);                     // 叫醒它（共用頁裡放�
 // ---- 請 z-init 做（<manage>）。結果的字在 text，下一次呼叫就會蓋掉 ----
 struct Managed { zeton::svc::ManageResult result; uint64_t value; const char* text; uint32_t size; };
 Managed manage(zeton::svc::ManageOp op, const char* arg, uint64_t number = 0, bool check_only = false);
+
+// ---- 請求和回覆（zeton/rpc/*.proto，services.xml 的 <call to="…"/>）：只能由上往下叫 ----
+//   rpc::blkd::transfer_reply a;
+//   if (zt::call<rpc::blkd::read>("z-blkd", {.times = 3, .count = 8, .sector = 0}, a) == zt::Called::Ok) … zt::call_data("z-blkd") …
+// 會等到對方回覆。Absent：對方現在不在（沒有等）；Aborted：做到一半它當掉或被重啟了，做了沒有不知道；Refused：它不認得這個請求
+enum class Called : uint8_t { Ok, Absent, Aborted, Refused };
+Called call(const char* service, uint32_t number, const void* request, uint32_t size, void* reply, uint32_t room);
+template <class R> Called call(const char* service, const typename R::Request& request, typename R::Reply& reply) {
+    reply = {};
+    const Called r = call(service, R::kNumber, &request, R::Request::kSize, &reply, R::Reply::kSize);
+    reply.tidy();
+    return r;
+}
+uint8_t* call_data(const char* service);         // 和它共用的資料區（svc::kCallData 個 byte）；nullptr = 不能叫它
+// 提供的那一邊。fn 一定要 answer 一次，可以晚一點（裝置做完才回）。每個客戶同時最多一個請求，所以 client（第幾個客戶）就認得出是哪個請求
+//   zt::serve<rpc::blkd::read>([](int client, const rpc::blkd::transfer_request& q) { … zt::answer<rpc::blkd::read>(client, {}); });
+void serve(uint32_t number, uint32_t size, void (*fn)(int client, const void* request, void (*user)()), void (*user)());
+template <class R> void serve(void (*fn)(int client, const typename R::Request& request)) {
+    serve(R::kNumber, R::Request::kSize, [](int client, const void* from, void (*user)()) {
+        typename R::Request q{};
+        for (uint32_t i = 0; i < R::Request::kSize; ++i) reinterpret_cast<uint8_t*>(&q)[i] = static_cast<const uint8_t*>(from)[i];
+        q.tidy();
+        reinterpret_cast<void (*)(int, const typename R::Request&)>(user)(client, q);
+    }, reinterpret_cast<void (*)()>(fn));
+}
+void answer(int client, const void* reply, uint32_t size);
+template <class R> void answer(int client, const typename R::Reply& reply) { answer(client, &reply, R::Reply::kSize); }
+uint8_t* client_data(int client);                // 和它共用的資料區
+void on_client_gone(void (*fn)(int client));     // 它死了或重啟過：放掉它拿著的東西
+bool calls(const char* service);                 // 能叫的那支現在在不在
 
 // z-init 送來的事件先給 fn 看，回 true 就不給主圖了
 void on_message(bool (*fn)(const char* event, const zeton::svc::Body& body));

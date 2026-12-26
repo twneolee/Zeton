@@ -180,6 +180,39 @@ bool tell_peer(const char* name, const char* ev, const Body& body) {
     return false; // 清單上沒有這條
 }
 
+// ---- 請求和回覆 ----
+struct Served { uint32_t size; void (*fn)(int, const void*, void (*)()); void (*user)(); } g_served[16]; // 照 rpc 的編號
+void (*g_client_gone)(int) = nullptr;
+bool g_waiting[svc::kMaxClients];                  // 還沒回覆
+uint32_t g_clients_seen[svc::kMaxClients];
+uint32_t clients() { return g_boot.client_count <= svc::kMaxClients ? g_boot.client_count : 0; }
+uint8_t* window(uint64_t va, uint32_t k) { return reinterpret_cast<uint8_t*>(va + uint64_t(k) * svc::kCallPages * 4096); }
+void look_at_clients() {
+    for (uint32_t k = 0; k < clients(); ++k) {
+        const uint32_t now = g_debug.clients[k], before = g_clients_seen[k];
+        if (now == before) continue;
+        g_clients_seen[k] = now;
+        if (!before) continue;
+        if (now >> 1 == before >> 1 && now & 1) continue;
+        g_waiting[k] = false; // 等著的那一個跟著它不見了，核心已經把回覆的權能收走
+        if (g_client_gone) g_client_gone(int(k));
+    }
+}
+void take_call(uint32_t badge, const sys::Msg& m) {
+    const uint32_t client = badge - 1, number = uint32_t(m.tag >> 32), size = m.mr[0] <= 4096 ? uint32_t(m.mr[0]) : 0;
+    look_at_clients(); // 它可能剛重啟：先放掉上一代的
+    sys::Msg r;
+    r.tag = uint64_t(1) << 32;
+    if (client >= clients() || number >= 16 || !g_served[number].fn || g_waiting[client]) { sys::ipc(abi::Op::Reply, 0, r); return; }
+    r.mr[0] = svc::kSlotReply + client;
+    if (sys::ipc(abi::Op::SaveReply, 0, r) != abi::Status::Ok) return;
+    g_waiting[client] = true;
+    alignas(8) static uint8_t copy[4096]; // 先抄出來：對方還能改那一頁
+    const Served& s = g_served[number];
+    for (uint32_t i = 0; i < s.size; ++i) copy[i] = i < size ? static_cast<const volatile uint8_t*>(window(svc::kServeVa, client))[i] : 0;
+    s.fn(int(client), copy, s.user);
+}
+
 // ---- 停點：在這個函式裡故障，z-init 就知道是停點，不是當掉 ----
 [[gnu::noinline]] void stop_here(Stop kind) {
     g_status.stopped = kind;
@@ -498,6 +531,7 @@ void post_to(int s, const char* ev) { if (s >= 0 && s < kSessions) ::post_to(s, 
 int acting() { return g_acting; }
 uint32_t id() { return g_boot.id; }
 uint64_t clock_hz() { return g_boot.clock_hz; }
+uint32_t generation() { return g_boot.generation; }
 bool in(int s, const char* state) { return s >= 0 && s < kSessions && g_s[s].chart && scxml::api().is(g_s[s].chart, state); }
 bool to_init(const char* ev, const Body& body) { return tell_init(RingOp::ToInit, body, ev); }
 void on_message(bool (*fn)(const char*, const Body&)) { g_take = fn; }
@@ -581,6 +615,43 @@ void poll(void (*fn)(), uint32_t ms) {
     g_poll_every = g_boot.clock_hz / 1000 * ms;
     if (g_poll_at > sys::now() + g_poll_every) g_poll_at = sys::now() + g_poll_every; // 改快：不等原來那一次
 }
+static int callee(const char* service) {
+    for (uint32_t k = 0; k < g_boot.call_count && k < svc::kMaxCalls; ++k) if (eq(g_boot.call[k].name, service)) return int(k);
+    return -1;
+}
+bool calls(const char* service) { const int k = callee(service); return k >= 0 && g_debug.calls[k] & 1; }
+uint8_t* call_data(const char* service) { const int k = callee(service); return k < 0 ? nullptr : window(svc::kCallVa, uint32_t(k)) + 4096; }
+Called call(const char* service, uint32_t number, const void* request, uint32_t size, void* reply, uint32_t room) {
+    const int k = callee(service);
+    if (k < 0) return Called::Refused;
+    if (!(g_debug.calls[k] & 1)) return Called::Absent;
+    auto* page = static_cast<volatile uint8_t*>(window(svc::kCallVa, uint32_t(k)));
+    for (uint32_t i = 0; i < size; ++i) page[i] = static_cast<const uint8_t*>(request)[i];
+    svc::fence();
+    sys::Msg m;
+    m.tag = uint64_t(number) << 32 | 1;
+    m.mr[0] = size;
+    const auto s = sys::ipc(abi::Op::Call, svc::kSlotCall + uint32_t(k), m);
+    if (s != abi::Status::Ok) return Called::Aborted;
+    if (m.tag >> 32) return Called::Refused;
+    for (uint32_t i = 0; i < room && i < m.mr[0]; ++i) static_cast<uint8_t*>(reply)[i] = page[i];
+    return Called::Ok;
+}
+void serve(uint32_t number, uint32_t size, void (*fn)(int, const void*, void (*)()), void (*user)()) { if (number < 16) g_served[number] = {size, fn, user}; }
+uint8_t* client_data(int client) { return window(svc::kServeVa, uint32_t(client)) + 4096; }
+void answer(int client, const void* reply, uint32_t size) {
+    if (client < 0 || uint32_t(client) >= clients() || !g_waiting[client]) return;
+    g_waiting[client] = false;
+    auto* page = static_cast<volatile uint8_t*>(window(svc::kServeVa, uint32_t(client)));
+    for (uint32_t i = 0; i < size; ++i) page[i] = static_cast<const uint8_t*>(reply)[i];
+    svc::fence();
+    sys::Msg m;
+    m.tag = 1;
+    m.mr[0] = size;
+    sys::ipc(abi::Op::Reply, svc::kSlotReply + uint32_t(client), m); // 它已經死了：那一格早就空了
+}
+void on_client_gone(void (*fn)(int)) { g_client_gone = fn; }
+
 const char* event() { return g_status.event; }
 const char* from() { return g_now.peer >= 0 ? g_boot.peer[g_now.peer].name : ""; }
 const Body& body() { return g_now.body; }
@@ -611,6 +682,7 @@ int run(void* self) {
     for (;;) {
         ++g_status.beats;
         look_at_peers();
+        look_at_clients();
         drain();
         drain_peers();
         run_charts();
@@ -628,8 +700,10 @@ int run(void* self) {
         if (next && next != armed) sys::call(svc::kSlotThread, abi::Method::SetTimer, next, svc::kBitTimer);
         armed = next;
         sys::Msg m;
-        sys::ipc(abi::Op::Recv, svc::kSlotNote, m);
-        if (m.mr[0] & svc::kBitTimer) armed = 0; // 響過就沒了
+        uint32_t badge = 0;
+        sys::ipc(abi::Op::Recv, clients() ? svc::kSlotServe : svc::kSlotNote, m, &badge); // 有人會叫：在端點上等，自己的訊號也會來
+        if (clients() && uint32_t(m.tag >> 32) != abi::kLabelSignal) { if (badge) take_call(badge, m); }
+        else if (m.mr[0] & svc::kBitTimer) armed = 0; // 響過就沒了
     }
 }
 } // namespace zt

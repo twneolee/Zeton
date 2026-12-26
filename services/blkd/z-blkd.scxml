@@ -1,0 +1,30 @@
+<!-- z-blkd：磁碟驅動，virtio（階段二 §8.6，P5） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-blkd" initial="probing">
+  <state id="probing"> <!-- 認裝置：先重設，看種類和版本，談好功能 -->
+    <transition event="done" target="queueing"/>
+    <transition event="error.absent" target="absent"/> <!-- 沒有這種裝置 -->
+    <transition event="error.*" target="resetting"/> <!-- error.device：裝置沒照規定回應 -->
+  </state>
+  <state id="queueing"> <!-- 建佇列：排好記憶體，告訴裝置可以開始 -->
+    <transition event="done" target="ready"/>
+    <transition event="error.*" target="resetting"/> <!-- error.device：裝置不收這個佇列 -->
+  </state>
+  <state id="ready"> <!-- 可以讀寫：請求用 Call 進來，不經過圖 -->
+    <onentry><send event="disk.ready" target="#z-fsd"/></onentry>
+    <transition event="disk.query"><send event="disk.ready" target="#z-fsd"/></transition> <!-- z-fsd 問好了沒 -->
+    <transition event="device.error" target="resetting"/> <!-- 裝置說它壞了，或一個請求 5 秒沒做完 -->
+  </state>
+  <state id="resetting"> <!-- 重設裝置：沒做完的請求回 Aborted，算次數 -->
+    <onentry><send event="disk.lost" target="#z-fsd"/></onentry>
+    <transition event="done" target="probing"/>
+    <transition event="limit error.*" target="broken"/> <!-- 30 秒內超過 3 次／停不下來 -->
+  </state>
+  <state id="broken"> <!-- 不能用：請求都回錯誤，等人重啟這支服務 -->
+    <onentry><send event="disk.none" target="#z-fsd"/></onentry>
+    <transition event="disk.query"><send event="disk.none" target="#z-fsd"/></transition> <!-- z-fsd 問好了沒 -->
+  </state>
+  <state id="absent"> <!-- 沒有裝置：請求都回錯誤，不算故障 -->
+    <onentry><send event="disk.none" target="#z-fsd"/></onentry>
+    <transition event="disk.query"><send event="disk.none" target="#z-fsd"/></transition> <!-- z-fsd 問好了沒 -->
+  </state>
+</scxml>

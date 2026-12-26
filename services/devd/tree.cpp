@@ -58,6 +58,7 @@ Node g_node[kMaxDepth];
 struct Controller { uint32_t phandle, acells, icells; bool gic; }; // 中斷控制器：interrupt-map 每一筆多長要看它
 Controller g_controller[8];
 uint32_t g_controllers;
+bool g_coherent; // 沒寫的時候：RISC-V 是一致的，ARM 不是
 
 template <class F> bool walk(F&& on_end) { // on_end(深度)：節點的屬性都讀到了
     int depth = -1;
@@ -123,7 +124,7 @@ void virtio_mmio(const Node& n, const Node& up) {
     d->vendor = uint16_t(reg(12));
     d->device = uint16_t(id);
     d->legacy = version == 1;
-    d->coherent = n.coherent || up.coherent;
+    d->coherent = g_coherent || n.coherent || up.coherent;
     d->region[0] = {base, uint32_t(size), 0, {}};
     if (g_controllers) d->irq_known = line(g_controller[0], n.interrupts, 0, d->irq); // 沒寫 interrupt-parent 的，用第一個
     d->stop[d->stops++] = {base + 0x70, svc::Space::Memory, 4, 0, 0, 0xFFFFFFFF, 0}; // status 寫 0，讀到 0 才算停好
@@ -135,7 +136,7 @@ void pci_host(const Node& n, const Node& up, Host& h) {
     h.first = n.bus_range.len >= 8 ? uint8_t(n.bus_range.cell(0)) : 0;
     h.last = n.bus_range.len >= 8 ? uint8_t(n.bus_range.cell(1)) : 255;
     if (buses && h.first + buses - 1 < h.last) h.last = uint8_t(h.first + buses - 1);
-    h.coherent = n.coherent;
+    h.coherent = g_coherent || n.coherent;
     h.mask = n.map_mask.cell(0) & 0xF800;
     for (uint32_t i = 0; i + 5 <= n.map.cells() && h.ways < 128;) { // 子位址 3 格、pin、控制器、它的位址、它的中斷
         const Controller* c = controller(n.map.cell(i + 4));
@@ -148,7 +149,7 @@ void pci_host(const Node& n, const Node& up, Host& h) {
 }
 } // namespace
 
-bool read_dtb(uint64_t dtb, uint32_t, Host& host, bool& has_host) {
+bool read_dtb(uint64_t dtb, uint32_t arch, Host& host, bool& has_host) {
     if (!dtb || dtb & 7) return false;
     auto head = [&](uint32_t i) { return __builtin_bswap32(phys::u32(dtb + i * 4)); };
     if (head(0) != 0xD00DFEED) return false;
@@ -160,6 +161,7 @@ bool read_dtb(uint64_t dtb, uint32_t, Host& host, bool& has_host) {
     for (uint32_t i = 0; i < g_strings_len; ++i) g_strings[i] = phys::u8(dtb + str + i);
     g_strings[g_strings_len++] = 0;
     g_controllers = 0;
+    g_coherent = arch == 2;
     const bool good = walk([](int d) { // 先找中斷控制器：可能寫在後面
         const Node& n = g_node[d];
         const bool gic = n.compatible.has("arm,cortex-a15-gic") || n.compatible.has("arm,gic-v3") || n.compatible.has("arm,gic-400"), plic = n.compatible.has("riscv,plic0") || n.compatible.has("sifive,plic-1.0.0");

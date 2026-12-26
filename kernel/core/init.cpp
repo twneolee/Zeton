@@ -121,7 +121,7 @@ uint32_t device_untypeds(const BootInfo& bi, uint32_t slot) {
     switch (p.irqchip) {
     case IrqChip::Apic: add(p.irqchip_base[0], 0x1000); add(p.irqchip_base[1], 0x1000); break;
     case IrqChip::GicV2: add(p.irqchip_base[0], 0x10000); add(p.irqchip_base[1], 0x10000); break;
-    case IrqChip::GicV3: add(p.irqchip_base[0], 0x10000); add(p.irqchip_base[1], 0x2000000); break;
+    case IrqChip::GicV3: add(p.irqchip_base[0], 0x10000); add(p.irqchip_base[1], arch::irq_end() - p.irqchip_base[1]); break; // 只留真的有的：QEMU 的 virtio-mmio 就接在後面
     case IrqChip::Plic: add(p.irqchip_base[0], 0x4000000); break;
     default: break;
     }

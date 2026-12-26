@@ -54,7 +54,11 @@ constexpr uint32_t kDevicePages = 830, kDevicePageCount = 11; // 裝置表 6 頁
 // 裝置的實體位址：要哪一頁才從 Untyped 一路對半切出來（devices.cpp）。第 i 筆紀錄用這兩段的第 i 格
 constexpr uint32_t kMaxSplits = 680;
 constexpr uint32_t kDeviceSplit = 4128, kDeviceFrame = kDeviceSplit + kMaxSplits, kDeviceWindow = kDeviceFrame + kMaxSplits; // 最後 12 格：z-devd 的窗口
-static_assert(kDeviceWindow + svc::kBigWindows + svc::kSmallWindows + 1 <= 8192);
+// 驅動的 DMA 記憶體：第 n 支要用 DMA 的服務。[0] 中斷、[1] Untyped、[2…] 頁框。不屬於服務：裝置沒停好以前不能收回
+constexpr uint32_t kDma = 5504, kMaxDma = 5, kDmaPages = 256, kDmaEach = 2 + kDmaPages;
+constexpr uint32_t kServe = kDma + kMaxDma * kDmaEach;             // 每支服務別人叫它的端點
+constexpr uint32_t kCallPage = kServe + kMaxServices, kMaxCallPairs = 16; // 每一對的窗口：前一半的格子是提供的人用的，後一半是叫的人的複本
+static_assert(kDeviceWindow + svc::kBigWindows + svc::kSmallWindows + 1 <= kDma && kCallPage + kMaxCallPairs * svc::kCallPages * 2 <= 8192);
 // 跟服務數量有關的，每一段接著上一段。都不屬於服務自己：它死了還在
 constexpr uint32_t kReply = 8192;                               // 停在停點的服務，它的回覆先存著
 constexpr uint32_t kOutside = kReply + kMaxServices;            // 每支服務 4 頁：狀態、除錯、進、出
@@ -77,7 +81,8 @@ constexpr uint32_t instance_slots(int me) { return abi::kSlotImage + uint32_t(me
 
 // 每支服務的 256 格
 constexpr uint32_t kUt = 0, kThread = 1, kSpace = 2, kCNode = 3, kOutsideCopy = 4, kLibCopy = 8, kChartCopy = 16, kPeerCopy = 24, kFlightCopy = 40, kFaultEp = 44, kServiceNote = 45, kSceneCopy = 46, kManageCopy = kSceneCopy + svc::kScenePages, kTermCopy = kManageCopy + 1, kOwn = 60; // kTermCopy：每個往來對象一格
-static_assert(kTermCopy + svc::kMaxPeers <= kOwn);
+constexpr uint32_t kRegionCopy = 232;     // 驅動：裝置的暫存器（最後 24 格）
+static_assert(kTermCopy + svc::kMaxPeers <= kOwn && kRegionCopy + 24 == kSlotsPer);
 // kServiceNote 不是從它的記憶體切的，重啟時不換：往來對象手上叫醒它的權能才會一直有效
 constexpr uint32_t base(int id) { return kServiceSlots + uint32_t(id) * kSlotsPer; }
 constexpr unsigned kServiceBits = 20;     // 每支服務 1 MB
@@ -165,6 +170,10 @@ struct Service {                  // services.xml 的一筆
     bool on_invoke;
     uint64_t may_invoke;          // 可以叫起哪些（位元 = 第幾支）
     uint64_t may_send;            // 可以直接送事件給哪些
+    uint64_t may_call;            // 可以對哪些做 Call
+    char device[20];              // <need device="virtio:2">；空的 = 不是驅動
+    uint16_t dma;                 // 要幾頁 DMA 記憶體
+    int8_t dma_index;             // 第幾支要 DMA 的（kDma）；-1 = 不要
     uint64_t after;               // 這些跑起來以後才啟動
     uint8_t need;                 // kNeed…
     uint8_t user;                 // <manage user=…>：替誰下命令（User）；0 = 不能用管理端點
@@ -273,6 +282,7 @@ void services_init();             // 端點、訊號、每支服務的記憶體�
 uint32_t biggest_ram();           // 最大的一塊 RAM 在哪一格：大塊的東西都從這裡切
 void console_init();
 void take_console();              // 接手以後
+int find_need(uint8_t need);       // 清單上拿這樣東西的服務，不管有沒有在跑；-1 = 沒有
 int service_needing(uint8_t need); // 拿到這樣東西、而且在跑的服務；-1 = 沒有
 int console_owner();              // 序列埠交給了哪支服務；-1 = 在自己手上
 inline abi::KlogCtl& klog() { return *reinterpret_cast<abi::KlogCtl*>(kKlogCtlVa); }
@@ -329,6 +339,18 @@ uint32_t device_count();
 const svc::Device& device_at(uint32_t i);
 bool devices_finished();          // 找完一輪了
 uint32_t device_rounds();
+// 驅動：替它找裝置、停裝置（§8.5）
+bool drivers_init();              // DMA 記憶體，只切一次
+bool driver_give(int id, Space& sp);
+bool driver_take_back(int id);    // 停下裝置再收回。false = 停不下來：那塊 DMA 記憶體不能動，這支不能再啟動
+int device_owner(uint32_t i);     // 第幾個裝置給了誰；-1 = 沒有
+// calls.cpp：<call>
+int call_pair(int from, int to);  // 第幾對；-1 = 沒有
+bool calls_init();
+bool calls_give(int id, Space& sp, svc::Boot& boot);
+void calls_take_back(int id);
+uint64_t callers_of(int id);
+void calls_gone(int id);          // 它不會再回來了：等著它的都放開
 bool device_steps(const svc::Step* s, uint32_t n, const char** why); // 照著做；false = 100 ms 內沒停好
 bool board_map();                 // 文字頁。之後 say 的字才會留在看板上
 bool board_open();               // 有畫面可以用嗎（沒有，或核心在用畫面收日誌 = false）

@@ -1,0 +1,41 @@
+// 磁碟驅動提供的（z-blkd，之後 z-usbblkd 也一樣）。資料放在兩邊共用的窗口，不在請求裡
+syntax = "proto3";
+package blkd;
+
+import "zeton/options.proto";
+
+enum result {
+  RESULT_UNSPECIFIED = 0;  // 做好了
+  RESULT_ABORTED = 1;      // 磁碟重設過，或第幾次準備好對不上：讀可以重送，寫由上層決定
+  RESULT_ABSENT = 2;       // 沒有磁碟，或放棄了
+  RESULT_RANGE = 3;        // 超出磁碟，或一次太多
+  RESULT_FAILED = 4;       // 裝置說做不到
+}
+
+message info_request {
+  uint32 times = 1;  // 第幾次準備好（disk.ready 帶的）
+}
+message info_reply {
+  uint32 result = 1 [(zeton.bits) = 8];
+  bool read_only = 2;
+  uint64 sectors = 3;                       // 一個 512 bytes
+  string serial = 4 [(zeton.max) = 20];     // 裝置說的序號；可能是空的
+}
+message transfer_request {
+  uint32 times = 1;
+  uint32 count = 2;   // 幾個 512 bytes；資料從窗口的開頭放起
+  uint64 sector = 3;
+}
+message transfer_reply {
+  uint32 result = 1 [(zeton.bits) = 8];
+}
+message flush_request {
+  uint32 times = 1;
+}
+
+service blkd {
+  rpc info(info_request) returns (info_reply);
+  rpc read(transfer_request) returns (transfer_reply);
+  rpc write(transfer_request) returns (transfer_reply);  // P5 只給測試用
+  rpc flush(flush_request) returns (transfer_reply);     // 排空：裝置說寫進去了才回覆
+}

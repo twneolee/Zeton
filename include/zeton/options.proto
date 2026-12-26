@@ -13,10 +13,10 @@
 //   - 只能在最後面加新欄位。已經有的，編號、型別、順序都不能改，也不能刪。真的要改就取新的 event 名稱。
 //   - 編號從 1 開始、連續。一個 event 最多 40 bytes；大的資料放共用記憶體，這裡只說在哪裡。
 //   - event 只用 uint32、uint64、int32、int64、bool、enum，也不包別的訊息：它是通知，只有固定的 40 bytes。
-//     請求和回覆（Call，P5）放共用記憶體，到時另外可以用 string、repeated、optional，但要寫上限。
+//     請求和回覆（Call）放在 zeton/rpc/ 底下，寫成 service／rpc；內容放共用記憶體，最多一頁，可以用 string、repeated、optional，但要寫上限。
 //   - 0 是「沒說」，所以編號和次數都從 1 算起；enum 的 0 一定是 …_UNSPECIFIED。服務編號也從 1 算起。
 //
-// 下面是 proto3 沒有、而我們需要的兩樣
+// 下面是 proto3 沒有、而我們需要的
 syntax = "proto3";
 package zeton;
 
@@ -24,5 +24,6 @@ import "google/protobuf/descriptor.proto";
 
 extend google.protobuf.FieldOptions {
   uint32 bits = 50001;  // 在通道裡占幾個位元：8 或 16。沒寫就照型別（32 或 64）
+  uint32 max = 50003;   // 請求和回覆（zeton/rpc/）才有：string 最多幾個 byte、repeated 最多幾個
   bool key = 50002;     // 同一張圖跑好幾份時，看這一欄決定交給哪一份。一個訊息最多一個
 }

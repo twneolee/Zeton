@@ -36,6 +36,7 @@ bool parse(const char* text, size_t len, const char** why) {
         Service& s = g_services[g_count];
         s = Service{};
         s.terminal = -1;
+        s.dma_index = -1;
         const char *name = a.xml_attr(e, "name"), *prio = a.xml_attr(e, "priority"), *start = a.xml_attr(e, "start");
         *why = "a service needs a z- name shorter than 32 and a priority from 1 to 60";
         size_t n = 0;
@@ -59,6 +60,25 @@ bool parse(const char* text, size_t len, const char** why) {
                 static const struct { const char* name; uint8_t bit; } known[] = {{"console", kNeedConsole}, {"trace", kNeedTrace}, {"klog", kNeedKlog}, {"debug", kNeedDebug}, {"screen", kNeedScreen}, {"scene", kNeedScene}, {"devices", kNeedDevices}};
                 for (const auto* at = c->attrs; at; at = at->next) {
                     uint8_t bit = 0;
+                    if (eq(at->name, "device") || eq(at->name, "dma")) {
+                        *why = "<need device=… dma=…> is one device like \"virtio:2\" and 4K to 1M";
+                        Service& s = g_services[id];
+                        if (at->name[1] == 'e') {
+                            size_t n = 0;
+                            for (; at->value[n] && n < sizeof s.device - 1; ++n) s.device[n] = at->value[n];
+                            if (!n || at->value[n]) return false;
+                        } else {
+                            uint32_t v = 0;
+                            const char* p = at->value;
+                            for (; *p >= '0' && *p <= '9' && v < 10000; ++p) v = v * 10 + uint32_t(*p - '0');
+                            if ((*p != 'K' && *p != 'M') || p[1]) return false;
+                            v = *p == 'M' ? v * 256 : v / 4;
+                            if (!v || v > kDmaPages || v & (v - 1)) return false;
+                            s.dma = uint16_t(v);
+                        }
+                        *why = "<need> knows console, trace, klog, debug, screen and devices, for one service each, and scene";
+                        continue;
+                    }
                     for (const auto& k : known) if (eq(at->name, k.name)) bit = k.bit;
                     for (int i = 0; i < g_count && bit != kNeedScene; ++i) if (g_services[i].need & bit) return false;
                     if (!bit || !eq(at->value, "1")) return false;
@@ -73,11 +93,17 @@ bool parse(const char* text, size_t len, const char** why) {
                 if (!g_services[id].user) return false;
                 continue;
             }
-            const bool send = eq(a.xml_local(c->tag), "send");
-            *why = "only <need>, <invoke>, <send> and <manage> are supported inside <service>"; // 看不懂就說，不要當作沒寫
-            if (!send && !eq(a.xml_local(c->tag), "invoke")) return false;
+            const bool send = eq(a.xml_local(c->tag), "send"), calls = eq(a.xml_local(c->tag), "call");
+            *why = "only <need>, <invoke>, <send>, <call> and <manage> are supported inside <service>"; // 看不懂就說，不要當作沒寫
+            if (!send && !calls && !eq(a.xml_local(c->tag), "invoke")) return false;
             const char* to = a.xml_attr(c, "to");
             const int t = to ? find(to) : -1;
+            if (calls) {
+                *why = "<call to=…> must name another service";
+                if (t < 0 || t == id) return false;
+                g_services[id].may_call |= bit(t);
+                continue;
+            }
             if (send) {
                 *why = "<send to=…> must name another service";
                 if (t < 0 || t == id) return false;
@@ -125,7 +151,31 @@ bool parse(const char* text, size_t len, const char** why) {
         }
         if (peers > svc::kMaxPeers) return false;
     }
-    return channels <= int(kMaxChannels);
+    if (channels > int(kMaxChannels)) return false;
+    *why = "too many <call> (16 in all, 4 for one service, 8 callers of one service)";
+    int pairs = 0;
+    for (int i = 0; i < g_count; ++i) {
+        uint32_t out = 0, in = 0;
+        for (int k = 0; k < g_count; ++k) { out += g_services[i].may_call >> k & 1; in += g_services[k].may_call >> i & 1; }
+        if (out > svc::kMaxCalls || in > svc::kMaxClients) return false;
+        pairs += int(out);
+    }
+    if (pairs > int(kMaxCallPairs)) return false;
+    *why = "<call> goes in a circle"; // 只能由上往下：不然互相等，誰都動不了
+    for (uint64_t left = g_count == 64 ? ~0ull : (1ull << g_count) - 1; left;) {
+        uint64_t next = left;
+        for (int i = 0; i < g_count; ++i) if (!(g_services[i].may_call & left)) next &= ~bit(i);
+        if (next == left) return false;
+        left = next;
+    }
+    *why = "at most 5 drivers, and <need device> goes with dma";
+    int8_t drivers = 0;
+    for (int i = 0; i < g_count; ++i) {
+        if (!g_services[i].dma && !g_services[i].device[0]) continue;
+        if (!g_services[i].dma || !g_services[i].device[0] || drivers == int8_t(kMaxDma)) return false;
+        g_services[i].dma_index = drivers++;
+    }
+    return true;
 }
 uint32_t crc(const Entry& e) {
     uint32_t c = ~0u;

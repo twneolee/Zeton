@@ -3,6 +3,8 @@
      after="z-a z-b"：那幾支跑起來以後才啟動（只決定順序，之後它們當掉不影響）。
      <need>：要哪些核心或硬體的東西；console（序列埠）、trace、klog、debug（停住、檢查別的服務）、screen（畫面和看板的文字頁）各只能給一支；devices（問 ACPI、DTB、PCI 有哪些裝置）；scene（現場頁：別的服務上次怎麼當掉的，唯讀）給 AI，有它才能提修正。
      <send … as="terminal"/>：它是一個終端機，由那支接（圖上的 #_terminal）。
+     <need device="…" dma="…"/>：它是驅動。z-init 從 z-devd 找到的裡面挑一個同種類的，連同中斷和這麼多 DMA 記憶體一起給它。
+     <call to="…"/>：可以對那支做 Call（請求和回覆，zeton/rpc/*.proto）。只能由上往下，不能繞圈。
      <manage user="admin 或 guest"/>：可以用 z-init 的管理端點，替誰下命令。
      start="invoke"：開機時不啟動，用到才載入 -->
 <services version="1">
@@ -13,12 +15,21 @@
   <service name="z-devd" priority="35"> <!-- 找裝置，回報給 z-init。能改 PCI 設定空間，所以是要信任的程式 -->
     <need devices="1"/>
   </service>
+  <service name="z-blkd" priority="45"> <!-- 磁碟驅動。沒有磁碟也照樣啟動，只是說沒有 -->
+    <need device="virtio:2" dma="1M"/>
+    <send to="z-fsd"/>
+  </service>
+  <service name="z-fsd" priority="35"> <!-- 檔案系統，P5 只有讀 -->
+    <send to="z-blkd"/>
+    <call to="z-blkd"/>
+  </service>
   <service name="z-gfx" priority="40"> <!-- 沒有它，看板由 z-init 自己畫 -->
     <need screen="1"/>
   </service>
   <service name="z-shell" priority="30"> <!-- 命令列。沒有它系統照常，z-debugd 自己還認得 gdb 命令 -->
     <manage user="admin"/>
     <send to="z-debugd"/>
+    <call to="z-fsd"/> <!-- ls、cat、find -->
   </service>
   <service name="z-taiji" priority="10"> <!-- 太極：決定誰值班。AI 三支全死，系統照常，只是沒有診斷 -->
     <need scene="1"/>
@@ -36,6 +47,8 @@
     <invoke to="z-echo"/>
     <invoke to="z-old"/>
     <send to="z-peer"/>
+    <call to="z-fsd"/> <!-- 測試用：一直讀檔、用舊的次數寫 -->
+    <call to="z-blkd"/>
   </service>
   <service name="z-echo" priority="20" start="invoke"/>
   <service name="z-old" priority="20" start="invoke"/> <!-- 測試用：直譯器介面版本故意不合 -->

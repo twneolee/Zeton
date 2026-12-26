@@ -19,7 +19,7 @@ class Fail(Exception):
 
 
 class Vm:
-    def __init__(self, arch, out):
+    def __init__(self, arch, out, image=None, device='virtio-blk-pci', extra=()):  # image：用這個映像（virtio 磁碟）開機，不用 vvfat
         tree, arch = arch, arch.removeprefix('release-') # build/release-<架構>：出貨版
         self.sock_path, self.log, self.sock = f'{out}/{arch}.sock', b'', None
         esp, vars_fd = f'{out}/{arch}-esp', f'{out}/{arch}-vars.fd'
@@ -30,7 +30,13 @@ class Vm:
             raise Fail('找不到 EDK2 韌體')
         shutil.copyfile(vars_, vars_fd)
         disk = f'format=raw,file=fat:rw:{esp}'
-        if arch == 'x86_64':
+        if image:
+            # 名稱固定（disk0、vd0）：測試中途用 QMP 換掉底下的檔案
+            block = ['-blockdev', f'node-name=file0,driver=file,filename={image}', '-blockdev', 'node-name=disk0,driver=raw,file=file0', '-device', f'{device},id=vd0,drive=disk0,serial=ZETON-TEST,bootindex=0']
+            a = {'x86_64': ['-machine', 'q35'], 'aarch64': ['-machine', 'virt,acpi=off,gic-version=3', '-cpu', 'cortex-a72', '-device', 'ramfb'],
+                 'riscv64': ['-machine', 'virt,acpi=off,pflash0=fwc,pflash1=fwv', '-device', 'ramfb', '-blockdev', f'node-name=fwc,driver=file,filename={code},read-only=on',
+                             '-blockdev', f'node-name=fwv,driver=file,filename={vars_fd}']}[arch] + block + list(extra)
+        elif arch == 'x86_64':
             a = ['-machine', 'q35', '-drive', disk]
         elif arch == 'aarch64':
             a = ['-machine', 'virt,gic-version=3', '-cpu', 'cortex-a72', '-device', 'ramfb', '-drive', 'if=none,id=esp,' + disk, '-device', 'virtio-blk-pci,drive=esp']

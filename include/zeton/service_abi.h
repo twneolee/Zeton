@@ -43,6 +43,10 @@ constexpr uint64_t kSceneVa = 0x50020000; // Scene，唯讀（<need scene>）
 constexpr uint64_t kTermVa = 0x50030000;  // Term：第 k 個往來對象是終端機、或接我的終端機的（Peer::term），+ k × 0x1000
 constexpr uint64_t kManageVa = 0x50040000; // Manage（<manage>）
 constexpr uint64_t kScreenVa = 0x50000000, kTextVa = 0x50010000, kStatesVa = 0x50100000, kFbVa = 0x52000000;
+// <call>：每一對（誰叫誰）共用一個窗口：第一頁是請求和回覆的內容（zeton/rpc/*.proto），後面是資料
+constexpr uint32_t kMaxCalls = 4, kMaxClients = 8, kCallPages = 16;
+constexpr uint32_t kCallData = (kCallPages - 1) * 4096;          // 一次最多搬幾個 byte
+constexpr uint64_t kServeVa = 0x57000000, kCallVa = 0x57100000;  // + 第幾個 × kCallPages 頁
 constexpr uint64_t kImageMin = 0x400000, kStackTop = 0x40000000, kStackPages = 8; // 堆疊下面那頁不對映
 
 // ---- 服務自己的權能表（128 格）----
@@ -54,11 +58,16 @@ constexpr uint32_t kSlotThread = 4;       // 自己這條執行緒
 constexpr uint32_t kSlotPeerNote = 5;     // 叫醒第 k 個往來對象（只能送）：5–12
 constexpr uint32_t kSlotConsole = 13;      // z-debugd：序列埠的 I/O port（x86）
 constexpr uint32_t kSlotConsoleIrq = 14;  // z-debugd：主控台的中斷線，只用來 Ack
-constexpr uint32_t kSlotFree = 16;        // 這格起自己用
+constexpr uint32_t kSlotIrq = 14;         // 驅動：裝置的中斷，只用來 Ack（和上面同一格：沒有一支同時是兩種）
+// 請求和回覆（services.xml 的 <call to="…"/>）
+constexpr uint32_t kSlotServe = 16;       // 別人叫我的端點（只能收）；沒有人會叫就沒有
+constexpr uint32_t kSlotCall = 17;        // 我可以叫的第 k 支（只能送）：17–20
+constexpr uint32_t kSlotReply = 24;       // 等一下才回覆的：24–39
+constexpr uint32_t kSlotFree = 40;        // 這格起自己用
 constexpr uint32_t kSlotTarget = 64;      // z-debugd：+ 服務編號，那支服務的執行緒（DebugOp::Attach 給的，它重啟後要再要一次）
 
 // 自己的 Notification 上的位元：1 = z-init、2 = 往來對象
-constexpr uint64_t kBitTimer = 4, kBitConsole = 8;
+constexpr uint64_t kBitTimer = 4, kBitConsole = 8, kBitDevice = 16;
 
 // 對 kSlotInit 做 Call 的 label
 constexpr uint32_t kCallReady = 1;        // MR1 = kAbiVersion、MR2 = kRingVersion、MR3 = 直譯器介面版本。回覆 label 0 = 可以開始
@@ -153,7 +162,11 @@ struct Boot {
         uint8_t in, out;                  // 有沒有對方送來的、送過去的通道
         uint8_t term, _pad;               // 1：它接我的終端機（圖上的 #_terminal）；2：它是一個終端機，由我接。兩邊共用 kTermVa 那一頁
     } peer[kMaxPeers];
+    uint32_t call_count, client_count;
+    struct Call { char name[32]; } call[kMaxCalls];                   // 我可以叫的
+    struct Client { char name[32]; uint32_t id, _pad; } client[kMaxClients]; // 可以叫我的
 };
+static_assert(sizeof(Boot) <= 4096);
 constexpr uint64_t kBootMagic = 0x544F4F425F43565Aull; // "ZVC_BOOT"
 
 // 服務目前在哪裡：直譯器每走一步就更新，寫服務的人不用管。服務死了這一頁還在，但只當線索——壞掉的程式可能寫壞它
@@ -187,6 +200,8 @@ struct Debug {
     // 往來對象現在在不在：第幾代 × 2 + 在。變了才有事件（peer.up.<名稱>、peer.down.<名稱>）。
     // 寫「現在怎樣」而不是送事件：佇列滿了不會漏，z-init 換人接手重寫一次也沒關係
     volatile uint32_t peers[kMaxPeers];
+    volatile uint32_t clients[kMaxClients]; // 可以叫我的那幾支，寫法一樣。變了就要放掉它拿著的東西
+    volatile uint32_t calls[kMaxCalls];     // 我可以叫的那幾支：不在就不要叫，會等到它回來
 };
 
 // ---- 事件通道：一頁，一個寫的人、一個讀的人 ----

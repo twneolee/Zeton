@@ -1,0 +1,57 @@
+// 檔案系統提供的（z-fsd）。路徑從掛載點寫起：/boot/Zeton/services.xml。檔案內容放在兩邊共用的窗口
+syntax = "proto3";
+package fsd;
+
+import "zeton/options.proto";
+
+enum result {
+  RESULT_UNSPECIFIED = 0;  // 做好了
+  RESULT_NOT_FOUND = 1;    // 沒有這個檔案或資料夾
+  RESULT_GONE = 2;         // 磁碟不在了：開著的檔案不能再用
+  RESULT_DAMAGED = 3;      // 磁碟上的內容壞了
+  RESULT_KIND = 4;         // 要檔案卻是資料夾，或反過來
+  RESULT_BUSY = 5;         // 開著的檔案太多
+  RESULT_HANDLE = 6;       // 沒有這個開著的檔案
+}
+
+message open_request {
+  string path = 1 [(zeton.max) = 255];
+}
+message open_reply {
+  uint32 result = 1 [(zeton.bits) = 8];
+  uint32 file = 2;    // 之後用這個號碼讀，從 1 算起
+  uint64 size = 3;
+}
+message read_request {
+  uint32 file = 1;
+  uint32 count = 2;   // 幾個 byte，最多一個窗口
+  uint64 offset = 3;
+}
+message read_reply {
+  uint32 result = 1 [(zeton.bits) = 8];
+  uint32 count = 2;   // 讀到幾個；0 = 到底了
+}
+message close_request {
+  uint32 file = 1;
+}
+message close_reply {
+  uint32 result = 1 [(zeton.bits) = 8];
+}
+message list_request {
+  string path = 1 [(zeton.max) = 255];  // "/" = 有哪些掛載點
+  uint32 index = 2;                     // 第幾個，從 0 算起；一次一個
+}
+message list_reply {
+  uint32 result = 1 [(zeton.bits) = 8]; // NOT_FOUND：沒有下一個了
+  bool folder = 2;
+  uint32 date = 3;                      // 年 << 16 | 月 << 8 | 日；0 = 不知道
+  uint64 size = 4;
+  string name = 5 [(zeton.max) = 255];
+}
+
+service fsd {
+  rpc open(open_request) returns (open_reply);
+  rpc read(read_request) returns (read_reply);
+  rpc close(close_request) returns (close_reply);
+  rpc list(list_request) returns (list_reply);
+}

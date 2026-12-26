@@ -43,6 +43,13 @@ void publish(int id) {
         svc::fence();
         ring_bell(base(p) + kServiceNote);
     }
+    const uint64_t in = callers_of(id), out = g_services[id].may_call; // <call> 的兩邊也要知道對方在不在
+    for (int p = 0; p < g_count; ++p) {
+        auto set = [&](volatile uint32_t& at) { if (at != presence(id)) { at = presence(id); svc::fence(); ring_bell(base(p) + kServiceNote); } };
+        const uint64_t before = bit(id) - 1;
+        if (in >> p & 1) set(debug_of(p).calls[__builtin_popcountll(g_services[p].may_call & before)]);
+        if (out >> p & 1) set(debug_of(p).clients[__builtin_popcountll(callers_of(p) & before)]);
+    }
 }
 void tell_owner(int owner, svc::RingOp op, int handle) {
     if (owner) push_to(owner - 1, op, svc::number(uint64_t(handle)), nullptr);
@@ -61,6 +68,10 @@ int service_needing(uint8_t need) {
         const Entry& e = entry(i);
         if (g_services[i].need & need && e.phase == Phase::None && (e.state == State::Starting || e.state == State::Running || e.state == State::Held)) return i;
     }
+    return -1;
+}
+int find_need(uint8_t need) {
+    for (int i = 0; i < g_count; ++i) if (g_services[i].need & need) return i;
     return -1;
 }
 int console_owner() { return g_info->console_kind ? service_needing(kNeedConsole) : -1; }
@@ -193,9 +204,12 @@ void service_teardown(int id) {
     call(b + kThread, Method::Suspend);
     debug_take_back(id);
     devices_take_back(id);
+    calls_take_back(id);
+    driver_take_back(id); // 先停裝置，才收回記憶體
     call(kSelf, Method::Delete, kReply + uint32_t(id));
     for (uint32_t i = kOutsideCopy; i < kServiceNote; ++i) call(kSelf, Method::Delete, b + i); // 不是從它的記憶體切的：一格一格刪
     for (uint32_t i = kSceneCopy; i < kOwn; ++i) call(kSelf, Method::Delete, b + i);
+    for (uint32_t i = kRegionCopy; i < kSlotsPer; ++i) call(kSelf, Method::Delete, b + i);
     call(kSelf, Method::Revoke, b + kUt);
     memset(where_of(id), 0, kSlotsPer * sizeof(uint32_t));
     // 記憶體收回來了，它不會再送也不會再讀：和 z-init 之間的兩條通道清空，才能告訴別人它不在了（publish）。
@@ -228,7 +242,7 @@ bool usable(int id) { // 啟動以前就看得出來的問題
 bool build(int id, uint32_t generation, bool invoked) {
     const Service& s = g_services[id];
     const uint32_t b = base(id);
-    Space sp{b + kSpace, b + kUt, b + kOwn, b + kSlotsPer, where_of(id), b};
+    Space sp{b + kSpace, b + kUt, b + kOwn, b + kRegionCopy, where_of(id), b};
     if (!make(sp, Type::Thread, 0, b + kThread) || !make(sp, Type::AddressSpace, 0, b + kSpace) || !make(sp, Type::CNode, svc::kSlotBits, b + kCNode)) return false;
     // 它的權能表：只有這四樣，加上叫醒往來對象的
     auto give = [&](uint32_t dst, uint32_t src, uint8_t rights, uint32_t badge) {
@@ -277,13 +291,14 @@ bool build(int id, uint32_t generation, bool invoked) {
         for (uint32_t i = 0; i < s.chart->pages; ++i)
             if (!map_copy(sp, b + kChartCopy + i, s.chart->slot + i, svc::kChartVa + i * kPage, R)) return false;
     }
+    if (!calls_give(id, sp, boot)) return false;
     if (!new_page(sp, svc::kBootVa, R, reinterpret_cast<const uint8_t*>(&boot), sizeof boot)) return false;
     constexpr uint8_t rights[4] = {R | W, R, R | W, R | W}; // 狀態、除錯、進、出（通道兩邊都要寫自己的那個索引）
     for (uint32_t i = 0; i < 4; ++i)
         if (!map_copy(sp, b + kOutsideCopy + i, kOutside + uint32_t(id) * 4 + i, svc::kStatusVa + i * kPage, rights[i])) return false;
     for (uint32_t i = 0; i < svc::kFlightPages; ++i)
         if (!map_copy(sp, b + kFlightCopy + i, kFlight + uint32_t(id) * svc::kFlightPages + i, svc::kFlightVa + i * kPage, R | W)) return false;
-    if (!debug_give(id, sp) || !board_give(id, sp) || !devices_give(id, sp)) return false;
+    if (!debug_give(id, sp) || !board_give(id, sp) || !devices_give(id, sp) || !driver_give(id, sp)) return false;
     for (uint32_t i = 0; s.need & kNeedScene && i < kScenePages; ++i) if (!map_copy(sp, b + kSceneCopy + i, kScenePage + i, svc::kSceneVa + i * kPage, R)) return false;
     if (!map_lib(sp, b + kLibCopy)) return false;
     uint64_t top = svc::kStackTop;
@@ -527,6 +542,11 @@ bool service_build(int id, bool* refused) {
     seal(e);
     for (uint32_t k = 0; k < svc::kMaxPeers; ++k)
         if (const int p = partner(id, k); p >= 0) debug_of(id).peers[k] = presence(p); // 它一起來就知道誰在
+    for (int p = 0, k = 0, c = 0; p < g_count; ++p) {
+        if (g_services[id].may_call >> p & 1) debug_of(id).calls[k++] = presence(p);
+        if (g_services[p].may_call >> id & 1) debug_of(id).clients[c++] = presence(p);
+    }
+    if (g_services[id].dma_index >= 0 && !driver_take_back(id)) return g_why = "its device does not stop, so its memory cannot be used again", false;
     *refused = !usable(id);
     if (*refused) return false;
     g_why = "cannot start the thread";
@@ -604,6 +624,7 @@ void services_init() {
             if (const int c = channel(i, k); c >= 0) ok = make(shared, Type::Frame, 12, kChannel + uint32_t(c));
     for (int i = 0; ok && i < g_count; ++i)
         ok = (!g_services[i].user || make(shared, Type::Frame, 12, kManage + uint32_t(i))) && (g_services[i].terminal < 0 || make(shared, Type::Frame, 12, kTerm + uint32_t(i)));
+    ok = ok && calls_init() && drivers_init();
     if (!ok) Line().s("[z-init] cannot prepare for services: ").s(g_why).end();
 }
 

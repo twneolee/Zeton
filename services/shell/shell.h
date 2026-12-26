@@ -1,6 +1,7 @@
 // z-shell 的兩個檔案共用的（設計：階段二 §7）
 //   shell.cpp     class shell     主圖 z-shell.scxml：還有沒有終端機可以用
 //   session.cpp   class session   z-session.scxml：一個終端機，每個一份
+//   files.cpp     class lister    ls、cat、find：問 z-fsd，一次做一點，session 每次醒來叫一次；不送 event
 #pragma once
 #include <zeton/service.h>
 #include <zeton/service_abi.h>
@@ -8,6 +9,23 @@
 #include <zeton/words.h>
 
 using namespace zeton;
+
+class lister {
+  public:
+    enum class What : uint8_t { None, Ls, Cat, Find };
+    enum class Step : uint8_t { More, Done, Failed }; // More：還有，等一下再叫
+    void begin(What what, const char* about);
+    Step go(char* text, uint32_t cap, uint32_t& size); // 接著寫進 text
+    void stop();                      // 中途不做了：開著的檔案關掉
+
+  private:
+    What what = What::None;
+    char path[256] = {}, about[120] = {}; // find：現在在哪個資料夾、找什麼
+    uint32_t file = 0, count = 0, seen = 0;
+    uint64_t at = 0, total = 0;
+    struct Level { uint32_t index; uint16_t length; } level[16] = {}; // find：每一層看到第幾個、那一層的路徑多長
+    int depth = 0;
+};
 
 class session {
     const char* peer = nullptr;       // 送字進來的那支（#_peer）
@@ -30,6 +48,7 @@ class session {
     uint64_t number = 0;              // 同意的檢查碼、工作編號、日誌位置
     uint64_t next = 0;                // 下次什麼時候問
     bool stopping = false;
+    lister files;
 
     char text[4096] = {};             // 要印的結果
     uint32_t size = 0, sent = 0;

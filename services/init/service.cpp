@@ -32,6 +32,11 @@ void leave_owner(int id, svc::RingOp op) { // 告訴叫它起來的那一方，�
 bool deps_ready(int id) { // after 只決定順序：等過一次就好，之後對方當掉不影響它
     for (int i = 0; i < g_count; ++i)
         if (g_services[id].after >> i & 1 && entry(i).state != State::Running && entry(i).state != State::Held) return false;
+    // 驅動等找裝置找完一輪。負責找的那支不在了（放棄、沒有這支）就不等：沒有裝置也照樣啟動
+    if (g_services[id].device[0] && !devices_finished()) {
+        const int finder = find_need(kNeedDevices);
+        if (finder >= 0 && entry(finder).state != State::Abandoned && entry(finder).state != State::Refused) return false;
+    }
     return true;
 }
 
@@ -168,6 +173,7 @@ class service {
         entry(id).owner = 0;
         finish(id, State::Off);
         publish(id);
+        calls_gone(id);
         result("done");
     }
     ZT_ENTER(service, quarantined) { call(base(id) + kThread, Method::Suspend); publish(id); }
@@ -178,6 +184,7 @@ class service {
         finish(id, refused ? State::Refused : State::Abandoned);
         refused = false;
         publish(id);
+        calls_gone(id);
     }
 
     void init(int n, uint64_t heap) {
@@ -342,7 +349,10 @@ void life_tick() {
     check_debugd();
     fix_tick();
     manage_tick();
-    for (int id = 0; id < g_count; ++id) g_life[id].tick();
+    for (int id = 0; id < g_count; ++id) {
+        if (g_services[id].device[0] && life_in(id, "waiting") && deps_ready(id)) life_event(id, "deps.ready");
+        g_life[id].tick();
+    }
 }
 
 // primary.services：第一次是把圖跑起來；換過備援之後再來一次也沒關係

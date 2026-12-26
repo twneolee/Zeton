@@ -11,6 +11,7 @@ volatile uint8_t* g_cpu = nullptr;  // GICv2：CPU 介面
 volatile uint8_t* g_sgi = nullptr;  // GICv3：這顆 CPU 的 redistributor 裡管 0–31 的那一頁
 uint32_t g_lines = 0, g_timer = 0;
 uint64_t g_affinity = 0;
+uint64_t g_cpus_end = 0;            // GICv3：每顆 CPU 的 redistributor 排到哪裡
 
 volatile uint32_t& r32(volatile uint8_t* b, uint32_t off) { return *reinterpret_cast<volatile uint32_t*>(b + off); }
 volatile uint64_t& r64(volatile uint8_t* b, uint32_t off) { return *reinterpret_cast<volatile uint64_t*>(b + off); }
@@ -28,13 +29,14 @@ const char* init_v3(uint64_t gicr) {
     uint32_t aff = uint32_t(mpidr & 0xFFFFFF) | uint32_t(mpidr >> 32 & 0xFF) << 24;
     g_affinity = mpidr & 0xFF00FFFFFFull;
     volatile uint8_t* rd = nullptr;
-    for (int i = 0; i < 256 && !rd; ++i) { // 找自己的那一份；開機的 CPU 通常是第一份
+    for (int i = 0; i < 256; ++i) { // 找自己的那一份；開機的 CPU 通常是第一份。看到最後一份為止：後面就不是中斷控制器了
         auto* f = static_cast<volatile uint8_t*>(zeton::mm::map_mmio(gicr, 0x20000));
         if (!f) return "cannot map the GIC redistributor";
         uint64_t typer = r64(f, 8);
         if (uint32_t(typer >> 32) == aff) rd = f;
-        else if (typer & 1 << 4) break;             // Last
         gicr += typer & 1 << 1 ? 0x40000 : 0x20000; // 有 VLPIS 的多兩頁
+        g_cpus_end = gicr;
+        if (typer & 1 << 4) break;                  // Last
     }
     if (!rd) return "no GIC redistributor for this CPU";
     r32(rd, 0x14) = r32(rd, 0x14) & ~2u; // GICR_WAKER.ProcessorSleep
@@ -63,6 +65,7 @@ namespace zeton::arch {
 
 uint64_t now() { uint64_t v; asm volatile("isb\n mrs %0, cntvct_el0" : "=r"(v)); return v; }
 
+uint64_t irq_end() { return g_cpus_end; }
 const char* irq_name() { return g_sgi ? "GICv3" : "GICv2"; }
 
 void irq_stop() { // 停機：什麼中斷都不要再來。還沒 irq_init 也可以叫

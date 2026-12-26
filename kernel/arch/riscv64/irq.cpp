@@ -29,6 +29,7 @@ namespace zeton::arch {
 
 uint64_t now() { uint64_t v; asm volatile("rdtime %0" : "=r"(v)); return v; }
 
+uint64_t irq_end() { return 0; }
 const char* irq_name() { return g_prio ? "PLIC" : "SBI timer only"; }
 
 const char* irq_init(const PlatformInfo& p) {

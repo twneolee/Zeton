@@ -30,6 +30,7 @@ int early_console_getc();               // 沒有字回傳 -1
 // ---- 中斷與時間（arch/<架構>/irq.cpp）----
 // 全部的線先遮住，計時器準備好。失敗回傳原因。之後還要 irq_enable()
 const char* irq_init(const PlatformInfo& p);
+uint64_t irq_end();                     // GICv3：redistributor 的結尾（不含）；其他 0
 const char* irq_name();                 // 中斷控制器／計時器的名稱（日誌用）
 void irq_mask(uint32_t irq);
 void irq_unmask(uint32_t irq);

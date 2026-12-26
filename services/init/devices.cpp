@@ -17,6 +17,12 @@ static_assert(sizeof(Split) == 16);
 constexpr uint32_t kTableBytes = 6 * kPage, kSplitBytes = 4 * kPage;
 struct Devices {
     volatile uint32_t count, finished, splits, _pad;
+    volatile uint8_t owner[svc::kMaxDevices];        // 給了第幾支服務（從 1 算起）；0 = 沒有人用
+    struct Bound {                                   // 第 n 支驅動（kDma）
+        volatile uint64_t irq_addr;
+        volatile uint32_t irq_data;
+        volatile uint8_t irq, running, _pad[2];      // irq：0 = 還沒配，不然是 IrqKind + 1；running = 1：裝置可能還在讀寫那塊記憶體
+    } bound[kMaxDma];
     svc::Device d[svc::kMaxDevices];
 };
 static_assert(sizeof(Devices) <= kTableBytes && (kMaxSplits + 1) * sizeof(Split) <= kSplitBytes && (kTableBytes + kSplitBytes) / kPage + 1 == kDevicePageCount);
@@ -151,6 +157,8 @@ const svc::Device& device_at(uint32_t i) { return all().d[i]; }
 bool devices_finished() { return all().finished; }
 uint32_t device_rounds() { return all().finished; }
 
+int device_owner(uint32_t i) { return all().owner[i] ? int(all().owner[i]) - 1 : -1; }
+
 // ---- 照著做 ----
 namespace {
 constexpr uint32_t kPciAddress = 0xCF8, kPciData = 0xCFC;
@@ -197,6 +205,104 @@ bool device_steps(const svc::Step* s, uint32_t n, const char** why) {
         at.close();
         if (!good) return *why = "it does not stop", false;
     }
+    return true;
+}
+
+// ---- 驅動（§8.5）：DMA 記憶體不屬於服務，裝置停好以後才能再用 ----
+namespace {
+uint32_t dma_slot(int id) { return kDma + uint32_t(g_services[id].dma_index) * kDmaEach; }
+int device_for(int id) { // 上次給它的那個；沒有就挑一個沒人用、而且停得下來的
+    for (uint32_t i = 0; i < all().count; ++i) if (all().owner[i] == id + 1) return int(i);
+    for (uint32_t i = 0; i < all().count; ++i) {
+        if (all().owner[i] || !all().d[i].stops || !all().d[i].coherent || // 和 cache 不一致的還不會用：核心不能把 RAM 對映成不快取
+             !eq(all().d[i].kind, g_services[id].device)) continue;
+        all().owner[i] = uint8_t(id + 1);
+        return int(i);
+    }
+    return -1;
+}
+void bind_irq(int id, const svc::Device& d, Devices::Bound& b) {
+    const uint32_t irq = dma_slot(id);
+    if (!b.irq) {
+        call(kSelf, Method::Delete, irq); // 前一隻可能死在中間
+        Msg r;
+        svc::IrqKind kind = svc::IrqKind::Poll;
+        if (d.msix_count && invoke(&r, abi::kSlotIrqControl, Method::GetMsi, irq) == Status::Ok) { kind = svc::IrqKind::Message; b.irq_addr = r.mr[0]; b.irq_data = uint32_t(r.mr[1]); }
+        else if (!d.msix_count && d.irq_known && call(abi::kSlotIrqControl, Method::IrqGet, d.irq, irq) == Status::Ok) kind = svc::IrqKind::Line; // 別人在用同一條線：輪詢
+        svc::fence();
+        b.irq = uint8_t(uint32_t(kind) + 1);
+    }
+    if (svc::IrqKind(b.irq - 1) == svc::IrqKind::Poll) return;
+    if (call(irq, Method::IrqBind, base(id) + kServiceNote, svc::kBitDevice) != Status::Ok || call(base(id) + kCNode, Method::Copy, svc::kSlotIrq, kSelf, irq) != Status::Ok) b.irq = uint8_t(svc::IrqKind::Poll) + 1;
+}
+} // namespace
+bool drivers_init() {
+    const Space ram{0, biggest_ram(), 0, 0};
+    for (int id = 0; id < g_count; ++id) {
+        const Service& s = g_services[id];
+        if (s.dma_index < 0) continue;
+        const uint32_t slot = dma_slot(id);
+        if (!make(ram, Type::Untyped, 12 + unsigned(__builtin_ctz(s.dma)), slot + 1)) return false; // 一整塊切開，所以實體上連續
+        if (call(slot + 1, Method::Retype, Type::Frame, 12, kSelf, slot + 2, s.dma) != Status::Ok) return g_why = "no memory for a driver", false;
+    }
+    return true;
+}
+bool driver_give(int id, Space& sp) {
+    const Service& s = g_services[id];
+    if (s.dma_index < 0) return true;
+    svc::Driver info{};
+    info.magic = svc::kDriverMagic;
+    if (const int i = device_for(id); i >= 0) {
+        const svc::Device& d = all().d[i];
+        auto& b = all().bound[s.dma_index];
+        info.present = 1;
+        info.device = d;
+        info.dma_size = s.dma * uint32_t(kPage);
+        Msg r;
+        if (invoke(&r, dma_slot(id) + 2, Method::GetPhys) != Status::Ok) return g_why = "no DMA memory", false;
+        info.dma_phys = r.mr[0];
+        uint32_t used = 0;
+        for (uint32_t k = 0; k < svc::kMaxRegions; ++k) {
+            const auto& g = d.region[k];
+            if (!g.size) continue;
+            if (g.port) {
+                call(base(id) + kCNode, Method::Mint, svc::kSlotPorts, kSelf, abi::kSlotIoPort, R | W, uint32_t(g.base & 0xFFFF) | uint32_t((g.base + g.size - 1) & 0xFFFF) << 16);
+                continue;
+            }
+            const uint64_t first = g.base & ~(kPage - 1), pages = (g.base + g.size - first + kPage - 1) / kPage;
+            if (used + pages > kSlotsPer - kRegionCopy) continue; // 太大的不給：驅動會說它不能用
+            for (uint64_t p = 0; p < pages; ++p) {
+                DeviceFrame f;
+                if (!device_frame(first + p * kPage, 12, f) || f.bits != 12) return false;
+                if (!map_copy(sp, base(id) + kRegionCopy + used++, f.slot, svc::kRegionVa + (uint64_t(k) << 20) + p * kPage, R | W)) return false;
+            }
+            info.region_va[k] = svc::kRegionVa + (uint64_t(k) << 20) + (g.base - first);
+        }
+        for (uint32_t p = 0; p < s.dma; ++p) if (!map(sp, dma_slot(id) + 2 + p, svc::kDmaVa + p * kPage, R | W)) return false;
+        bind_irq(id, d, b);
+        info.irq = svc::IrqKind(b.irq - 1);
+        info.irq_addr = b.irq_addr;
+        info.irq_data = b.irq_data;
+        b.running = 1; // 從現在起裝置可能會動那塊記憶體
+        svc::fence();
+        if (const char* why; !device_steps(d.start, d.starts, &why)) return g_why = why, false;
+    }
+    return new_page(sp, svc::kDriverVa, R, reinterpret_cast<const uint8_t*>(&info), sizeof info);
+}
+bool driver_take_back(int id) {
+    const Service& s = g_services[id];
+    if (s.dma_index < 0) return true;
+    auto& b = all().bound[s.dma_index];
+    if (b.running) {
+        const int i = device_for(id);
+        const char* why = "";
+        if (i >= 0 && !device_steps(all().d[i].stop, all().d[i].stops, &why)) {
+            Line().s("[z-init] ").s(s.name).s(": the device did not stop (").s(why).s("), its memory is not reused").end();
+            return false;
+        }
+        b.running = 0;
+    }
+    for (uint32_t p = 0; p < s.dma; ++p) call(g_own.space, Method::Unmap, dma_slot(id) + 2 + p);
     return true;
 }
 

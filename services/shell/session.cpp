@@ -9,11 +9,14 @@ ZT_CHART("z-session.scxml")
 using svc::ManageOp, svc::ManageResult;
 
 // help 照要做的事分類，順序就是這裡的順序。title 不是空的 = 從這裡開始是新的一類
-struct session::Command { const char* name; ManageOp op; uint8_t args; const char *title, *usage, *what, *example, *missing; };
+struct session::Command { const char* name; ManageOp op; uint8_t args; const char *title, *usage, *what, *example, *missing; lister::What files = lister::What::None; uint8_t least = 255; }; // files：不經過 z-init，問 z-fsd。least：參數最少幾個（沒寫就是剛好 args 個）
 const session::Command session::kCommands[] = {
     {"ps", ManageOp::Ps, 0, "看現在怎樣", "ps", "有哪些服務、在做什麼、重啟過幾次、用了多少記憶體", "ps", ""},
     {"state", ManageOp::State, 1, "", "state <服務>", "它現在在哪個 state、最近收到什麼 event", "state z-gfx", "要看哪一支服務"},
     {"dev", ManageOp::Devices, 0, "", "dev", "這台電腦有哪些裝置", "dev", ""},
+    {"ls", ManageOp::Ps, 1, "看檔案", "ls [路徑]", "資料夾裡有什麼；不寫路徑就是有哪些磁碟", "ls /boot/Zeton", "", lister::What::Ls, 0},
+    {"cat", ManageOp::Ps, 1, "", "cat <檔案>", "印出文字檔的內容", "cat /boot/Zeton/services.xml", "要看哪個檔案", lister::What::Cat},
+    {"find", ManageOp::Ps, 1, "", "find <字>", "照檔名、日期、種類找檔案", "find .scxml", "要找什麼", lister::What::Find},
     {"log", ManageOp::Log, 0, "", "log", "最近的日誌，一直印到按 Ctrl+C", "log", ""},
     {"restart", ManageOp::Restart, 1, "出問題的時候", "restart <服務>", "重新啟動；已經放棄的也救得回來", "restart z-gfx", "要重新啟動哪一支服務"},
     {"gdb", ManageOp::Gdb, 1, "", "gdb <服務>", "把這條序列埠借給 gdb 用（只有開發版）", "gdb z-demo", "要看哪一支服務"},
@@ -200,7 +203,7 @@ void session::parsing() {
         args[k] = 0;
         return zt::post("done");
     }
-    if (count - 1 != command->args) {
+    if (count - 1 != command->args && (command->least == 255 || count - 1 < command->least || count - 1 > command->args)) {
         sent = size = 0;
         more(command->name);
         if (count - 1 < command->args) { more(" 後面要說"); more(command->missing); }
@@ -211,6 +214,7 @@ void session::parsing() {
     k = 0;
     for (uint32_t i = 1; i < count; ++i) { if (i > 1) args[k++] = ' '; for (const char* s = word[i]; *s; ++s) args[k++] = *s; }
     args[k] = 0;
+    if (command->files != lister::What::None) return zt::post("done"); // 看檔案：誰都可以
     const auto r = zt::manage(command->op, args, 0, true);
     if (r.result == ManageResult::Ok) return zt::post("done");
     if (r.result != ManageResult::Confirm) return fail(r);
@@ -229,6 +233,7 @@ void session::running() {
         help(*args ? args : nullptr);
         return zt::post("done");
     }
+    if (command->files != lister::What::None) { size = sent = 0; next = 0; files.begin(command->files, args); return zt::post("job.started"); }
     if (command->op == ManageOp::Log) { size = sent = 0; next = 0; return zt::post("job.started"); }
     const auto r = zt::manage(command->op, args, number);
     if (r.result == ManageResult::Started) {
@@ -244,6 +249,14 @@ void session::running() {
     zt::post("error.absent");
 }
 void session::ask() {
+    if (command->files != lister::What::None) {
+        size = sent = 0; // 上一段印完了才會叫到這裡
+        const auto r = files.go(text, sizeof text, size);
+        pump();
+        next = 0;
+        if (r != lister::Step::More) zt::post_to(me, r == lister::Step::Done ? "job.done" : "job.failed");
+        return;
+    }
     if (command->op == ManageOp::Log) {
         const bool first = !number;
         const auto r = zt::manage(ManageOp::Log, "", number);
@@ -266,7 +279,8 @@ void session::cancelling() {
     zt::timeout(5000);
     stopping = true;
     next = 0;
-    if (command->op != ManageOp::Log) return;
+    if (command->files != lister::What::None) files.stop();
+    else if (command->op != ManageOp::Log) return;
     size = sent = 0;
     zt::post("job.done");
 }

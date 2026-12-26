@@ -2,6 +2,7 @@
 //   zeton-messages <zeton/msg 目錄> --lock <messages.lock> [或 --extend <目錄>] -o <messages.h>
 // messages.lock 進 git，記著已經有的欄位。和它比對：編號、型別、順序不能改，也不能刪，只能在最後面加；加了就把它更新。
 //   event 從定義拿掉可以，但 lock 留著那一行：以後同名的還是要相容。改名（欄位的 name）不影響格式，可以。
+// --rpc：讀 zeton/rpc/（請求和回覆，Call 用的），產生 rpc.h。可以用 string、repeated、optional，要有 (zeton.max)
 // --extend：測試用。那個目錄裡把已經有的 event 整個重寫一次，最後面多幾個欄位（一支服務用新的定義、另一支用舊的），不看 lock
 #include "proto.h"
 #include <cstdio>
@@ -18,8 +19,8 @@ std::string read(const std::string& path) {
     std::ifstream f(path, std::ios::binary);
     return {std::istreambuf_iterator<char>(f), {}};
 }
-proto::File parse(const std::string& dir) {
-    auto f = proto::load(dir);
+proto::File parse(const std::string& dir, bool rpc = false) {
+    auto f = proto::load(dir, rpc);
     for (const auto& e : f.errors) error(e);
     return f;
 }
@@ -37,7 +38,7 @@ void extend(std::vector<Message>& all, const std::string& dir) {
 // lock：一行一個 event，「disk.ready 1:u16:disk 2:u32:times」
 using Lock = std::map<std::string, std::vector<std::string>>;
 std::string type_of(const std::string& s) { const auto a = s.find(':'), b = s.find(':', a + 1); return s.substr(a + 1, b - a - 1); }
-void check_lock(const std::string& path, const std::vector<Message>& all) {
+void check_lock(const std::string& path, const std::vector<Message>& all, const std::string& source, const std::vector<proto::Rpc>& rpcs = {}) {
     Lock lock;
     const std::string before = read(path);
     std::istringstream in(before);
@@ -54,14 +55,22 @@ void check_lock(const std::string& path, const std::vector<Message>& all) {
         const auto& was = lock[m.event()];
         for (size_t i = 0; i < was.size(); ++i) {
             if (i >= m.fields.size()) { error(m.event() + ": field " + std::to_string(i + 1) + " was removed" + hint); break; }
-            if (type_of(was[i]) != m.fields[i].type->name) error(m.event() + ": field " + std::to_string(i + 1) + " was " + type_of(was[i]) + ", now " + m.fields[i].type->name + hint);
+            if (type_of(was[i]) != m.fields[i].lock()) error(m.event() + ": field " + std::to_string(i + 1) + " was " + type_of(was[i]) + ", now " + m.fields[i].lock() + hint);
         }
         auto& now = lock[m.event()];
         now.clear();
-        for (size_t i = 0; i < m.fields.size(); ++i) now.push_back(std::to_string(i + 1) + ":" + m.fields[i].type->name + ":" + m.fields[i].name);
+        for (size_t i = 0; i < m.fields.size(); ++i) now.push_back(std::to_string(i + 1) + ":" + m.fields[i].lock() + ":" + m.fields[i].name);
+    }
+    // rpc 的編號是它的順序：「rpc@blkd 1:read 2:write」
+    std::map<std::string, std::vector<std::string>> order;
+    for (const auto& r : rpcs) { auto& v = order["rpc@" + r.package]; v.push_back(std::to_string(v.size() + 1) + ":" + r.name); }
+    for (auto& [who, v] : order) {
+        const auto& was = lock[who];
+        if (was.size() > v.size() || !std::equal(was.begin(), was.end(), v.begin())) error(who.substr(4) + ": the rpcs changed order or were removed" + hint);
+        lock[who] = v;
     }
     if (g_errors) return;
-    std::string out = "# 由 tools/messages 維護，不要手改；和 zeton/msg/*.proto 一起 commit。已經有的欄位不能改\n";
+    std::string out = "# 由 tools/messages 維護，不要手改；和 " + source + "/*.proto 一起 commit。已經有的欄位不能改\n";
     for (const auto& [ev, v] : lock) {
         out += ev;
         for (const auto& f : v) out += " " + f;
@@ -73,7 +82,7 @@ void check_lock(const std::string& path, const std::vector<Message>& all) {
     std::error_code ec;
     std::filesystem::rename(tmp, path, ec);
     if (ec) return error(path + ": cannot update it");
-    std::printf("messages: updated %s, commit it together with zeton/msg\n", path.c_str());
+    std::printf("messages: updated %s, commit it together with %s\n", path.c_str(), source.c_str());
 }
 
 std::string generate(const proto::File& f) {
@@ -112,20 +121,62 @@ std::string generate(const proto::File& f) {
     o << "\nusing WithFields = List<" << with << ">;\ninline constexpr zeton::svc::MessageDef kDefs[] = { // 有欄位的才在這裡\n" << defs << "};\n} // namespace msg\n";
     return o.str();
 }
+// 請求和回覆：直接就是一個結構，放在兩邊共用的那一頁。收的一方抄出來以後叫 tidy()，長度和個數就一定在範圍裡
+std::string generate_rpc(const proto::File& f) {
+    std::ostringstream o;
+    o << "// 由 tools/messages 從 include/zeton/rpc/*.proto 產生，不要手改\n#pragma once\n#include <stddef.h>\n#include <stdint.h>\n\nnamespace rpc {\n";
+    for (const auto& e : f.enums) {
+        o << "namespace " << e.package << " {\nenum " << e.name << " : uint8_t {";
+        for (const auto& [n, v] : e.values) o << " " << n << " = " << v << ",";
+        o << " };\n} // namespace " << e.package << "\n";
+    }
+    for (const auto& m : f.messages) {
+        o << "namespace " << m.package << " {\nstruct " << m.name << " {\n";
+        std::string tidy, same;
+        for (const auto& k : m.fields) {
+            const std::string n = std::to_string(k.max);
+            if (k.kind == proto::Kind::Repeated) o << "    uint16_t " << k.name << "_count = 0;\n";
+            if (k.kind == proto::Kind::Optional) o << "    bool has_" << k.name << " = false;\n";
+            if (k.kind == proto::Kind::String) { o << "    char " << k.name << "[" << k.max + 1 << "] = {}; // 最多 " << n << " bytes，後面一定有一個 0\n"; tidy += " " + k.name + "[" + n + "] = 0;"; }
+            else if (k.kind == proto::Kind::Repeated) { o << "    " << k.type->cpp << " " << k.name << "[" << n << "] = {};\n"; tidy += " if (" + k.name + "_count > " + n + ") " + k.name + "_count = " + n + ";"; }
+            else o << "    " << k.type->cpp << " " << k.name << (k.type == &proto::kBool ? " = false;\n" : " = 0;\n");
+            if (k.type == &proto::kBool && k.kind == proto::Kind::Plain) tidy += " " + k.name + " = reinterpret_cast<const uint8_t&>(" + k.name + ") != 0;";
+            same += "static_assert(offsetof(" + m.name + ", " + k.name + ") == " + std::to_string(k.at) + ");\n";
+        }
+        o << "    static constexpr uint32_t kSize = " << m.size << ";\n";
+        o << "    void tidy() {" << tidy << " }\n};\n" << same << "} // namespace " << m.package << "\n";
+    }
+    std::map<std::string, int> count;
+    for (const auto& r : f.rpcs) {
+        o << "namespace " << r.package << " {\nstruct " << r.name << " { using Request = " << f.messages[size_t(r.request)].name << "; using Reply = " << f.messages[size_t(r.reply)].name << "; static constexpr uint32_t kNumber = " << ++count[r.package]
+          << "; static constexpr const char* kName = \"" << r.package << "." << r.name << "\"; };\n} // namespace " << r.package << "\n";
+    }
+    o << "} // namespace rpc\n";
+    return o.str();
+}
 } // namespace
 
 int main(int argc, char** argv) {
     std::string dir, lock, more, out;
+    bool rpc = false;
     for (int i = 1; i < argc; ++i) {
         const std::string a = argv[i];
+        if (a == "--rpc") { rpc = true; continue; }
         std::string* to = a == "--lock" ? &lock : a == "--extend" ? &more : a == "-o" ? &out : nullptr;
         if (!to) dir = a;
         else if (++i < argc) *to = argv[i];
     }
     if (dir.empty() || out.empty() || lock.empty() == more.empty()) { std::fprintf(stderr, "usage: zeton-messages include/zeton/msg (--lock messages.lock | --extend directory) -o messages.h\n"); return 2; }
+    if (rpc) {
+        const auto f = parse(dir, true);
+        if (!g_errors) check_lock(lock, f.messages, "zeton/rpc", f.rpcs);
+        if (g_errors) return 1;
+        std::ofstream(out, std::ios::binary) << generate_rpc(f);
+        return 0;
+    }
     auto all = parse(dir);
     if (!more.empty()) extend(all.messages, more);
-    else if (!g_errors) check_lock(lock, all.messages);
+    else if (!g_errors) check_lock(lock, all.messages, "zeton/msg");
     if (g_errors) return 1;
     std::ofstream(out, std::ios::binary) << generate(all);
 }

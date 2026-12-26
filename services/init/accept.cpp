@@ -205,7 +205,7 @@ void check_reload() {
     check("a new statechart is checked, swapped in, and kept", ok && until([] { return in(peer, "together"); }, 3000) && status_of(peer).chart_from == 0);
 }
 
-// 找裝置：重找一次不會多出來；每一個都停得下來、也打得開（現在還沒有驅動在用）
+// 找裝置：重找一次不會多出來；每一個都停得下來、也打得開（有驅動在用的不碰）
 void check_devices() {
     const int devd = find_service("z-devd");
     if (devd < 0) return;
@@ -215,6 +215,7 @@ void check_devices() {
     restart(devd);
     ok = ok && until([&] { return device_rounds() > times && in(find_service("z-devd"), "idle"); }, 10000) && device_count() == found;
     for (uint32_t i = 0; ok && i < found; ++i) {
+        if (device_owner(i) >= 0) continue; // 驅動正在用
         const auto& d = device_at(i);
         const char* why = "";
         ok = device_steps(d.stop, d.stops, &why) && device_steps(d.start, d.starts, &why) && device_steps(d.stop, d.stops, &why);

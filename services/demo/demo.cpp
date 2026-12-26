@@ -45,4 +45,8 @@ class demo {
     ZT_ENTER(demo, ordering) { zt::post("done"); } // 動作的結果要比已經在排隊的 go 先處理
 };
 
-int main() { return zt::run<demo>(); }
+bool disk_test(const char* ev, const zeton::svc::Body&); // disktest.cpp
+int main() {
+    zt::on_message(disk_test);
+    return zt::run<demo>();
+}

@@ -52,6 +52,25 @@ expect no "import 別的" disk "s.replace('zeton/options.proto','google/protobuf
 expect ok "在最後面加" disk "s.replace('$F','$F\n  bool more = 3;')"
 expect ok "改欄位名稱" disk "s.replace('$F','  uint32 count = 2;')"
 
+# 請求和回覆（zeton/rpc）
+rpc() { # 要不要過 說明 python 改法 [字]
+  rm -rf "$T/rpc"; cp -r "$S/include/zeton/rpc" "$T/rpc"; cp "$S/include/zeton/rpc.lock" "$T/r.lock"
+  python3 - "$T/rpc/fsd.proto" "$3" <<'PY'
+import sys
+s = open(sys.argv[1]).read(); before = s; s = eval(sys.argv[2]); assert s != before or sys.argv[2] == 's', '改法沒有改到東西'
+open(sys.argv[1], 'w').write(s)
+PY
+  local out; out=$("$T/messages" --rpc "$T/rpc" --lock "$T/r.lock" -o "$T/r.h" 2>&1); local r=$?
+  if [ "$1" = ok ]; then { [ $r = 0 ] && printf '#include "r.h"\nint main(){}' | clang++ -std=c++20 -I"$T" -x c++ -fsyntax-only -; } || fail "rpc $2：應該要過（$out）"; else { [ $r != 0 ] && grep -q "$4" <<<"$out"; } || fail "rpc $2：應該要失敗（$out）"; fi
+}
+rpc ok "原樣" "s"; cmp -s "$S/include/zeton/rpc.lock" "$T/r.lock" || fail "rpc.lock 沒有跟著 zeton/rpc 更新"
+rpc ok "repeated、optional" "s.replace('service fsd','message more_reply { repeated uint32 parts = 1 [(zeton.max) = 8]; optional uint64 x = 2; bool y = 3; }\nservice fsd')"
+rpc no "string 沒寫上限" "s.replace('string path = 1 [(zeton.max) = 255];','string path = 1;',1)" "needs (zeton.max)"
+rpc no "超過一頁" "s.replace('string name = 5 [(zeton.max) = 255];','string name = 5 [(zeton.max) = 255]; string b = 6 [(zeton.max) = 4000];')" "one page"
+rpc no "改上限" "s.replace('string name = 5 [(zeton.max) = 255];','string name = 5 [(zeton.max) = 100];')" "was str255"
+rpc no "rpc 換順序" "s.replace('  rpc open(open_request) returns (open_reply);\n','').replace('returns (list_reply);','returns (list_reply);\n  rpc open(open_request) returns (open_reply);')" "changed order"
+rpc no "沒有這個 message" "s.replace('returns (list_reply)','returns (nothing)')" "not a message"
+
 # 真的建置一支服務
 cmake -S "$S" -B "$T/b" -G Ninja -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_ASM_COMPILER=clang -DZETON_ARCH=x86_64 > "$T/log" 2>&1 || { cat "$T/log"; exit 1; }
 build() { cmake --build "$T/b" --target "$1" > "$T/log" 2>&1; }

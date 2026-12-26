@@ -1,0 +1,16 @@
+# 由 tools/messages 維護，不要手改；和 zeton/rpc/*.proto 一起 commit。已經有的欄位不能改
+blkd.flush_request 1:u32:times
+blkd.info_reply 1:u8:result 2:bool:read_only 3:u64:sectors 4:str20:serial
+blkd.info_request 1:u32:times
+blkd.transfer_reply 1:u8:result
+blkd.transfer_request 1:u32:times 2:u32:count 3:u64:sector
+fsd.close_reply 1:u8:result
+fsd.close_request 1:u32:file
+fsd.list_reply 1:u8:result 2:bool:folder 3:u32:date 4:u64:size 5:str255:name
+fsd.list_request 1:str255:path 2:u32:index
+fsd.open_reply 1:u8:result 2:u32:file 3:u64:size
+fsd.open_request 1:str255:path
+fsd.read_reply 1:u8:result 2:u32:count
+fsd.read_request 1:u32:file 2:u32:count 3:u64:offset
+rpc@blkd 1:info 2:read 3:write 4:flush
+rpc@fsd 1:open 2:read 3:close 4:list

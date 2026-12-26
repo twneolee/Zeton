@@ -29,6 +29,7 @@ namespace zeton::arch {
 
 uint64_t now() { uint32_t l, h; asm volatile("rdtsc" : "=a"(l), "=d"(h)); return uint64_t(h) << 32 | l; }
 
+uint64_t irq_end() { return 0; }
 const char* irq_name() { return g_lapic ? "APIC" : "x2APIC"; }
 
 const char* irq_init(const PlatformInfo& p) {

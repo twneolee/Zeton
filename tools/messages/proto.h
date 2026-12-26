@@ -19,7 +19,11 @@ struct Type { const char *name, *cpp, *id; unsigned size; };
 inline constexpr Type kU8{"u8", "uint8_t", "U8", 1}, kU16{"u16", "uint16_t", "U16", 2}, kU32{"u32", "uint32_t", "U32", 4}, kU64{"u64", "uint64_t", "U64", 8}, kI32{"i32", "int32_t", "I32", 4},
     kI64{"i64", "int64_t", "I64", 8}, kBool{"bool", "bool", "Bool", 1};
 struct Enum { std::string package, name; std::vector<std::pair<std::string, unsigned>> values; };
-struct Field { std::string name; const Type* type; unsigned at; bool key; int list = -1; }; // list：第幾個 Enum
+enum class Kind { Plain, String, Repeated, Optional }; // 後三種只有請求和回覆可以用（zeton/rpc/）
+struct Field { // list：第幾個 Enum。at：值在哪裡；extra：個數（u16）或「有沒有」（bool）在哪裡
+    std::string name; const Type* type; unsigned at; bool key; int list = -1; Kind kind = Kind::Plain; unsigned max = 0, extra = 0;
+    std::string lock() const { return kind == Kind::String ? "str" + std::to_string(max) : std::string(type->name) + (kind == Kind::Repeated ? "*" + std::to_string(max) : kind == Kind::Optional ? "?" : ""); }
+};
 struct Message {
     std::string package, name;
     std::vector<Field> fields;
@@ -28,7 +32,8 @@ struct Message {
     std::string cpp() const { return package.empty() ? name : package + "::" + name; }      // disk::ready
     std::string ident() const { return package.empty() ? name : package + "_" + name; }     // disk_ready
 };
-struct File { std::vector<Message> messages; std::vector<Enum> enums; std::vector<std::string> errors; };
+struct Rpc { std::string package, name; int request = -1, reply = -1; }; // 第幾個 Message。編號就是在檔案裡的順序，從 1 算起
+struct File { std::vector<Message> messages; std::vector<Enum> enums; std::vector<Rpc> rpcs; std::vector<std::string> errors; };
 
 inline bool cpp_keyword(const std::string& s) {
     static const char* const words[] = {
@@ -48,6 +53,7 @@ class Parser {
     std::string file, package;
     File& out;
     bool failed = false;
+    const bool calls;             // 請求和回覆（zeton/rpc/），不是 event
 
     bool bad(const std::string& why) {
         if (!failed) out.errors.push_back(file + ":" + std::to_string(p < t.size() ? t[p].line : t.empty() ? 1 : t.back().line) + ": " + why);
@@ -97,7 +103,14 @@ class Parser {
     bool field(Message& m) {
         static constexpr struct { const char* proto; const Type* type; } plain[] = {{"uint32", &kU32}, {"uint64", &kU64}, {"int32", &kI32}, {"int64", &kI64}, {"bool", &kBool}};
         Field f{};
+        if (calls && take("repeated")) f.kind = Kind::Repeated;
+        else if (calls && take("optional")) f.kind = Kind::Optional;
         const std::string type = now();
+        if (calls && type == "string") {
+            if (f.kind != Kind::Plain) return bad("a repeated or optional string is not supported");
+            f.kind = Kind::String;
+            f.type = &kU8;
+        }
         for (const auto& k : plain) if (type == k.proto) f.type = k.type;
         for (size_t i = 0; i < out.enums.size(); ++i) if (out.enums[i].package == package && out.enums[i].name == type) { f.list = int(i); f.type = &kU32; }
         if (!f.type) return bad("\"" + type + "\" cannot be used in an event: only uint32, uint64, int32, int64, bool and an enum of the same file");
@@ -118,6 +131,9 @@ class Parser {
                     if (!need(")") || !need("=") || !number(bits)) return false;
                     if ((bits != 8 && bits != 16) || (type != "uint32" && f.list < 0)) return bad("(zeton.bits) is 8 or 16, for uint32 and enum only");
                     f.type = bits == 8 ? &kU8 : &kU16;
+                } else if (calls && take("max")) {
+                    if (!need(")") || !need("=") || !number(f.max)) return false;
+                    if ((f.kind != Kind::String && f.kind != Kind::Repeated) || !f.max || f.max > 4000) return bad("(zeton.max) is 1 to 4000, for string and repeated only");
                 } else return bad("unknown option \"" + now() + "\"");
             } while (take(","));
             if (!need("]")) return false;
@@ -128,9 +144,13 @@ class Parser {
             if (o.name == f.name) return bad(m.event() + ": two fields named " + f.name);
             if (o.key && f.key) return bad(m.event() + ": only one field can be the key");
         }
-        f.at = (m.size + f.type->size - 1) / f.type->size * f.type->size; // 照自己的大小對齊
-        m.size = f.at + f.type->size;
+        auto place = [&](unsigned size, unsigned n) { const unsigned at = (m.size + size - 1) / size * size; m.size = at + size * n; return at; }; // 照自己的大小對齊
+        if ((f.kind == Kind::String || f.kind == Kind::Repeated) && !f.max) return bad(m.event() + ": " + f.name + " needs (zeton.max)");
+        if (f.kind == Kind::Repeated) f.extra = place(2, 1);
+        if (f.kind == Kind::Optional) f.extra = place(1, 1);
+        f.at = place(f.type->size, f.kind == Kind::String ? f.max + 1 : f.kind == Kind::Repeated ? f.max : 1);
         m.fields.push_back(f);
+        if (calls) return m.size <= 4096 || bad(m.event() + ": " + std::to_string(m.size) + " bytes; at most one page (4096) fits");
         return m.size <= zeton::svc::kBodyMax || bad(m.event() + ": " + std::to_string(m.size) + " bytes; at most 40 fit. Put big data in shared memory");
     }
     bool message() {
@@ -141,6 +161,29 @@ class Parser {
         if (zeton::svc::reserved(m.event().c_str())) return bad(m.event() + ": done, error and peer are reserved for a service's own results");
         while (!take("}")) if (!field(m)) return false;
         out.messages.push_back(m);
+        return true;
+    }
+    // service blkd { rpc read(read_request) returns (read_reply); }
+    bool service() {
+        std::string s;
+        if (!name(s, "service") || !need("{")) return false;
+        if (s != package) return bad("service " + s + " must have the name of its package, " + package);
+        while (!take("}")) {
+            Rpc r;
+            r.package = package;
+            if (!need("rpc") || !name(r.name, "rpc")) return false;
+            for (int* to : {&r.request, &r.reply}) {
+                if (to == &r.reply && !need("returns")) return false;
+                if (!need("(")) return false;
+                for (size_t i = 0; i < out.messages.size(); ++i) if (out.messages[i].package == package && out.messages[i].name == now()) *to = int(i);
+                if (*to < 0) return bad("\"" + now() + "\" is not a message above in this file");
+                ++p;
+                if (!need(")")) return false;
+            }
+            if (!need(";")) return false;
+            for (const auto& o : out.rpcs) if (o.package == package && o.name == r.name) return bad(package + ": two rpcs named " + r.name);
+            out.rpcs.push_back(r);
+        }
         return true;
     }
     bool list() {
@@ -166,7 +209,7 @@ class Parser {
     }
 
   public:
-    Parser(const std::filesystem::path& path, File& to) : file(path.filename().string()), out(to) {
+    Parser(const std::filesystem::path& path, File& to, bool rpc = false) : file(path.filename().string()), out(to), calls(rpc) {
         std::ifstream f(path, std::ios::binary);
         if (!f) { bad("cannot read it"); return; }
         if (!split({std::istreambuf_iterator<char>(f), {}})) return;
@@ -180,20 +223,21 @@ class Parser {
             if (take("import")) { if (need("\"zeton/options.proto\"")) need(";"); }
             else if (take("message")) message();
             else if (take("enum")) list();
+            else if (calls && take("service")) service();
             else bad("\"" + now() + "\" is not allowed here: only import \"zeton/options.proto\", message and enum");
         }
     }
 };
 
 // 一個目錄裡的全部。順序固定：照檔名，沒有 package 的 test.proto 最後
-inline File load(const std::string& dir) {
+inline File load(const std::string& dir, bool rpc = false) {
     File all;
     std::vector<std::filesystem::path> files;
     std::error_code ec;
     for (const auto& e : std::filesystem::directory_iterator(dir, ec)) if (e.path().extension() == ".proto") files.push_back(e.path());
     if (files.empty()) all.errors.push_back(dir + ": no .proto files");
     std::sort(files.begin(), files.end(), [](const auto& a, const auto& b) { const bool x = a.stem() == "test", y = b.stem() == "test"; return x != y ? y : a < b; });
-    for (const auto& f : files) Parser(f, all);
+    for (const auto& f : files) Parser(f, all, rpc);
     for (size_t i = 0; i < all.messages.size(); ++i)
         for (size_t k = 0; k < all.messages.size(); ++k) {
             const auto &a = all.messages[i], &b = all.messages[k];

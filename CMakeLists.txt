@@ -64,7 +64,13 @@ add_custom_command(OUTPUT ${ZETON_GENERATED}/zeton/messages.h
   COMMAND $<TARGET_FILE:zeton-messages> ${ZETON_MSG_DIR} --lock ${CMAKE_SOURCE_DIR}/include/zeton/messages.lock -o ${ZETON_GENERATED}/zeton/messages.h
   DEPENDS zeton-messages ${ZETON_MSG_FILES} ${CMAKE_SOURCE_DIR}/include/zeton/messages.lock
   COMMENT "產生 zeton/messages.h")
-add_custom_target(zeton_messages_h DEPENDS ${ZETON_GENERATED}/zeton/messages.h)
+# 請求和回覆（include/zeton/rpc/*.proto，Call 用的）→ generated/zeton/rpc.h
+file(GLOB ZETON_RPC_FILES CONFIGURE_DEPENDS ${CMAKE_SOURCE_DIR}/include/zeton/rpc/*.proto)
+add_custom_command(OUTPUT ${ZETON_GENERATED}/zeton/rpc.h
+  COMMAND $<TARGET_FILE:zeton-messages> --rpc ${CMAKE_SOURCE_DIR}/include/zeton/rpc --lock ${CMAKE_SOURCE_DIR}/include/zeton/rpc.lock -o ${ZETON_GENERATED}/zeton/rpc.h
+  DEPENDS zeton-messages ${ZETON_RPC_FILES} ${CMAKE_SOURCE_DIR}/include/zeton/rpc.lock
+  COMMENT "產生 zeton/rpc.h")
+add_custom_target(zeton_messages_h DEPENDS ${ZETON_GENERATED}/zeton/messages.h ${ZETON_GENERATED}/zeton/rpc.h)
 
 add_subdirectory(boot/uefi)   # BOOTX64.EFI / BOOTAA64.EFI / BOOTRISCV64.EFI
 add_subdirectory(kernel)
@@ -75,12 +81,14 @@ file(MAKE_DIRECTORY ${CMAKE_BINARY_DIR}/services)
 set(ZETON_SERVICES_XML ${CMAKE_SOURCE_DIR}/services/services.xml)
 zeton_service(z-debugd DIR services/debugd SOURCES debugd.cpp gdb.cpp target.cpp mailbox.cpp serial.cpp flights.cpp CHARTS z-debugd.scxml z-gdb.scxml z-target.scxml z-mailbox.scxml SESSIONS 8)
 zeton_service(z-devd DIR services/devd SOURCES devd.cpp probe.cpp tree.cpp CHARTS z-devd.scxml)
+zeton_service(z-blkd DIR services/blkd SOURCES blkd.cpp ../../libs/virtio/virtio.cpp CHARTS z-blkd.scxml)
+zeton_service(z-fsd DIR services/fsd SOURCES fsd.cpp disk.cpp volume.cpp ../../libs/fat/fat.cpp CHARTS z-fsd.scxml z-disk.scxml z-volume.scxml SESSIONS 9)
 zeton_service(z-gfx DIR services/gfx SOURCES gfx.cpp ../../libs/text/text.cpp CHARTS z-gfx.scxml)
-zeton_service(z-shell DIR services/shell SOURCES shell.cpp session.cpp CHARTS z-shell.scxml z-session.scxml SESSIONS 4)
+zeton_service(z-shell DIR services/shell SOURCES shell.cpp session.cpp files.cpp CHARTS z-shell.scxml z-session.scxml SESSIONS 4)
 zeton_service(z-taiji DIR services/taiji SOURCES taiji.cpp CHARTS z-taiji.scxml)
 zeton_service(z-yang DIR services/agent SOURCES agent.cpp CHARTS z-agent.scxml)
 zeton_service(z-yin DIR services/agent SOURCES agent.cpp CHARTS z-agent.scxml)
-zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml z-demo-steps.scxml)
+zeton_service(z-demo DIR services/demo SOURCES demo.cpp disktest.cpp ../../libs/fat/fat.cpp CHARTS z-demo.scxml z-demo-steps.scxml)
 zeton_service(z-echo DIR services/echo SOURCES echo.cpp CHARTS z-echo.scxml)
 zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml MESSAGES services/peer/newer) # 測試用：event 的定義比別人新
 zeton_service(z-old DIR services/old SOURCES old.cpp CHARTS z-old.scxml INTERPRETER 999)  # 測試用：z-init 要拒絕它

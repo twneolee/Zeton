@@ -90,13 +90,13 @@
 | 核心 | `trap`：`kernel.scxml` 的 `idle` 期間（規格，不由直譯器跑） | 階段一 §6.1 |
 | z-gfx | `z-gfx`，和 z-init 跑的 `z-screen` | ✅ P3-3 已做，說明在階段二 §9.1 |
 | z-taiji、z-yang、z-yin | `z-taiji`；陽、陰共用 `z-agent`；z-init 跑的 `z-fix` | ✅ P3-4、P3-6 已做，說明在階段二 §6.1 |
-| z-shell | `z-shell`，和每個終端機一份的 `z-session` | ✅ P4 已做（鍵盤那一份等 P6），說明在階段二 §7 |
+| z-shell | `z-shell`，和每個終端機一份的 `z-session` | ✅ P4、P6-1 已做（`charting` 等 P6 做完），說明在階段二 §7 |
 | z-devd | `z-devd` | ✅ P5-2 已做，說明在階段二 §8.1 |
 | z-blkd | `z-blkd` | ✅ P5-3 已做，§8.6 |
 | z-fsd | `z-fsd`；每顆磁碟 `z-disk`、每個分區 `z-volume` | ✅ P5-3 能讀了；寫入、卸載等 P12，§9.2 |
 | z-init 的服務換版 | `z-update` | ✅ P5-4 已做，§4.4 |
 | z-init 的加入、移除服務 | `z-add` | ✅ P5b 已做，§4.5 |
-| z-inputd | `z-inputd`；每個鍵盤 `z-keys` | P6，§8.6 |
+| z-inputd | `z-inputd`；每個鍵盤 `z-keys` | ✅ P6-1 已做（USB 鍵盤等 P13），§8.6 |
 | 看流程圖 | `z-chart`，由 `z-session` 叫起 | P6，§9.1 |
 | z-nicd | `z-nicd`，每張卡一份 | P7，§8.6 |
 | 用網路除錯 | `z-dbgnet`；z-debugd 跑的 `z-wire` | P7，§5.7，只有開發版 |

@@ -11,6 +11,8 @@ cmd.gdb 1:u8:service 2:u8:wire
 cmd.memtest
 cmd.memtest_off
 cmd.restart 1:u8:service
+cmd.web_off
+cmd.web_on 1:u8:anyone
 dbgnet.query
 disk.gone 1:u16:disk 2:u32:times
 disk.lost 1:u16:disk 2:u32:times
@@ -26,6 +28,10 @@ errors
 finish
 fix.accepted 1:u8:service
 fix.rejected 1:u8:service
+gate.closed 1:u16:port
+gate.failed 1:u16:port 2:u8:reason
+gate.ready 1:u16:port
+gate.waiting 1:u16:port
 gfx.back
 gfx.want
 handover.freeze 1:u32:round
@@ -81,3 +87,5 @@ turn.working 1:u32:round
 usbblkd.query
 usbdev.found 1:u16:port 2:u32:times
 usbdev.gone 1:u16:port 2:u32:times
+webd.close 1:u16:port
+webd.open 1:u16:port 2:u8:who

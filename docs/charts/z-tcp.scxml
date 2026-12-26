@@ -1,5 +1,14 @@
-<!-- z-tcp：一條 TCP 連線，由 z-netd 跑，每條一份；#_peer 是用它的服務。只主動連出去（階段二 §9.5，P11） -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-tcp" initial="resolving">
+<!-- z-tcp：一條 TCP 連線，由 z-netd 跑，每條一份；#_peer 是用它的服務。連出去是 P11，別人連進來是 P16（階段二 §9.5、多人使用設計 §5） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-tcp" initial="choosing">
+  <state id="choosing"> <!-- 看是哪一種：我們連出去，還是別人連進來 -->
+    <transition event="dial.out" target="resolving"/> <!-- 連出去 -->
+    <transition event="dial.in" target="offered"/> <!-- 連進來，而且三次握手已經做完；沒做完的不開圖 -->
+  </state>
+  <state id="offered"> <!-- 等用它的服務收下 -->
+    <transition event="cmd.accept" target="open"/> <!-- 收下了 -->
+    <transition event="cmd.close peer.down timeout" target="closing"/> <!-- 不收／用它的服務當掉／5 秒沒人收 -->
+    <transition event="tcp.reset address.lost" target="closed"/> <!-- 對方切斷／這張網路卡沒有位址了 -->
+  </state>
   <state id="resolving"> <!-- 查位址：給的是名稱就問 DNS -->
     <transition event="done" target="connecting"/>
     <transition event="error.* timeout" target="closed"/> <!-- error.name：沒有這個名稱／5 秒沒回答 -->

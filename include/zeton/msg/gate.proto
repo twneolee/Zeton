@@ -1,0 +1,34 @@
+// z-gate 送的：讓別人連進來的那扇門（z-tlsd 跑的），送給要開門的那支
+syntax = "proto3";
+package gate;
+
+import "zeton/options.proto";
+
+enum fail_reason {
+  FAIL_REASON_UNSPECIFIED = 0;
+  FAIL_REASON_BUSY = 1;  // 埠有人用
+  FAIL_REASON_RANDOM = 2;  // 沒有亂數
+  FAIL_REASON_CLOCK = 3;  // 不知道時間
+  FAIL_REASON_WRITE = 4;  // 憑證存不起來
+}
+
+// 門開好了
+message ready {
+  uint32 port = 1 [(zeton.bits) = 16];  // 哪個埠
+}
+
+// 門關著
+message closed {
+  uint32 port = 1 [(zeton.bits) = 16];  // 哪個埠
+}
+
+// 等網路
+message waiting {
+  uint32 port = 1 [(zeton.bits) = 16];  // 哪個埠
+}
+
+// 開不了
+message failed {
+  uint32 port = 1 [(zeton.bits) = 16];  // 哪個埠
+  fail_reason reason = 2 [(zeton.bits) = 8];  // 為什麼
+}

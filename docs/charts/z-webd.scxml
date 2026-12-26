@@ -1,0 +1,45 @@
+<!-- z-webd：從瀏覽器連回來的主圖；每條連線一份 z-visit（多人使用設計 §5，P16）。網頁內容、打的字都不經過圖 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-webd" initial="off">
+  <state id="off"> <!-- 關著：預設就是這樣；看設定，上次打開過才自己打開 -->
+    <transition event="web.wanted cmd.web_on" target="on"/> <!-- 設定寫要開／管理者在本機打了 web on -->
+    <transition event="gate.ready" target="closing"/> <!-- 門還開著，再請它關 -->
+    <transition event="term.query"><send event="term.none" target="#_terminal"/></transition> <!-- z-logind 還在問一條早就不在的連線 -->
+  </state>
+  <state id="on" initial="opening"> <!-- 打開：先只收區域網路，要給外面用另外再打開 -->
+    <transition event="cmd.web_on" target="opening"/> <!-- 改了給誰用，重開一次門 -->
+    <transition event="cmd.web_off" target="closing"/> <!-- 管理者打了 web off -->
+    <transition event="visit.closed"/> <!-- 少了一條連線，收掉那一份 -->
+    <transition event="term.query"><send event="term.none" target="#_terminal"/></transition> <!-- z-logind 還在問一條早就不在的連線 -->
+    <state id="opening"> <!-- 請 z-tlsd 開門：說要哪個埠、給誰用 -->
+      <onentry><send event="webd.open" target="#z-tlsd"/></onentry>
+      <transition event="gate.ready" target="serving"/> <!-- 開好了 -->
+      <transition event="gate.waiting" target="waiting"/> <!-- 還沒有網路 -->
+      <transition event="gate.failed" target="failed"/> <!-- 開不了 -->
+      <transition event="peer.up.z-tlsd timeout" target="opening"/> <!-- z-tlsd 起來了／5 秒沒回答，再說一次 -->
+    </state>
+    <state id="serving"> <!-- 收連線：畫面顯示網址和憑證指紋；沒登入的最多 32 條，滿了先丟最舊的 -->
+      <transition event="visit.arrived"/> <!-- 有人連進來，開一份 z-visit -->
+      <transition event="timeout"><send event="webd.open" target="#z-tlsd"/></transition> <!-- 每 30 秒再說一次；不說的話門會自己關 -->
+      <transition event="gate.closed peer.down.z-tlsd" target="opening"/> <!-- 門關了，或換了一版／z-tlsd 當掉，連線都斷了 -->
+      <transition event="gate.waiting" target="waiting"/> <!-- 網路斷了 -->
+      <transition event="gate.failed" target="failed"/> <!-- 門壞了 -->
+    </state>
+    <state id="waiting"> <!-- 等網路：看板寫「等網路」 -->
+      <transition event="gate.ready" target="serving"/> <!-- 通了，門開好了 -->
+      <transition event="gate.failed" target="failed"/> <!-- 開不了 -->
+      <transition event="gate.closed peer.down.z-tlsd timeout" target="opening"/> <!-- 門關了／z-tlsd 當掉／30 秒了，再說一次 -->
+    </state>
+    <state id="failed"> <!-- 不能用：說明原因；本機照常 -->
+      <transition event="gate.ready" target="serving"/> <!-- 又好了 -->
+      <transition event="peer.up.z-tlsd timeout" target="opening"/> <!-- z-tlsd 重啟了／60 秒後再試 -->
+    </state>
+  </state>
+  <state id="closing"> <!-- 關門：不再收人，連著的都斷掉；要聽到「關好了」才算 -->
+    <onentry><send event="webd.close" target="#z-tlsd"/></onentry>
+    <transition event="gate.closed peer.down.z-tlsd" target="off"/> <!-- 關好了／z-tlsd 當掉，重啟以後門本來就是關的 -->
+    <transition event="timeout" target="closing"/> <!-- 2 秒沒回答，再說一次 -->
+    <transition event="cmd.web_on" target="on"/> <!-- 又要開了 -->
+    <transition event="visit.closed"/> <!-- 少了一條連線，收掉那一份 -->
+    <transition event="term.query"><send event="term.none" target="#_terminal"/></transition> <!-- z-logind 還在問一條早就不在的連線 -->
+  </state>
+</scxml>

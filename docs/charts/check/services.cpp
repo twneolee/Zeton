@@ -143,6 +143,7 @@ string result(Box& b) {
         return "";
     }
     if (c == "z-tcp") {
+        if (in(b, "choosing")) return "dial.out"; // 別人連進來的在 web.cpp
         if (in(b, "resolving")) return bad(6) ? "error.name" : "done";
         if (in(b, "connecting")) return bad(5) ? "error.refused" : !bad(4) ? "tcp.connected" : "";
         if (in(b, "closing")) return !bad(3) ? "tcp.closed" : "";
@@ -150,6 +151,7 @@ string result(Box& b) {
     }
     if (c == "z-tlsd") return in(b, "preparing") ? (bad(8) ? "error.random" : "done") : "";
     if (c == "z-tls") {
+        if (in(b, "choosing")) return "dial.out";
         if (in(b, "dialing")) { // 對 z-netd 的 Call：當場知道行不行
             if (!hosts["z-netd"].alive || !in(main_of("z-netd"), "online")) return "error.absent";
             if (!b.down) { static int n = 0; b.link = ++n; b.down = make("z-netd", "z-tcp", "z-tlsd", b.link); }

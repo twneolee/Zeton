@@ -1,0 +1,49 @@
+<!-- z-gate：讓別人連進來的一扇門，由 z-tlsd 跑，一個埠一份；#_peer 是要開門的那支，現在只有 z-webd（多人使用設計 §5，P16）。
+     預設關著，而且要有人一直說要開才開著 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-gate" initial="shut">
+  <state id="shut"> <!-- 關著：不聽那個埠，從這扇門進來的連線全部切斷 -->
+    <onentry><send event="gate.closed" target="#_peer"/></onentry>
+    <transition event="webd.open" target="certifying"/> <!-- 要開門 -->
+    <transition event="webd.close"><send event="gate.closed" target="#_peer"/></transition> <!-- 本來就關著，再說一次 -->
+    <transition event="gate.retire" target="retired"/> <!-- 換版：之後由另一版開門 -->
+  </state>
+  <state id="certifying"> <!-- 準備憑證：讀存好的；沒有就產生一張，存起來 -->
+    <transition event="done" target="listening"/>
+    <transition event="error.*" target="failed"/> <!-- error.random：沒有亂數；error.clock：不知道時間；error.write：存不起來 -->
+    <transition event="webd.close peer.down.z-webd" target="shut"/> <!-- 不開了／要開門的那支當掉 -->
+    <transition event="gate.retire" target="retired"/> <!-- 換版：之後由另一版開門 -->
+  </state>
+  <state id="listening"> <!-- 請 z-netd 聽那個埠：說清楚只收區域網路，還是外面也收 -->
+    <transition event="done" target="open"/>
+    <transition event="error.offline" target="waiting"/> <!-- 沒有網路，z-netd 不在，或還沒輪到這一版 -->
+    <transition event="error.*" target="failed"/> <!-- error.busy：埠有人用 -->
+    <transition event="gate.retire" target="retired"/> <!-- 換版：之後由另一版開門 -->
+  </state>
+  <state id="open"> <!-- 開著：每條進來的開一份 z-tls；90 秒沒人說要開就自己關 -->
+    <onentry><send event="gate.ready" target="#_peer"/></onentry>
+    <transition event="webd.open"><send event="gate.ready" target="#_peer"/></transition> <!-- 還要開，重新算 90 秒 -->
+    <transition event="scope.changed" target="listening"/> <!-- 改了給誰用：不該進來的切斷，重新聽 -->
+    <transition event="netd.lost peer.down.z-netd" target="waiting"/> <!-- 網路斷了／z-netd 當掉 -->
+    <transition event="webd.close timeout" target="shut"/> <!-- 不開了／90 秒沒人說要開 -->
+    <transition event="peer.down.z-webd" target="shut"/> <!-- 要開門的那支當掉 -->
+    <transition event="gate.retire" target="retired"/> <!-- 換版：之後由另一版開門 -->
+  </state>
+  <state id="waiting"> <!-- 等網路：每 5 秒再試；一樣 90 秒沒人說要開就關 -->
+    <onentry><send event="gate.waiting" target="#_peer"/></onentry>
+    <transition event="timeout" target="listening"/> <!-- 5 秒了 -->
+    <transition event="webd.open"><send event="gate.waiting" target="#_peer"/></transition> <!-- 還要開，重新算 90 秒 -->
+    <transition event="lease.expired webd.close" target="shut"/> <!-- 90 秒沒人說要開／不開了 -->
+    <transition event="peer.down.z-webd" target="shut"/> <!-- 要開門的那支當掉 -->
+    <transition event="gate.retire" target="retired"/> <!-- 換版：之後由另一版開門 -->
+  </state>
+  <state id="failed"> <!-- 開不了：說明原因，不用別的埠代替 -->
+    <onentry><send event="gate.failed" target="#_peer"/></onentry>
+    <transition event="webd.open" target="certifying"/> <!-- 再試一次 -->
+    <transition event="webd.close" target="shut"/> <!-- 不開了 -->
+    <transition event="peer.down.z-webd" target="shut"/> <!-- 要開門的那支當掉 -->
+    <transition event="gate.retire" target="retired"/> <!-- 換版：之後由另一版開門 -->
+  </state>
+  <state id="retired"> <!-- 換版時的舊版：不聽、不回答，手上的連線做完；由新版開門 -->
+    <transition event="gate.resume" target="shut"/> <!-- 換回來了：說一聲關著，要開的那支會再叫我開 -->
+  </state>
+</scxml>

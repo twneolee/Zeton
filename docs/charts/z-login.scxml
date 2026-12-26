@@ -12,7 +12,7 @@
     <transition event="term.gone peer.down" target="offline"/> <!-- 斷線了，或序列埠交給 GDB／送字的那支當掉；那個人的工作照做，回來要重新登入 -->
     <transition event="term.none" target="absent"/> <!-- 重啟以後發現沒有這個終端機 -->
     <state id="asking"> <!-- 問名稱和密碼：先清畫面、忘掉上一個人，密碼不顯示 -->
-      <transition event="login.entered" target="checking"/> <!-- 打好了 -->
+      <transition event="login.entered login.returning" target="checking"/> <!-- 打好了／瀏覽器帶著還有效的代號，不用再打密碼（P16） -->
       <transition event="login.auto" target="starting"/> <!-- 開發版的序列埠設成不用登入 -->
       <transition event="timeout"><send event="term.query" target="#_peer"/></transition> <!-- 每 30 秒再問一次，免得漏掉「不能用了」 -->
     </state>

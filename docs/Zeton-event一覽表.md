@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 70 個。
+共 78 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -39,6 +39,8 @@
 | `cmd.disconnect` | 關掉一條除錯線（netdebug off） | `wire`：哪一條，1 是網路 | 程式裡 | `z-wire` |
 | `cmd.memtest` | 閒的時候慢慢測空的記憶體（mem test） | — | 程式裡 | `z-memcheck` |
 | `cmd.memtest_off` | 不測了（mem test off） | — | 程式裡 | `z-memcheck` |
+| `cmd.web_on` | 讓瀏覽器連進來（web on）；已經開著就改成新的設定 | `anyone`：1 是外面也收；沒說就只收區域網路 | 程式裡 | `z-webd` |
+| `cmd.web_off` | 不讓人連進來（web off），連著的都斷掉 | — | 程式裡 | `z-webd` |
 
 **`dbgnet`**：z-dbgnet 送的：用網路除錯
 
@@ -69,6 +71,15 @@
 |---|---|---|---|---|
 | `fix.accepted` | 提案撐過試用 | `service`：哪一支服務 | `z-fix` | `z-agent` |
 | `fix.rejected` | 提案不行 | `service`：哪一支服務 | `z-fix` | `z-agent` |
+
+**`gate`**：z-gate 送的：讓別人連進來的那扇門（z-tlsd 跑的），送給要開門的那支
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `gate.ready` | 門開好了 | `port`：哪個埠 | `z-gate` | `z-webd` |
+| `gate.closed` | 門關著 | `port`：哪個埠 | `z-gate` | `z-webd` |
+| `gate.waiting` | 等網路 | `port`：哪個埠 | `z-gate` | `z-webd` |
+| `gate.failed` | 開不了 | `port`：哪個埠<br>`reason`：為什麼 | `z-gate` | `z-webd` |
 
 **`gfx`**：z-gfx 送的
 
@@ -192,10 +203,10 @@
 
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
-| `term.query` | 問終端機能不能用 | — | `z-login`、`z-session` | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login` |
-| `term.ready` | 可以打字 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login` | `z-login`、`z-session`、`z-wire` |
-| `term.gone` | 暫時不行 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login` | `z-login`、`z-session`、`z-wire` |
-| `term.none` | 這台沒有 | — | `z-dbgnet`、`z-debugd`、`z-inputd` | `z-login`、`z-session`、`z-wire` |
+| `term.query` | 問終端機能不能用 | — | `z-login`、`z-session` | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login`、`z-visit`、`z-webd` |
+| `term.ready` | 可以打字 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login`、`z-visit` | `z-login`、`z-session`、`z-wire` |
+| `term.gone` | 暫時不行 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-login`、`z-visit` | `z-login`、`z-session`、`z-wire` |
+| `term.none` | 這台沒有 | — | `z-dbgnet`、`z-debugd`、`z-inputd`、`z-webd` | `z-login`、`z-session`、`z-wire` |
 
 **`tlsd`**：z-tlsd 送的
 
@@ -225,14 +236,23 @@
 | `usbdev.found` | 插著一個隨身碟或鍵盤 | `port`：哪個孔；重啟後不變<br>`times`：第幾次插上 | `z-usbdev` | `z-keys`、`z-stick` |
 | `usbdev.gone` | 拔掉了 | `port`：哪個孔<br>`times`：第幾次插上的那個 | `z-usbdev` | `z-keys`、`z-stick` |
 
+**`webd`**：z-webd 送的：請 z-tlsd 開門、關門
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `webd.open` | 要開門。每 30 秒說一次，每次都說完整；90 秒沒說，門會自己關 | `port`：哪個埠<br>`who`：給誰用；沒說就當成只收區域網路 | `z-webd` | `z-gate` |
+| `webd.close` | 關門 | `port`：哪個埠 | `z-webd` | `z-gate` |
+
 **代號的意思**
 
 | 代號 | 值 |
 |---|---|
 | `chart.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_NO_SCREEN`（這台沒有螢幕）、2 `FAIL_REASON_LOGGING`（畫面正在收日誌） |
+| `gate.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_BUSY`（埠有人用）、2 `FAIL_REASON_RANDOM`（沒有亂數）、3 `FAIL_REASON_CLOCK`（不知道時間）、4 `FAIL_REASON_WRITE`（憑證存不起來） |
 | `mapping.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_GONE`（磁碟拔掉了）、2 `FAIL_REASON_READ`（檔案壞了，讀不出來）、3 `FAIL_REASON_CHANGED`（z-fsd 重啟後，已經不是同一個檔案）、4 `FAIL_REASON_MEMORY`（沒有記憶體可以放） |
 | `service.fault_kind` | 0 `FAULT_KIND_UNSPECIFIED`（不是故障訊息來的，例如卡住）、1 `FAULT_KIND_PAGE`（讀寫到不該碰的地方）、2 `FAULT_KIND_ILLEGAL`（不認得的指令）、3 `FAULT_KIND_BREAK`（停點、中斷點、單步）、4 `FAULT_KIND_ARITH`（除以 0 之類的）、5 `FAULT_KIND_FPU`（用了浮點）、6 `FAULT_KIND_OTHER`（其他） |
 | `turn.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_FORMAT`（看不懂舊版的格式）、2 `FAIL_REASON_STATE`（新的圖沒有那個 state）、3 `FAIL_REASON_CHECKSUM`（檢查碼不對）、4 `FAIL_REASON_BUSY`（手上的那一筆做不完） |
+| `webd.audience` | 0 `AUDIENCE_UNSPECIFIED`、1 `AUDIENCE_LOCAL`（只收區域網路）、2 `AUDIENCE_ANYONE`（外面也收） |
 
 ## 2. 每張圖都可能收到的
 
@@ -387,6 +407,17 @@
 | `volume.lost` | 少了一個，數一數還剩幾個 |
 | `volumes.none` | 一個都不剩 |
 
+**`z-gate`**
+
+| event | 什麼時候 |
+|---|---|
+| `gate.retire` | 換版：之後由另一版開門 |
+| `error.offline` | 沒有網路，z-netd 不在，或還沒輪到這一版 |
+| `scope.changed` | 改了給誰用：不該進來的切斷，重新聽 |
+| `netd.lost` | 網路斷了 |
+| `lease.expired` | 90 秒沒人說要開 |
+| `gate.resume` | 換回來了：說一聲關著，要開的那支會再叫我開 |
+
 **`z-gdb`**
 
 | event | 什麼時候 |
@@ -469,6 +500,7 @@
 | event | 什麼時候 |
 |---|---|
 | `login.entered` | 打好了 |
+| `login.returning` | 瀏覽器帶著還有效的代號，不用再打密碼（P16） |
 | `login.auto` | 開發版的序列埠設成不用登入 |
 | `error.empty` | 還沒有任何帳號，而且是本機的終端機 |
 | `error.denied` | 名稱或密碼不對；不說是哪一個 |
@@ -643,10 +675,13 @@
 
 | event | 什麼時候 |
 |---|---|
-| `cmd.close` | 不連了；我們用完了；我們也用完了 |
-| `address.lost` | 沒有網路了；這張網路卡沒有位址了 |
-| `tcp.connected` | 連上了 |
+| `dial.out` | 連出去 |
+| `dial.in` | 連進來，而且三次握手已經做完；沒做完的不開圖 |
+| `cmd.accept` | 收下了 |
+| `cmd.close` | 不收；不連了；我們用完了；我們也用完了 |
 | `tcp.reset` | 對方切斷 |
+| `address.lost` | 這張網路卡沒有位址了；沒有網路了 |
+| `tcp.connected` | 連上了 |
 | `tcp.finished` | 對方說它送完了 |
 | `tcp.closed` | 兩邊都說完再見了 |
 
@@ -660,6 +695,8 @@
 
 | event | 什麼時候 |
 |---|---|
+| `dial.out` | 連出去 |
+| `dial.in` | 從 z-gate 那扇門進來的（P16） |
 | `tcp.connected` | 連上了 |
 | `cmd.close` | 不連了；我們用完了 |
 | `tls.finished` | 對方好好說了再見，資料是完整的 |
@@ -730,6 +767,20 @@
 | `accounts.changed` | 建了第一個；加人、刪人、改密碼、改身分 |
 | `cmd.reload` | 救援時把備份放回來了 |
 
+**`z-visit`**
+
+| event | 什麼時候 |
+|---|---|
+| `request.ready` | 收到完整的一個 |
+| `visit.evicted` | 沒登入的太多，先丟最舊的 |
+| `tls.finished` | 對方說再見了 |
+| `error.cut` | 斷線了 |
+| `upgrade.ready` | 網頁要接終端機 |
+| `socket.closed` | 網頁關掉了 |
+| `error.format` | 送來看不懂的東西 |
+| `visitor.known` | 登入了 |
+| `visitor.unknown` | 登出、鎖定了，或 z-logind 重啟過 |
+
 **`z-volume`**
 
 | event | 什麼時候 |
@@ -740,6 +791,14 @@
 | `cmd.umount` | 要求卸載 |
 | `error.write` | 寫不進去：從現在起只給讀 |
 | `cmd.mount` | 要求掛載；要求再試一次 |
+
+**`z-webd`**
+
+| event | 什麼時候 |
+|---|---|
+| `web.wanted` | 設定寫要開 |
+| `visit.closed` | 少了一條連線，收掉那一份 |
+| `visit.arrived` | 有人連進來，開一份 z-visit |
 
 **`z-wire`**
 

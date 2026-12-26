@@ -1,0 +1,39 @@
+<!-- z-visit：一條從瀏覽器來的連線，由 z-webd 跑，每條一份；#_terminal 是 z-logind（多人使用設計 §5，P16） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-visit" initial="reading">
+  <state id="reading"> <!-- 等請求：最多 30 秒；長度、格式都要檢查，資料一律不可信 -->
+    <transition event="request.ready" target="answering"/> <!-- 收到完整的一個 -->
+    <transition event="error.* timeout" target="closing"/> <!-- error.format：看不懂；error.long：太長／30 秒沒有東西 -->
+    <transition event="visit.evicted" target="closing"/> <!-- 沒登入的太多，先丟最舊的 -->
+    <transition event="tls.finished error.cut peer.down.z-tlsd" target="closed"/> <!-- 對方說再見了／斷線了／z-tlsd 當掉 -->
+  </state>
+  <state id="answering"> <!-- 回答：只給固定的那幾個網頁檔，不讀別的檔案；要當終端機的先核對是不是我們自己的網頁 -->
+    <transition event="done" target="reading"/>
+    <transition event="upgrade.ready" target="linked"/> <!-- 網頁要接終端機 -->
+    <transition event="error.* timeout" target="closing"/> <!-- error.origin：別的網站叫它連的／10 秒送不完 -->
+    <transition event="tls.finished error.cut peer.down.z-tlsd" target="closed"/> <!-- 對方說再見了／斷線了／z-tlsd 當掉 -->
+  </state>
+  <state id="linked" initial="guest"> <!-- 接著一個終端機：登入由 z-logind 管，這裡看不到密碼對不對 -->
+    <onentry><send event="term.ready" target="#_terminal"/></onentry>
+    <onexit><send event="term.gone" target="#_terminal"/></onexit>
+    <transition event="term.query"><send event="term.ready" target="#_terminal"/></transition> <!-- 問這個終端機能不能用 -->
+    <transition event="socket.closed" target="closing"/> <!-- 網頁關掉了 -->
+    <transition event="error.format" target="closing"/> <!-- 送來看不懂的東西 -->
+    <transition event="tls.finished error.cut peer.down.z-tlsd" target="closed"/> <!-- 對方說再見了／斷線了／z-tlsd 當掉 -->
+    <state id="guest"> <!-- 還沒登入：最多 3 分鐘 -->
+      <transition event="visitor.known" target="member"/> <!-- 登入了 -->
+      <transition event="timeout"><send event="term.ready" target="#_terminal"/></transition> <!-- 每 5 秒再說一次，免得 z-logind 漏聽 -->
+      <transition event="limit visit.evicted" target="closing"/> <!-- 3 分鐘沒登入／沒登入的太多，先丟最舊的 -->
+    </state>
+    <state id="member"> <!-- 登入了：每 30 秒看一次對方還在不在 -->
+      <transition event="visitor.unknown" target="guest"/> <!-- 登出、鎖定了，或 z-logind 重啟過 -->
+      <transition event="limit" target="closing"/> <!-- 連續 3 次沒回答，當成斷線 -->
+    </state>
+  </state>
+  <state id="closing"> <!-- 關閉：說再見，最多 5 秒 -->
+    <transition event="done timeout error.*" target="closed"/> <!-- 說完了／5 秒了／已經斷了 -->
+    <transition event="peer.down.z-tlsd" target="closed"/> <!-- z-tlsd 當掉 -->
+  </state>
+  <final id="closed"> <!-- 結束：收掉這一份 -->
+    <onentry><send event="visit.closed" target="#_parent"/></onentry>
+  </final>
+</scxml>

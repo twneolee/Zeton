@@ -1,0 +1,22 @@
+// z-webd 送的：請 z-tlsd 開門、關門
+syntax = "proto3";
+package webd;
+
+import "zeton/options.proto";
+
+enum audience {
+  AUDIENCE_UNSPECIFIED = 0;
+  AUDIENCE_LOCAL = 1;  // 只收區域網路
+  AUDIENCE_ANYONE = 2;  // 外面也收
+}
+
+// 要開門。每 30 秒說一次，每次都說完整；90 秒沒說，門會自己關
+message open {
+  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個埠
+  audience who = 2 [(zeton.bits) = 8];  // 給誰用；沒說就當成只收區域網路
+}
+
+// 關門
+message close {
+  uint32 port = 1 [(zeton.key) = true, (zeton.bits) = 16];  // 哪個埠
+}

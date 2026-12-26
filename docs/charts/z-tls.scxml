@@ -1,11 +1,20 @@
 <!-- z-tls：一條加密連線，由 z-tlsd 跑，每條一份；#_peer 是用它的服務（階段二 §9.5，P11） -->
-<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-tls" initial="dialing">
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-tls" initial="choosing">
+  <state id="choosing"> <!-- 看是哪一種：我們連出去，還是別人連進來 -->
+    <transition event="dial.out" target="dialing"/> <!-- 連出去 -->
+    <transition event="dial.in" target="accepting"/> <!-- 從 z-gate 那扇門進來的（P16） -->
+  </state>
+  <state id="accepting"> <!-- 收下這條 TCP -->
+    <transition event="done" target="shaking"/>
+    <transition event="error.*" target="closed"/> <!-- error.lost：已經斷了；error.full：太多條 -->
+    <transition event="peer.down" target="closed"/> <!-- 用它的服務當掉 -->
+  </state>
   <state id="dialing"> <!-- 撥號：請 z-netd 開一條 TCP -->
     <transition event="tcp.connected" target="shaking"/> <!-- 連上了 -->
     <transition event="error.* timeout" target="closed"/> <!-- error.name：沒有這個名稱；error.refused：對方不收；error.absent：z-netd 不在／20 秒了 -->
     <transition event="cmd.close peer.down" target="closed"/> <!-- 不連了／用它的服務當掉 -->
   </state>
-  <state id="shaking"> <!-- 交握：談好加密方式，檢查憑證 -->
+  <state id="shaking"> <!-- 交握：談好加密方式。連出去時檢查對方的憑證；連進來時拿出我們的 -->
     <transition event="done" target="open"/>
     <transition event="error.* timeout" target="closed"/> <!-- error.cert：過期、名稱不符或不受信任；error.tls：談不攏；error.lost：TCP 斷了／10 秒了 -->
     <transition event="cmd.close peer.down" target="closed"/> <!-- 不連了／用它的服務當掉 -->

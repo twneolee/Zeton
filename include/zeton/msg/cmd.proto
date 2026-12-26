@@ -30,3 +30,11 @@ message memtest {}
 
 // 不測了（mem test off）
 message memtest_off {}
+
+// 讓瀏覽器連進來（web on）；已經開著就改成新的設定
+message web_on {
+  uint32 anyone = 1 [(zeton.bits) = 8];  // 1 是外面也收；沒說就只收區域網路
+}
+
+// 不讓人連進來（web off），連著的都斷掉
+message web_off {}

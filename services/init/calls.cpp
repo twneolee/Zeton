@@ -9,68 +9,56 @@ namespace zeton::zi {
 
 namespace {
 uint32_t page_of(int pair, bool caller) { return kCallPage + (uint32_t(pair) * 2 + caller) * svc::kCallPages; }
-uint32_t nth(uint64_t set, int id) { return uint32_t(__builtin_popcountll(set & (bit(id) - 1))); } // id 在 set 裡排第幾個
 uint64_t callers(int id) {
     uint64_t v = 0;
-    for (int i = 0; i < g_count; ++i) if (g_services[i].may_call >> id & 1) v |= bit(i);
+    for (uint32_t k = 0; k < svc::kMaxClients; ++k) if (const int c = client_at(id, k); c >= 0) v |= bit(c);
     return v;
 }
 bool give_entry(int from, int to) { // badge = 提供的那支眼中的第幾個，加一
-    return call(base(from) + kCNode, Method::Mint, svc::kSlotCall + nth(g_services[from].may_call, to), kSelf, kServe + uint32_t(to), W, nth(callers(to), from) + 1) == Status::Ok;
+    return call(base(from) + kCNode, Method::Mint, svc::kSlotCall + uint32_t(callee_slot(from, to)), kSelf, kServe + uint32_t(to), W, uint32_t(client_slot(to, from)) + 1) == Status::Ok;
 }
 bool new_entry(int id) { return make({0, kSharedUt, 0, 0}, Type::Endpoint, 0, kServe + uint32_t(id)); }
 } // namespace
 uint64_t callers_of(int id) { return callers(id); }
 
-int call_pair(int from, int to) {
-    int n = 0;
-    for (int i = 0; i < g_count; ++i)
-        for (int k = 0; k < g_count; ++k) {
-            if (!(g_services[i].may_call >> k & 1)) continue;
-            if (i == from && k == to) return n;
-            ++n;
-        }
-    return -1;
+bool calls_ready(int from, int to) { // 端點和窗口：用過的留著
+    return ensure(kSharedUt, Type::Endpoint, 0, kServe + uint32_t(to), 1) && ensure(biggest_ram(), Type::Frame, 12, page_of(call_pair(from, to), false), svc::kCallPages);
 }
-bool calls_init() {
-    const Space ram{0, biggest_ram(), 0, 0};
-    for (int id = 0; id < g_count; ++id) {
-        if (callers(id) && !new_entry(id)) return false;
-        for (int to = 0; to < g_count; ++to)
-            for (uint32_t i = 0; g_services[id].may_call >> to & 1 && i < svc::kCallPages; ++i)
-                if (!make(ram, Type::Frame, 12, page_of(call_pair(id, to), false) + i)) return false;
-    }
+bool give_client(int id, uint32_t k, Space& sp, svc::Boot& boot) { // 別人叫我的窗口
+    const int from = client_at(id, k);
+    auto& c = boot.client[k];
+    c.id = svc::number_of_index(uint32_t(from));
+    for (uint32_t i = 0; i < svc::kCallPages; ++i)
+        if (!map(sp, page_of(call_pair(from, id), false) + i, svc::kServeVa + (k * svc::kCallPages + i) * kPage, R | W)) return false;
+    for (int i = 0; i < 32; ++i) c.name[i] = g_services[from].name[i];
+    if (boot.client_count > k) return true;
+    if (!boot.client_count && call(base(id) + kCNode, Method::Mint, svc::kSlotServe, kSelf, kServe + uint32_t(id), R, 0) != Status::Ok) return g_why = "cannot give it its entry", false; // 之後客戶走了也留著：它還在上面等
+    svc::fence();
+    boot.client_count = k + 1;
+    return true;
+}
+bool give_callee(int id, uint32_t k, Space& sp, svc::Boot& boot) {
+    const int to = callee_at(id, k);
+    const int pair = call_pair(id, to);
+    for (uint32_t i = 0; i < svc::kCallPages; ++i)
+        if (!map_copy(sp, page_of(pair, true) + i, page_of(pair, false) + i, svc::kCallVa + (k * svc::kCallPages + i) * kPage, R | W)) return false;
+    call(base(id) + kCNode, Method::Delete, svc::kSlotCall + k);
+    if (!give_entry(id, to)) return g_why = "cannot give it the entry of another service", false;
+    for (int i = 0; i < 32; ++i) boot.call[k].name[i] = g_services[to].name[i];
+    svc::fence();
+    if (boot.call_count <= k) boot.call_count = k + 1;
     return true;
 }
 bool calls_give(int id, Space& sp, svc::Boot& boot) {
-    auto name = [](char (&d)[32], int from) { for (int i = 0; i < 32; ++i) d[i] = g_services[from].name[i]; };
-    const uint64_t in = callers(id);
-    if (in && call(base(id) + kCNode, Method::Mint, svc::kSlotServe, kSelf, kServe + uint32_t(id), R, 0) != Status::Ok) return g_why = "cannot give it its entry", false;
-    for (int k = 0; k < g_count; ++k) {
-        if (in >> k & 1) {
-            auto& c = boot.client[boot.client_count];
-            name(c.name, k);
-            c.id = svc::number_of_index(uint32_t(k));
-            for (uint32_t i = 0; i < svc::kCallPages; ++i)
-                if (!map(sp, page_of(call_pair(k, id), false) + i, svc::kServeVa + (boot.client_count * svc::kCallPages + i) * kPage, R | W)) return false;
-            ++boot.client_count;
-        }
-        if (!(g_services[id].may_call >> k & 1)) continue;
-        name(boot.call[boot.call_count].name, k);
-        const int pair = call_pair(id, k);
-        for (uint32_t i = 0; i < svc::kCallPages; ++i)
-            if (!map_copy(sp, page_of(pair, true) + i, page_of(pair, false) + i, svc::kCallVa + (boot.call_count * svc::kCallPages + i) * kPage, R | W)) return false;
-        if (!give_entry(id, k)) return g_why = "cannot give it the entry of another service", false;
-        ++boot.call_count;
-    }
+    for (uint32_t k = 0; k < svc::kMaxClients; ++k) if (client_at(id, k) >= 0 && !give_client(id, k, sp, boot)) return false;
+    for (uint32_t k = 0; k < svc::kMaxCalls; ++k) if (callee_at(id, k) >= 0 && !give_callee(id, k, sp, boot)) return false;
     return true;
 }
+void take_client(int id, uint32_t k) { for (uint32_t i = 0; i < svc::kCallPages; ++i) call(g_own.space, Method::Unmap, page_of(call_pair(client_at(id, k), id), false) + i); }
+void take_callee(int id, uint32_t k) { for (uint32_t i = 0; i < svc::kCallPages; ++i) call(kSelf, Method::Delete, page_of(call_pair(id, callee_at(id, k)), true) + i); call(base(id) + kCNode, Method::Delete, svc::kSlotCall + k); }
 void calls_take_back(int id) {
-    for (int k = 0; k < g_count; ++k)
-        for (uint32_t i = 0; i < svc::kCallPages; ++i) {
-            if (g_services[k].may_call >> id & 1) call(g_own.space, Method::Unmap, page_of(call_pair(k, id), false) + i);
-            if (g_services[id].may_call >> k & 1) call(kSelf, Method::Delete, page_of(call_pair(id, k), true) + i);
-        }
+    for (uint32_t k = 0; k < svc::kMaxClients; ++k) if (client_at(id, k) >= 0) take_client(id, k);
+    for (uint32_t k = 0; k < svc::kMaxCalls; ++k) if (callee_at(id, k) >= 0) take_callee(id, k);
 }
 void calls_gone(int id) {
     const uint64_t in = callers(id);

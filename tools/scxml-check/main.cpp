@@ -86,9 +86,11 @@ void check_invokes(const scxml::XmlElement* e, const std::vector<Loaded>& charts
         check_invokes(c, charts);
     }
 }
+// services.xml，或一支後來才加的服務自己帶的那一筆 <service>
+const scxml::XmlElement* entries(const scxml::XmlElement* list) { return std::strcmp(scxml::xml_local(list->tag), "service") ? list->first_child : list; }
 // 清單裡這支服務有沒有 <tag to="x">
 bool listed(const scxml::XmlElement* list, const std::string& service, const char* tag, const char* to) {
-    for (auto* s = list->first_child; s; s = s->next_sibling) {
+    for (auto* s = entries(list); s; s = s->next_sibling) {
         const char* n = scxml::xml_attr(s, "name");
         if (!n || service != n) continue;
         for (auto* c = s->first_child; c; c = c->next_sibling)
@@ -97,7 +99,7 @@ bool listed(const scxml::XmlElement* list, const std::string& service, const cha
     return false;
 }
 bool has_terminal(const scxml::XmlElement* list, const std::string& service) {
-    for (auto* s = list->first_child; s; s = s->next_sibling)
+    for (auto* s = entries(list); s; s = s->next_sibling)
         if (const char* n = scxml::xml_attr(s, "name"); n && service == n)
             for (auto* c = s->first_child; c; c = c->next_sibling) if (const char* as = scxml::xml_attr(c, "as"); as && !std::strcmp(as, "terminal")) return true;
     return false;

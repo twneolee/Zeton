@@ -203,13 +203,15 @@ class service {
             const int id = static_cast<service*>(self)->id;
             const svc::Body body = zt::fill("service", self, ev);
             if (eq(to, "#z-debugd")) tell_debugd(id, ev, body);
-            else if (eq(to, "#_fix")) { fix_fault(id); update_fault(id); }
+            else if (eq(to, "#_fix")) { fix_fault(id); update_fault(id); add_fault(id); }
             else if (const int ai = find_service(to + 1); ai >= 0 && ai != id && life_in(ai, "running")) send_event(ai, ev, body); // #z-taiji
         };
         *why = "out of memory";
         chart = scxml::api().create(&arena);
         return chart && scxml::api().load(chart, text, size, &arena, id, &h, why) && has_states(chart, kStates, why);
     }
+    bool loaded() const { return chart; }
+    void close() { chart = nullptr; deadline = 0; }
     void start_once() {
         if (scxml::api().running(chart)) return;
         busy = true;
@@ -269,17 +271,35 @@ bool has_states(const scxml::Chart* c, const char* const* want, const char** why
     return true;
 }
 
+static bool life_room(int id) { // 每份圖的記憶體只切一次：這一格換人用也一樣
+    static uint64_t done = 0;
+    if (done >> id & 1) return true;
+    const uint64_t va = kHeapVa + uint64_t(id) * kHeapPages * kPage;
+    for (uint64_t i = 0; i < kHeapPages; ++i)
+        if (!new_page(g_own, va + i * kPage, R | W, nullptr, 0)) return false;
+    g_life[id].init(id, va);
+    done |= bit(id);
+    return true;
+}
+bool life_open(int id) {
+    if (!life_room(id)) return false;
+    if (g_life[id].loaded()) return true;
+    const FileInfo* f = g_external ? find_file("services/z-service.scxml") : nullptr;
+    const zt::ChartText& own = builtin_chart("z-service.scxml");
+    return f ? g_life[id].load(reinterpret_cast<const char*>(file_data(f)), f->size, &g_why) : g_life[id].load(own.begin, size_t(own.end - own.begin), &g_why);
+}
+bool life_empty(int id) {
+    g_life[id].close();
+    if (!life_open(id)) return false;
+    g_life[id].start_once(); // 空位的 on_invoke 是 true、服務表是 Off：adopt → off
+    return life_in(id, "off");
+}
 bool life_init(bool allow_external) {
     const FileInfo* f = allow_external ? find_file("services/z-service.scxml") : nullptr;
     const zt::ChartText& own = builtin_chart("z-service.scxml");
     const char* why = nullptr;
     g_external = f;
-    for (int id = 0; id < g_count; ++id) {
-        const uint64_t va = kHeapVa + uint64_t(id) * kHeapPages * kPage;
-        for (uint64_t i = 0; i < kHeapPages; ++i)
-            if (!new_page(g_own, va + i * kPage, R | W, nullptr, 0)) return false;
-        g_life[id].init(id, va);
-    }
+    for (int id = 0; id < g_count; ++id) if (!life_room(id)) return false;
     for (int id = 0; id < g_count; ++id) {
         if (g_external && !g_life[id].load(reinterpret_cast<const char*>(file_data(f)), f->size, &why)) {
             Line().s("[z-init] services/z-service.scxml: ").s(why).s("; using the built-in one").end();
@@ -349,6 +369,7 @@ void life_tick() {
     check_debugd();
     fix_tick();
     update_tick();
+    add_tick();
     manage_tick();
     for (int id = 0; id < g_count; ++id) {
         if (g_services[id].device[0] && life_in(id, "waiting") && deps_ready(id)) life_event(id, "deps.ready");
@@ -381,6 +402,7 @@ void life_services() {
 // takeover.check：表的內容不直接相信。檢查碼不對，或停在「準備」的那一筆就是可疑的——害死前一隻的多半就是它
 void check_table() {
     uint32_t suspects = 0;
+    added_sync(true);
     images_apply();
     for (int id = 0; id < g_count; ++id) {
         Entry& e = entry(id);

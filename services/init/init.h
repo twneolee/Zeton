@@ -9,6 +9,11 @@
 //   services.cpp   啟動、停止、故障、重啟、<invoke>、主迴圈
 //   instance.cpp   另一隻 z-init：建立、回收
 //   board.cpp      螢幕看板：寫什麼
+//   links.cpp      誰和誰有往來、用第幾格
+//   calls.cpp      <call>：端點和窗口
+//   devices.cpp    裝置、驅動
+//   update.cpp     class update：服務換版，z-update.scxml；換上去、加進來的原檔
+//   add.cpp        class add：執行中加入、移除服務，z-add.scxml
 //   screen.cpp     class screen：畫面歸誰，z-screen.scxml
 //   fix.cpp        class fix：AI 的修正提案，z-fix.scxml
 //   manage.cpp     管理端點：z-shell 的命令，權限和工作在這裡
@@ -25,6 +30,7 @@
 #include <zeton/state_action.h>
 #include <zeton/statemap.h>
 #include <zeton/sys.h>
+#include "../../libs/sha256/sha256.h"
 
 extern "C" void* memset(void* d, int c, size_t n);
 extern "C" void* memcpy(void* d, const void* s, size_t n);
@@ -75,7 +81,10 @@ constexpr uint32_t kScenePage = kTablePage + kTablePages, kScenePages = svc::kSc
 constexpr uint32_t kWherePages = kScenePage + kScenePages, kWhereCount = 16; // 每支服務的頁框各對映在哪裡
 constexpr uint32_t kImageTable = kWherePages + kWhereCount;       // 服務換版的紀錄（update.cpp）
 constexpr uint32_t kImage = kImageTable + 1, kImages = 8, kImageBits = 19, kImagePages = 1u << (kImageBits - 12); // 換上去的原檔：一塊 512 KB，切成連續的頁
-constexpr uint32_t kSharedEnd = kImage + kImages * (1 + kImagePages);
+constexpr uint32_t kLinksPage = kImage + kImages * (1 + kImagePages); // 誰和誰有往來（links.cpp）
+constexpr uint32_t kAddedPage = kLinksPage + 1;                   // 執行中加入的服務（add.cpp）
+constexpr uint32_t kEditCopy = kAddedPage + 1;                    // 改正在跑的服務的某一頁時，暫時的複本
+constexpr uint32_t kSharedEnd = kEditCopy + 1;
 constexpr uint32_t kServiceSlots = 12288, kSlotsPer = 256;      // 每支服務自己的，到 28672
 static_assert(kSharedEnd <= kServiceSlots && kServiceSlots + kMaxServices * kSlotsPer <= abi::kSlotImage);
 constexpr uint32_t kSlotsPerInstance = 2048;
@@ -110,6 +119,7 @@ constexpr uint64_t kSceneVa = 0x2A110000;
 constexpr uint64_t kKlogTextVa = 0x2A010000;   // 核心日誌環的內容
 constexpr uint64_t kDevicesVa = 0x2A380000; // 裝置表那 11 頁
 constexpr uint64_t kImageTableVa = 0x2A3F0000, kImageVa = 0x2B000000; // 換上去的原檔（update.cpp）
+constexpr uint64_t kLinksVa = 0x2A3F1000, kAddedVa = 0x2A3F2000;
 constexpr uint64_t kStepVa = 0x2AA00000;       // 照 Step 做事時，裝置暫存器暫時對映在這裡（小的）；大的在後面 2 MB
 constexpr uint64_t kManageVa = 0x2A300000;     // + 服務編號 × 0x1000
 constexpr uint64_t kFlightVa = 0x2A400000;     // 要看哪支服務的飛行紀錄才對映
@@ -188,8 +198,26 @@ enum User : uint8_t { kNobody, kAdmin, kGuest }; // P15 起由 z-userd 決定有
 extern Service g_services[kMaxServices];
 extern int g_count;
 void read_services();
+struct Grants { uint64_t send, call, invoke; }; // 哪些現有的服務可以找新的這支（位元 = 第幾支）
+int free_service();
+bool read_added(const char* text, size_t len, int id, uint32_t taken, Grants& g, const char** why);
+void service_grant(int id, const Grants& g);
+void service_withdraw(int id);
+
+// ---- links.cpp ----
+bool links_map();
+bool link_service(int id);        // 替它和每一支有往來的配好位置，需要的物件準備好
+void unlink_service(int id);
+uint64_t neighbors(int id);       // 和它有往來的
+int peer_at(int id, uint32_t k);  // 第 k 個往來對象；-1 = 空的
+int callee_at(int id, uint32_t k);
+int client_at(int id, uint32_t k);
+int peer_slot(int id, int other); // 對方是我的第幾個；-1 = 沒有往來
+int callee_slot(int id, int other);
+int client_slot(int id, int other);
 int channel(int from, int to);    // 第幾條通道；-1 = 沒有
-inline bool partners(int a, int b) { return channel(a, b) >= 0 || channel(b, a) >= 0; }
+bool ensure(uint32_t from, Type t, unsigned bits, uint32_t slot, uint32_t n); // 那幾格還是空的才切
+uint32_t objects_made();          // ensure 切過幾個（測試用）
 extern bool g_have_told;          // 接手的那隻不用再抱怨一次 services.xml
 
 enum class State : uint8_t { Off, Starting, Running, Held, Quarantined, Abandoned, Refused };
@@ -239,7 +267,8 @@ struct Table {
     volatile uint32_t unbuildable; // 這支（編號 + 1）一直啟動失敗
     volatile uint32_t inject;     // 備的要對主的做什麼（accept.cpp）
     volatile uint32_t fix_poison; // z-fix 記下這一步就害死主 z-init
-    volatile uint32_t fix_ms;     // 試用多久，毫秒；0 = 30 秒
+    volatile uint32_t fix_ms;     // 試用多久，毫秒；0 = 30 秒（z-fix、z-add）
+    volatile uint32_t add_poison; // z-add 記下這一步就害死主 z-init
     volatile uint32_t storm_left, seed, quarantined, expect, mark, peer_was;
     Entry e[kMaxServices];
 };
@@ -282,6 +311,15 @@ void tell_owner(int owner, svc::RingOp op, int handle);
 bool service_wake(int id);        // 停著給人看的，從現在的 PC 繼續
 bool tell_debugd(int id, const char* ev, const svc::Body& body); // service.*。false = 它不在，或說的就是它自己
 void services_init();             // 端點、訊號、每支服務的記憶體。只做一次
+bool service_objects(int id);     // 它的記憶體、共用頁、訊號。已經有的就用原來的
+bool service_mine(int id);        // 對映進我自己的位址空間。兩隻 z-init 各做一次
+bool built(int id);               // 有這支的執行緒（在跑、停著、剛啟動）
+bool attach(int id, int other);   // other 剛加入：正在跑的 id 拿到和它往來要用的
+void let_go(int id, int other);   // other 要移除：請 id 不要再碰和它共用的頁
+void nudge(int id);               // 叫醒它，讓它的主迴圈再跑一圈
+void detach(int id, int other);   // 真的收回
+void debug_show(int id);          // z-debugd 看得到新加入的這支
+void service_forget(int id);      // 移除以後：和沒用過一樣
 uint32_t biggest_ram();           // 最大的一塊 RAM 在哪一格：大塊的東西都從這裡切
 void console_init();
 void take_console();              // 接手以後
@@ -293,6 +331,8 @@ inline abi::HostMail& host_mail() { return *reinterpret_cast<abi::HostMail*>(kKl
 
 // ---- service.cpp：class service，每支服務一份 z-service.scxml ----
 bool life_init(bool allow_external);
+bool life_open(int id);           // 這一格的 z-service 圖：還沒有就準備好，還沒開始跑
+bool life_empty(int id);          // 空位的圖重新開始，停在 off
 void life_services();             // primary.services：還沒跑的跑起來、重建被隔離的
 void life_event(int id, const char* ev);
 bool life_in(int id, const char* state);
@@ -345,11 +385,17 @@ uint32_t device_rounds();
 // 驅動：替它找裝置、停裝置（§8.5）
 bool drivers_init();              // DMA 記憶體，只切一次
 bool driver_give(int id, Space& sp);
+bool driver_memory(int id);       // 執行中加入的驅動：準備好 DMA 記憶體
+bool driver_free(int id);         // 移除：裝置還給大家。false = 停不下來，那塊記憶體以後都不用
 bool driver_take_back(int id);    // 停下裝置再收回。false = 停不下來：那塊 DMA 記憶體不能動，這支不能再啟動
 int device_owner(uint32_t i);     // 第幾個裝置給了誰；-1 = 沒有
 // calls.cpp：<call>
-int call_pair(int from, int to);  // 第幾對；-1 = 沒有
-bool calls_init();
+int call_pair(int from, int to);  // 第幾對；-1 = 沒有（links.cpp）
+bool calls_ready(int from, int to);
+bool give_client(int id, uint32_t k, Space& sp, svc::Boot& boot);
+bool give_callee(int id, uint32_t k, Space& sp, svc::Boot& boot);
+void take_client(int id, uint32_t k);
+void take_callee(int id, uint32_t k);
 bool calls_give(int id, Space& sp, svc::Boot& boot);
 void calls_take_back(int id);
 uint64_t callers_of(int id);
@@ -392,7 +438,18 @@ void images_apply();              // 接手以後：照紀錄換回各支服務�
 const uint8_t* image_data(const FileInfo* f);
 const char* stage(char what, uint32_t at, const volatile char* from, uint32_t size);
 const char* staged_problem(int id);
-uint32_t staged_sum();
+uint64_t staged_code();
+void staged_agree();               // 記下給使用者看的是哪一份（SHA-256）
+bool staged_agreed();              // 現在收著的就是那一份
+const Sha256& staged_sha();
+bool staged_manifest(const char** text, uint64_t* size); // 新服務帶的那一筆 <service>
+const char* staged_name();
+uint64_t staged_size();
+const char* staged_unfit();       // 檔案本身有沒有問題，不管是哪一支
+bool image_take(int id);          // 收好的檔案給這支新的服務用
+void image_free(int id);
+bool image_same(const FileInfo* f); // 還是當初那一份（SHA-256）
+const char* zh(const char* why);  // 給使用者看的原因
 bool staged_chart(int id);
 const char* version_of(int id, bool staged);
 bool update_begin(int id);
@@ -400,6 +457,23 @@ bool rollback_possible(int id);
 bool rollback_begin(int id);
 void service_boot_files(int id);  // 用開機檔的那一份（table.cpp）
 bool check_elf(Elf e, unsigned max_pages); // 只檢查，不載入
+
+// ---- add.cpp：class add，執行中加入、移除服務 z-add.scxml（§4.5）----
+bool added_map();
+void added_sync(bool primary);    // 照共用的紀錄補上、拿掉。備的每次醒來都做，接手時才沒有新的事要做
+bool add_init();
+void add_start();
+void add_fault(int id);
+void add_tick();
+bool add_in(const char* state);
+bool add_begin();                 // 檔案收好、使用者同意了
+bool remove_begin(int id);
+bool is_added(int id);
+int add_target();                 // 正在處理（或剛處理完）的是哪一支
+const char* add_name();           // 它的名稱：移除以後也還說得出來
+bool add_failed();                // 上一次加入，結果又移除了
+bool add_ready();                 // 跑起來了，試用中（或已經留下）
+const char* add_problem(Service& s, Grants& g); // 檢查收好的檔案；nullptr = 可以加
 
 // ---- manage.cpp ----
 void on_manage(int id, const Msg& m); // <manage> 的服務送來的 Call

@@ -22,6 +22,8 @@ const session::Command session::kCommands[] = {
     {"reload", ManageOp::Reload, 2, "", "reload <服務> [檔案]", "換狀態圖；不寫檔案就用磁碟上它那一張", "reload z-gfx", "要換哪一支服務", lister::What::None, 1},
     {"update", ManageOp::Update, 2, "", "update <服務> [檔案]", "換成新版的程式，不好會自動退回（只有開發版）", "update z-gfx /boot/new/z-gfx.elf", "要換哪一支服務", lister::What::None, 1},
     {"rollback", ManageOp::Rollback, 1, "", "rollback <服務>", "退回換版以前的程式（只有開發版）", "rollback z-gfx", "要退回哪一支服務"},
+    {"add", ManageOp::Add, 1, "", "add <檔案>", "加入一支新的服務；重開機後就不見了（只有開發版）", "add /boot/new/z-extra.elf", "要加哪個檔案"},
+    {"remove", ManageOp::Remove, 1, "", "remove <服務>", "移除用 add 加入的服務（只有開發版）", "remove z-extra", "要移除哪一支服務"},
     {"gdb", ManageOp::Gdb, 1, "", "gdb <服務>", "把這條序列埠借給 gdb 用（只有開發版）", "gdb z-demo", "要看哪一支服務"},
     {"send", ManageOp::Send, 2, "測試（只有開發版）", "send <服務> <event>", "送一個 event 給它", "send z-demo ping", "要送給哪一支服務、哪個 event"},
     {"kill", ManageOp::Kill, 1, "", "kill <服務>", "故意弄當掉，看它會不會自己回來", "kill z-demo", "要弄當掉哪一支服務"},
@@ -224,6 +226,13 @@ void session::parsing() {
         if (!fetch(word, count)) return zt::post("error.args");
         for (k = 0; word[1][k]; ++k) args[k] = word[1][k];
         args[k] = 0;
+    }
+    if (command->op == ManageOp::Add) { // 哪一支寫在檔案裡
+        const auto may = zt::manage(ManageOp::Add, "", 0, true);
+        if (may.result == ManageResult::Denied) return fail(may);
+        char* staged[3] = {word[0], const_cast<char*>("+"), word[1]};
+        if (!fetch(staged, 3)) return zt::post("error.args");
+        args[0] = 0;
     }
     const auto r = zt::manage(command->op, args, 0, true);
     if (r.result == ManageResult::Ok) return zt::post("done");

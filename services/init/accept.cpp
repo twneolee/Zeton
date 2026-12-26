@@ -8,7 +8,7 @@
 namespace zeton::zi {
 
 namespace {
-enum : uint32_t { kStart = 0, kFaulted, kStuck, kPoison, kDamaged, kFixSwitch, kFixUndo, kFixTry, kJobTaken, kStorm, kDone = 100 };
+enum : uint32_t { kStart = 0, kFaulted, kStuck, kPoison, kDamaged, kFixSwitch, kFixUndo, kFixTry, kJobTaken, kAddPrepare, kAddTry, kAddRemove, kStorm, kDone = 100 };
 enum : uint32_t { kInjectFault = 1, kInjectSpin, kInjectDamage, kInjectBoth };
 
 void derail(int instance, uint64_t pc) { // 讓那隻從 pc 跑下去，不管它正在做什麼
@@ -232,6 +232,82 @@ void check_everyone() {
     check("every service in the list is running", ok);
 }
 
+// 執行中加入、移除服務（階段二 §4.5）：z-extra 的檔案在開機檔裡，但不在清單上
+int extra() { return find_service("z-extra"); }
+bool hand_over() { // 和 z-shell 一樣，一段一段交
+    const FileInfo* f = find_file("services/z-extra.elf");
+    if (!f) return false;
+    const char* why = nullptr;
+    for (uint64_t at = 0; !why && at < f->size; at += 3000) why = stage('e', uint32_t(at), reinterpret_cast<const char*>(file_data(f)) + at, uint32_t(f->size - at < 3000 ? f->size - at : 3000));
+    return !why;
+}
+template <class F> bool adding(F&& done, uint64_t limit = 6000) { return until([&] { add_tick(); return done(); }, limit); } // 平常每 100 ms 才看一次
+bool add_extra() { return hand_over() && (staged_agree(), add_begin()) && adding([] { return extra() >= 0 && in(extra(), "idle"); }); }
+bool gone() { return extra() < 0 && add_in("idle"); }
+bool drop_extra() { return extra() >= 0 && remove_begin(extra()) && adding(gone); }
+bool talks() { // 和原本就在跑的：z-peer（event）、z-fsd（它請求別人）、z-demo（別人請求它）
+    const int id = extra();
+    return id >= 0 && goes(id, "count", "heard") && goes(id, "back", "idle") && goes(id, "look", "heard") && goes(id, "back", "idle") && goes(demo, "ask", "caught") && goes(demo, "back", "idle");
+}
+bool full() { Service s; Grants g; return hand_over() && add_problem(s, g) && extra() < 0 && g_count == kMaxServices; } // 清單放滿 64 支的那種測試：只要拒絕就對
+struct Calm { // 別的服務都沒有重啟過
+    uint32_t made[kMaxServices];
+    Calm() { for (int i = 0; i < kMaxServices; ++i) made[i] = i < g_count ? entry(i).generation : 0; }
+    bool still(int but = -1) const { for (int i = 0; i < g_count; ++i) if (g_services[i].name[0] && i != but && i != extra() && entry(i).generation != made[i]) return false; return true; }
+};
+void check_adding() {
+    const bool no = full();
+    const Calm calm;
+    table().fix_ms = 100;
+    bool ok = no || (add_extra() && talks() && adding([] { return add_in("idle"); }) && is_added(extra()) && calm.still());
+    { // 已經有了就不再加；當掉照常重啟，往來照常；重啟過的服務也找得到它
+        Service s;
+        Grants g;
+        ok = ok && (no || (hand_over() && add_problem(s, g)));
+        const int id = extra();
+        ok = ok && (no || (send_event(id, "crash") && until([&] { return entry(id).restarts == 1 && in(id, "idle"); }, 3000) && talks() && calm.still()));
+        restart(demo);
+        ok = ok && idle() && (no || talks());
+        if (in(peer, "alone") || in(peer, "again")) ok = ok && until([] { return in(peer, "again"); }, 3000) && goes(peer, "settle", "together");
+    }
+    check("a service that is not in the list is added while running and talks to the others", ok);
+    if (!no) { // 記憶體裡的檔案變了（SHA-256 不同）：不啟動；恢復了就可以
+        const int id = extra();
+        auto* file = const_cast<uint8_t*>(file_data(g_services[id].elf));
+        file[g_services[id].elf->size / 2] ^= 1;
+        restart(id);
+        ok = life_in(id, "gave_up") && entry(id).state == State::Refused;
+        file[g_services[id].elf->size / 2] ^= 1;
+        restart(id);
+        ok = ok && until([&] { return in(id, "idle"); }, 3000) && talks();
+    }
+    check("a file that was changed in memory is not started", ok);
+    ok = no || (drop_extra() && calm.still(demo) && !neighbors(g_count - 1) && send_event(demo, "ask") && !until([] { return in(demo, "caught"); }, 50) && idle());
+    ok = ok && goes(demo, "serve", "caught") && goes(demo, "back", "idle");
+    check("removing it leaves everything as it was", ok);
+
+    const int n = stress() ? 1000 : 20;
+    const uint32_t made = objects_made(), slots = g_own.next, pages = service_pages(peer);
+    const Calm again;
+    int i = 0;
+    g_quiet = true;
+    table().fix_ms = 1;
+    for (; !no && i < n; ++i)
+        if (!add_extra() || (i % 10 == 0 && !talks()) || !drop_extra()) break;
+    g_quiet = false;
+    if (!no) Line().s("[z-init] added and removed z-extra ").d(uint64_t(i)).s(" times").end();
+    check("adding and removing over and over takes no more memory", no || (i == n && objects_made() == made && g_own.next == slots && service_pages(peer) == pages && again.still()));
+
+    table().fix_ms = 0;
+    ok = no || add_extra();
+    for (i = 0; !no && ok && i < 3; ++i) {
+        const int id = extra();
+        const uint32_t r = entry(id).restarts;
+        ok = send_event(id, "crash") && adding([&] { return extra() < 0 || (entry(id).restarts == r + 1 && in(id, "idle")); }) && (i == 2) == (extra() < 0 || add_in("detaching"));
+    }
+    check("one that keeps crashing is removed by itself, the others go on", ok && (no || (adding(gone) && add_failed() && again.still())) && goes(demo, "serve", "caught") && goes(demo, "back", "idle"));
+}
+
 void run_services() {
     table().tried = ~0ull; // 前面故意弄壞很多次：先不要讓 AI 換圖，check_ai 才開
     check("a service runs its own statechart in its own address space", idle() && status_of(demo).configuration == 2);
@@ -374,6 +450,7 @@ void run_services() {
     check_reload();
     if (gfx >= 0) check_screen();
     check_everyone();
+    check_adding();
     check_devices();
     if (taiji >= 0 && yang >= 0 && yin >= 0) check_ai();
     table().tried = 0;
@@ -408,6 +485,15 @@ void expect_fix_death(uint32_t phase, FixStep step) {
     table().phase = phase;
     table().fix_poison = uint32_t(step);
 }
+
+void expect_add_death(uint32_t phase, uint32_t step) { // step：add.cpp 的 Step
+    table().mark = table().takeovers;
+    table().expect = entry(demo).generation;
+    table().peer_was = entry(peer).generation;
+    table().phase = phase;
+    table().add_poison = full() ? 0 : step;
+}
+bool after_death() { return table().takeovers == table().mark + 1 && !table().quarantined && entry(demo).generation == table().expect && entry(peer).generation == table().peer_was; }
 
 void run_storm() { // 一直做事，做到一半隨時會死
     g_quiet = true;
@@ -525,6 +611,28 @@ void accept() {
         const uint32_t gen = entry(peer).generation;
         const bool ok = table().takeovers == table().mark + 1 && until([&] { return !jobs_active(); }, 5000) && entry(peer).generation > table().peer_was && until([&] { return entry(peer).state == State::Running; }, 3000) && gen;
         check("the next z-init does the work the last one had promised", ok);
+        expect_add_death(kAddPrepare, 1); // 裝到一半主的死掉
+        if (!full()) add_extra();
+        [[fallthrough]];
+    }
+    case kAddPrepare: {
+        const bool no = full();
+        check("half added when z-init dies: it is taken out", no || (after_death() && adding(gone)));
+        expect_add_death(kAddTry, 2);
+        if (!no) add_extra();
+        [[fallthrough]];
+    }
+    case kAddTry: {
+        const bool no = full();
+        check("z-init dies during its trial: the next one goes on", no || (after_death() && add_in("trial") && adding([] { return in(extra(), "idle"); }) && talks()));
+        expect_add_death(kAddRemove, 4);
+        if (!no) drop_extra();
+        [[fallthrough]];
+    }
+    case kAddRemove: {
+        const bool no = full();
+        check("half removed when z-init dies: the next one finishes", no || (after_death() && adding(gone) && goes(demo, "serve", "caught") && goes(demo, "back", "idle")));
+        table().add_poison = 0;
         table().mark = table().takeovers;
         table().phase = kStorm;
         table().storm_left = stress() ? 300 : 20;

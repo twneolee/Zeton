@@ -1,4 +1,5 @@
 // z-demo — 驗收用的測試服務：流程看 z-demo.scxml，這裡只補每個 state 要做的事
+#include <zeton/rpc.h>
 #include <zeton/scxml/api.h>
 #include <zeton/service.h>
 
@@ -23,6 +24,10 @@ class demo {
     // 直接送給別的服務：從程式送、帶著內容，看得到是誰送的
     ZT_ON(demo, idle, count) { zt::send("z-peer", msg::number{.value = 41}); }
     ZT_ON(demo, idle, number_back) { if (zt::get<msg::number_back>().value == 42 && same(zt::from(), "z-peer")) zt::post("right"); }
+    ZT_ON(demo, idle, ask) { // 執行中才加入的服務（services/extra）：沒加入時叫不到
+        rpc::extra::twice_reply a{};
+        if (zt::call<rpc::extra::twice>("z-extra", {.value = 21}, a) == zt::Called::Ok && a.value == 42) zt::post("right");
+    }
     ZT_ON(demo, idle, stranger) { // 清單上沒有的、只有框架能送的名稱：都送不出去
         if (!zt::send("z-echo", msg::hello{}) && !zt::send("z-nobody", msg::hello{}) && !zt::send("z-peer", "peer.down.z-demo", {})) zt::post("right");
     }

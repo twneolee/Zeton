@@ -122,7 +122,8 @@ constexpr uint32_t kCallManage = 3;
 constexpr uint32_t kManageCheck = 0x100;  // 只檢查能不能做、要不要先問，不做
 enum class ManageOp : uint8_t { Ps = 1, State, Send, Kill, Restart, Gdb, Log, Job, Cancel, Devices,
     Stage,     // 交檔案：arg = 服務 種類（elf、map、chart），MR2 = 從第幾個 byte | 幾個 << 32，內容在 text。從 0 開始就是重新交
-    Reload, Update, Rollback };
+    Reload, Update, Rollback,
+    Add, Remove }; // Add：檔案先用 Stage 交，服務寫「+」
 enum class ManageResult : uint8_t {
     Ok,        // 做了；text 是結果
     Confirm,   // 要先問：text 說會影響什麼，MR3 = 檢查碼，同意以後放在 MR2 再叫一次

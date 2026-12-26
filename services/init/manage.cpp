@@ -22,6 +22,7 @@ constexpr Rule kRules[] = {
     {ManageOp::Log, "log", true, false, false},    {ManageOp::Job, "job", false, false, false},    {ManageOp::Cancel, "cancel", false, false, false},
     {ManageOp::Devices, "dev", false, false, false},
     {ManageOp::Stage, "stage", true, false, true}, {ManageOp::Reload, "reload", true, false, true}, {ManageOp::Update, "update", true, true, true}, {ManageOp::Rollback, "rollback", true, true, true},
+    {ManageOp::Add, "add", true, true, false}, {ManageOp::Remove, "remove", true, true, true},
 };
 constexpr int kInit = kMaxServices;  // kill z-init：不是服務，但測試要弄得死
 bool g_die = false;                  // 回覆以後再死
@@ -50,15 +51,19 @@ struct Row {                         // 對齊欄位
     explicit Row(Text& x) : t(x), from(x.n) {}
     Row& pad(uint32_t col) { while (t.n < t.cap && t.n - from < col) t.c(' '); return *this; }
 };
-const char* doing(uint8_t op) { return ManageOp(op) == ManageOp::Update ? "換版 " : ManageOp(op) == ManageOp::Rollback ? "退回舊版 " : "重新啟動 "; }
+const char* doing(uint8_t op) { return ManageOp(op) == ManageOp::Update ? "換版 " : ManageOp(op) == ManageOp::Rollback ? "退回舊版 " : ManageOp(op) == ManageOp::Add ? "加入 " : ManageOp(op) == ManageOp::Remove ? "移除 " : "重新啟動 "; }
+constexpr uint8_t kNew = 255;         // Job::target：還沒有編號的新服務
+bool about_add(const Job& j) { return ManageOp(j.op) == ManageOp::Add || ManageOp(j.op) == ManageOp::Remove; } // 這兩種一次只做一個，名稱問 z-add
 const char* user_name(uint8_t u) { return u == kAdmin ? "admin" : u == kGuest ? "guest" : "?"; }
 const char* name_of(int id) { return id == kInit ? "z-init" : g_services[id].name; }
 bool active(const Job& j) { return j.step == JobStep::Noted || j.step == JobStep::Acting; }
-bool sane(const Job& j) { return j.id && j.step <= JobStep::Failed && j.target < g_count; }
+bool sane(const Job& j) { return j.id && j.step <= JobStep::Failed && (j.target < g_count || (j.target == kNew && ManageOp(j.op) == ManageOp::Add)); }
+const char* job_name(const Job& j) { return about_add(j) ? add_name() : g_services[j.target].name; }
 
 void ps(Text& t, uint8_t user) {
     t.s("服務            編號 狀況       優先  重啟  記憶體  state\n");
     for (int id = 0; id < g_count; ++id) {
+        if (!g_services[id].name[0]) continue; // 移除以後的空位
         const Entry& e = table().e[id];
         const bool on = e.state == State::Running || e.state == State::Held;
         char state[64], event[48];
@@ -74,8 +79,8 @@ void ps(Text& t, uint8_t user) {
     }
     for (const Job& j : table().job) {
         if (!sane(j) || !active(j)) continue;
-        if (j.user != user && user != kAdmin) t.s("（").s(g_services[j.target].name).s(" 有人在用）\n");
-        else t.s("工作 ").d(j.id).s("：正在").s(doing(j.op)).s(g_services[j.target].name).s("（").s(user_name(j.user)).s(" 下的）\n");
+        if (j.user != user && user != kAdmin) t.s("（").s(job_name(j)).s(" 有人在用）\n");
+        else t.s("工作 ").d(j.id).s("：正在").s(doing(j.op)).s(job_name(j)).s("（").s(user_name(j.user)).s(" 下的）\n");
     }
 }
 void show_state(Text& t, int id) {
@@ -178,11 +183,38 @@ bool event_name(const char* s) {
     return n && !svc::reserved(s);
 }
 
+void names(Text& t, uint64_t which) {
+    bool first = true;
+    for (int i = 0; i < g_count; ++i) if (which >> i & 1) { t.s(first ? "" : "、").s(g_services[i].name); first = false; }
+}
+// 新服務要什麼：全部列出來，使用者看過才給
+void show_wants(Text& t, const Service& s, const Grants& g) {
+    const int fsd = find_service("z-fsd"), blkd = find_service("z-blkd");
+    t.s("加入新的服務 ").s(s.name).s("（").d((staged_size() + 1023) / 1024).s("K，優先權 ").d(s.priority).s(s.on_invoke ? "，用到才啟動" : "").s("）。它要：\n");
+    const uint32_t before = t.n;
+    if (s.may_send) { t.s("  送 event 給 "); names(t, s.may_send); t.c('\n'); }
+    if (s.may_call) { t.s("  請 "); names(t, s.may_call); t.s(" 做事（call）\n"); }
+    if (fsd >= 0 && s.may_call >> fsd & 1) t.s("    ！看得到磁碟上所有的檔案\n");
+    if (blkd >= 0 && s.may_call >> blkd & 1) t.s("    ！可以直接改寫整顆磁碟\n");
+    if (s.may_invoke) { t.s("  叫起 "); names(t, s.may_invoke); t.c('\n'); }
+    if (s.device[0]) t.s("  裝置 ").s(s.device).s("，和 ").d(s.dma * 4u).s("K 給裝置讀寫的記憶體\n    ！裝置可以改到任何地方的記憶體：要完全信任它才加\n");
+    if (s.need & kNeedScene) t.s("  看別的服務當掉時的樣子，提議換回內建的圖\n");
+    if (s.user) t.s("  用一般人能用的管理命令\n");
+    if (t.n == before) t.s("  （沒有要任何權限）\n");
+    if (g.send | g.call | g.invoke) t.s("現有的服務也會多這些權限：\n");
+    if (g.send) { t.s("  "); names(t, g.send); t.s(" 可以送 event 給它\n"); }
+    if (g.call) { t.s("  "); names(t, g.call); t.s(" 可以請它做事（call），它不回答時會等它\n"); }
+    if (g.invoke) { t.s("  "); names(t, g.invoke); t.s(" 可以叫起它\n"); }
+    t.s("SHA-256 ");
+    for (const uint8_t b : staged_sha().b) t.c("0123456789abcdef"[b >> 4]).c("0123456789abcdef"[b & 15]);
+    t.s("\n先試用 30 秒，當掉 3 次就自動移除。重開機後就不見了");
+}
+
 ManageResult start_job(Text& t, uint8_t user, ManageOp op, int target, uint64_t& number) {
     Job* free = nullptr;
     for (Job& j : table().job) {
         if (sane(j) && j.step == JobStep::Noted && j.target == target && j.user == user && j.op == uint8_t(op)) { number = j.id; return ManageResult::Started; } // 剛剛那一次：回覆沒收到，重送的
-        if (sane(j) && active(j) && j.target == target) { t.s(g_services[target].name).s(" 正在").s(doing(j.op)).s("（工作 ").d(j.id).s("），等它做完再試；打 ps 看得到"); return ManageResult::Busy; }
+        if (sane(j) && active(j) && j.target == target) { t.s(job_name(j)).s(" 正在").s(doing(j.op)).s("（工作 ").d(j.id).s("），等它做完再試；打 ps 看得到"); return ManageResult::Busy; }
         if (!sane(j) || !active(j)) if (!free || !sane(j) || (sane(*free) && j.id < free->id)) free = &j;
     }
     if (!free) { t.s("同時在做的工作太多了，等一下再試；打 ps 看有哪些"); return ManageResult::Busy; }
@@ -201,19 +233,23 @@ ManageResult start_job(Text& t, uint8_t user, ManageOp op, int target, uint64_t&
     return ManageResult::Started;
 }
 ManageResult job_result(Text& t, uint8_t user, uint64_t number, bool cancel) {
-    static const char* const why[] = {"", "一直當掉，已經放棄了", "30 秒還沒準備好", "還沒開始就取消了", "它沒有在跑，也叫不起來", "新版不能用，已經退回原來的。別的服務沒有受影響", "正在換另一支服務，等它試用完（30 秒）再試"};
+    static const char* const why[] = {"", "一直當掉，已經放棄了", "30 秒還沒準備好", "還沒開始就取消了", "它沒有在跑，也叫不起來", "新版不能用，已經退回原來的。別的服務沒有受影響", "正在換另一支服務，等它試用完（30 秒）再試",
+        "不能用，已經移除，恢復成沒加過的樣子。別的服務沒有受影響", "正在換、加入或移除另一支服務，等它做完（試用要 30 秒）再試",
+        "往來的服務有一支停著（gdb？），還沒放開共用的記憶體；它一放開就會移除完"};
     for (Job& j : table().job) {
         if (!sane(j) || j.id != number || (j.user != user && user != kAdmin)) continue; // 別人的：當作沒有
         if (cancel && j.step == JobStep::Noted) { j.why = 3; j.step = JobStep::Failed; }
         const auto op = ManageOp(j.op);
-        t.s(doing(j.op)).s(g_services[j.target].name).s("：");
+        t.s(doing(j.op)).s(job_name(j)).s("：");
         if (j.step == JobStep::Done) {
             if (op == ManageOp::Update) t.s("換好了，現在是版本 ").s(version_of(j.target, false)).s("。先試用 30 秒，一直當掉會自動退回。\n只換在記憶體裡：重開機就回到磁碟上的版本");
+            else if (op == ManageOp::Add) t.s("加好了").s(g_services[add_target()].on_invoke ? "，有服務叫它才會啟動" : "，已經在跑").s("。先試用 30 秒，當掉 3 次會自動移除。\n只加在記憶體裡：重開機後就不見了");
+            else if (op == ManageOp::Remove) t.s("移除了，恢復成沒加過的樣子");
             else t.s("做完了，現在是第 ").d(table().e[j.target].generation).s(" 代");
             return ManageResult::Done;
         }
-        if (j.step == JobStep::Failed) { t.s(why[j.why < 7 ? j.why : 0]); if (j.why == 1 || j.why == 2 || j.why == 4) t.s("。打 state ").s(g_services[j.target].name).s(" 看它最後做了什麼"); return ManageResult::Failed; }
-        t.s(cancel ? "已經在重新啟動，會做完" : life_state(j.target)); // 換到一半不能停：做的人自己收好
+        if (j.step == JobStep::Failed) { t.s(why[j.why < 10 ? j.why : 0]); if (j.why == 7) t.s("。打 log 看它怎麼當掉的"); if (j.why == 1 || j.why == 2 || j.why == 4) t.s("。打 state ").s(g_services[j.target].name).s(" 看它最後做了什麼"); return ManageResult::Failed; }
+        if (about_add(j)) t.s(cancel ? "已經在做，會做完" : "還在做"); else t.s(cancel ? "已經在重新啟動，會做完" : life_state(j.target)); // 換到一半不能停：做的人自己收好
         return ManageResult::Running;
     }
     t.s("查不到這個工作：可能很久以前就做完了。打 ps 看現在的樣子");
@@ -233,17 +269,18 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
     while (*more && *more != ' ') ++more;
     if (*more) *more++ = 0;
     int target = -1;
-    if (rule->target) {
+    if (op == ManageOp::Stage && eq(arg, "+")) target = kMaxServices; // add：還不知道是哪一支
+    if (rule->target && target < 0) {
         target = op == ManageOp::Kill && eq(arg, "z-init") ? kInit : find_service(arg);
         if (target < 0) {
             words::Closest like(arg);
-            for (int i = 0; i < g_count; ++i) like.look(g_services[i].name);
+            for (int i = 0; i < g_count; ++i) if (g_services[i].name[0]) like.look(g_services[i].name);
             t.s("沒有叫「").typed(arg).s("」的服務");
             if (like.best) t.s("，是不是要 ").s(like.best).s("？"); else t.s("。打 ps 看有哪些");
             return ManageResult::Absent;
         }
         const bool on = target == kInit ? role_in("supervise") : life_in(target, "running") || life_in(target, "held");
-        if (!on && op != ManageOp::State && op != ManageOp::Restart && op != ManageOp::Stage && op != ManageOp::Rollback) { t.s(name_of(target)).s(" 沒有在跑（").s(target == kInit ? "?" : life_state(target)).s("）。打 restart ").s(name_of(target)).s(" 讓它重新啟動"); return ManageResult::Absent; }
+        if (!on && op != ManageOp::State && op != ManageOp::Restart && op != ManageOp::Stage && op != ManageOp::Rollback && op != ManageOp::Remove) { t.s(name_of(target)).s(" 沒有在跑（").s(target == kInit ? "?" : life_state(target)).s("）。打 restart ").s(name_of(target)).s(" 讓它重新啟動"); return ManageResult::Absent; }
         if (op == ManageOp::Restart && g_services[target].on_invoke && !table().e[target].owner) { t.s(name_of(target)).s(" 要由別的服務叫起來，不能自己啟動"); return ManageResult::Absent; }
         if (op == ManageOp::Gdb && g_services[target].need & kNeedDebug) { t.s(name_of(target)).s(" 就是負責除錯的，看不了自己。換一支試試"); return ManageResult::BadArgs; }
         if (op == ManageOp::Send && !event_name(more)) { t.s("「").typed(more).s("」不能當 event 送：只能用英文、數字、. - _，而且 done、error、peer 開頭的只有系統能送。例如 send ").s(name_of(target)).s(" ping"); return ManageResult::BadArgs; }
@@ -264,14 +301,50 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
     }
     if (op == ManageOp::Update) { // 新版拿到的權能照清單，不會因為換版變多
         if (const char* no = staged_problem(target)) { t.s("這個檔案不能用：").s(no); return ManageResult::BadArgs; }
-        const uint64_t code = confirm_code(op, target) ^ uint64_t(staged_sum()) << 8;
+        const uint64_t code = (confirm_code(op, target) ^ staged_code()) | 1; // 服務是不是同一代、檔案是不是同一份
         if (check || !number) {
+            staged_agree();
             number = code;
             t.s("把 ").s(g_services[target].name).s(" 換成新的檔案（版本 ").s(version_of(target, false)).s(" → ").s(version_of(target, true)).s("），它會重新啟動一次").s(breaks_terminal(target) ? "，終端機會斷一下" : "").s("；權限不變");
             return ManageResult::Confirm;
         }
-        if (number != code) { t.s("檔案或服務和你同意的時候不一樣了。請再下一次命令"); return ManageResult::Changed; }
+        if (number != code || !staged_agreed()) { t.s("檔案或服務和你同意的時候不一樣了。請再下一次命令"); return ManageResult::Changed; }
     }
+    if (op == ManageOp::Reload) { // 圖決定它怎麼做事：和換程式一樣，先看過才換
+        const uint64_t code = (confirm_code(op, target) ^ staged_code()) | 1;
+        if (check || !number) {
+            if (!staged_size()) { t.s("沒有收到檔案"); return ManageResult::BadArgs; }
+            staged_agree();
+            number = code;
+            t.s("把 ").s(g_services[target].name).s(" 的狀態圖換成新的檔案（").d(staged_size()).s(" bytes），它會重新啟動一次").s(breaks_terminal(target) ? "，終端機會斷一下" : "").s("；程式不變");
+            return ManageResult::Confirm;
+        }
+        if (number != code || !staged_agreed()) { t.s("檔案或服務和你同意的時候不一樣了。請再下一次命令"); return ManageResult::Changed; }
+    }
+    if (op == ManageOp::Add) {
+        static Service s;
+        static Grants g;
+        if (const char* no = add_problem(s, g)) { t.s("這個檔案不能加：").s(no); return ManageResult::BadArgs; }
+        const uint64_t code = staged_code();
+        if (check || !number) { staged_agree(); number = code; show_wants(t, s, g); return ManageResult::Confirm; }
+        if (number != code || !staged_agreed()) { t.s("檔案和你同意的時候不一樣了。請再下一次命令"); return ManageResult::Changed; }
+        return start_job(t, user, op, kNew, number);
+    }
+    if (op == ManageOp::Remove) {
+        const Service& s = g_services[target];
+        if (!is_added(target)) { t.s(s.name).s(" 是開機清單裡的，不能移除。只有用 add 加入的可以"); return ManageResult::BadArgs; }
+        const uint64_t code = confirm_code(op, target);
+        if (check || !number) {
+            number = code;
+            t.s("移除 ").s(s.name).s("：它會停下來，權限全部收回");
+            uint64_t near = neighbors(target);
+            for (int i = 0; i < g_count; ++i) if (g_services[i].may_invoke >> target & 1) near |= bit(i);
+            if (near) { t.s("。這些服務在用它，之後就找不到它了："); names(t, near); }
+            return ManageResult::Confirm;
+        }
+        if (number != code) { t.s(s.name).s(" 剛剛又重新啟動過，和你同意的時候不一樣了。請再下一次命令"); return ManageResult::Changed; }
+    }
+    if (op == ManageOp::Rollback && !add_in("idle")) { t.s("正在加入或移除另一支服務，等它做完再試"); return ManageResult::Busy; }
     if (op == ManageOp::Rollback && !rollback_possible(target)) { t.s(g_services[target].name).s(" 沒有上一版可以退回"); return ManageResult::BadArgs; }
     if (check) return ManageResult::Ok;
     switch (op) {
@@ -292,13 +365,14 @@ ManageResult handle(int from, uint64_t what, uint64_t& number, char (&arg)[256],
         return ManageResult::Ok;
     case ManageOp::Update:
     case ManageOp::Rollback:
+    case ManageOp::Remove:
     case ManageOp::Restart: return start_job(t, user, op, target, number);
     case ManageOp::Gdb: number = svc::number_of_index(uint32_t(target)); return ManageResult::Ok;
     case ManageOp::Log: number = log_text(t, number); return ManageResult::Ok;
     case ManageOp::Devices: devices(t); return ManageResult::Ok;
     case ManageOp::Job: return job_result(t, user, number, false);
     case ManageOp::Cancel: return job_result(t, user, number, true);
-    case ManageOp::Stage: break;
+    case ManageOp::Stage: case ManageOp::Add: break;
     }
     return ManageResult::BadArgs;
 }
@@ -347,6 +421,19 @@ bool jobs_active() {
 void manage_tick() {
     for (Job& j : table().job) {
         if (!sane(j) || !active(j)) continue;
+        if (about_add(j)) { // 換人接手也一樣：z-add 從自己的紀錄接著做
+            const bool adding = ManageOp(j.op) == ManageOp::Add;
+            if (j.step == JobStep::Noted) {
+                j.since = now();
+                svc::fence();
+                j.step = JobStep::Acting;
+                if (!(adding ? add_begin() : remove_begin(j.target))) { j.why = 8; j.step = JobStep::Failed; }
+            } else if (adding && add_ready()) j.step = JobStep::Done;
+            else if (adding && add_in("idle")) { j.why = 7; j.step = JobStep::Failed; }
+            else if (!adding && !is_added(j.target) && add_in("idle")) j.step = JobStep::Done;
+            else if (now() - j.since > 60 * g_info->clock_hz) { j.why = adding ? 2 : 9; j.step = JobStep::Failed; }
+            continue;
+        }
         const Entry& e = table().e[j.target];
         if (j.step == JobStep::Noted) {
             j.generation = e.generation;

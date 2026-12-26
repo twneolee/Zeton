@@ -29,6 +29,9 @@ extern "C" void* memcpy(void* d, const void* s, size_t n) {
 #endif
 [[gnu::section(".zeton.service"), gnu::used, gnu::retain]] constinit const svc::ServiceInfo kInfo = {
     svc::kInfoMagic, svc::kAbiVersion, svc::kRingVersion, ZT_INTERPRETER, 0, ZT_SERVICE_NAME, ZT_SERVICE_VERSION};
+#ifdef ZT_MANIFEST // 不在開機清單裡的服務：要哪些權限，用 add 加入時給使用者看
+asm(".section .zeton.manifest, \"a\"\n .incbin \"" ZT_MANIFEST "\"\n .previous\n");
+#endif
 
 namespace {
 const svc::Boot& g_boot = *reinterpret_cast<const svc::Boot*>(svc::kBootVa);

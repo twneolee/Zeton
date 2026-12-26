@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """磁碟和檔案系統（階段二 §13 的 P5）：用真的 GPT＋FAT32 映像從 virtio 磁碟開機
-  scripts/test-disk.py [架構…] [--quick] [--update] [--release]     --quick：只測一種傳輸；--update：只測換版
+  scripts/test-disk.py [架構…] [--quick] [--update] [--add] [--release]     --quick：只測一種傳輸；--update：只測換版；--add：只測執行中加入、移除
 每種傳輸：找得到、掛得上、ls／cat／find 對；讀的時候重設磁碟、弄死 z-blkd、z-fsd，內容還是對；換成另一顆磁碟，舊的檔案關掉、舊的寫入寫不進去
 需要：build/<架構>/ 已經建好、QEMU、EDK2 韌體、node
 """
@@ -245,14 +245,18 @@ def update(arch, out):  # 服務換版（§4.4）、從磁碟換狀態圖
             vm.send(b'yes\r')
             return at
 
-        for line, want in (('update z-gfx /boot/Zeton/services/z-demo.elf', '別支服務的檔案'), ('update z-gfx /boot/new/cut.elf', '這個檔案不能用'), ('update z-gfx /boot/new/none.elf', '沒有這個檔案'),
-                           ('update z-gfy', '是不是要 z-gfx'), ('rollback z-gfx', '沒有上一版'), ('reload z-gfx /boot/new/bad.scxml', '這張圖不能用'), ('reload z-gfx', '沒有這個檔案')):
+        for line, want in (('update z-gfx /boot/Zeton/services/z-demo.elf', '別支服務的檔案'), ('update z-gfx /boot/new/cut.elf', '這個檔案不能用：檔案不完整'), ('update z-gfx /boot/new/none.elf', '沒有這個檔案'),
+                           ('update z-gfy', '是不是要 z-gfx'), ('rollback z-gfx', '沒有上一版'), ('reload z-gfx', '沒有這個檔案')):
             cmd(line, want)
         cmd('update z-gfx /boot/new/good.elf', r'要做的話打 yes> ', prompt=False)
         vm.send(b'no\r')
         vm.wait(r'什麼都沒做', 5)
         vm.wait(r'zeton> $', 5)
-        cmd('reload z-gfx /boot/new/chart.scxml', r'換好了，用新的圖')
+        at = swap('reload z-gfx /boot/new/bad.scxml', None)
+        vm.wait(r'這張圖不能用', 5, at)
+        vm.wait(r'zeton> $', 5, at)
+        at = swap('reload z-gfx /boot/new/chart.scxml', None)
+        vm.wait(r'換好了，用新的圖', 5, at)
         vm.wait(r'\[z-gfx\] chart from the disk', 5, 0)
         before = restarts()
 
@@ -308,6 +312,131 @@ def update(arch, out):  # 服務換版（§4.4）、從磁碟換狀態圖
         vm.p.wait()
 
 
+def add(arch, out):  # 執行中加入、移除服務（§4.5）
+    esp = f'{out}/{arch}-files'
+    shutil.rmtree(esp, ignore_errors=True)
+    shutil.copytree(f'{ROOT}/build/{arch}/esp', esp)
+    os.makedirs(f'{esp}/new')
+    write = lambda n, d: open(f'{esp}/new/{n}', 'wb').write(d)
+    good = variant(arch, 'z-extra')
+    def manifest(a, b):  # 改它帶的清單，長度不變
+        a, b = a.encode(), b.encode()
+        if good.count(a) != 1 or len(b) > len(a):
+            raise Fail(f'z-extra 的清單裡沒有 {a}')
+        return good.replace(a, b.ljust(len(a)))
+    write('good.elf', good)
+    write('new.elf', variant(arch, 'z-extra', '9.9'))
+    write('crash.elf', variant(arch, 'z-extra', '6.6', r'_ZN5extra4idleEv'))
+    write('dead.elf', variant(arch, 'z-extra', '6.7', entry=True))
+    write('cut.elf', good[:20000])
+    write('high.elf', manifest('priority="20"', 'priority="60"'))
+    write('who.elf', manifest('<call to="z-fsd"/>', '<call to="z-fsx"/>'))
+    write('circle.elf', manifest('<from service="z-demo" send="1" call="1"/>', '<from service="z-fsd" call="1"/>'))
+    write('greedy.elf', manifest('<from service="z-peer" send="1"/>', '<manage user="admin"/>'))
+    write('device.elf', manifest('<from service="z-demo" send="1" call="1"/>', '<need device="virtio:2" dma="64K"/>'))
+    write('driver.elf', manifest('<from service="z-demo" send="1" call="1"/>', '<need device="virtio:4" dma="64K"/>'))  # 亂數裝置：平常沒有人用
+    image(esp, f'{out}/u.img', b'x' * 1000)
+    vm = base.Vm(arch, out, image=f'{out}/u.img', device=KINDS[arch][0][1], extra=[*KINDS[arch][0][2], '-device', 'virtio-rng-pci'])
+    try:
+        vm.wait(r'\[z-init\] (all ok|FAILED)', 120)
+        vm.wait(r'/boot is mounted', 5, 0)
+        vm.wait(r'zeton> $', 5)
+
+        def cmd(line, want, seconds=15, prompt=True):
+            at = len(vm.log)
+            vm.send(line.encode() + b'\r')
+            vm.wait(want, seconds, at)
+            if prompt:
+                vm.wait(r'zeton> $', seconds, at + len(line))
+            return vm.log[at:].decode(errors='replace').replace('\r', '')
+
+        def yes(line, want, seconds=15, asks=()):
+            got = cmd(line, r'要做的話打 yes> ', prompt=False)
+            for a in asks:
+                if a not in got:
+                    raise Fail(f'{line} 沒有說「{a}」：\n{got}')
+            at = len(vm.log)
+            vm.send(b'yes\r')
+            vm.wait(want, seconds, at)
+            return at
+
+        def restarts():
+            got = cmd('ps', r'z-peer ')
+            return {m[0]: int(m[1]) for m in re.findall(r'^(z-\S+) +\d+ +\w+ +\d+ +(\d+) ', got, re.M)}
+
+        def talks():
+            for who, ev, there in (('z-extra', 'count', 'heard'), ('z-extra', 'look', 'heard'), ('z-demo', 'ask', 'caught')):
+                cmd(f'send {who} {ev}', r'送出去了')
+                time.sleep(0.2)
+                cmd(f'state {who}', f'在 {there}')
+                cmd(f'send {who} back', r'送出去了')
+
+        before = restarts()
+        for line, want in (('add /boot/new/cut.elf', '不能加：檔案不完整'), ('add /boot/new/none.elf', '沒有這個檔案'), ('add /boot/Zeton/services/z-demo.elf', '沒有帶清單'), ('add /boot/new/high.elf', '優先權太高'),
+                           ('add /boot/new/who.elf', '要叫（call）的服務不存在'), ('add /boot/new/circle.elf', '繞了一圈'), ('add /boot/new/greedy.elf', '只有開機清單能給'), ('add /boot/new/device.elf', '已經給別支服務用了'),
+                           ('add', '後面要說要加哪個檔案'), ('remove z-gfx', '開機清單裡的，不能移除'), ('remove z-extra', '沒有叫「z-extra」的服務')):
+            cmd(line, want)
+        cmd('add /boot/new/good.elf', r'要做的話打 yes> ', prompt=False)
+        vm.send(b'no\r')
+        vm.wait(r'什麼都沒做', 5)
+        vm.wait(r'zeton> $', 5)
+        if restarts() != before:
+            raise Fail('不同意以後 ps 不一樣了')
+
+        yes('add /boot/new/good.elf', r'加好了，已經在跑[\s\S]*重開機後就不見了', asks=('送 event 給 z-peer', '請 z-fsd 做事', '看得到磁碟上所有的檔案', '可以送 event 給它', 'z-demo 可以請它做事', 'SHA-256', '重開機後就不見了'))
+        vm.wait(r'zeton> $', 5)
+        talks()
+        cmd('add /boot/new/good.elf', r'正在加入或移除另一支服務')
+        at = yes('kill z-init', r'primary\.supervise')  # 試用到一半換人：接著試
+        vm.wait(r'zeton> $', 10)
+        talks()
+        vm.wait(r'add: z-extra: keeping it', 45, at)
+        time.sleep(0.5)
+        cmd('add /boot/new/good.elf', r'已經有同名的服務')
+        at = yes('update z-extra /boot/new/new.elf', r'換好了，現在是版本 9\.9')
+        vm.wait(r'zeton> $', 5)
+        talks()
+        yes('remove z-extra', r'正在換、加入或移除另一支服務')
+        vm.wait(r'update: z-extra: 30 s passed', 45, at)
+        time.sleep(0.5)
+        yes('kill z-init', r'primary\.supervise')
+        vm.wait(r'zeton> $', 10)
+        talks()
+        yes('remove z-extra', r'移除了，恢復成沒加過的樣子', asks=('z-demo', 'z-peer', 'z-fsd'))
+        vm.wait(r'zeton> $', 5)
+        after = restarts()
+        if after != before:
+            raise Fail(f'移除以後和原來不一樣：{before} → {after}')
+
+        for name, times in (('crash', 3), ('dead', 1)):
+            at = yes(f'add /boot/new/{name}.elf', r'加好了|已經移除')
+            vm.wait(r'add: z-extra: taken out again', 15, at)
+            time.sleep(1)
+            n = len(re.findall(rb'z-extra fault: illegal instruction', vm.log[at:]))
+            if n != times:
+                raise Fail(f'{name}：當掉 {n} 次才移除，應該是 {times} 次')
+            cmd('state z-extra', r'沒有叫「z-extra」的服務')
+        if restarts() != before:
+            raise Fail('會當的那支移除以後，別的服務的重啟次數變了')
+        for _ in range(3):  # 驅動：裝置和 DMA 記憶體給得出去、收得回來
+            yes('add /boot/new/driver.elf', r'加好了', asks=('裝置 virtio:4，和 64K', '要完全信任它才加'))
+            vm.wait(r'zeton> $', 5)
+            yes('remove z-extra', r'移除了')
+            vm.wait(r'zeton> $', 5)
+        yes('add /boot/new/good.elf', r'加好了')  # 位置可以再用
+        vm.wait(r'zeton> $', 5)
+        talks()
+        yes('remove z-extra', r'移除了')
+        return True
+    except Fail as e:
+        print(f'失敗 {arch} 加入移除：{e}')
+        print(vm.log[-2500:].decode(errors='replace'))
+        return False
+    finally:
+        vm.p.kill()
+        vm.p.wait()
+
+
 def main():
     archs = [a for a in sys.argv[1:] if not a.startswith('-')] or list(KINDS)
     release, quick = '--release' in sys.argv, '--quick' in sys.argv
@@ -315,16 +444,22 @@ def main():
     os.makedirs(out, exist_ok=True)
     good = True
     for arch in archs:
-        for kind in KINDS[arch][:0 if '--update' in sys.argv else 1 if quick else None]:
+        for kind in KINDS[arch][:0 if '--update' in sys.argv or '--add' in sys.argv else 1 if quick else None]:
             t = time.time()
             ok = run(arch, out, kind, release)
             good &= ok
             print(f'  {arch} {kind[0]}：{"通過" if ok else "失敗"}（{time.time() - t:.0f} 秒）', flush=True)
         if not release:
             t = time.time()
-            ok = update(arch, out)
-            good &= ok
-            print(f'  {arch} 換版：{"通過" if ok else "失敗"}（{time.time() - t:.0f} 秒）', flush=True)
+            if '--add' not in sys.argv:
+                ok = update(arch, out)
+                good &= ok
+                print(f'  {arch} 換版：{"通過" if ok else "失敗"}（{time.time() - t:.0f} 秒）', flush=True)
+            if '--update' not in sys.argv:
+                t = time.time()
+                ok = add(arch, out)
+                good &= ok
+                print(f'  {arch} 加入移除：{"通過" if ok else "失敗"}（{time.time() - t:.0f} 秒）', flush=True)
     sys.exit(0 if good else 1)
 
 

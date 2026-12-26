@@ -247,6 +247,25 @@ bool drivers_init() {
     }
     return true;
 }
+bool driver_memory(int id) { // 這一塊以前可能給過別支，大小也不同：整塊 1 MB 留著，重新切
+    const Service& s = g_services[id];
+    if (s.dma_index < 0) return true;
+    const uint32_t slot = dma_slot(id);
+    if (!ensure(biggest_ram(), Type::Untyped, 20, slot + 1, 1)) return false;
+    call(kSelf, Method::Revoke, slot + 1);
+    return call(slot + 1, Method::Retype, Type::Frame, 12, kSelf, slot + 2, s.dma) == Status::Ok || (g_why = "no memory for a driver", false);
+}
+bool driver_free(int id) {
+    const Service& s = g_services[id];
+    if (s.dma_index < 0) return true;
+    auto& b = all().bound[s.dma_index];
+    if (!driver_take_back(id)) return false;
+    call(kSelf, Method::Delete, dma_slot(id));
+    b.irq = 0;
+    for (uint32_t i = 0; i < all().count; ++i) if (all().owner[i] == id + 1) all().owner[i] = 0;
+    call(kSelf, Method::Revoke, dma_slot(id) + 1);
+    return true;
+}
 bool driver_give(int id, Space& sp) {
     const Service& s = g_services[id];
     if (s.dma_index < 0) return true;

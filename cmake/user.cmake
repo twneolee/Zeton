@@ -54,13 +54,14 @@ add_custom_command(OUTPUT ${ZETON_SCXML_IMAGE}
   COMMENT "連結 libscxml.img（共用的直譯器）")
 add_custom_target(zeton_scxml_image DEPENDS ${ZETON_SCXML_IMAGE})
 
-# 一支服務：zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml … [VERSION 1.0] [INTERPRETER n] [SESSIONS 子圖最多同時幾份] [MESSAGES 放新版 .proto 的目錄])
+# 一支服務：zeton_service(z-demo DIR services/demo SOURCES demo.cpp CHARTS z-demo.scxml … [VERSION 1.0] [INTERPRETER n] [SESSIONS 子圖最多同時幾份] [MESSAGES 放新版 .proto 的目錄] [MANIFEST 清單檔])
+#   MANIFEST：不在 services.xml 裡、執行中才用 add 加入的服務，要哪些權限寫在這個檔（一筆 <service>），放進 ELF 的 .zeton.manifest
 #   → services/z-demo.elf、services/z-demo.statemap，並用 tools/scxml-check 比對圖和程式
 set(ZETON_SERVICE_FILES "" CACHE INTERNAL "")
 set(ZETON_SERVICE_TARGETS "" CACHE INTERNAL "")
 set(ZETON_STATE_CHARTS "" CACHE INTERNAL "")
 function(zeton_service name)
-  cmake_parse_arguments(S "" "DIR;VERSION;INTERPRETER;SESSIONS;MESSAGES" "SOURCES;CHARTS" ${ARGN})
+  cmake_parse_arguments(S "" "DIR;VERSION;INTERPRETER;SESSIONS;MESSAGES;MANIFEST" "SOURCES;CHARTS" ${ARGN})
   if(NOT S_VERSION)
     set(S_VERSION ${PROJECT_VERSION})
   endif()
@@ -72,6 +73,12 @@ function(zeton_service name)
   target_compile_definitions(${_t}_obj PRIVATE ZT_CHART_DIR="${_dir}" ZT_SERVICE_NAME="${name}" ZT_SERVICE_VERSION="${S_VERSION}")
   if(S_SESSIONS)
     target_compile_definitions(${_t}_obj PRIVATE ZT_SESSIONS=${S_SESSIONS})
+  endif()
+  set(_list ${ZETON_SERVICES_XML})
+  if(S_MANIFEST)
+    set(_list ${_dir}/${S_MANIFEST})
+    target_compile_definitions(${_t}_obj PRIVATE ZT_MANIFEST="${_list}")
+    set_source_files_properties(${CMAKE_SOURCE_DIR}/libs/service/src/service.cpp TARGET_DIRECTORY ${_t}_obj PROPERTIES OBJECT_DEPENDS ${_list})
   endif()
   if(S_MESSAGES) # 這一支用自己的 messages.h：放在最前面找
     set(_own ${CMAKE_BINARY_DIR}/generated-${name})
@@ -92,15 +99,17 @@ function(zeton_service name)
   set(_out ${CMAKE_BINARY_DIR}/services/${name})
   add_custom_command(OUTPUT ${_out}.statemap
     COMMAND $<TARGET_FILE:zeton-statemap> ${_out}.elf -o ${_out}.statemap
-    COMMAND $<TARGET_FILE:zeton-scxml-check> ${_out}.elf ${ZETON_SERVICES_XML} ${ZETON_MSG_DIR}
-    DEPENDS ${_out}.elf zeton-statemap zeton-scxml-check ${ZETON_SERVICES_XML} ${ZETON_MSG_FILES}
+    COMMAND $<TARGET_FILE:zeton-scxml-check> ${_out}.elf ${_list} ${ZETON_MSG_DIR}
+    DEPENDS ${_out}.elf zeton-statemap zeton-scxml-check ${_list} ${ZETON_MSG_FILES}
     COMMENT "比對 ${name} 的圖和程式")
   add_custom_target(${_t}_map DEPENDS ${_out}.statemap)
   add_dependencies(${_t}_map ${_t})
   set(ZETON_SERVICE_FILES ${ZETON_SERVICE_FILES} ${_out}.elf ${_out}.statemap CACHE INTERNAL "")
   set(ZETON_SERVICE_TARGETS ${ZETON_SERVICE_TARGETS} ${_t}_map CACHE INTERNAL "")
   list(GET S_CHARTS 0 _main) # 第一張是主圖
-  set(ZETON_STATE_CHARTS ${ZETON_STATE_CHARTS} ${name}=${_main} CACHE INTERNAL "")
+  if(NOT S_MANIFEST) # 後來才加的：開機檔裡的 state 清單沒有它
+    set(ZETON_STATE_CHARTS ${ZETON_STATE_CHARTS} ${name}=${_main} CACHE INTERNAL "")
+  endif()
 endfunction()
 
 # 每支服務主圖的 state 和說明 → services/states.tbl。放在所有 zeton_service 之後

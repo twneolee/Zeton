@@ -1,0 +1,36 @@
+<!-- z-add：執行中加入、移除服務，由 z-init 跑一份，一次處理一支（階段二 §4.5，P5b）。z-init 換人接手時：裝到一半、移除到一半的一律移除 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-add" initial="adopt">
+  <state id="adopt"> <!-- 看紀錄：上一隻 z-init 有沒有做到一半 -->
+    <transition event="add.none" target="idle"/> <!-- 沒有，或第一次開機 -->
+    <transition event="add.preparing add.removing" target="detaching"/> <!-- 裝到一半／移除到一半：都移除 -->
+    <transition event="add.trying" target="trial"/> <!-- 試用到一半，重新算 30 秒 -->
+  </state>
+  <state id="idle"> <!-- 等命令：新服務的檔案已經整份在記憶體裡 -->
+    <transition event="cmd.add" target="checking"/> <!-- 使用者看過它要的權限，同意了 -->
+    <transition event="cmd.remove" target="detaching"/> <!-- 使用者要移除一支加入的 -->
+  </state>
+  <state id="checking"> <!-- 檢查：檔案、名稱、裝置、往來的對象、優先權；問同意以後可能又變了 -->
+    <transition event="done" target="installing"/>
+    <transition event="error.*" target="idle"/> <!-- error.file：不合格，什麼都沒變 -->
+  </state>
+  <state id="installing"> <!-- 裝上去：先記「準備」，配位置和記憶體，現有的服務拿到新的權限（cap.added） -->
+    <transition event="done" target="trial"><send event="cmd.start" target="#_service"/></transition> <!-- 啟動它 -->
+    <transition event="error.*" target="detaching"/> <!-- error.memory：裝不上去 -->
+  </state>
+  <state id="trial"> <!-- 試用 30 秒：當掉照常重啟，數次數；有人停著看的時間不算 -->
+    <transition event="error.start" target="detaching"/> <!-- 5 秒內沒有準備好，或建不起來 -->
+    <transition event="limit" target="detaching"/> <!-- 30 秒內第 3 次當掉 -->
+    <transition event="cmd.remove" target="detaching"/> <!-- 使用者不要了 -->
+    <transition event="timeout" target="keeping"/> <!-- 撐過 30 秒 -->
+  </state>
+  <state id="keeping"> <!-- 留著用：到重開機為止 -->
+    <transition event="done" target="idle"/>
+  </state>
+  <state id="detaching"> <!-- 收掉它，等往來的服務不再碰和它共用的記憶體 -->
+    <onentry><send event="cmd.stop" target="#_service"/></onentry>
+    <transition event="done timeout" target="erasing"/> <!-- 都放開了／等了 5 秒 -->
+  </state>
+  <state id="erasing"> <!-- 恢復成沒加過的樣子：收回權能、裝置、檔案，空出位置 -->
+    <transition event="done" target="idle"/>
+  </state>
+</scxml>

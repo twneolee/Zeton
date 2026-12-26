@@ -1,0 +1,10 @@
+// 權能變了（z-init 送給正在跑的服務）
+syntax = "proto3";
+package cap;
+
+import "zeton/options.proto";
+
+// 執行中加入了一支服務，你和它可以往來了。它起來時另外會收到 peer.up.<名稱>
+message added {
+  uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
+}

@@ -92,6 +92,7 @@ zeton_service(z-demo DIR services/demo SOURCES demo.cpp disktest.cpp ../../libs/
 zeton_service(z-echo DIR services/echo SOURCES echo.cpp CHARTS z-echo.scxml)
 zeton_service(z-peer DIR services/peer SOURCES peer.cpp CHARTS z-peer.scxml MESSAGES services/peer/newer) # 測試用：event 的定義比別人新
 zeton_service(z-old DIR services/old SOURCES old.cpp CHARTS z-old.scxml INTERPRETER 999)  # 測試用：z-init 要拒絕它
+zeton_service(z-extra DIR services/extra SOURCES extra.cpp CHARTS z-extra.scxml MANIFEST manifest.xml)  # 測試用：不在清單裡，執行中才加入（add、remove）
 zeton_state_table()
 
 set(ZETON_SCXML_MODULES ${ZETON_KERNEL_SCXML})   # 出貨版拿掉了 <invoke>，見 kernel/CMakeLists.txt

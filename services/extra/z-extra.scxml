@@ -1,0 +1,12 @@
+<!-- z-extra：驗收用的測試服務，不在開機清單裡，執行中才用 add 加入（階段二 §4.5） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-extra" initial="idle">
+  <state id="idle"> <!-- 待命：等測試的 event -->
+    <transition event="count"/>        <!-- 給 z-peer 一個數字 -->
+    <transition event="number_back"/>  <!-- z-peer 加一還回來 -->
+    <transition event="look"/>         <!-- 請 z-fsd 列根目錄 -->
+    <transition event="right" target="heard"/>
+    <transition event="crash" target="crash"/>
+  </state>
+  <state id="heard"> <!-- 對方回答了，而且對 --> <transition event="back" target="idle"/><transition event="crash" target="crash"/></state>
+  <state id="crash"/> <!-- 當掉：讀空指標 -->
+</scxml>

@@ -1,0 +1,6 @@
+<service name="z-extra" priority="20">
+  <send to="z-peer"/>
+  <call to="z-fsd"/>
+  <from service="z-peer" send="1"/>
+  <from service="z-demo" send="1" call="1"/>
+</service>

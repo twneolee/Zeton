@@ -10,7 +10,7 @@ int find_service(const char* name, uint32_t len) {
     for (uint32_t i = 0; i < services(); ++i) {
         uint32_t n = 0;
         while (n < len && n < 32 && dir().e[i].name[n] == name[n]) ++n;
-        if (n == len && n < 32 && !dir().e[i].name[n]) return int(i);
+        if (n == len && n && n < 32 && !dir().e[i].name[n]) return int(i);
     }
     return -1;
 }

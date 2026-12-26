@@ -1,0 +1,14 @@
+// 測試用：執行中才加入的 z-extra 提供的（services/extra）
+syntax = "proto3";
+package extra;
+
+message twice_request {
+  uint32 value = 1;
+}
+message twice_reply {
+  uint32 value = 1;  // 兩倍
+}
+
+service extra {
+  rpc twice(twice_request) returns (twice_reply);
+}

@@ -55,7 +55,7 @@ bool carve() {
     const Space shared{0, kSharedUt, 0, 0};
     for (uint32_t i = 0; ok && i < kWhereCount; ++i) ok = make(shared, Type::Frame, 12, kWherePages + i);
     for (uint32_t i = 0; ok && i < kBoardPages; ++i) ok = make(shared, Type::Frame, 12, kBoard + i);
-    ok = ok && make(shared, Type::Frame, 12, kImageTable);
+    ok = ok && make(shared, Type::Frame, 12, kImageTable) && make(shared, Type::Frame, 12, kLinksPage) && make(shared, Type::Frame, 12, kAddedPage);
     for (uint32_t i = 0; ok && i < kDevicePageCount; ++i) ok = make(shared, Type::Frame, 12, kDevicePages + i);
     for (uint32_t i = 0; ok && i < kScenePages; ++i) ok = make(shared, Type::Frame, 12, kScenePage + i);
     for (uint32_t i = 0; ok && i < kTablePages; ++i) ok = make(shared, Type::Frame, 12, kTablePage + i);
@@ -66,7 +66,7 @@ bool carve() {
 
 bool share_table() {
     if (!map_copy(g_own, 0, abi::kSlotKlog, kKlogCtlVa, R | W)) return false;
-    if (!devices_map() || !images_map()) return false;
+    if (!devices_map() || !images_map() || !links_map() || !added_map()) return false;
     for (uint32_t i = 0; i < kTablePages; ++i) if (!map_copy(g_own, 0, kTablePage + i, kTableVa + i * kPage, R | W)) return false;
     for (uint32_t i = 0; i < kScenePages; ++i) if (!map_copy(g_own, 0, kScenePage + i, kSceneVa + i * kPage, R | W)) return false;
     for (uint32_t i = 0; i < svc::kStagePages; ++i)
@@ -79,11 +79,7 @@ bool share_table() {
     return board_map();
 }
 bool map_outside() {
-    for (uint32_t id = 0; id < uint32_t(g_count); ++id)
-        for (uint32_t i = 0; i < 4; ++i)
-            if (!map_copy(g_own, 0, kOutside + id * 4 + i, kOutsideVa + id * 0x10000 + i * kPage, R | W)) return false;
-    for (uint32_t id = 0; id < uint32_t(g_count); ++id)
-        if (g_services[id].user && !map_copy(g_own, 0, kManage + id, kManageVa + id * kPage, R | W)) return false;
+    for (int id = 0; id < g_count; ++id) if (!service_mine(id)) return false;
     return true;
 }
 
@@ -114,7 +110,7 @@ bool map_outside() {
     read_services();
     services_init();
     if (!map_outside() || call(kInstance[g_me].thread, Method::BindNotification, kNote) != Status::Ok) give_up("cannot start");
-    if (!role_init(true) || !life_init(true) || !screen_init() || !fix_init() || !update_init()) give_up("built-in statechart");
+    if (!role_init(true) || !life_init(true) || !screen_init() || !fix_init() || !update_init() || !add_init()) give_up("built-in statechart");
     set_tick(100000);
     console_init();
     screen_start();
@@ -162,6 +158,7 @@ void watch() {
             still = b == seen ? still + 1 : 0;
             seen = b;
         }
+        added_sync(false);
         if (still >= 5) {
             Msg r; // 停在哪裡：查的時候只有這個線索
             invoke(&r, other, Method::GetRegs);
@@ -181,7 +178,8 @@ void watch() {
     g_have_told = true;
     read_services();
     // 接手以後要用的現在就準備好：真的要接手時，能失敗的事越少越好
-    if (!map_outside() || !role_init(false) || !life_init(false) || !screen_init() || !fix_init() || !update_init()) give_up("standby cannot start");
+    if (!map_outside() || !role_init(false) || !life_init(false) || !screen_init() || !fix_init() || !update_init() || !add_init()) give_up("standby cannot start");
+    added_sync(false);
     role("role.standby");
     watch(); // 回來時已經走完 takeover → primary
     supervise();

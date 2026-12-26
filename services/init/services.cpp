@@ -22,33 +22,21 @@ bool push_to(int id, svc::RingOp op, const svc::Body& body, const char* name) {
     return true;
 }
 } // namespace
-// 第 k 個往來對象是誰：照編號順序。-1 = 沒有了
-static int partner(int id, uint32_t k) {
-    for (int i = 0; i < g_count; ++i)
-        if (partners(id, i) && !k--) return i;
-    return -1;
-}
 static uint32_t presence(int id) {
     const Entry& e = entry(id);
     return e.generation << 1 | ((e.state == State::Running || e.state == State::Held) && e.phase == Phase::None);
 }
 void publish(int id) {
     for (int p = 0; p < g_count; ++p) {
-        if (!partners(p, id)) continue;
-        uint32_t k = 0;
-        for (int i = 0; i < id; ++i) k += partners(p, i);
-        volatile uint32_t& at = debug_of(p).peers[k];
-        if (at == presence(id)) continue;
-        at = presence(id);
-        svc::fence();
-        ring_bell(base(p) + kServiceNote);
-    }
-    const uint64_t in = callers_of(id), out = g_services[id].may_call; // <call> 的兩邊也要知道對方在不在
-    for (int p = 0; p < g_count; ++p) {
-        auto set = [&](volatile uint32_t& at) { if (at != presence(id)) { at = presence(id); svc::fence(); ring_bell(base(p) + kServiceNote); } };
-        const uint64_t before = bit(id) - 1;
-        if (in >> p & 1) set(debug_of(p).calls[__builtin_popcountll(g_services[p].may_call & before)]);
-        if (out >> p & 1) set(debug_of(p).clients[__builtin_popcountll(callers_of(p) & before)]);
+        auto set = [&](volatile uint32_t* at, int k) {
+            if (k < 0 || at[k] == presence(id)) return;
+            at[k] = presence(id);
+            svc::fence();
+            ring_bell(base(p) + kServiceNote);
+        };
+        set(debug_of(p).peers, peer_slot(p, id));
+        set(debug_of(p).calls, callee_slot(p, id)); // <call> 的兩邊也要知道對方在不在
+        set(debug_of(p).clients, client_slot(p, id));
     }
 }
 void tell_owner(int owner, svc::RingOp op, int handle) {
@@ -151,26 +139,35 @@ bool reload_chart(int id, const char* text, uint32_t size, uint64_t* phys) {
     return true;
 }
 
+static void dir_entry(svc::DebugDir::Entry& e, int i) {
+    const Service& s = g_services[i];
+    e = {};
+    for (int k = 0; k < 32; ++k) e.name[k] = s.name[k];
+    if (uint64_t at, size; s.elf && main_chart({file_data(s.elf), s.elf->size}, &at, &size)) { e.text[0] = s.elf->phys + at; e.size[0] = uint32_t(size); }
+    if (table().live[i]) { e.text[1] = live_phys(i); e.size[1] = table().live[i]; }
+    else if (s.chart) { e.text[1] = s.chart->phys; e.size[1] = uint32_t(s.chart->size); }
+}
+static constexpr uint32_t kDebugEach = 2 + svc::kFlightPages, kDebugRest = kDebugCopies - kDebugEach * kMaxServices; // 前面 kDebugRest 格是窗口和只有一份的，後面每支服務一段
+static bool debug_pages(Space& sp, uint8_t need, int i) {
+    const uint32_t slot = kDebugCopy + kDebugRest + uint32_t(i) * kDebugEach;
+    if (!map_copy(sp, slot, kOutside + uint32_t(i) * 4, svc::kAllStatusVa + uint64_t(i) * kPage, R)) return false;
+    if (need & kNeedDebug && !map_copy(sp, slot + 1, kOutside + uint32_t(i) * 4 + 1, svc::kAllDebugVa + uint64_t(i) * kPage, R | W)) return false;
+    for (uint32_t k = 0; k < svc::kFlightPages; ++k)
+        if (!map_copy(sp, slot + 2 + k, kFlight + uint32_t(i) * svc::kFlightPages + k, svc::kAllFlightVa + uint64_t(i) * svc::kFlightPages * kPage + k * kPage, R)) return false;
+    return true;
+}
 static bool debug_give(int id, Space& sp) {
     const uint8_t need = g_services[id].need;
     if (!(need & kNeedDebugd)) return true;
     uint32_t next = kDebugCopy + svc::kWindows; // 前面留給窗口（debug_page）
-    auto copy = [&](uint32_t frame, uint64_t va, uint8_t rights) { return next < kDebugCopy + kDebugCopies && map_copy(sp, next++, frame, va, rights); };
+    auto copy = [&](uint32_t frame, uint64_t va, uint8_t rights) { return next < kDebugCopy + kDebugRest && map_copy(sp, next++, frame, va, rights); };
     static svc::DebugDir dir;
     dir = svc::DebugDir{};
     dir.magic = svc::kDirMagic;
     dir.count = uint32_t(g_count);
     for (int i = 0; i < g_count; ++i) {
-        if (!copy(kOutside + uint32_t(i) * 4, svc::kAllStatusVa + uint64_t(i) * kPage, R)) return false;
-        if (need & kNeedDebug && !copy(kOutside + uint32_t(i) * 4 + 1, svc::kAllDebugVa + uint64_t(i) * kPage, R | W)) return false;
-        for (uint32_t k = 0; k < svc::kFlightPages; ++k)
-            if (!copy(kFlight + uint32_t(i) * svc::kFlightPages + k, svc::kAllFlightVa + uint64_t(i) * svc::kFlightPages * kPage + k * kPage, R)) return false;
-        const Service& s = g_services[i];
-        auto& e = dir.e[i];
-        for (int k = 0; k < 32; ++k) e.name[k] = s.name[k];
-        if (uint64_t at, size; s.elf && main_chart({file_data(s.elf), s.elf->size}, &at, &size)) { e.text[0] = s.elf->phys + at; e.size[0] = uint32_t(size); }
-        if (table().live[i]) { e.text[1] = live_phys(i); e.size[1] = table().live[i]; }
-        else if (s.chart) { e.text[1] = s.chart->phys; e.size[1] = uint32_t(s.chart->size); }
+        if (!debug_pages(sp, need, i)) return false;
+        dir_entry(dir.e[i], i);
     }
     if (need & kNeedDebug)
         for (uint32_t k = 0; k < svc::kStagePages; ++k) if (!copy(kStage + k, svc::kStageVa + k * kPage, R | W)) return false;
@@ -233,10 +230,51 @@ bool usable(int id) { // 啟動以前就看得出來的問題
     uint64_t size = 0;
     auto* i = static_cast<const svc::ServiceInfo*>(elf_section({file_data(s.elf), s.elf->size}, ".zeton.service", &size));
     if (!i || size < sizeof *i || i->magic != svc::kInfoMagic) { g_why = "no service description"; return false; }
+    if (!image_same(s.elf)) { g_why = "the file in memory was changed"; return false; }
     if (i->name[31] || !eq(i->name, s.name)) { g_why = "the file is for another service"; return false; }
     if (i->abi != svc::kAbiVersion || i->ring != svc::kRingVersion) { g_why = "built for another system call interface"; return false; }
     if (i->interpreter != scxml::api().version) { g_why = "built for another version of the shared interpreter"; return false; }
     return true;
+}
+
+bool alive(const Entry& e) { return e.phase == Phase::None && (e.state == State::Starting || e.state == State::Running || e.state == State::Held); }
+// 第 k 個往來對象：通道、叫醒它的權能、終端機。頁都對映好才寫 in、out：正在跑的服務隨時會看
+bool give_peer(int id, uint32_t k, Space& sp, svc::Boot& boot) {
+    const uint32_t b = base(id);
+    const int p = peer_at(id, k);
+    auto& to = boot.peer[k];
+    const int in = channel(p, id), out = channel(id, p); // 兩邊都要能寫：讀的人要更新自己的索引
+    const int ends = g_services[id].terminal == p ? id : g_services[p].terminal == id ? p : -1; // 送字的是哪一支
+    if (ends >= 0 && !map_copy(sp, b + kTermCopy + k, kTerm + uint32_t(ends), svc::kTermVa + k * kPage, R | W)) return false;
+    const uint64_t va = svc::kPeerVa + k * 2 * kPage;
+    if (in >= 0 && !map_copy(sp, b + kPeerCopy + k * 2, kChannel + uint32_t(in), va, R | W)) return false;
+    if (out >= 0) {
+        call(b + kCNode, Method::Delete, svc::kSlotPeerNote + k);
+        if (!map_copy(sp, b + kPeerCopy + k * 2 + 1, kChannel + uint32_t(out), va + kPage, R | W)) return false;
+        if (call(b + kCNode, Method::Mint, svc::kSlotPeerNote + k, kSelf, base(p) + kServiceNote, W, 2) != Status::Ok) return g_why = "cannot fill the service's capability table", false;
+    }
+    for (int i = 0; i < 32; ++i) to.name[i] = g_services[p].name[i];
+    to.id = svc::number_of_index(uint32_t(p));
+    to.term = ends == id ? 1 : ends == p ? 2 : 0;
+    svc::fence();
+    to.in = in >= 0;
+    to.out = out >= 0;
+    svc::fence();
+    if (boot.peer_count <= k) boot.peer_count = k + 1;
+    return true;
+}
+// 改正在跑的服務的某一頁（它自己只能讀的）
+template <class T, class F> bool edit(int id, uint64_t va, F&& fn) {
+    const uint32_t* w = where_of(id);
+    for (uint32_t i = 0; i < kSlotsPer; ++i) {
+        if (w[i] != uint32_t(va / kPage) + 1) continue;
+        call(kSelf, Method::Delete, kEditCopy); // 前一隻可能死在中間
+        if (!map_copy(g_own, kEditCopy, base(id) + i, kTempVa, R | W)) return false;
+        const bool ok = fn(*reinterpret_cast<T*>(kTempVa));
+        call(kSelf, Method::Delete, kEditCopy);
+        return ok;
+    }
+    return g_why = "that page is not there", false;
 }
 
 bool build(int id, uint32_t generation, bool invoked) {
@@ -251,21 +289,10 @@ bool build(int id, uint32_t generation, bool invoked) {
     if (!give(svc::kSlotInit, kEp, W, badge_of(id, generation)) || !give(svc::kSlotNote, b + kServiceNote, R, 0) || !give(svc::kSlotInitNote, kNote, W, sig_service(id)) ||
         !give(svc::kSlotThread, b + kThread, W, 0)) return false;
     svc::Boot boot{};
-    for (int p; (p = partner(id, boot.peer_count)) >= 0; ++boot.peer_count) {
-        const uint32_t k = boot.peer_count;
-        auto& to = boot.peer[k];
-        for (int i = 0; i < 32; ++i) to.name[i] = g_services[p].name[i];
-        to.id = svc::number_of_index(uint32_t(p));
-        const int in = channel(p, id), out = channel(id, p); // 兩邊都要能寫：讀的人要更新自己的索引
-        to.in = in >= 0;
-        to.out = out >= 0;
-        const int ends = s.terminal == p ? id : g_services[p].terminal == id ? p : -1; // 送字的是哪一支
-        to.term = ends == id ? 1 : ends == p ? 2 : 0;
-        if (ends >= 0 && !map_copy(sp, b + kTermCopy + k, kTerm + uint32_t(ends), svc::kTermVa + k * kPage, R | W)) return false;
-        const uint64_t va = svc::kPeerVa + k * 2 * kPage;
-        if (in >= 0 && !map_copy(sp, b + kPeerCopy + k * 2, kChannel + uint32_t(in), va, R | W)) return false;
-        if (out >= 0 && (!map_copy(sp, b + kPeerCopy + k * 2 + 1, kChannel + uint32_t(out), va + kPage, R | W) || !give(svc::kSlotPeerNote + k, base(p) + kServiceNote, W, 2))) return false;
-    }
+    for (uint32_t k = 0; k < svc::kMaxPeers; ++k) if (peer_at(id, k) >= 0 && !give_peer(id, k, sp, boot)) return false;
+    // 請求窗口的頁表現在就建好：執行中才加入的服務要和它往來時，不能再用它的記憶體
+    if (!map_copy(sp, b + kSceneCopy, kLib, svc::kServeVa, R) || call(kSelf, Method::Delete, b + kSceneCopy) != Status::Ok) return false;
+    where_of(id)[kSceneCopy] = 0;
     uint64_t entry_pc = 0;
     if (!load_elf(sp, {file_data(s.elf), s.elf->size}, &entry_pc, svc::kImageMin, svc::kStackTop - 0x200000, 160)) return false;
     for (uint64_t i = 1; i <= svc::kStackPages; ++i)
@@ -525,7 +552,7 @@ void drain_console() {
 } // namespace
 
 int find_service(const char* name) {
-    for (int i = 0; i < g_count; ++i) if (eq(g_services[i].name, name)) return i;
+    for (int i = 0; i < g_count; ++i) if (g_services[i].name[0] && eq(g_services[i].name, name)) return i;
     return -1;
 }
 svc::Status& status_of(int id) { return outside<svc::Status>(id, 0); }
@@ -549,12 +576,9 @@ bool service_build(int id, bool* refused) {
     for (int i = 0; i < 4; ++i) clear_page(&outside<uint8_t>(id, i));
     ++e.generation;
     seal(e);
-    for (uint32_t k = 0; k < svc::kMaxPeers; ++k)
-        if (const int p = partner(id, k); p >= 0) debug_of(id).peers[k] = presence(p); // 它一起來就知道誰在
-    for (int p = 0, k = 0, c = 0; p < g_count; ++p) {
-        if (g_services[id].may_call >> p & 1) debug_of(id).calls[k++] = presence(p);
-        if (g_services[p].may_call >> id & 1) debug_of(id).clients[c++] = presence(p);
-    }
+    for (uint32_t k = 0; k < svc::kMaxPeers; ++k) if (const int p = peer_at(id, k); p >= 0) debug_of(id).peers[k] = presence(p); // 它一起來就知道誰在
+    for (uint32_t k = 0; k < svc::kMaxCalls; ++k) if (const int p = callee_at(id, k); p >= 0) debug_of(id).calls[k] = presence(p);
+    for (uint32_t k = 0; k < svc::kMaxClients; ++k) if (const int p = client_at(id, k); p >= 0) debug_of(id).clients[k] = presence(p);
     if (g_services[id].dma_index >= 0 && !driver_take_back(id)) return g_why = "its device does not stop, so its memory cannot be used again", false;
     *refused = !usable(id);
     if (*refused) return false;
@@ -618,22 +642,98 @@ bool tell_debugd(int id, const char* ev, const svc::Body& body) {
     return dbg >= 0 && dbg != id && life_in(dbg, "running") && send_event(dbg, ev, body);
 }
 
+// ---- 執行中加入、移除的那一支，和正在跑的服務（add.cpp）----
+bool service_objects(int id) {
+    const uint32_t i = uint32_t(id);
+    return ensure(biggest_ram(), Type::Untyped, kServiceBits, base(id) + kUt, 1) && ensure(kSharedUt, Type::Frame, 12, kOutside + i * 4, 4) &&
+           ensure(kSharedUt, Type::Frame, 12, kFlight + i * svc::kFlightPages, svc::kFlightPages) && ensure(kSharedUt, Type::Notification, 0, base(id) + kServiceNote, 1) &&
+           (!g_services[id].user || ensure(kSharedUt, Type::Frame, 12, kManage + i, 1)) && (g_services[id].terminal < 0 || ensure(kSharedUt, Type::Frame, 12, kTerm + i, 1));
+}
+bool service_mine(int id) {
+    static uint64_t outside_done = 0, manage_done = 0;
+    for (uint32_t i = 0; !(outside_done >> id & 1) && i < 4; ++i)
+        if (!map_copy(g_own, 0, kOutside + uint32_t(id) * 4 + i, kOutsideVa + uint64_t(id) * 0x10000 + i * kPage, R | W)) return false;
+    outside_done |= bit(id);
+    if (g_services[id].user && !(manage_done >> id & 1)) {
+        if (!map_copy(g_own, 0, kManage + uint32_t(id), kManageVa + uint64_t(id) * kPage, R | W)) return false;
+        manage_done |= bit(id);
+    }
+    return true;
+}
+bool built(int id) { return alive(entry(id)); }
+bool attach(int id, int other) {
+    if (!built(id)) return true; // 它啟動時會照 links 拿
+    Space sp{base(id) + kSpace, base(id) + kUt, 0, 0, where_of(id), base(id)};
+    detach(id, other); // 前一次做到一半的
+    return edit<svc::Boot>(id, svc::kBootVa, [&](svc::Boot& boot) {
+        const int p = peer_slot(id, other), k = callee_slot(id, other), c = client_slot(id, other);
+        return (p < 0 || give_peer(id, uint32_t(p), sp, boot)) && (k < 0 || give_callee(id, uint32_t(k), sp, boot)) && (c < 0 || give_client(id, uint32_t(c), sp, boot));
+    }) && (send_event(id, msg::cap::added{.service = svc::number_of_index(uint32_t(other))}), true);
+}
+void let_go(int id, int other) {
+    if (!built(id)) return;
+    edit<svc::Boot>(id, svc::kBootVa, [&](svc::Boot& boot) {
+        if (const int p = peer_slot(id, other); p >= 0) boot.peer[p].in = boot.peer[p].out = 0; // 名稱留著：它還要說 peer.down.<名稱>
+        if (const int k = callee_slot(id, other); k >= 0) boot.call[k].name[0] = 0;
+        svc::fence();
+        return true;
+    });
+}
+void nudge(int id) { ring_bell(base(id) + kServiceNote); }
+void detach(int id, int other) {
+    const uint32_t b = base(id);
+    const int p = peer_slot(id, other), k = callee_slot(id, other), c = client_slot(id, other);
+    if (built(id)) edit<svc::Boot>(id, svc::kBootVa, [&](svc::Boot& boot) {
+        if (p >= 0) boot.peer[p] = {};
+        if (k >= 0) boot.call[k] = {};
+        if (c >= 0) boot.client[c] = {};
+        return true;
+    });
+    if (p >= 0) {
+        for (uint32_t i = 0; i < 2; ++i) { call(kSelf, Method::Delete, b + kPeerCopy + uint32_t(p) * 2 + i); where_of(id)[kPeerCopy + uint32_t(p) * 2 + i] = 0; }
+        call(b + kCNode, Method::Delete, svc::kSlotPeerNote + uint32_t(p));
+        debug_of(id).peers[p] = 0;
+    }
+    if (k >= 0) { take_callee(id, uint32_t(k)); debug_of(id).calls[k] = 0; }
+    if (c >= 0) { if (built(id)) take_client(id, uint32_t(c)); debug_of(id).clients[c] = 0; }
+}
+void debug_show(int id) {
+    const int dbg = find_need(kNeedDebug);
+    if (dbg < 0 || dbg == id || !built(dbg)) return;
+    Space sp{base(dbg) + kSpace, base(dbg) + kUt, 0, 0};
+    Msg r;
+    if (g_services[id].name[0] && invoke(&r, kDebugCopy + kDebugRest + uint32_t(id) * kDebugEach, Method::GetPhys) != Status::Ok) debug_pages(sp, g_services[dbg].need, id); // 頁跟著這一格，不跟著服務：給過就一直在
+    edit<svc::DebugDir>(dbg, svc::kDebugDirVa, [&](svc::DebugDir& d) {
+        dir_entry(d.e[id], id);
+        svc::fence();
+        if (d.count < uint32_t(g_count)) d.count = uint32_t(g_count);
+        return true;
+    });
+}
+void service_forget(int id) {
+    for (int i = 0; i < 4; ++i) clear_page(&outside<uint8_t>(id, i));
+    for (uint32_t i = 0; i < svc::kFlightPages; ++i) { // 飛行紀錄：內容不留，寫到哪裡要留著（z-debugd 記著讀到哪裡）
+        const uint32_t frame = kFlight + uint32_t(id) * svc::kFlightPages + i, skip = i ? 0 : offsetof(svc::Flight, data);
+        if (!map(g_own, frame, kTempVa, R | W)) break;
+        memset(reinterpret_cast<uint8_t*>(kTempVa) + skip, 0, kPage - skip);
+        call(g_own.space, Method::Unmap, frame);
+    }
+    entry(id) = Entry{};
+    seal(entry(id));
+    memset(&scene().e[id], 0, sizeof scene().e[id]);
+    table().live[id] = 0;
+    table().builtin = table().builtin & ~bit(id);
+    table().tried = table().tried & ~bit(id);
+}
+
 // ---- 只做一次的準備 ----
 void services_init() {
     const Space shared{0, kSharedUt, 0, 0};
     bool ok = make(shared, Type::Endpoint, 0, kEp) && make(shared, Type::Endpoint, 0, kPeerEp) && make(shared, Type::Notification, 0, kNote) && make(shared, Type::Notification, 0, kPeerNote);
     Line().s("[z-init] ").d(uint64_t(g_count)).s(" services").end();
-    const Space ram{0, biggest_ram(), 0, 0};
-    for (int i = 0; ok && i < g_count; ++i) ok = make(ram, Type::Untyped, kServiceBits, base(i) + kUt);
-    for (uint32_t i = 0; ok && i < uint32_t(g_count) * 4; ++i) ok = make(shared, Type::Frame, 12, kOutside + i);
-    for (uint32_t i = 0; ok && i < uint32_t(g_count) * svc::kFlightPages; ++i) ok = make(shared, Type::Frame, 12, kFlight + i);
-    for (int i = 0; ok && i < g_count; ++i) ok = make(shared, Type::Notification, 0, base(i) + kServiceNote);
-    for (int i = 0; ok && i < g_count; ++i)
-        for (int k = 0; ok && k < g_count; ++k)
-            if (const int c = channel(i, k); c >= 0) ok = make(shared, Type::Frame, 12, kChannel + uint32_t(c));
-    for (int i = 0; ok && i < g_count; ++i)
-        ok = (!g_services[i].user || make(shared, Type::Frame, 12, kManage + uint32_t(i))) && (g_services[i].terminal < 0 || make(shared, Type::Frame, 12, kTerm + uint32_t(i)));
-    ok = ok && calls_init() && drivers_init();
+    for (int i = 0; ok && i < g_count; ++i) ok = service_objects(i);
+    for (int i = 0; ok && i < g_count; ++i) ok = link_service(i);
+    ok = ok && drivers_init();
     if (!ok) Line().s("[z-init] cannot prepare for services: ").s(g_why).end();
 }
 

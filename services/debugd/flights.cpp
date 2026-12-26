@@ -99,6 +99,7 @@ void say_last(uint32_t id) {
     char last[6][64];
     uint32_t n = 0;
     uint64_t at = g_walk[id];
+    if (Rec e; next(id, at, e) != Next::Ok) at = svc::flight_back(flight(id), 2048); // 那裡已經不是一筆的開頭（換了一支服務）
     for (Rec e; next(id, at, e) == Next::Ok;) {
         const auto t = trace::Type(e.r.type);
         const char* what = e.r.chart ? nullptr : e.r.type == svc::kFlightStart ? "(start)" : t == trace::Type::Event || t == trace::Type::Enter ? e.name : nullptr;

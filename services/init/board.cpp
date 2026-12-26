@@ -60,7 +60,7 @@ int choose() {
     static uint64_t since = 0;
     static uint32_t restarts[kMaxServices];
     int next = -1;
-    auto listed = [&](int id) { return table().e[id].state != State::Off && g_states.chart(g_services[id].name); };
+    auto listed = [&](int id) { return g_services[id].name[0] && table().e[id].state != State::Off && g_states.chart(g_services[id].name); };
     for (int id = 0; id < g_count; ++id) {
         if (table().e[id].restarts == restarts[id]) continue;
         restarts[id] = table().e[id].restarts;
@@ -166,6 +166,7 @@ void board_log(const char* s) {
 static void draw_serial() {
     static uint64_t shown[kMaxServices]; // 上次印的是哪個 state
     for (int id = 0; id < g_count; ++id) {
+        if (!g_services[id].name[0]) continue; // 移除以後的空位
         const Entry& e = table().e[id];
         char state[64], event[48];
         copy_status(id, state, event);
@@ -194,8 +195,11 @@ void board_draw() {
     // 放不下全部時（最少留 kLogLeast 行日誌、5 行 state 清單），從後面收起好好的那幾支：有事的一定看得到。分頁是 P6
     const int fit = int(p.rows) - int(row) - int(kLogLeast) - 2 - 5;
     uint64_t hidden = 0;
-    int hide = g_count > fit ? g_count - fit + 1 : 0; // 多收一支，留一行說收了幾支
-    for (int id = g_count; id-- && hide;) if (table().e[id].state == State::Running || table().e[id].state == State::Off) { hidden |= bit(id); --hide; }
+    int count = 0;
+    for (int id = 0; id < g_count; ++id) if (g_services[id].name[0]) ++count; else hidden |= bit(id); // 空位不列
+    const uint64_t empty = hidden;
+    int hide = count > fit ? count - fit + 1 : 0; // 多收一支，留一行說收了幾支
+    for (int id = g_count; id-- && hide;) if (!(empty >> id & 1) && (table().e[id].state == State::Running || table().e[id].state == State::Off)) { hidden |= bit(id); --hide; }
     for (int id = 0; id < g_count; ++id) {
         if (hidden >> id & 1) continue;
         const Entry& e = table().e[id];
@@ -208,9 +212,9 @@ void board_draw() {
         l.pad(60).d(e.restarts);
         l.put(row++, alive(e) ? kGood : e.state == State::Off ? kDim : e.state == State::Starting ? kWarn : kBad);
     }
-    if (hidden) {
+    if (hidden != empty) {
         uint32_t n = 0;
-        for (uint64_t h = hidden; h; h &= h - 1) ++n;
+        for (uint64_t h = hidden & ~empty; h; h &= h - 1) ++n;
         Row l;
         l.s("+ ").d(n).s(" more, all running or off");
         l.put(row++, kDim);

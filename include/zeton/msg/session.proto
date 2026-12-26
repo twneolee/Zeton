@@ -8,3 +8,10 @@ import "zeton/options.proto";
 message lock {
   uint32 terminal = 1 [(zeton.key) = true, (zeton.bits) = 8];  // 哪個終端機
 }
+
+// 要看哪一張流程圖。每次都說完整，漏掉一次沒關係
+message view {
+  uint32 service = 1 [(zeton.bits) = 8];  // 哪一支服務
+  uint32 copy = 2 [(zeton.bits) = 8];  // 它的第幾份圖，1 是主圖
+  uint32 top = 3 [(zeton.bits) = 16];  // 從第幾行開始畫；沒說就跟著現在的 state 捲
+}

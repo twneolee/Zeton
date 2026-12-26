@@ -5,7 +5,7 @@ N='{http://www.w3.org/2005/07/scxml}'; C={}
 F={}
 for f in sorted(glob.glob(sys.argv[1]+'/*.scxml'))+sorted(glob.glob(sys.argv[1]+'/next/*.scxml')): # next/ 是下一步要換上的新版，有就用它
     r=ET.parse(f).getroot(); n=r.get('name'); assert n==os.path.basename(f)[:-6]; C[n]=r; F[n]=f
-HOST={'z-screen':'z-init','z-fix':'z-init','z-update':'z-init','z-add':'z-init','z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd','z-tcp':'z-netd','z-session':'z-shell','z-login':'z-logind','z-keys':'z-inputd','z-tls':'z-tlsd','z-usbdev':'z-usbd','z-stick':'z-usbblkd'}
+HOST={'z-screen':'z-init','z-fix':'z-init','z-update':'z-init','z-add':'z-init','z-gdb':'z-debugd','z-target':'z-debugd','z-mailbox':'z-debugd','z-service':'z-init','z-disk':'z-fsd','z-volume':'z-fsd','z-link':'z-netd','z-tcp':'z-netd','z-session':'z-shell','z-chart':'z-session','z-login':'z-logind','z-keys':'z-inputd','z-tls':'z-tlsd','z-usbdev':'z-usbd','z-stick':'z-usbblkd'}
 PEER={'z-target':['z-service'],'z-disk':['z-blkd','z-usbblkd'],'z-link':['z-nicd'],'z-session':['z-debugd','z-inputd','z-login'],'z-login':['z-debugd','z-inputd'],'z-keys':['z-usbd'],'z-stick':['z-usbd']}
 match=lambda d,e: any(p=='*' or e==p.removesuffix('.*') or e.startswith(p.removesuffix('.*')+'.') for p in d.split())
 ev={n:[t.get('event') for t in r.iter(N+'transition')] for n,r in C.items()}
@@ -16,7 +16,7 @@ for n,r in C.items():
         if t.get('target') and t.get('target') not in ids: print(n,'沒有這個 state',t.get('target'));bad+=1
     for s in r.iter(N+'send'):
         e,t=s.get('event'),s.get('target')[1:]
-        to=PEER[n] if t=='_peer' else {'_terminal':['z-session','z-login'],'_session':['z-session'],'_service':['z-service'],'_fix':['z-fix'],'_asker':['z-agent'],'z-yang':['z-agent'],'z-yin':['z-agent'],'z-init':['z-screen','z-fix']}[t] if t in('_terminal','_session','_service','_fix','_asker','z-yang','z-yin','z-init') else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
+        to=PEER[n] if t=='_peer' else {'_terminal':['z-session','z-login'],'_session':['z-session'],'_service':['z-service'],'_fix':['z-fix'],'_asker':['z-agent'],'_chart':['z-chart'],'z-yang':['z-agent'],'z-yin':['z-agent'],'z-init':['z-screen','z-fix']}[t] if t in('_terminal','_session','_service','_fix','_asker','_chart','z-yang','z-yin','z-init') else ['z-target'] if t=='_target' else ['z-gdb'] if t=='_watchers' else ['z-service'] if t=='_init' else [HOST[n]] if t=='_parent' else [t]
         if t=='z-init': to=[x for x in to if any(match(d,e) for d in ev[x])] or to
         for x in to:
             fam=[x]+[k for k,h in HOST.items() if h==x and {n,HOST.get(n,n)}&set(PEER.get(k,[]))]
@@ -40,7 +40,7 @@ SHARED={'cmd','disk','term'}; RELAY={('z-taiji','service.fault')} # 共同名稱
 SAME={'_parent','_target','_watchers','_service','_fix'} # 同一支服務裡面的，不經過通道
 for n,r in C.items():
     for s in r.iter(N+'send'):
-        if s.get('target')[1:] in SAME: continue
+        if s.get('target')[1:] in SAME and (n,s.get('target'))!=('z-chart','#_parent'): continue # z-chart 是另一支服務，它的父圖在 z-shell
         if s.get('event') not in MS: print(n,'送',s.get('event'),'，zeton/msg 沒有');bad+=1
         # 前綴是送出它的那張圖的 class，看名稱就知道誰送的。好幾支都能送同一種的才用共同名稱
         p=s.get('event').rpartition('.')[0]; own=(n[2:] if n.startswith('z-') else n).replace('-','_')

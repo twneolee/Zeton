@@ -751,6 +751,7 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 | `add <檔案>`、`remove <服務>` | 執行中加入、移除服務（§4.5） | — |
 | `rollback <服務>` | 退回換版前的 ELF | R11 |
 | `gdb <服務>` | 序列埠切到 GDB 模式 | R3 |
+| `chart [服務]` | 在螢幕上看流程圖，現在的 state 會亮（P6，§9.1） | R7 |
 | `mem [服務]`、`mem map`、`mem test` | 誰用多少記憶體、實體記憶體怎麼分、有沒有壞（P8b，§9.11） | — |
 | `mount <分區>`、`umount <分區>` | 掛載、卸載（§9.2） | — |
 | `find <字>` | 照檔名、日期、種類找檔案（P5）；用意思找是階段三 A5c | — |
@@ -816,9 +817,10 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 | `prompt()` | 印提示字，每 30 秒一次 | `line.ready`、`timeout` |
 | `parsing()` | 查命令表、檢查參數 | `done`、`line.empty`、`command.risky`、`error.*` |
 | `confirming()` | 印出會改什麼，開始算 30 秒 | `answer.yes`、`answer.no`、`key.cancel`、`timeout` |
-| `running()` | 交給 z-init 或那支服務，開始算 5 秒 | `done`、`job.started`、`error.*`、`timeout` |
+| `running()` | 交給 z-init 或那支服務，開始算 5 秒 | `done`、`job.started`、`view.opened`、`error.*`、`timeout` |
 | `working()` | 每秒問一次進度 | `job.done`、`job.failed`、`error.*`、`key.cancel` |
 | `cancelling()` | 請它停下來，開始算 5 秒 | `job.done`、`job.failed`、`error.*`、`timeout` |
+| `charting()` | 收方向鍵；叫起 z-chart 畫圖（P6，§9.1） | `view.moved`、`key.cancel`、`timeout` |
 | `printing()` | 印結果，一次印不完就分段 | `done`、`key.cancel` |
 | `absent()` | 停止收字，每 30 秒問一次 | `timeout` |
 
@@ -968,8 +970,43 @@ z-debugd 本身只內建序列埠，其他介面各是一支 `start="invoke"` �
 - 說明在 `.scxml` 的註解裡，執行檔裡的圖可能沒有帶註解，所以由建置工具另外抽成一張表：`services/states.tbl`（15 KB，`tools/states` 產生），裡面有名稱、縮排、說明，和用到的中文字點陣。字型是 5,807 個常用字；用到沒有的字，建置時會提醒，畫面上是方框。
 - 畫面小就少留幾行日誌；還是放不下，就以現在的 state 為中心，標題寫第幾到第幾個。沒啟動的服務不列。
 - 流程圖：z-gfx 加三種圖形——方塊、線、字。位置由建置工具先算好（和白板同一套排法：state 由上往下的直列），執行時不排版，只換顏色。圖比螢幕高時可以上下捲，換 state 時自動捲到現在那格。
-- 流程圖由另一支服務畫，用 `start="invoke"` 需要時才載入，關掉就收掉；它只讀圖和狀態頁，不能動別的服務。`z-gfx.scxml` 不用為它改。
+- 流程圖由另一支服務 `z-chart` 畫，用 `start="invoke"` 需要時才載入，關掉就收掉。`z-gfx.scxml` 不用為它改。做法在下面。
 - 兩種都只是看。要停、要單步，走 z-debugd（§5）。
+
+**看流程圖：`z-chart`〔定〕**（2026-12-26，P6）：圖在 `docs/charts/z-chart.scxml`，`class chart`。
+
+- 命令是 `chart [服務]`。沒寫哪一支，就看最近當掉的那支；都沒有當掉過就看 z-init。
+- `z-session` 多一個 state `charting`，在裡面用 `<invoke>` 叫起 `z-chart`；離開（按 q、Esc、Ctrl+C，或終端機斷了）就收掉。新版在 `docs/charts/next/z-session.scxml`。
+- 畫在看板的位置，看的時候放大，只留最後 4 行給命令列。收掉以後看板自己回來。序列埠下的命令也是畫在螢幕上。
+- 按鍵：←→ 換一支服務，Tab 換它的另一份圖（例如 z-init 的主圖、每支服務一份的 `z-service`），↑↓ 捲動，Home 回到「跟著現在的 state 捲」。
+- 一次只有一個終端機能看。另一個下 `chart` 會收到 `error.invoke.chart`，印「另一個終端機正在看」。
+
+怎麼分工：
+
+| 誰 | 做什麼 |
+|---|---|
+| `z-session` | 收方向鍵，記住要看哪一張，用 `session.view` 說給 z-chart |
+| `z-chart` | 讀排好的位置和狀態頁，把方塊、線、字寫進**圖形頁** |
+| `z-gfx` | 看板位置改畫圖形頁；換 state 只重畫有變的方塊。和文字頁一樣，不進圖 |
+| z-init | 準備圖形頁，叫起、收掉 z-chart，收掉時把圖形頁標成「沒有在用」 |
+
+- **`session.view` 每次都說完整**（哪支、第幾份、從第幾行），按鍵時送一次，之後每秒再送一次。漏掉一次最多慢 1 秒；z-chart 當掉重來，問一次就回到同一張。每秒也順便問終端機還在不在（`term.query`）：漏聽 `term.gone` 的話，沒有人能把圖關掉。
+- **圖形頁**：z-chart 寫、z-gfx 只能讀，最多 1,024 個圖形、每個 32 bytes。放兩份輪流寫，寫完才換過去，不會看到畫一半的。z-gfx 自己檢查個數，超出畫面的切掉，寫壞了也只是圖難看。
+- **排好的位置**由建置工具產生：`services/charts.tbl`，和 `states.tbl` 放在一起。`add`、`update` 進來的服務，用同一個資料夾的 `<服務>.layout`。裡面記著 `.scxml` 的檢查碼，和正在跑的圖不一樣就不用，送 `error.layout`：畫面寫「圖換過了，沒有新的位置」，改列 state 名稱。**不拿舊的位置畫新的圖**，那會亮錯格。
+- **狀態頁要多一塊**：現在只有主圖的 state。加上這支程式裡每一份子圖的「哪張圖、第幾號、現在的 state」，最多 16 份；放不下就只列前 16 份，寫「還有幾份」。
+- **z-chart 的權限**：`<need states="1"/>`，所有服務的狀態頁和圖，都只能讀；圖形頁能寫。沒有任何 `<send to>`、`<call to>`，不能動別的服務。圖和 state 名稱裡沒有使用者的資料；多人使用以後仍然只有管理者能看。
+
+| 函式（`class chart`） | 做什麼 | 送什麼 |
+|---|---|---|
+| `asking()` | 開始算 1 秒 | `timeout` |
+| `loading()` | 接上圖形頁，找排好的位置，核對檢查碼 | `done`、`error.layout`、`error.screen` |
+| `showing()` | 整張畫一次；每 100 ms 看狀態頁，換顏色、捲動 | `view.changed`、`file.changed`、`error.screen` |
+| `blank()` | 寫原因，列出 state 名稱 | `view.changed`、`file.changed`、`error.screen` |
+| `refused()` | 說明原因，開始算 1 秒 | `timeout` |
+
+`z-session` 多的 `charting()`：開始每 50 ms 收方向鍵，算 1 秒；送 `view.moved`、`key.cancel`、`timeout`。命令是 `chart` 時，`running()` 送 `view.opened`。
+
+驗收：看 z-session 自己時，`charting` 會亮；殺掉 z-chart，1 秒左右回到同一張；殺掉 z-gfx，看板由 z-init 畫，好了以後圖回來；`reload` 換圖後不會用舊的位置；看圖時拔掉終端機，z-chart 會收掉、看板回來。
 
 ### 9.2 z-fsd
 

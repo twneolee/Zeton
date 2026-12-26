@@ -1,0 +1,6 @@
+// z-fsd 送的：檔案系統的主圖
+syntax = "proto3";
+package fsd;
+
+// 每個分區都卸載好了，可以關電源
+message clean {}

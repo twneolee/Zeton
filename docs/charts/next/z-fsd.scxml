@@ -1,0 +1,24 @@
+<!-- z-fsd：檔案系統的主圖；磁碟在 z-disk，分區在 z-volume（階段二 §9.2，P5、P12；關機是 P12b） -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-fsd" initial="empty">
+  <state id="empty"> <!-- 沒有分區：開檔都回錯誤 -->
+    <transition event="volume.mounted" target="serving"/> <!-- 第一個分區掛上了 -->
+    <transition event="power.unmount" target="closing"/> <!-- 要關機了 -->
+  </state>
+  <state id="serving"> <!-- 服務中：更新掛載表；開檔、讀檔用 Call 進來，不經過圖 -->
+    <transition event="volume.mounted"/> <!-- 又多一個，更新掛載表 -->
+    <transition event="volume.lost"/> <!-- 少了一個，數一數還剩幾個 -->
+    <transition event="volumes.none" target="empty"/> <!-- 一個都不剩 -->
+    <transition event="power.unmount" target="closing"/> <!-- 要關機了 -->
+  </state>
+  <state id="closing"> <!-- 關機前卸載：不再開檔，請每個分區卸載；寫不完的每 5 秒再試一次 -->
+    <transition event="volumes.clean" target="closed"/> <!-- 沒有掛著的了 -->
+    <transition event="volume.lost volume.mounted"/> <!-- 卸載了一個，數一數／寫不進去退回來的，等一下再試 -->
+    <transition event="timeout" target="closing"/> <!-- 5 秒了，還掛著的再卸載一次 -->
+    <transition event="power.unmount"/> <!-- z-init 再問一次：還在做 -->
+  </state>
+  <state id="closed"> <!-- 都乾淨了：告訴 z-init；它沒聽到會再問 -->
+    <onentry><send event="fsd.clean" target="#z-init"/></onentry>
+    <transition event="power.unmount"><send event="fsd.clean" target="#z-init"/></transition> <!-- 再說一次 -->
+    <transition event="volume.mounted" target="closing"/> <!-- 剛好又插上一支 -->
+  </state>
+</scxml>

@@ -1,0 +1,46 @@
+<!-- z-power：關機、重開機，由 z-init 跑一份（階段二 §9.12，P12b）。先問完、存完才開始停；每一步先記在服務表，z-init 換人接著做 -->
+<scxml xmlns="http://www.w3.org/2005/07/scxml" version="1.0" name="z-power" initial="adopt">
+  <state id="adopt"> <!-- 看紀錄：上一隻 z-init 關到哪一步 -->
+    <transition event="power.none" target="idle"/> <!-- 沒有，或第一次開機；還在問人的也算沒有，請他再按一次 -->
+    <transition event="power.stopping" target="stopping"/> <!-- 停到一半，接著停 -->
+    <transition event="power.unmounting" target="unmounting"/> <!-- 正在卸載，再說一次 -->
+    <transition event="power.parking" target="parking"/> <!-- 只剩最後幾支 -->
+  </state>
+  <state id="idle"> <!-- 平常：沒有人要關機 -->
+    <transition event="cmd.power desk.power win.power" target="checking"/> <!-- 打了 poweroff 或 reboot／在選單按了／在登入畫面按了 -->
+  </state>
+  <state id="checking"> <!-- 看能不能關：他有沒有權限、有沒有正在換版或加入服務 -->
+    <transition event="done" target="asking"/>
+    <transition event="error.*" target="idle"/> <!-- error.denied：不准，例如鎖定中、登入的是別人；error.busy：正在換版，等它做完 -->
+  </state>
+  <state id="asking"> <!-- 請桌面登出：還沒存的程式會自己問；每 5 秒再說一次，不限時間 -->
+    <onentry><send event="power.quit" target="#z-desk"/></onentry>
+    <transition event="users.none" target="stopping"/> <!-- 沒有人在用桌面，或都登出了 -->
+    <transition event="desk.kept" target="idle"/> <!-- 人說「不關了」 -->
+    <transition event="cmd.cancel" target="idle"><send event="power.stay" target="#z-desk"/></transition> <!-- 下命令的人按了 Ctrl+C -->
+    <transition event="timeout" target="asking"/> <!-- 5 秒了，再說一次 -->
+  </state>
+  <state id="stopping"> <!-- 停服務：從這裡起不能反悔；先留著磁碟那幾支、畫面和 z-debugd；沒停的每秒再說一次 -->
+    <onentry><send event="cmd.stop" target="#_services"/></onentry>
+    <transition event="services.stopped" target="unmounting"/> <!-- 該停的都停了 -->
+    <transition event="timeout" target="stopping"/> <!-- 1 秒了還有沒停的，可能剛好在重啟 -->
+    <transition event="limit" target="unmounting"/> <!-- 10 秒了，不等了，日誌寫是哪一支 -->
+  </state>
+  <state id="unmounting"> <!-- 卸載：請 z-fsd 把每個分區寫完、標成乾淨；每 5 秒再說一次 -->
+    <onentry><send event="power.unmount" target="#z-fsd"/></onentry>
+    <transition event="fsd.clean" target="parking"/> <!-- 都乾淨了 -->
+    <transition event="error.absent" target="parking"/> <!-- 沒有 z-fsd，或它被放棄了 -->
+    <transition event="timeout" target="unmounting"/> <!-- 5 秒了，再說一次；z-fsd 當掉會先重啟 -->
+    <transition event="limit" target="parking"/> <!-- 30 秒了還不行：畫面寫「有檔案沒寫完」，下次開機會收拾 -->
+  </state>
+  <state id="parking"> <!-- 停剩下的：磁碟驅動先停裝置，最後才是畫面；之後由 z-init 自己畫 -->
+    <onentry><send event="cmd.stop" target="#_services"/></onentry>
+    <transition event="services.stopped" target="powering"/> <!-- 都停了 -->
+    <transition event="timeout" target="parking"/> <!-- 1 秒了，再說一次 -->
+    <transition event="limit" target="powering"/> <!-- 5 秒了，不等了 -->
+  </state>
+  <state id="powering"> <!-- 請核心關電源或重開（K8、K11）：成功就不會再回來 -->
+    <transition event="error.* timeout" target="halted"/> <!-- error.unsupported：這台不知道怎麼關電源／5 秒了還在 -->
+  </state>
+  <final id="halted"/> <!-- 停住：畫面寫「可以關掉電源了」 -->
+</scxml>

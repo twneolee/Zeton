@@ -2,6 +2,8 @@
 syntax = "proto3";
 package win;
 
+import "zeton/options.proto";
+
 // 有畫面了，鍵盤和滑鼠給我。每 30 秒說一次；90 秒沒說就還給文字的終端機
 message keys {}
 
@@ -13,3 +15,14 @@ message lock {}
 
 // 在真的畫面按了登出
 message logout {}
+
+enum power_kind {
+  POWER_KIND_UNSPECIFIED = 0;
+  POWER_KIND_OFF = 1;  // 關機
+  POWER_KIND_REBOOT = 2;  // 重開機
+}
+
+// 在登入畫面按了關機或重開機
+message power {
+  power_kind kind = 1 [(zeton.bits) = 8];  // 關機還是重開機；沒說就不做
+}

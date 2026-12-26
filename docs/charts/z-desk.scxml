@@ -4,7 +4,7 @@
     <onentry><send event="term.query" target="#_terminal"/></onentry>
     <transition event="term.ready" target="loading"/> <!-- 給我了 -->
     <transition event="timeout" target="waiting"/> <!-- 5 秒沒回答，再問一次 -->
-    <transition event="win.logout" target="leaving"/> <!-- 在真的畫面按了登出 -->
+    <transition event="win.logout power.quit" target="leaving"/> <!-- 在真的畫面按了登出／要關機了 -->
   </state>
   <state id="loading"> <!-- 準備桌面：讀設定、「桌面」資料夾、程式清單 -->
     <transition event="done" target="active"/>
@@ -17,7 +17,8 @@
     <transition event="app.failed"/> <!-- 程式開不起來或當掉了，跳一張卡片說原因 -->
     <transition event="folder.changed"/> <!-- 桌面資料夾有變，重畫有變的 -->
     <transition event="item.opened"><send event="desk.open" target="#z-appd"/></transition> <!-- 按了 Dock 或桌面上的一個 -->
-    <transition event="win.logout choice.logout" target="leaving"/> <!-- 在真的畫面按了登出／在選單按了登出 -->
+    <transition event="win.logout choice.logout power.quit" target="leaving"/> <!-- 在真的畫面按了登出／在選單按了登出／要關機了 -->
+    <transition event="choice.power"><send event="desk.power" target="#z-init"/></transition> <!-- 在選單按了關機或重開機；z-init 會回頭叫我登出 -->
     <state id="desktop"> <!-- 桌面：桌面上的檔案、Dock -->
       <transition event="key.menu" target="finding"/> <!-- 按了無極鍵，或按了選單 -->
     </state>
@@ -29,8 +30,10 @@
   <state id="leaving"> <!-- 登出：請每支程式結束，還沒存的程式會自己問；每 5 秒再說一次 -->
     <onentry><send event="desk.quit" target="#z-appd"/></onentry>
     <transition event="appd.none" target="end"/> <!-- 全部結束了 -->
-    <transition event="appd.kept" target="waiting"/> <!-- 有一支的人說「不關了」，不登出 -->
-    <transition event="choice.cancel" target="waiting"><send event="desk.stay" target="#z-appd"/></transition> <!-- 按了「不登出了」 -->
+    <transition event="appd.kept" target="waiting"><send event="desk.kept" target="#z-init"/></transition> <!-- 有一支的人說「不關了」，不登出，也不關機 -->
+    <transition event="choice.cancel" target="waiting"><send event="desk.stay" target="#z-appd"/><send event="desk.kept" target="#z-init"/></transition> <!-- 按了「不登出了」 -->
+    <transition event="power.stay" target="waiting"><send event="desk.stay" target="#z-appd"/></transition> <!-- 下命令的人不關機了 -->
+    <transition event="power.quit"/> <!-- 已經在登出了；記下是為了關機 -->
     <transition event="timeout" target="leaving"/> <!-- 5 秒了，再說一次 -->
     <transition event="peer.down.z-appd" target="end"/> <!-- z-appd 當掉，它管的程式都已經結束 -->
   </state>

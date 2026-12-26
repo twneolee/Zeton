@@ -8,7 +8,7 @@
 
 ## 1. 服務之間的 event
 
-共 103 個。
+共 110 個。
 
 **`agent`**：z-agent（z-yang、z-yin）送的
 
@@ -89,6 +89,8 @@
 | `desk.open` | 要開一支程式 | `app`：清單裡的第幾支<br>`item`：用它打開哪個檔案，z-desk 交出來的編號；沒說就是只開程式 | `z-desk` | `z-appd` |
 | `desk.quit` | 要登出：全部結束。每 5 秒說一次；20 秒沒說就當成不登出了 | `round`：第幾次登出，分辨是不是同一次 | `z-desk` | `z-appd` |
 | `desk.stay` | 不登出了 | `round`：第幾次登出 | `z-desk` | `z-appd` |
+| `desk.power` | 在選單按了關機或重開機 | `kind`：關機還是重開機；沒說就不做 | `z-desk` | `z-power` |
+| `desk.kept` | 為了關機在登出，但人說不關了 | `round`：第幾次關機；對不上的不理 | `z-desk` | `z-power` |
 
 **`disk`**：z-disk 和驅動之間。驅動不只一種（z-blkd、z-usbblkd），說的話都一樣，所以不照送的那支取名
 
@@ -119,6 +121,12 @@
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `fontd.ready` | 可以畫字了 | `generation`：第幾次載入；變了就要重畫 | `z-fontd` | `z-win` |
+
+**`fsd`**：z-fsd 送的：檔案系統的主圖
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `fsd.clean` | 每個分區都卸載好了，可以關電源 | — | `z-fsd` | `z-power` |
 
 **`gate`**：z-gate 送的：讓別人連進來的那扇門（z-tlsd 跑的），送給要開門的那支
 
@@ -199,6 +207,14 @@
 | event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
 |---|---|---|---|---|
 | `paging.wanted` | 請載這一塊 | `mapping`：哪一個檔案<br>`block`：第幾個 2 MB，從 1 算起<br>`ticket`：哪一次停住；再說一次時用同一個 | `z-paging` | `z-mapping` |
+
+**`power`**：z-power 送的：關機、重開機（z-init 跑的）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `power.quit` | 要關機了，請登出；還沒存的先問。每 5 秒說一次 | `round`：第幾次關機 | `z-power` | `z-desk` |
+| `power.stay` | 不關機了 | `round`：第幾次關機 | `z-power` | `z-desk` |
+| `power.unmount` | 每個分區都卸載，不再開檔 | — | `z-power` | `z-fsd` |
 
 **`screen`**：z-screen 送的：畫面歸誰畫
 
@@ -300,6 +316,7 @@
 | `win.release` | 沒有畫面了，鍵盤還給文字的終端機 | — | `z-win` | `z-inputd` |
 | `win.lock` | 請鎖定這個畫面 | — | `z-win` | `z-login` |
 | `win.logout` | 在真的畫面按了登出 | — | `z-win` | `z-desk` |
+| `win.power` | 在登入畫面按了關機或重開機 | `kind`：關機還是重開機；沒說就不做 | `z-win` | `z-power` |
 
 **`window`**：z-window 送的：一個視窗（z-win 跑的）
 
@@ -314,11 +331,13 @@
 |---|---|
 | `app.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_ABSENT`（沒有這支）、2 `FAIL_REASON_DAMAGED`（檔案和清單對不上）、3 `FAIL_REASON_MEMORY`（記憶體不夠）、4 `FAIL_REASON_FORMAT`（看不懂的程式）、5 `FAIL_REASON_TIMEOUT`（太久沒好）、6 `FAIL_REASON_FAULT`（當掉） |
 | `chart.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_NO_SCREEN`（這台沒有螢幕）、2 `FAIL_REASON_LOGGING`（畫面正在收日誌） |
+| `desk.power_kind` | 0 `POWER_KIND_UNSPECIFIED`、1 `POWER_KIND_OFF`（關機）、2 `POWER_KIND_REBOOT`（重開機） |
 | `gate.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_BUSY`（埠有人用）、2 `FAIL_REASON_RANDOM`（沒有亂數）、3 `FAIL_REASON_CLOCK`（不知道時間）、4 `FAIL_REASON_WRITE`（憑證存不起來） |
 | `mapping.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_GONE`（磁碟拔掉了）、2 `FAIL_REASON_READ`（檔案壞了，讀不出來）、3 `FAIL_REASON_CHANGED`（z-fsd 重啟後，已經不是同一個檔案）、4 `FAIL_REASON_MEMORY`（沒有記憶體可以放） |
 | `service.fault_kind` | 0 `FAULT_KIND_UNSPECIFIED`（不是故障訊息來的，例如卡住）、1 `FAULT_KIND_PAGE`（讀寫到不該碰的地方）、2 `FAULT_KIND_ILLEGAL`（不認得的指令）、3 `FAULT_KIND_BREAK`（停點、中斷點、單步）、4 `FAULT_KIND_ARITH`（除以 0 之類的）、5 `FAULT_KIND_FPU`（用了浮點）、6 `FAULT_KIND_OTHER`（其他） |
 | `turn.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_FORMAT`（看不懂舊版的格式）、2 `FAIL_REASON_STATE`（新的圖沒有那個 state）、3 `FAIL_REASON_CHECKSUM`（檢查碼不對）、4 `FAIL_REASON_BUSY`（手上的那一筆做不完） |
 | `webd.audience` | 0 `AUDIENCE_UNSPECIFIED`、1 `AUDIENCE_LOCAL`（只收區域網路）、2 `AUDIENCE_ANYONE`（外面也收） |
+| `win.power_kind` | 0 `POWER_KIND_UNSPECIFIED`、1 `POWER_KIND_OFF`（關機）、2 `POWER_KIND_REBOOT`（重開機） |
 
 ## 2. 每張圖都可能收到的
 
@@ -473,6 +492,7 @@
 | `folder.changed` | 桌面資料夾有變，重畫有變的 |
 | `item.opened` | 按了 Dock 或桌面上的一個 |
 | `choice.logout` | 在選單按了登出 |
+| `choice.power` | 在選單按了關機或重開機；z-init 會回頭叫我登出 |
 | `key.menu` | 按了無極鍵，或按了選單；又按一次 |
 | `item.chosen` | 選了一個 |
 | `key.cancel` | 按了 Esc |
@@ -535,9 +555,10 @@
 
 | event | 什麼時候 |
 |---|---|
-| `volume.mounted` | 第一個分區掛上了；又多一個，更新掛載表 |
-| `volume.lost` | 少了一個，數一數還剩幾個 |
+| `volume.mounted` | 第一個分區掛上了；又多一個，更新掛載表；寫不進去退回來的，等一下再試；剛好又插上一支 |
+| `volume.lost` | 少了一個，數一數還剩幾個；卸載了一個，數一數 |
 | `volumes.none` | 一個都不剩 |
+| `volumes.clean` | 沒有掛著的了 |
 
 **`z-gate`**
 
@@ -745,6 +766,20 @@
 | `alert.found` | 新的一件，開一份 z-notice；同一件事就交給原本那份 |
 | `notice.closed` | 一件結束了，收掉那一份 |
 | `error.write` | 存不進去 |
+
+**`z-power`**
+
+| event | 什麼時候 |
+|---|---|
+| `power.none` | 沒有，或第一次開機；還在問人的也算沒有，請他再按一次 |
+| `power.stopping` | 停到一半，接著停 |
+| `power.unmounting` | 正在卸載，再說一次 |
+| `power.parking` | 只剩最後幾支 |
+| `cmd.power` | 打了 poweroff 或 reboot |
+| `users.none` | 沒有人在用桌面，或都登出了 |
+| `cmd.cancel` | 下命令的人按了 Ctrl+C |
+| `services.stopped` | 該停的都停了；都停了 |
+| `error.absent` | 沒有 z-fsd，或它被放棄了 |
 
 **`z-screen`**
 
@@ -971,6 +1006,7 @@
 | `window.closed` | 一個視窗結束了，收掉那一份，換下一個到最前面 |
 | `user.known` | 有人登入；登入了 |
 | `user.unknown` | 沒有人登入，或 z-logind 不在；登出、鎖定了，或 z-logind 當掉；鎖好了 |
+| `choice.power` | 在登入畫面按了關機；有人的程式還開著時 z-init 不准 |
 | `key.lock` | 按了鎖定 |
 | `user.idle` | 10 分鐘沒有動 |
 | `key.secure` | 按了 Ctrl+Alt+Del，程式攔不住 |

@@ -28,7 +28,9 @@ cmd.restart 1:u8:service
 cmd.web_off
 cmd.web_on 1:u8:anyone
 dbgnet.query
+desk.kept 1:u32:round
 desk.open 1:u32:app 2:u32:item
+desk.power 1:u8:kind
 desk.quit 1:u32:round
 desk.stay 1:u32:round
 disk.gone 1:u16:disk 2:u32:times
@@ -46,6 +48,7 @@ finish
 fix.accepted 1:u8:service
 fix.rejected 1:u8:service
 fontd.ready 1:u32:generation
+fsd.clean
 gate.closed 1:u16:port
 gate.failed 1:u16:port 2:u8:reason
 gate.ready 1:u16:port
@@ -76,6 +79,9 @@ nothing
 number 1:u64:value
 number_back 1:u64:value
 paging.wanted 1:u32:mapping 2:u32:block 3:u32:ticket
+power.quit 1:u32:round
+power.stay 1:u32:round
+power.unmount
 screen.booted
 screen.none
 screen.trouble
@@ -111,6 +117,7 @@ webd.open 1:u16:port 2:u8:who
 win.keys
 win.lock
 win.logout
+win.power 1:u8:kind
 win.release
 window.close 1:u32:window
 window.kill 1:u32:app

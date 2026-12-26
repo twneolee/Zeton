@@ -27,6 +27,7 @@
     </state>
     <state id="locked"> <!-- 登入、鎖定的畫面：只畫自己的，視窗和 Dock 都不畫；按鍵只給 z-login -->
       <transition event="user.known" target="using"/> <!-- 登入了 -->
+      <transition event="choice.power"><send event="win.power" target="#z-init"/></transition> <!-- 在登入畫面按了關機；有人的程式還開著時 z-init 不准 -->
     </state>
     <state id="using"> <!-- 使用中：桌面、視窗、Dock 一層一層疊起來；按鍵只給最前面那個視窗 -->
       <transition event="user.unknown" target="locked"/> <!-- 登出、鎖定了，或 z-logind 當掉 -->

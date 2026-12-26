@@ -19,3 +19,19 @@ message quit {
 message stay {
   uint32 round = 1 [(zeton.key) = true];  // 第幾次登出
 }
+
+enum power_kind {
+  POWER_KIND_UNSPECIFIED = 0;
+  POWER_KIND_OFF = 1;  // 關機
+  POWER_KIND_REBOOT = 2;  // 重開機
+}
+
+// 在選單按了關機或重開機
+message power {
+  power_kind kind = 1 [(zeton.bits) = 8];  // 關機還是重開機；沒說就不做
+}
+
+// 為了關機在登出，但人說不關了
+message kept {
+  uint32 round = 1;  // 第幾次關機；對不上的不理
+}

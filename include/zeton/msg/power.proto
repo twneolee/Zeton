@@ -1,0 +1,18 @@
+// z-power 送的：關機、重開機（z-init 跑的）
+syntax = "proto3";
+package power;
+
+import "zeton/options.proto";
+
+// 要關機了，請登出；還沒存的先問。每 5 秒說一次
+message quit {
+  uint32 round = 1 [(zeton.key) = true];  // 第幾次關機
+}
+
+// 不關機了
+message stay {
+  uint32 round = 1 [(zeton.key) = true];  // 第幾次關機
+}
+
+// 每個分區都卸載，不再開檔
+message unmount {}

@@ -1,0 +1,577 @@
+# Zeton：event 一覽表
+
+> 由 `docs/charts/check/events.py` 從 `include/zeton/msg/*.proto` 和 `.scxml` 自動產生，**不要手改**。圖或 `.proto` 改了就重跑。
+>
+> - **什麼時候**、**帶什麼**來自 `.proto`；**誰送、誰收**來自流程圖。寫「程式裡」的，是由程式直接送或收，圖上看不到。
+> - 0 代表「沒說」，編號和次數都從 1 算起。一個 event 最多 40 bytes。
+> - 規則在 `Zeton-階段二-服務骨架與除錯網設計.md` §4.2。
+
+## 1. 服務之間的 event
+
+共 45 個。
+
+**`agent`**：z-agent（z-yang、z-yin）送的
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `agent.propose` | 提案：換回內建的圖 | `service`：哪一支服務 | `z-agent` | `z-fix` |
+
+**`cap`**：權能變了（z-init 送給正在跑的服務）
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `cap.added` | 執行中加入了一支服務，你和它可以往來了。它起來時另外會收到 peer.up.<名稱> | `service`：哪一支服務 | 程式裡 | 程式裡 |
+
+**`chart`**：z-chart 送的：在螢幕上畫流程圖的那支，只送給叫起它的 z-session
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `chart.want` | 問要看哪一張 | — | `z-chart` | `z-session` |
+| `chart.failed` | 不能畫 | `reason`：為什麼 | `z-chart` | `z-session` |
+
+**`cmd`**：命令：好幾支都能下（z-shell、gdb、z-fix……），所以不照送的那支取名
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `cmd.gdb` | 用 gdb 看一支服務 | `service`：哪一支服務 | 程式裡 | `z-debugd` |
+| `cmd.restart` | 重啟它 | `service`：哪一支服務 | `z-fix`、`z-gdb`、`z-screen`、`z-target`、`z-update` | `z-service`、`z-target` |
+
+**`disk`**：z-disk 和驅動之間。驅動不只一種（z-blkd、z-usbblkd），說的話都一樣，所以不照送的那支取名
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `disk.query` | 問磁碟好了沒 | `disk`：第幾顆 | `z-disk` | `z-blkd`、`z-usbblkd` |
+| `disk.ready` | 磁碟好了 | `disk`：第幾顆<br>`times`：第幾次準備好；之後每個讀寫都要帶著它 | `z-blkd`、`z-stick` | `z-disk` |
+| `disk.lost` | 磁碟在重設，等一下可能回來 | `disk`：第幾顆<br>`times`：第幾次準備好的那次不能用了 | `z-blkd`、`z-stick` | `z-disk` |
+| `disk.gone` | 隨身碟被拔掉 | `disk`：第幾顆<br>`times`：哪一次的那支 | `z-stick` | `z-disk` |
+| `disk.none` | 沒有這顆磁碟，或放棄了 | `disk`：第幾顆 | `z-blkd`、`z-usbblkd` | `z-disk` |
+
+**`fix`**：z-fix 送的：提案的結果
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `fix.accepted` | 提案撐過試用 | `service`：哪一支服務 | `z-fix` | `z-agent` |
+| `fix.rejected` | 提案不行 | `service`：哪一支服務 | `z-fix` | `z-agent` |
+
+**`gfx`**：z-gfx 送的
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `gfx.want` | z-gfx 要畫 | — | `z-gfx` | `z-screen` |
+| `gfx.back` | z-gfx 還回來 | — | `z-gfx` | `z-screen` |
+
+**`inputd`**：z-inputd 送的
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `inputd.query` | 叫 z-usbd 把插著的再說一次 | — | `z-inputd` | `z-usbd` |
+
+**`link`**：z-link 送的
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `link.query` | 問線接上了沒 | — | `z-link` | `z-nicd` |
+
+**`netd`**：z-netd 送的
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `netd.up` | 網路通了 | — | `z-netd` | `z-tlsd` |
+| `netd.down` | 網路斷了 | — | `z-netd` | `z-tlsd` |
+
+**`nicd`**：z-nicd 送的：網路線。哪張卡看是誰送的，不用帶
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `nicd.up` | 線剛接上 | `times`：第幾次接上 | `z-nicd` | `z-link` |
+| `nicd.on` | 線本來就接著 | `times`：第幾次接上；變了就是中間斷過 | `z-nicd` | `z-link` |
+| `nicd.down` | 線沒接，或在重設 | — | `z-nicd` | `z-link` |
+| `nicd.none` | 沒有這張卡，或放棄了 | — | `z-nicd` | `z-link` |
+
+**`screen`**：z-screen 送的：畫面歸誰畫
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `screen.yours` | 給 z-gfx 畫 | — | `z-screen` | `z-gfx` |
+| `screen.none` | 這台沒有螢幕 | — | `z-screen` | `z-gfx` |
+
+**`service`**：z-service 送的：一支服務的狀況。service.fault 由 z-taiji 轉給值班的
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `service.fault` | 有服務當掉 | `service`：哪一支服務<br>`kind`：為什麼停下來 | `z-service`、`z-taiji` | `z-agent`、`z-fix`、`z-taiji`、`z-target` |
+| `service.trap` | 停在停點、中斷點 | `service`：哪一支服務<br>`kind`：為什麼停下來 | 程式裡 | `z-target` |
+| `service.held` | 停好了 | `service`：哪一支服務 | `z-service` | `z-target` |
+| `service.up` | 在跑了 | `service`：哪一支服務 | `z-service` | `z-target` |
+| `service.gone` | 被重啟或收掉 | `service`：哪一支服務 | `z-service` | `z-target` |
+
+**`session`**：z-session 送的
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `session.lock` | 鎖定，或換人用 | `terminal`：哪個終端機 | 程式裡 | `z-login` |
+| `session.view` | 要看哪一張流程圖。每次都說完整，漏掉一次沒關係 | `service`：哪一支服務<br>`copy`：它的第幾份圖，1 是主圖<br>`top`：從第幾行開始畫；沒說就跟著現在的 state 捲 | `z-session` | `z-chart` |
+
+**`taiji`**：z-taiji 送的：誰值班
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `taiji.monitor` | 你值班 | — | `z-taiji` | `z-agent` |
+| `taiji.train` | 你去訓練 | — | `z-taiji` | `z-agent` |
+
+**`target`**：z-target 送的：除錯時要服務停住、繼續
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `target.hold` | 停著，先別重啟 | `service`：哪一支服務 | `z-target` | `z-service` |
+| `target.resume` | 讓它繼續 | `service`：哪一支服務 | `z-target` | `z-service` |
+| `target.done` | 現場抄完了 | `service`：哪一支服務 | `z-target` | `z-service` |
+
+**`term`**：終端機。鍵盤、序列埠、登入都會送（z-inputd、z-debugd、z-login），所以不照送的那支取名
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `term.query` | 問終端機能不能用 | — | `z-login`、`z-session` | `z-debugd`、`z-inputd`、`z-login` |
+| `term.ready` | 可以打字 | — | `z-debugd`、`z-inputd`、`z-login` | `z-login`、`z-session` |
+| `term.gone` | 暫時不行 | — | `z-debugd`、`z-inputd`、`z-login` | `z-login`、`z-session` |
+| `term.none` | 這台沒有 | — | `z-debugd`、`z-inputd` | `z-login`、`z-session` |
+
+**`tlsd`**：z-tlsd 送的
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `tlsd.query` | 問網路通了沒 | — | `z-tlsd` | `z-netd` |
+
+**`usbblkd`**：z-usbblkd 送的
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `usbblkd.query` | 叫 z-usbd 把插著的再說一次 | — | `z-usbblkd` | `z-usbd` |
+
+**`usbdev`**：z-usbdev 送的：插著什麼。隨身碟送給 z-usbblkd，鍵盤送給 z-inputd
+
+| event | 什麼時候 | 帶什麼 | 誰送 | 誰收 |
+|---|---|---|---|---|
+| `usbdev.found` | 插著一個隨身碟或鍵盤 | `port`：哪個孔；重啟後不變<br>`times`：第幾次插上 | `z-usbdev` | `z-keys`、`z-stick` |
+| `usbdev.gone` | 拔掉了 | `port`：哪個孔<br>`times`：第幾次插上的那個 | `z-usbdev` | `z-keys`、`z-stick` |
+
+**代號的意思**
+
+| 代號 | 值 |
+|---|---|
+| `chart.fail_reason` | 0 `FAIL_REASON_UNSPECIFIED`、1 `FAIL_REASON_NO_SCREEN`（這台沒有螢幕）、2 `FAIL_REASON_LOGGING`（畫面正在收日誌） |
+| `service.fault_kind` | 0 `FAULT_KIND_UNSPECIFIED`（不是故障訊息來的，例如卡住）、1 `FAULT_KIND_PAGE`（讀寫到不該碰的地方）、2 `FAULT_KIND_ILLEGAL`（不認得的指令）、3 `FAULT_KIND_BREAK`（停點、中斷點、單步）、4 `FAULT_KIND_ARITH`（除以 0 之類的）、5 `FAULT_KIND_FPU`（用了浮點）、6 `FAULT_KIND_OTHER`（其他） |
+
+## 2. 每張圖都可能收到的
+
+| event | 什麼時候 | 誰送的 |
+|---|---|---|
+| `done` | 這個 state 的動作做完了 | 自己的函式 |
+| `error.*` | 動作失敗，後面是原因 | 自己的函式 |
+| `timeout` | 這個 state 設的時間到了；多久看那個 state | 框架 |
+| `limit` | 30 秒內重試超過 3 次 | 自己的函式 |
+| `peer.up.*`、`peer.down.*` | 有往來的服務起來了、不在了 | 框架，別人假冒不了 |
+| `error.communication` | 送不出去：對方來不及收 | 框架 |
+| `done.invoke.*`、`error.invoke.*` | 用 `<invoke>` 叫起的結束了、起不來或放棄了 | 框架 |
+
+## 3. 每張圖自己用的 event
+
+只在那張圖或同一支服務裡面用，不跨服務。`done` 和上面兩節列過的不重複。說明照抄圖上的註解。
+
+**`bdm`**
+
+| event | 什麼時候 |
+|---|---|
+| `host.command` | 有命令 |
+
+**`kernel`**
+
+| event | 什麼時候 |
+|---|---|
+| `retry` | 主機送來的：再試一次 |
+
+**`trap`**
+
+| event | 什麼時候 |
+|---|---|
+| `syscall` | 程式要求做事 |
+| `timer` | 時間到了 |
+| `irq` | 鍵盤、網卡有事；還有別的線，接著處理（現在只有 RISC-V 會） |
+| `fault` | 程式出錯，例如讀空指標 |
+| `spurious` | 假中斷：進來了卻沒有事 |
+| `fast` | 快的 IPC：直接換到對方，不經排程 |
+| `error.kernel` | 出錯的是核心自己 |
+
+**`z-add`**
+
+| event | 什麼時候 |
+|---|---|
+| `add.none` | 沒有，或第一次開機 |
+| `add.preparing` | 裝到一半 |
+| `add.removing` | 移除到一半：都移除 |
+| `add.trying` | 試用到一半，重新算 30 秒 |
+| `cmd.add` | 使用者看過它要的權限，同意了 |
+| `cmd.remove` | 使用者要移除一支加入的；使用者不要了 |
+| `error.start` | 5 秒內沒有準備好，或建不起來 |
+
+**`z-agent`**
+
+| event | 什麼時候 |
+|---|---|
+| `fault.pending` | 剛才忙的時候記下來的 |
+| `agent.ready` | 有辦法 |
+| `agent.unknown` | 沒辦法，記到日誌 |
+
+**`z-blkd`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.absent` | 沒有這種裝置 |
+| `device.error` | 裝置說它壞了，或一個請求 5 秒沒做完 |
+
+**`z-chart`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.layout` | 沒有排好的位置，或圖換過了、位置是舊的 |
+| `view.changed` | 要看另一張 |
+| `file.changed` | 那支服務換了圖（reload、update、AI 的修正）；那支服務換了圖，再試一次 |
+
+**`z-debugd`**
+
+| event | 什麼時候 |
+|---|---|
+| `console.ok` | 有序列埠 |
+| `console.none` | 沒有序列埠 |
+| `console.lost` | 核心收回序列埠 |
+
+**`z-devd`**
+
+| event | 什麼時候 |
+|---|---|
+| `cmd.rescan` | 要求重找 |
+
+**`z-disk`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.absent` | 讀到一半不在了；讀寫時才發現不在 |
+
+**`z-fix`**
+
+| event | 什麼時候 |
+|---|---|
+| `fix.none` | 沒有，或第一次開機 |
+| `fix.switching` | 換圖換到一半，重做一次 |
+| `fix.trying` | 試用到一半，重新算 30 秒；不用再重啟那支服務 |
+| `fix.undoing` | 退回到一半，重做一次 |
+
+**`z-fsd`**
+
+| event | 什麼時候 |
+|---|---|
+| `volume.mounted` | 第一個分區掛上了；又多一個，更新掛載表 |
+| `volume.lost` | 少了一個，數一數還剩幾個 |
+| `volumes.none` | 一個都不剩 |
+
+**`z-gdb`**
+
+| event | 什麼時候 |
+|---|---|
+| `gdb.detach` | gdb 離開，服務繼續跑 |
+| `gdb.kill` | gdb 說不要了，服務重啟 |
+| `target.gone` | 服務被重啟或收掉，告訴 gdb 程式結束了 |
+| `target.stopped` | 停住了 |
+| `halt.failed` | 停不下來；停不下來，告訴使用者再按一次 |
+| `gdb.continue` | 繼續 |
+| `gdb.step` | 走一步 |
+| `target.running` | 它其實又在跑了 |
+| `gdb.escape` | 停著時連按三次 Ctrl+C：gdb 已經不在了 |
+| `gdb.interrupt` | 按了 Ctrl+C |
+
+**`z-gfx`**
+
+| event | 什麼時候 |
+|---|---|
+| `display.found` | 找到顯示卡（之後做） |
+| `driver.ready` | 驅動可以用 |
+| `driver.lost` | 驅動不能用；驅動當掉，退回基本畫面 |
+
+**`z-init`**
+
+| event | 什麼時候 |
+|---|---|
+| `role.primary` | 當主的 |
+| `role.standby` | 當備援 |
+| `reboot.due` | 收日誌的開機：20 秒到了 |
+| `retry` | 10 秒到了 |
+
+**`z-inputd`**
+
+| event | 什麼時候 |
+|---|---|
+| `source.ready` | 有一個可以用了；插上鍵盤了 |
+| `sources.none` | 每一個都沒有，或都壞了；一個都不剩 |
+| `source.lost` | 少了一個，數一數還剩幾個 |
+| `source.none` | 有一個沒有鍵盤 |
+| `sources.lost` | 都不能用，但有的還在重設 |
+
+**`z-keys`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.absent` | 沒有這個鍵盤；佇列已經被收走，只是沒聽到；佇列已經被收走 |
+| `keys.replaced` | 換了一個，中間沒聽到拔掉；換了一個，可以再試 |
+| `device.error` | 鍵盤出錯 |
+
+**`z-link`**
+
+| event | 什麼時候 |
+|---|---|
+| `link.changed` | 漏聽了，不是同一次 |
+| `use.dhcp` | 沒有特別設定 |
+| `use.static` | 設定裡寫了固定位址 |
+| `dhcp.offer` | 有人回答 |
+| `dhcp.ack` | 給了；續到了 |
+| `dhcp.nak` | 不給；不給續 |
+| `address.taken` | 有人回答，位址重複；用到一半發現有人用同一個 |
+| `lease.renew` | 租期過一半 |
+| `lease.expired` | 到期了 |
+
+**`z-login`**
+
+| event | 什麼時候 |
+|---|---|
+| `login.entered` | 打好了 |
+| `login.auto` | 開發版的序列埠設成不用登入 |
+| `error.empty` | 還沒有任何帳號，而且是本機的終端機 |
+| `error.denied` | 名稱或密碼不對；不說是哪一個 |
+| `key.cancel` | 按了 Ctrl+C |
+| `session.up` | 起來了，或本來就在；起來了 |
+| `session.ended` | 起來前就被收掉；登出了；被收掉了 |
+| `session.down` | 他的 z-shell 當掉，z-init 會重啟 |
+
+**`z-logind`**
+
+| event | 什麼時候 |
+|---|---|
+| `terminal.ready` | 有一個可以用了 |
+| `terminal.lost` | 少了一個，數一數還剩幾個 |
+| `terminals.none` | 一個都不剩 |
+
+**`z-mailbox`**
+
+| event | 什麼時候 |
+|---|---|
+| `host.event` | 送一個事件給服務 |
+| `host.stop.set` | 設停點 |
+| `host.stop.clear` | 拿掉停點 |
+| `host.continue` | 繼續 |
+| `host.reload` | 換狀態圖（P3） |
+| `host.unknown` | 看不懂 |
+| `reload.ok` | 換好了 |
+| `reload.failed` | 讀不懂，留著舊的 |
+
+**`z-netd`**
+
+| event | 什麼時候 |
+|---|---|
+| `address.ready` | 有一張卡拿到位址了；又多一張，重挑優先的 |
+| `address.lost` | 少了一張：那張上的連線都斷掉，重挑優先的 |
+| `addresses.none` | 一張都不剩 |
+
+**`z-nicd`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.absent` | 沒有這種裝置 |
+| `wire.up` | 線接上了 |
+| `device.error` | 裝置出錯；裝置出錯，或送不出去 5 秒 |
+| `wire.down` | 線拔掉了 |
+
+**`z-screen`**
+
+| event | 什麼時候 |
+|---|---|
+| `screen.free` | 沒有借出去，或借的那支已經不在 |
+| `screen.busy` | 借給 z-gfx 了，它還在 |
+| `screen.stalled` | 字變了，1 秒都沒畫（停在停點不算） |
+
+**`z-service`**
+
+| event | 什麼時候 |
+|---|---|
+| `table.new` | 第一次開機 |
+| `table.running` | 接手，服務正常 |
+| `table.suspect` | 接手，紀錄可疑 |
+| `table.gave_up` | 之前就放棄了 |
+| `table.off` | 沒有啟動過 |
+| `cmd.start` | 有人叫它 |
+| `deps.ready` | 前面的好了 |
+| `cmd.stop` | 不用了 |
+| `ready` | 服務說準備好了 |
+| `fault` | 當掉了 |
+| `target.gone` | z-debugd 當掉，沒有人會叫它繼續 |
+| `backup.ready` | 有新備援了 |
+
+**`z-session`**
+
+| event | 什麼時候 |
+|---|---|
+| `line.ready` | 按了 Enter |
+| `line.empty` | 什麼都沒打 |
+| `command.risky` | add、remove、update 這種要先問 |
+| `answer.yes` | 打了 yes |
+| `answer.no` | 打了別的 |
+| `key.cancel` | 按了 Ctrl+C；按了 q、Esc 或 Ctrl+C，不看了；按了 Ctrl+C，後面不印了 |
+| `job.started` | 要做一陣子 |
+| `view.opened` | 命令是 chart：要看流程圖 |
+| `job.done` | 做完了；來不及，已經做完了 |
+| `job.failed` | 做不成，有原因；停下來了 |
+| `view.moved` | 按了方向鍵 |
+
+**`z-shell`**
+
+| event | 什麼時候 |
+|---|---|
+| `terminal.ready` | 有一個可以用了 |
+| `terminal.lost` | 少了一個，數一數還剩幾個 |
+| `terminals.none` | 一個都不剩 |
+
+**`z-stick`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.absent` | 佇列已經被收走：拔掉了，只是沒聽到；佇列已經被收走 |
+| `say.again` | z-fsd 剛起來 |
+| `stick.replaced` | 換了一支，中間沒聽到拔掉 |
+
+**`z-taiji`**
+
+| event | 什麼時候 |
+|---|---|
+| `pick.yang` | 用陽 |
+| `pick.yin` | 用陰 |
+| `pick.none` | 都不在 |
+| `swap` | 要求互換 |
+
+**`z-target`**
+
+| event | 什麼時候 |
+|---|---|
+| `watch.on` | 有人要看；又多一個人 |
+| `watch.off` | 少一個，看還有沒有人 |
+| `watchers.none` | 都走了 |
+| `cmd.halt` | 要它停；本來就停著，再說一次；沒在跑，停不了 |
+| `cmd.continue` | 繼續 |
+| `cmd.step` | 走一步 |
+
+**`z-tcp`**
+
+| event | 什麼時候 |
+|---|---|
+| `cmd.close` | 不連了；我們用完了；我們也用完了 |
+| `address.lost` | 沒有網路了；這張網路卡沒有位址了 |
+| `tcp.connected` | 連上了 |
+| `tcp.reset` | 對方切斷 |
+| `tcp.finished` | 對方說它送完了 |
+| `tcp.closed` | 兩邊都說完再見了 |
+
+**`z-tensor-pool`**
+
+| event | 什麼時候 |
+|---|---|
+| `reclaim.pending` | 剛才忙的時候記下來的 |
+
+**`z-tls`**
+
+| event | 什麼時候 |
+|---|---|
+| `tcp.connected` | 連上了 |
+| `cmd.close` | 不連了；我們用完了 |
+| `tls.finished` | 對方好好說了再見，資料是完整的 |
+
+**`z-tlsd`**
+
+| event | 什麼時候 |
+|---|---|
+| `connection.closed` | 少了一條連線，數一數還剩幾條；少了一條連線 |
+| `drain` | 新版接手了；新版接手了，手上沒有連線 |
+| `undrain` | 新版不行，換回來 |
+| `connections.none` | 沒有連線了 |
+
+**`z-update`**
+
+| event | 什麼時候 |
+|---|---|
+| `update.none` | 沒有，或第一次開機 |
+| `update.swapping` | 換到一半 |
+| `update.undoing` | 退回到一半：一律用舊檔 |
+| `update.trying` | 試用到一半，重新算 30 秒 |
+| `cmd.update` | 使用者同意換 |
+| `cmd.rollback` | 使用者要退回上一版；使用者不等了 |
+| `error.start` | 5 秒內沒有準備好，或建不起來 |
+
+**`z-usbblkd`**
+
+| event | 什麼時候 |
+|---|---|
+| `stick.ready` | 有一支可以用了；又多一支 |
+| `stick.lost` | 少了一支，數一數還剩幾支 |
+| `sticks.none` | 一支都不剩 |
+
+**`z-usbd`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.absent` | 沒有 xHCI |
+| `port.change` | 有東西插上或拔掉：看每個孔，多的開、少的收 |
+| `device.error` | 控制器出錯 |
+
+**`z-usbdev`**
+
+| event | 什麼時候 |
+|---|---|
+| `port.gone` | 拔掉了，或控制器在重設 |
+| `device.storage` | 隨身碟 |
+| `device.keyboard` | 鍵盤 |
+| `device.hub` | 集線器 |
+| `say.again` | 對方剛起來 |
+| `port.change` | 它的孔有變化：多的開、少的收 |
+
+**`z-userd`**
+
+| event | 什麼時候 |
+|---|---|
+| `error.none` | 資料分區好的，但還沒有任何帳號 |
+| `error.absent` | 資料分區還沒掛上 |
+| `accounts.changed` | 建了第一個；加人、刪人、改密碼、改身分 |
+| `cmd.reload` | 救援時把備份放回來了 |
+
+**`z-volume`**
+
+| event | 什麼時候 |
+|---|---|
+| `volume.found` | 磁碟上有這個分區 |
+| `volume.dirty` | 上次沒有卸載就斷電或被拔掉 |
+| `volume.gone` | 磁碟不在了 |
+| `cmd.umount` | 要求卸載 |
+| `error.write` | 寫不進去：從現在起只給讀 |
+| `cmd.mount` | 要求掛載；要求再試一次 |
+
+## 4. 測試用的
+
+| event | 什麼時候 | 帶什麼 |
+|---|---|---|
+| `echo.ready` | z-echo 好了 | — |
+| `echo.reply` | z-echo 回答 | — |
+| `number` | z-demo 給一個數字。z-peer 用多一個欄位的定義（services/peer/newer/） | `value`：多少 |
+| `number_back` | z-peer 加一還回來 | `value`：多少 |
+| `ball` | 圖上直接送的 | — |
+| `ball_back` | 還回來 | — |
+| `noise` | 一直送到滿 | — |
+| `nothing` | z-demo 不收的 | — |
+| `done2` | 名稱只是像結果，要收得到 | — |
+| `errors` | 同上 | — |
+| `hello` | 給用 invoke 叫起來的 z-echo | — |
+| `finish` | 叫 z-echo 結束 | — |
